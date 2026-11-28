@@ -768,29 +768,29 @@ function makePavement(): THREE.Texture {
   const S = 256;
   const { canvas, ctx } = makeCanvas(S, S);
   const rng = mulberry32(31337);
-  ctx.fillStyle = '#6a675e';
+  ctx.fillStyle = '#918f88';
   ctx.fillRect(0, 0, S, S);
-  const slab = 64;
-  for (let y = 0; y < S; y += slab) {
-    for (let x = 0; x < S; x += slab) {
-      // Kept low in contrast: strong slab-to-slab variation reads as a
-      // chequerboard once the pavement is seen from the air.
-      ctx.fillStyle = mixHex('#636057', '#726f66', rng());
-      ctx.fillRect(x + 1.5, y + 1.5, slab - 3, slab - 3);
+  const slabW = 64, slabH = 48;
+  for (let y = 0, row = 0; y < S; y += slabH, row++) {
+    const offset = row % 2 ? -slabW / 2 : 0;
+    for (let x = offset; x < S; x += slabW) {
+      // Cool weathered flagstone with hairline joints; the small value range
+      // keeps the paving legible up close without becoming an aerial grid.
+      ctx.fillStyle = mixHex('#96938a', '#a6a39a', .18 + rng() * .64);
+      ctx.fillRect(x + .7, y + .7, slabW - 1.4, slabH - 1.4);
     }
   }
-  ctx.globalAlpha = 0.35;
-  for (let i = 0; i < 2400; i++) {
-    ctx.fillStyle = rng() > 0.5 ? '#8b877c' : '#3f3d38';
-    ctx.fillRect(rng() * S, rng() * S, 2, 2);
+  ctx.globalAlpha = .1;
+  for (let i = 0; i < 2800; i++) {
+    ctx.fillStyle = rng() > .5 ? '#ffffff' : '#55565a';
+    const grain = .4 + rng() * 1.1;
+    ctx.fillRect(rng() * S, rng() * S, grain, grain);
   }
-  ctx.globalAlpha = 0.14;
-  for (let i = 0; i < 14; i++) {
-    const x = rng() * S;
-    const y = rng() * S;
-    const r = 18 + rng() * 50;
+  ctx.globalAlpha = .08;
+  for (let i = 0; i < 12; i++) {
+    const x = rng() * S, y = rng() * S, r = 16 + rng() * 42;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, '#191714');
+    g.addColorStop(0, rng() > .5 ? '#ffffff' : '#5f6162');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
@@ -805,15 +805,16 @@ function makeKerb(): THREE.Texture {
   const H = 32;
   const { canvas, ctx } = makeCanvas(W, H);
   const rng = mulberry32(5150);
-  ctx.fillStyle = '#7b776c';
+  ctx.fillStyle = '#8d8b83';
   ctx.fillRect(0, 0, W, H);
   for (let x = 0; x < W; x += 32) {
-    ctx.fillStyle = mixHex('#615d55', '#8d897d', rng());
-    ctx.fillRect(x + 1, 0, 30, H);
+    ctx.fillStyle = mixHex('#89877f', '#aaa79d', .2 + rng() * .6);
+    ctx.fillRect(x + .75, 0, 30.5, H);
   }
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, 'rgba(255,255,255,0.16)');
-  g.addColorStop(1, 'rgba(0,0,0,0.5)');
+  g.addColorStop(0, 'rgba(255,255,255,0.18)');
+  g.addColorStop(.2, 'rgba(255,255,255,0.04)');
+  g.addColorStop(1, 'rgba(20,22,23,0.34)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
   return texture(canvas);
@@ -890,11 +891,9 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
     const styleNames = ['classicDisplay', 'provisionMarket', 'artDecoGlazed', 'cafeBistro', 'nightlifeLobby', 'financialStone', 'serviceBay', 'pawnSecured', 'apothecarySoda', 'luxuryBoutique', 'poolParlor', 'fireEngineBay', 'hotelCanopy'];
     const facadeLoads = facadeStems.flatMap(stem => stem ? [loadTexture(`illustrated-facade-${stem}.jpg`), loadTexture(`facade-${stem}-lit.png`)] : [Promise.resolve(null), Promise.resolve(null)]);
     const storefrontLoads = storefrontStems.flatMap(s => [loadTexture(`illustrated-storefront${s}.jpg`), loadTexture(`storefront${s}-lit.png`)]);
-    const [facadeResults, storefrontResults, pavement, road, awning, sawtooth, ...boards] = await Promise.all([
+    const [facadeResults, storefrontResults, awning, sawtooth, ...boards] = await Promise.all([
       Promise.all(facadeLoads),
       Promise.all(storefrontLoads),
-      loadTexture('illustrated-pavement.jpg'),
-      loadImageFile('illustrated-road-asphalt.jpg'),
       loadTexture('awning.png'),
       loadTexture('sawtooth-glazing.jpg'),
       ...SIGN_FILES.map((f) => loadImageFile(`${f}.jpg`)),
@@ -917,7 +916,9 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
     const industrial = boards[SIGN_FILES.length + 1] as HTMLImageElement | null;
     const signs = civic && industrial && styles.every(Boolean) ? makeSignAtlas({ styles: styles as HTMLImageElement[], civic, industrial }) : null;
     const classic = storefronts.classicDisplay ?? null;
-    return { facades, storefront: classic, storefronts, pavement, road, roof: null, plinth: null, kerb: null, awning, sawtooth, signs };
+    // Ground surfaces stay procedural: the delivered photographs contain
+    // warm indoor-tile colour and a visible 24 m asphalt repeat.
+    return { facades, storefront: classic, storefronts, pavement: null, road: null, roof: null, plinth: null, kerb: null, awning, sawtooth, signs };
   })();
   return artLoading;
 }

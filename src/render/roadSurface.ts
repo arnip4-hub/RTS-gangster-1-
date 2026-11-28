@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCK_SIZE, CELL, PAVEMENT_OFFSET, STREET_WIDTH } from '../sim/constants';
+import { BLOCK_SIZE, CELL, STREET_WIDTH } from '../sim/constants';
 import { STREET_NAMES_EW, STREET_NAMES_NS } from '../sim/data/names';
 import { TextureOwner } from './textureOwnership';
 import { PAVE_W } from './util';
@@ -7,6 +7,8 @@ import { PAVE_W } from './util';
 /** Detail resolution is independent of city size and the strategic overlay map. */
 export const ROAD_MARKING_SIZE = 2048;
 export const ROAD_ASPHALT_METRES = 24;
+/** Outer radius shared by the pavement mesh, gutter shadow and territory kerb lines. */
+export const KERB_CORNER_RADIUS = 1.8;
 const LABEL_WIDTH = 512, LABEL_HEIGHT = 128, LABEL_COLUMNS = 4;
 const LABEL_PX_PER_METRE = 16;
 const LABEL_WORLD_W = LABEL_WIDTH / LABEL_PX_PER_METRE;
@@ -19,38 +21,56 @@ function canvas(width: number, height: number): HTMLCanvasElement {
   return image;
 }
 
-/** One block of markings; its edges join at the street centre lines. */
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, width / 2, height / 2), steps = 8;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  for (let i = 1; i <= steps; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / (steps * 2);
+    ctx.lineTo(x + width - r + Math.cos(a) * r, y + r + Math.sin(a) * r);
+  }
+  ctx.lineTo(x + width, y + height - r);
+  for (let i = 1; i <= steps; i++) {
+    const a = i * Math.PI / (steps * 2);
+    ctx.lineTo(x + width - r + Math.cos(a) * r, y + height - r + Math.sin(a) * r);
+  }
+  ctx.lineTo(x + r, y + height);
+  for (let i = 1; i <= steps; i++) {
+    const a = Math.PI / 2 + i * Math.PI / (steps * 2);
+    ctx.lineTo(x + r + Math.cos(a) * r, y + height - r + Math.sin(a) * r);
+  }
+  ctx.lineTo(x, y + r);
+  for (let i = 1; i <= steps; i++) {
+    const a = Math.PI + i * Math.PI / (steps * 2);
+    ctx.lineTo(x + r + Math.cos(a) * r, y + r + Math.sin(a) * r);
+  }
+  ctx.lineTo(x + r, y);
+}
+
+/** One block of road detail: only the recessed gutter immediately outside its kerb. */
 function markingTile(streetInset: number, paveW = PAVE_W): HTMLCanvasElement {
   const image = canvas(ROAD_MARKING_SIZE, ROAD_MARKING_SIZE);
   const ctx = image.getContext('2d')!;
   const scale = ROAD_MARKING_SIZE / CELL;
-  // Crossing boundaries sit the same distance beyond the kerb in every city.
-  const pavementOffset = PAVEMENT_OFFSET + streetInset - (paveW - PAVE_W);
-  const streetWidth = STREET_WIDTH + streetInset * 2;
   ctx.scale(scale, scale);
-  // Long, narrow period lane dashes. A second translucent pass below makes
-  // the paint look worn into the aggregate rather than pasted over it.
-  ctx.strokeStyle = 'rgba(226,218,192,0.38)'; ctx.lineWidth = .44; ctx.setLineDash([4.8, 3.4]);
-  for (const edge of [0, CELL]) {
-    ctx.beginPath(); ctx.moveTo(edge, streetWidth); ctx.lineTo(edge, CELL - streetWidth); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(streetWidth, edge); ctx.lineTo(CELL - streetWidth, edge); ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  for (const x of [0, CELL]) for (const y of [0, CELL]) {
-    // Quiet crossing boundaries leave the asphalt readable as open space.
-    // Two narrow lines replace the four bright zebra bands at each junction.
-    ctx.fillStyle = 'rgba(226,218,196,0.25)';
-    for (const sign of [-1, 1]) for (const edge of [-.9, .9]) {
-      ctx.fillRect(x - pavementOffset + .5, y + sign * pavementOffset + edge, pavementOffset * 2 - 1, .14);
-      ctx.fillRect(x + sign * pavementOffset + edge, y - pavementOffset + .5, .14, pavementOffset * 2 - 1);
-    }
-  }
   const half = BLOCK_SIZE / 2 + paveW - streetInset, start = CELL / 2 - half, size = half * 2;
-  ctx.fillStyle = 'rgba(12,13,15,0.4)';
-  ctx.fillRect(start - 1.2, start - 1.2, size + 2.4, 1.2);
-  ctx.fillRect(start - 1.2, start + size, size + 2.4, 1.2);
-  ctx.fillRect(start - 1.2, start, 1.2, size);
-  ctx.fillRect(start + size, start, 1.2, size);
+  // The stroke is centred on the slab edge; the raised pavement hides its
+  // inner half, leaving a soft 1.2 m recessed gutter with matching curves.
+  ctx.strokeStyle = 'rgba(12,13,15,0.42)';
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const scaledRadius = KERB_CORNER_RADIUS * size / (BLOCK_SIZE + PAVE_W * 2);
+  roundedRectPath(ctx, start, start, size, size, scaledRadius);
+  ctx.stroke();
   return image;
 }
 
@@ -76,7 +96,7 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
   /** Painted street names: off by default — the original names the street in
    * the view's header only (Game Options can paint them back). */
   readonly labelStrength = { value: 0 };
-  readonly legacyRails = { value: 1 };
+  readonly legacyRails = { value: 0 };
   /** One texel per block: red = the whole block is roadway (an avenue); green and
    * blue = an east-west or north-south centre line along the avenue. */
   readonly roadBlocks: THREE.DataTexture;
@@ -152,28 +172,33 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
             return ink * inside * (1.0 - smoothstep(0.12, 0.3, length(fwidth(uv))));
           }
           float roadHash(vec2 p) {
-            return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453);
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float roadNoise(vec2 p) {
+            vec2 cell = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(roadHash(cell), roadHash(cell + vec2(1.0, 0.0)), f.x),
+              mix(roadHash(cell + vec2(0.0, 1.0)), roadHash(cell + vec2(1.0, 1.0)), f.x),
+              f.y
+            );
           }`)
         .replace('#include <map_fragment>', `
           vec2 roadGrid = vRoadPosition / ${CELL.toFixed(1)};
           vec2 streetIndex = floor(roadGrid + 0.5);
           vec2 streetOffset = vRoadPosition - streetIndex * ${CELL.toFixed(1)};
-          vec3 roadColour = texture2D(roadAsphalt, vec2(vRoadPosition.x, -vRoadPosition.y) / ${ROAD_ASPHALT_METRES.toFixed(1)}).rgb;
-          // Break the broad brown sheet into cool aggregate, old resurfacing
-          // panels and faint wheel-polished bands. Everything is world-space,
-          // so the pattern stays still and joins cleanly across block edges.
-          float grit = roadHash(vRoadPosition * 1.35) - 0.5;
-          float broad = roadHash(vRoadPosition / 17.0) - 0.5;
-          vec2 patchCell = fract(vRoadPosition / vec2(19.0, 13.0));
-          float patchEdge = smoothstep(.05, .12, min(min(patchCell.x, 1.0 - patchCell.x), min(patchCell.y, 1.0 - patchCell.y)));
-          float patchPick = step(.69, roadHash(vRoadPosition / vec2(19.0, 13.0)));
-          float repaired = patchPick * patchEdge;
-          float laneOffset = min(abs(streetOffset.x), abs(streetOffset.y)) - 2.0;
-          float lanePolish = exp(-(laneOffset * laneOffset) / 2.2);
-          roadColour *= .91 + grit * .055 + broad * .07;
-          roadColour = mix(roadColour, roadColour * vec3(.80, .83, .86), repaired * .24);
-          roadColour = mix(roadColour, roadColour * vec3(1.035, 1.025, 1.01), lanePolish * .13);
-          roadColour = mix(roadColour, dot(roadColour, vec3(.299, .587, .114)) * vec3(.91, .94, .98), .18);
+          vec3 aggregateSample = texture2D(roadAsphalt, vec2(vRoadPosition.x, -vRoadPosition.y) / ${ROAD_ASPHALT_METRES.toFixed(1)}).rgb;
+          vec3 macadamBase = vec3(70.0, 72.0, 73.0) / 255.0;
+          // Neutralise source hue and retain only a restrained amount of its
+          // mineral variation. Smooth world-space noise cannot reveal tile or
+          // block boundaries: 18 cm aggregate and 14 m tonal undulation stay
+          // fixed to the city, with a combined maximum amplitude below 0.06.
+          float aggregateLuma = dot(aggregateSample, vec3(.299, .587, .114));
+          vec3 roadColour = mix(macadamBase, vec3(aggregateLuma), .18);
+          float fineAggregate = roadNoise(vRoadPosition / .18) - .5;
+          float broadMottle = roadNoise(vRoadPosition / 14.0) - .5;
+          roadColour *= 1.0 + fineAggregate * .06 + broadMottle * .04;
           // Rails differ by avenue. Analytic edges stay sharp without another city-size image.
           vec2 railDistance = abs(abs(streetOffset) - 0.72);
           vec2 aa = max(fwidth(vRoadPosition), vec2(0.001));
@@ -182,20 +207,12 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
                             railCoverage.y * (1.0 - step(0.5, mod(streetIndex.y + 1.0, 3.0))));
           roadColour = mix(roadColour, vec3(190.0, 180.0, 150.0) / 255.0, rails * 0.24 * legacyRails);
           vec4 markings = texture2D(roadMarkings, vec2(roadGrid.x, -roadGrid.y));
-          // Inside an avenue block there is no kerb: keep only the street-line marks.
+          // Inside an avenue block there is no kerb, so suppress the gutter map.
           vec3 blockInfo = texture2D(roadBlocks, (floor(roadGrid) + 0.5) / roadBlockGrid).rgb;
           float avenueBlock = blockInfo.r;
           float interior = step(roadMaskFrom, min(abs(streetOffset.x), abs(streetOffset.y)));
           markings.a *= 1.0 - step(0.5, avenueBlock) * interior;
           roadColour = mix(roadColour, markings.rgb, markings.a);
-          // Avenue centre line: a dashed stripe down the middle of the avenue block.
-          vec2 fromCentre = (fract(roadGrid) - 0.5) * ${CELL.toFixed(1)};
-          vec2 lineAa = max(fwidth(vRoadPosition), vec2(0.001));
-          float alongX = (1.0 - smoothstep(0.14 - lineAa.y, 0.14 + lineAa.y, abs(fromCentre.y))) * step(0.38, fract(vRoadPosition.x / 8.0));
-          float alongY = (1.0 - smoothstep(0.14 - lineAa.x, 0.14 + lineAa.x, abs(fromCentre.x))) * step(0.38, fract(vRoadPosition.y / 8.0));
-          float centreLine = max(alongX * step(0.5, blockInfo.g), alongY * step(0.5, blockInfo.b));
-          float paintWear = .72 + roadHash(vRoadPosition * .72) * .28;
-          roadColour = mix(roadColour, vec3(226.0, 214.0, 178.0) / 255.0, centreLine * 0.58 * paintWear);
           vec2 segmentOffset = (fract(roadGrid) - 0.5) * ${CELL.toFixed(1)};
           vec2 nsUv = vec2(0.5 - segmentOffset.y / ${LABEL_WORLD_W.toFixed(1)}, 0.5 + streetOffset.x / ${LABEL_WORLD_H.toFixed(1)});
           vec2 ewUv = vec2(0.5 + segmentOffset.x / ${LABEL_WORLD_W.toFixed(1)}, 0.5 + streetOffset.y / ${LABEL_WORLD_H.toFixed(1)});
@@ -208,7 +225,7 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
           diffuseColor.rgb *= mix(painted / 12.92, pow((painted + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), painted));
         `);
     };
-    this.customProgramCacheKey = () => 'og-road-detail-v8';
+    this.customProgramCacheKey = () => 'og-road-detail-v9';
   }
 
   override dispose(): void {

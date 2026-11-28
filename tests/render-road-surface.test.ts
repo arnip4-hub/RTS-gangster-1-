@@ -12,10 +12,25 @@ function fixture() {
   const owner=new TextureOwner(), overlay=owner.own(new Texture());
   const fallback={width:256,height:256} as HTMLCanvasElement;
   const material=new RoadSurfaceMaterial(overlay,owner,fallback);
-  return {owner,overlay,material};
+  return {owner,overlay,material,ctx};
 }
 
 describe('road detail texture lifetime', () => {
+  it('keeps the asphalt unpainted while retaining the road data uniforms', () => {
+    const {material,ctx}=fixture();
+    expect(ctx.setLineDash).not.toHaveBeenCalled();
+    expect(material.legacyRails.value).toBe(0);
+    expect(material.customProgramCacheKey()).toBe('og-road-detail-v9');
+    const shader={uniforms:{},vertexShader:'#include <common>\n#include <begin_vertex>',
+      fragmentShader:'#include <common>\n#include <map_fragment>'};
+    material.onBeforeCompile(shader as never,{} as never);
+    expect(shader.fragmentShader).toContain('roadNoise');
+    expect(shader.fragmentShader).not.toMatch(/centreLine|lanePolish|patchCell|repaired/);
+    expect(Object.keys(shader.uniforms)).toEqual(expect.arrayContaining([
+      'roadAsphalt','roadMarkings','roadLabels','roadBlocks','lineNames','legacyRails',
+    ]));
+  });
+
   it('prepares all detail textures before drawing, without adding meshes', async () => {
     const {material,overlay}=fixture(), scene=new Scene();
     scene.add(new Mesh(new PlaneGeometry(972,972),material));

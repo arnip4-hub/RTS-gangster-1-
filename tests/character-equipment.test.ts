@@ -75,14 +75,15 @@ describe('period equipment and roles',()=> {
    r.outfit.set();expect(r.group.getObjectByName('equipment-twinPistols')).toBeUndefined();
   }finally{r.close();}
  });
- it('restores shared geometry and disposes a judge robe when a pooled body changes role',()=> {
+ it('restores shared geometry and disposes owned robe resources without disposing the shared skeleton',()=> {
   const r=rig();try{
    const sourceDispose=vi.spyOn(r.geometry,'dispose');
    r.outfit.set({role:'judge',coat:0x29282a});const robe=r.group.getObjectByName('role-judge-robe') as THREE.SkinnedMesh;
    expect(robe).toBeDefined();expect(r.mesh.geometry).not.toBe(r.geometry);
+   expect(robe.skeleton).toBe(r.mesh.skeleton);
    const geo=vi.spyOn(robe.geometry,'dispose'),mat=vi.spyOn(robe.material as THREE.Material,'dispose'),skel=vi.spyOn(robe.skeleton,'dispose');
    r.outfit.set({role:'citizen',coat:0x776655});expect(r.mesh.geometry).toBe(r.geometry);expect(r.group.getObjectByName('role-judge-robe')).toBeUndefined();
-   expect(geo).toHaveBeenCalledOnce();expect(mat).toHaveBeenCalledOnce();expect(skel).toHaveBeenCalledOnce();expect(sourceDispose).not.toHaveBeenCalled();
+   expect(geo).toHaveBeenCalledOnce();expect(mat).toHaveBeenCalledOnce();expect(skel).not.toHaveBeenCalled();expect(sourceDispose).not.toHaveBeenCalled();
   }finally{r.close();}
  });
  it('keeps skin, hair, hands and shoes out of the cloth tint',()=> {

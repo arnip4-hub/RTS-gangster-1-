@@ -111,8 +111,11 @@ describe('vehicle save repair and indoor boss presentation', () => {
     const site=Object.values(w.buildings).find(b=>b.cls==='commercial' && b.ownerGangId==null && dist(buildingDoor(w,b),buildingDoor(w,hq))>DRIVE_MIN_DISTANCE+10)!;
     site.ownerGangId=gang.id;site.knowledge[gang.id]=4;
     expect(issueOrder(w,gang.id,{teamId:team.id,type:'runBusiness',buildingIds:[site.id],opts:{preferredHoodId:manager.id}}).ok).toBe(true);
+    const order=w.orders[team.orderIds[0]];
     sim.launchWeek(); expect(manager.inVehicle).toBe(true);
-    for(let i=0;i<600 && manager.buildingId==null;i++){w.minute++;tickOrders(w,sim.rng,1);}
+    // The varied-city route is deliberately longer than the straight-line
+    // planning estimate; leave enough room for the drive and the on-site work.
+    for(let i=0;i<order.estimatedMinutes+180 && manager.buildingId==null;i++){w.minute++;tickOrders(w,sim.rng,1);}
     expect(manager.buildingId).toBe(site.id);expect(site.managerId).toBe(manager.id);
     expect(manager.inVehicle).toBe(false);expect(streetPersonVisible(manager,null)).toBe(false);
     expect(manager.pos).toEqual(w.lots[site.lotId].center);
@@ -162,9 +165,17 @@ describe('vehicle save repair and indoor boss presentation', () => {
     const fixed = restored.world.people[driver.id];
     expectClear(restored.world,[fixed.pos,...fixed.path]);
     expect(onRoad(restored.world,fixed.dest!)).toBe(true);
-    const expected = copy(before);
-    Object.assign(expected.people[driver.id],{pos:fixed.pos,dest:fixed.dest,path:fixed.path});
-    expect(JSON.stringify(restored.world)).toBe(JSON.stringify(expected));
+    // A legacy `inVehicle` flag is migrated to the saved fleet model while
+    // retaining the person and their live job.
+    expect(fixed.orderId).toBe(before.people[driver.id].orderId);
+    expect(fixed.inVehicle).toBe(true);
+    expect(fixed.vehicleKey).toBeDefined();
+    expect(restored.world.vehicleFleet?.[fixed.vehicleKey!]).toMatchObject({
+      driverId: fixed.id,
+      orderId: fixed.orderId,
+      occupantIds: expect.arrayContaining([fixed.id]),
+    });
+    expect(restored.world.rngState).toBe(before.rngState);
     expect(JSON.stringify(Sim.fromSave(copy(restored.world)).world)).toBe(JSON.stringify(restored.world));
   });
 
@@ -188,8 +199,10 @@ describe('vehicle save repair and indoor boss presentation', () => {
     const before=JSON.stringify(boss);
     expect(streetPersonVisible(boss,null)).toBe(false); expect(streetPersonVisible(boss,boss.id)).toBe(false);
     expect(JSON.stringify(boss)).toBe(before); expect(boss.buildingId).not.toBeNull();
-    // An actual arrest/outing remains representable.
-    expect(streetPersonVisible({...boss,status:'arrested'},null)).toBe(true);
+    // An actual street arrest/outing remains representable. A bare arrested
+    // status is already off-street until its custody transport says otherwise.
+    expect(streetPersonVisible({...boss,status:'arrested'},null)).toBe(false);
+    expect(streetPersonVisible({...boss,status:'arrested',custody:{crimeId:1,officerId:2,arrestedAt:0,reviewAt:30,releaseAt:60,transport:'scene'}},null)).toBe(true);
     expect(streetPersonVisible({...boss,dest:{x:0,y:0}},null)).toBe(true);
   });
 });

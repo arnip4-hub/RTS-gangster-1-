@@ -36,8 +36,10 @@ describe('planned Wait and live Continue', () => {
   it.each([false, true])('preserves completed work through a live pause (restore=%s)', restore => {
     const s = fixture(false);
     until(s.sim, s.order, 'executing');
-    for (let i = 0; i < 30; i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    const started = s.order.workLeft;
+    s.sim.advance(1 / MINUTES_PER_SECOND, 1);
     const remaining = s.order.workLeft;
+    expect(remaining).toBe(started - s.order.assignedIds.length);
     expect(remaining).toBeGreaterThan(0);
     expect(setWaiting(s.w, s.order.id, true).ok).toBe(true);
     expect(setWaiting(s.w, s.order.id, true).ok).toBe(true); // An idempotent pause must not overwrite the resume phase.

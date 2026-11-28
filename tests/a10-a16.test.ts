@@ -57,6 +57,10 @@ describe('shared job estimates', () => {
     const sim = fixture(), w = sim.world, g = sim.playerGang, t = w.teams[g.teamIds[0]];
     const sites = Object.values(w.buildings).filter(b => isValidAreaTarget(w, g.id, 'extort', b)).slice(0, 8).map(b => b.id);
     const input: IssueOrderInput = { type: 'extort', teamId: t.id, buildingIds: sites, opts: { manpower: 1 } };
+    // Keep the comparison independent of the seeded crew's random skills.
+    for (const id of [t.lieutenantId, ...t.memberIds]) {
+      w.people[id].skills.organization = w.people[id].skills.intelligence = w.people[id].skills.intimidation = .5;
+    }
     const first = previewOrder(w, g.id, input)!;
     expect(first.targetBuildingIds).toHaveLength(8);
     // Organization and intelligence let the lieutenant take a dangerous job;

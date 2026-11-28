@@ -51,7 +51,7 @@ import {
 } from './geometry';
 import { InstancePool, PoolView, type PoolSnapshot } from './pool';
 import { TextureOwner } from './textureOwnership';
-import { RoadSurfaceMaterial } from './roadSurface';
+import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from './roadSurface';
 import { MINUTES_PER_SECOND } from '../sim/constants';
 import { releaseAttachedShaders, ShadowMaterialOwner } from './shadowMaterialOwnership';
 import { prepareScene } from './prepareScene';
@@ -123,6 +123,17 @@ interface PlacedMass {
   x: number; y: number; z: number; w: number; h: number; d: number; yaw: number;
 }
 
+interface TerritoryOutline {
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+  radiusX: number;
+  radiusZ: number;
+  colors: string[];
+  inner: boolean;
+}
+
 export interface PickResult {
   buildingId: ID | null;
   blockId: ID | null;
@@ -136,8 +147,102 @@ const MAX_AGENTS = 3600;
 const CAMERA_ELEVATION = Math.PI / 6;
 /** Half-width of a block's pavement slab. */
 const SLAB_HALF = BLOCK_SIZE / 2 + PAVE_W;
+const TERRITORY_CORNER_STEPS = 6;
 /** Keep tyre soles just clear of the road, in metres. */
 const VEHICLE_GROUND_CLEARANCE = .008;
+
+/** A raised rounded pavement slab with planar top UVs and continuous kerb UVs. */
+function roundedPavementSlabGeometry(width: number, depth: number, height: number, cornerRadius: number): THREE.ExtrudeGeometry {
+  const halfW = width / 2, halfD = depth / 2;
+  const radius = Math.min(cornerRadius, halfW, halfD);
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfW + radius, -halfD);
+  shape.lineTo(halfW - radius, -halfD);
+  shape.quadraticCurveTo(halfW, -halfD, halfW, -halfD + radius);
+  shape.lineTo(halfW, halfD - radius);
+  shape.quadraticCurveTo(halfW, halfD, halfW - radius, halfD);
+  shape.lineTo(-halfW + radius, halfD);
+  shape.quadraticCurveTo(-halfW, halfD, -halfW, halfD - radius);
+  shape.lineTo(-halfW, -halfD + radius);
+  shape.quadraticCurveTo(-halfW, -halfD, -halfW + radius, -halfD);
+
+  const straightW = width - radius * 2, straightD = depth - radius * 2;
+  const quarter = Math.PI * radius / 2;
+  const perimeter = straightW * 2 + straightD * 2 + Math.PI * radius * 2;
+  const perimeterDistance = (x: number, y: number): number => {
+    const epsilon = 1e-4;
+    if (y <= -halfD + radius + epsilon && x >= halfW - radius - epsilon) {
+      const angle = Math.atan2(y + halfD - radius, x - halfW + radius);
+      return straightW + (angle + Math.PI / 2) * radius;
+    }
+    if (x >= halfW - epsilon) return straightW + quarter + (y + halfD - radius);
+    if (y >= halfD - radius - epsilon && x >= halfW - radius - epsilon) {
+      const angle = Math.atan2(y - halfD + radius, x - halfW + radius);
+      return straightW + quarter + straightD + angle * radius;
+    }
+    if (y >= halfD - epsilon) return straightW + quarter + straightD + quarter + (halfW - radius - x);
+    if (y >= halfD - radius - epsilon && x <= -halfW + radius + epsilon) {
+      const angle = Math.atan2(y - halfD + radius, x + halfW - radius);
+      return straightW * 2 + straightD + quarter * 2 + (angle - Math.PI / 2) * radius;
+    }
+    if (x <= -halfW + epsilon) return straightW * 2 + straightD + quarter * 3 + (halfD - radius - y);
+    if (y <= -halfD + radius + epsilon && x <= -halfW + radius + epsilon) {
+      let angle = Math.atan2(y + halfD - radius, x + halfW - radius);
+      if (angle < 0) angle += Math.PI * 2;
+      return straightW * 2 + straightD * 2 + quarter * 3 + (angle - Math.PI) * radius;
+    }
+    return x + halfW - radius;
+  };
+  const uvAt = (vertices: number[], index: number) => {
+    const x = vertices[index * 3], y = vertices[index * 3 + 1], z = vertices[index * 3 + 2];
+    return { u: perimeterDistance(x, y) / width, v: 1 - z / height };
+  };
+  const period = perimeter / width;
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: height,
+    steps: 1,
+    curveSegments: 6,
+    bevelEnabled: false,
+    UVGenerator: {
+      generateTopUV: (_geometry, vertices, a, b, c) => [a, b, c].map(index =>
+        new THREE.Vector2(vertices[index * 3] / width + .5, vertices[index * 3 + 1] / depth + .5)),
+      generateSideWallUV: (_geometry, vertices, a, b, c, d) => {
+        const points = [a, b, c, d].map(index => uvAt(vertices, index));
+        const values = points.map(point => point.u);
+        if (Math.max(...values) - Math.min(...values) > period / 2) {
+          for (const point of points) if (point.u < period / 2) point.u += period;
+        }
+        return points.map(point => new THREE.Vector2(point.u, point.v));
+      },
+    },
+  });
+  // ExtrudeGeometry grows along +Z; rotate that depth into the kerb's +Y.
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
+function roundedCanvasRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radiusX: number,
+  radiusY: number,
+): void {
+  const rx = Math.min(radiusX, width / 2), ry = Math.min(radiusY, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rx, y);
+  ctx.lineTo(x + width - rx, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + ry);
+  ctx.lineTo(x + width, y + height - ry);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - rx, y + height);
+  ctx.lineTo(x + rx, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - ry);
+  ctx.lineTo(x, y + ry);
+  ctx.quadraticCurveTo(x, y, x + rx, y);
+  ctx.fill();
+}
 
 /**
  * Overcoat colours for the citizens. Mid-tones with a hue to them: the pavement
@@ -228,8 +333,6 @@ export class CityRenderer {
   private signMat!: THREE.MeshStandardMaterial;
   private awnMat!: THREE.MeshStandardMaterial;
   private sawMat!: THREE.MeshStandardMaterial;
-  private paveTop!: THREE.MeshStandardMaterial;
-  private kerbSide!: THREE.MeshStandardMaterial;
   private disposed = false;
   private preparationRevision = 0;
   private preparedRevision = -1;
@@ -283,7 +386,7 @@ export class CityRenderer {
   /** Territory as a painted line on the pavement, drawn as geometry so it
    * stays crisp at every zoom (the ground texture blurred it into a band). */
   private territoryLines!: InstancePool;
-  private territorySegments: { x: number; z: number; length: number; alongX: boolean; color: string; inner: boolean }[] = [];
+  private territorySegments: TerritoryOutline[] = [];
   private territoryLaidPx = -1;
   /** Hidden boxes to each opened building's top-storey cut, for sightlines only. */
   private sightProxies!: InstancePool;
@@ -590,8 +693,9 @@ export class CityRenderer {
     let storefrontLoaded = false;
     const storefronts = { classicDisplay: art.storefront ?? undefined, ...art.storefronts };
     for (const [style, sf] of Object.entries(storefronts)) {
+      if (!sf) continue;
       const mat = this.shopMats[style];
-      if (!mat || !sf) continue;
+      if (!mat) continue;
       mat.map = this.ownedTextures.replace(mat.map, sf.map);
       mat.emissiveMap = this.ownedTextures.replace(mat.emissiveMap, sf.lights);
       mat.emissive.setRGB(1, 1, 1);
@@ -607,14 +711,9 @@ export class CityRenderer {
       this.plinthMat.map = this.ownedTextures.replace(this.plinthMat.map, art.plinth, 1, 1);
       this.plinthMat.needsUpdate = true;
     }
-    if (art.pavement) {
-      this.paveTop.map = this.ownedTextures.replace(this.paveTop.map, art.pavement, (SLAB_HALF * 2) / 3, (SLAB_HALF * 2) / 3);
-      this.paveTop.needsUpdate = true;
-    }
-    if (art.kerb) {
-      this.kerbSide.map = this.ownedTextures.replace(this.kerbSide.map, art.kerb, (SLAB_HALF * 2) / 6, 1);
-      this.kerbSide.needsUpdate = true;
-    }
+    // The procedural cool flagstone, dressed kerb and seamless macadam are
+    // deliberate ground materials; delivered indoor-tile/asphalt photos must
+    // never replace them.
     if (art.awning) {
       this.awnMat.map = this.ownedTextures.replace(this.awnMat.map, art.awning, 1, 1);
       this.awnMat.needsUpdate = true;
@@ -630,7 +729,6 @@ export class CityRenderer {
       this.signMat.map = this.ownedTextures.replace(this.signMat.map, art.signs.map);
       this.signMat.needsUpdate = true;
     }
-    if (art.road) this.groundMat.setAsphalt(art.road);
     // Replace the fallback paint tint as soon as the photograph is available.
     if (storefrontLoaded) this.refreshBuildings();
   }
@@ -773,7 +871,7 @@ export class CityRenderer {
       { color: true, castShadow: true, receiveShadow: true });
     const lineBox = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
     this.territoryLines = new InstancePool(lineBox, new THREE.MeshStandardMaterial({ roughness: .7, metalness: 0 }),
-      Math.max(64, this.world.gridW * this.world.gridH * 10), { color: true, receiveShadow: true });
+      Math.max(128, this.world.gridW * this.world.gridH * 128), { color: true, receiveShadow: true });
     this.scene.add(this.territoryLines.mesh);
     lineBox.dispose();
     unitBox.dispose();
@@ -947,8 +1045,7 @@ export class CityRenderer {
     const nBlocks = Math.max(16, this.world.blocks.length);
 
     // Pavement slabs: a raised kerbed platform under each block.
-    const slabGeo = new THREE.BoxGeometry(SLAB_HALF * 2, KERB_H, SLAB_HALF * 2);
-    slabGeo.translate(0, KERB_H / 2, 0);
+    const slabGeo = roundedPavementSlabGeometry(SLAB_HALF * 2, SLAB_HALF * 2, KERB_H, KERB_CORNER_RADIUS);
     const paveTop = new THREE.MeshStandardMaterial({
       map: this.ownedTextures.clone(this.tex.pavement, (SLAB_HALF * 2) / 3, (SLAB_HALF * 2) / 3),
       roughness: 0.94,
@@ -958,11 +1055,9 @@ export class CityRenderer {
       map: this.ownedTextures.clone(this.tex.kerb, (SLAB_HALF * 2) / 6, 1),
       roughness: 0.9,
     });
-    this.paveTop = paveTop;
-    this.kerbSide = kerbSide;
     this.pavement = new InstancePool(
       slabGeo,
-      [kerbSide, kerbSide, paveTop, kerbSide, kerbSide, kerbSide],
+      [paveTop, kerbSide],
       nBlocks,
       { color: true, receiveShadow: true },
     );
@@ -1143,7 +1238,10 @@ export class CityRenderer {
       const inset = pave * 0.15;
       const ox = (rect.x - pave + inset) * sx, oy = (rect.y - pave + inset) * sy;
       ctx.fillStyle = '#26262a';
-      ctx.fillRect(ox, oy, (rect.w + 2 * pave - 2 * inset) * sx, (rect.h + 2 * pave - 2 * inset) * sy);
+      roundedCanvasRect(ctx, ox, oy, (rect.w + 2 * pave - 2 * inset) * sx,
+        (rect.h + 2 * pave - 2 * inset) * sy,
+        Math.max(.2, KERB_CORNER_RADIUS * (rect.w + 2 * pave) / (SLAB_HALF * 2) - inset) * sx,
+        Math.max(.2, KERB_CORNER_RADIUS * (rect.h + 2 * pave) / (SLAB_HALF * 2) - inset) * sy);
     }
 
     // Manholes and puddles, placed off the block ids so they never wander.
@@ -1204,16 +1302,19 @@ export class CityRenderer {
         if (!colors.length) continue;
         const rect = blockRect(blk), pave = paveWidth(w);
         // A double rule on the pavement just inside the kerb, as a boundary on
-        // a period plan; shared blocks alternate their owners along each side.
+        // a period plan. layTerritoryLines follows the rounded slab perimeter.
         for (const [inset, inner] of [[.3, false], [.75, true]] as [number, boolean][]) {
-          const x0 = rect.x - pave + inset, z0 = rect.y - pave + inset;
-          const x1 = rect.x + rect.w + pave - inset, z1 = rect.y + rect.h + pave - inset;
-          const sides: [number, number, number, number][] = [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]];
-          for (const [ax, az, bx, bz] of sides) colors.forEach((color, i) => {
-            const t0 = i / colors.length, t1 = (i + 1) / colors.length;
-            const sx0 = ax + (bx - ax) * t0, sz0 = az + (bz - az) * t0, sx1 = ax + (bx - ax) * t1, sz1 = az + (bz - az) * t1;
-            territory.push({ x: (sx0 + sx1) / 2, z: (sz0 + sz1) / 2, length: Math.hypot(sx1 - sx0, sz1 - sz0),
-              alongX: Math.abs(bx - ax) > Math.abs(bz - az), color, inner });
+          territory.push({
+            x: rect.x + rect.w / 2,
+            z: rect.y + rect.h / 2,
+            halfW: rect.w / 2 + pave - inset,
+            halfD: rect.h / 2 + pave - inset,
+            // The shared slab geometry is instanced to each block's dimensions;
+            // scale its base curve the same way before insetting both rules.
+            radiusX: Math.max(.3, KERB_CORNER_RADIUS * (rect.w + 2 * pave) / (SLAB_HALF * 2) - inset),
+            radiusZ: Math.max(.3, KERB_CORNER_RADIUS * (rect.h + 2 * pave) / (SLAB_HALF * 2) - inset),
+            colors,
+            inner,
           });
         }
       }
@@ -1253,14 +1354,50 @@ export class CityRenderer {
     this.territoryLaidPx = px;
     const pool = this.territoryLines, color = new THREE.Color(), m = new THREE.Matrix4();
     const q = new THREE.Quaternion(), scale = new THREE.Vector3(), pos = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
     pool.reset();
-    for (const seg of this.territorySegments) {
-      const width = Math.max(seg.inner ? .1 : .26, metresPerPixel * (seg.inner ? 1.2 : 2.2));
-      pos.set(seg.x, KERB_H + .004, seg.z);
-      scale.set(seg.alongX ? seg.length + width : width, .012, seg.alongX ? width : seg.length + width);
+    const laySegment = (ax: number, az: number, bx: number, bz: number, hex: string, inner: boolean) => {
+      const length = Math.hypot(bx - ax, bz - az);
+      if (length < .001) return;
+      const width = Math.max(inner ? .1 : .26, metresPerPixel * (inner ? 1.2 : 2.2));
+      pos.set((ax + bx) / 2, KERB_H + .004, (az + bz) / 2);
+      q.setFromAxisAngle(up, -Math.atan2(bz - az, bx - ax));
+      scale.set(length + width, .012, width);
       m.compose(pos, q, scale);
-      color.set(seg.color);
+      color.set(hex);
       pool.push(m, color);
+    };
+    for (const outline of this.territorySegments) {
+      if (!outline.colors.length) continue;
+      const radiusX = Math.min(outline.radiusX, outline.halfW);
+      const radiusZ = Math.min(outline.radiusZ, outline.halfD);
+      const x0 = outline.x - outline.halfW, x1 = outline.x + outline.halfW;
+      const z0 = outline.z - outline.halfD, z1 = outline.z + outline.halfD;
+      const sides: [number, number, number, number][] = [
+        [x0 + radiusX, z0, x1 - radiusX, z0],
+        [x1, z0 + radiusZ, x1, z1 - radiusZ],
+        [x1 - radiusX, z1, x0 + radiusX, z1],
+        [x0, z1 - radiusZ, x0, z0 + radiusZ],
+      ];
+      for (const [ax, az, bx, bz] of sides) outline.colors.forEach((hex, index) => {
+        const t0 = index / outline.colors.length, t1 = (index + 1) / outline.colors.length;
+        laySegment(ax + (bx - ax) * t0, az + (bz - az) * t0,
+          ax + (bx - ax) * t1, az + (bz - az) * t1, hex, outline.inner);
+      });
+      const corners: [number, number, number][] = [
+        [x1 - radiusX, z0 + radiusZ, -Math.PI / 2],
+        [x1 - radiusX, z1 - radiusZ, 0],
+        [x0 + radiusX, z1 - radiusZ, Math.PI / 2],
+        [x0 + radiusX, z0 + radiusZ, Math.PI],
+      ];
+      for (const [cx, cz, start] of corners) for (let step = 0; step < TERRITORY_CORNER_STEPS; step++) {
+        const a0 = start + step * Math.PI / (TERRITORY_CORNER_STEPS * 2);
+        const a1 = start + (step + 1) * Math.PI / (TERRITORY_CORNER_STEPS * 2);
+        const hex = outline.colors[Math.min(outline.colors.length - 1,
+          Math.floor((step + .5) * outline.colors.length / TERRITORY_CORNER_STEPS))];
+        laySegment(cx + Math.cos(a0) * radiusX, cz + Math.sin(a0) * radiusZ,
+          cx + Math.cos(a1) * radiusX, cz + Math.sin(a1) * radiusZ, hex, outline.inner);
+      }
     }
     pool.commit();
   }
@@ -1916,7 +2053,8 @@ export class CityRenderer {
     this.landscape?.dispose();
     this.landscape = new CityLandscape(w, this.treeModels?.ready); this.scene.add(this.landscape.group);
     const treePlacements: TreePlacement[] = [...this.landscape.trees];
-    (this.ground.material as RoadSurfaceMaterial).legacyRails.value = w.cityLayout ? 0 : 1;
+    // Rails are physical CityLandscape geometry only; never shader stripes.
+    (this.ground.material as RoadSurfaceMaterial).legacyRails.value = 0;
     (this.ground.material as RoadSurfaceMaterial).setLineNames(w.gridW + 1, w.gridH + 1, (axis, line) => streetNameIndex(w, axis, line));
     (this.ground.material as RoadSurfaceMaterial).setRoadBlocks(w.gridW, w.gridH, i => {
       const b = w.blocks[i], c = b?.original?.content;

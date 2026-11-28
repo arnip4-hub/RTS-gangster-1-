@@ -157,10 +157,14 @@ export function startStaffJourney(w:WorldState,p:Person,to:Vec2):void {
   const role=p.role==='accountant'?'accountant':'lawyer',kind=w.gangs[p.gangId!]?.staffVehicles?.[role];
   const current=vehicleOf(w,p);
   if(current&&p.inVehicle){setDestination(w,p,to);return;}
-  if(!kind){p.inVehicle=false;setDestination(w,p,to);return;}
+  if(!kind){if(current)dismount(w,p);else{p.inVehicle=false;delete p.vehicleKey;}setDestination(w,p,to);return;}
   const key=`staff:${p.id}`,v=makeVehicle(w,key,kind,p.gangId!,null,p.id,0,p.pos);
-  // An assigned staff car is dedicated transport for every work trip,
-  // including short visits. Without one, the specialist travels on foot.
+  // A dedicated car may be parked back at the office. Do not make a specialist
+  // walk across town to fetch it when the whole errand is quicker on foot.
+  const walkMinutes=dist(p.pos,to)/WALK_SPEED;
+  const driveSpeed=DRIVE_SPEED*VEHICLES[kind].speed*(.75+p.skills.driving*.1);
+  const viaCarMinutes=dist(p.pos,v.pos)/WALK_SPEED+dist(v.pos,to)/driveSpeed;
+  if(walkMinutes<=viaCarMinutes){if(current)dismount(w,p);else{p.inVehicle=false;delete p.vehicleKey;}setDestination(w,p,to);return;}
   reserve(w,key,v,[p],to,null);
 }
 /** Leaving parks the vehicle; it does not copy its keys to the whole team. */
