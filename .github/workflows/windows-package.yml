@@ -3,6 +3,8 @@ name: Windows beta build and tests
 on:
   pull_request:
     branches: [rts-development]
+  push:
+    tags: [rts-beta-20261128.1]
   workflow_dispatch:
     inputs:
       tag:
@@ -87,10 +89,12 @@ jobs:
           if-no-files-found: error
 
       - name: Publish Windows packages to a new prerelease
-        if: github.event_name == 'workflow_dispatch' && inputs.tag == 'rts-beta-20261128.1' && github.ref == 'refs/heads/rts-development'
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.tag == 'rts-beta-20261128.1' && github.ref == 'refs/heads/rts-development') ||
+          (github.event_name == 'push' && github.ref == 'refs/tags/rts-beta-20261128.1')
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         shell: pwsh
         run: |
           $branchSha = (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/rts-development" --jq .object.sha).Trim()
@@ -105,6 +109,14 @@ jobs:
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; refusing to overwrite it' }
           $existingTag = git ls-remote --tags origin "refs/tags/$($env:TAG)"
-          if ($LASTEXITCODE -ne 0 -or $existingTag) { throw 'Tag exists or could not be checked; refusing to publish' }
-          gh release create $env:TAG $files --target $env:GITHUB_SHA --prerelease --title "RTS gangster beta $version" --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { throw 'Tag could not be checked; refusing to publish' }
+          if ($env:GITHUB_REF -eq "refs/tags/$($env:TAG)") {
+            if (!$existingTag -or (git rev-list -n 1 "refs/tags/$($env:TAG)").Trim() -ne $env:GITHUB_SHA) {
+              throw 'Pushed release tag does not match the tested branch head'
+            }
+            gh release create $env:TAG $files --prerelease --title "RTS gangster beta $version" --notes-file $notes
+          } else {
+            if ($existingTag) { throw 'Tag exists; refusing to publish' }
+            gh release create $env:TAG $files --target $env:GITHUB_SHA --prerelease --title "RTS gangster beta $version" --notes-file $notes
+          }
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
