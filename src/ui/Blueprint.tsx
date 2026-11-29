@@ -15,7 +15,6 @@ import { lieutenantAreaChoices } from '../sim/lieutenantAreas';
 import type { Block, ID, WorldState } from '../sim/types';
 import { blockAt, buildingsOfBlock } from '../sim/world';
 import { handleMapBox, handleMapHit } from './mapClick';
-import { art } from './art';
 import { PLAN, SITE_COLORS, drawCityLandscape, drawElevatedRail, drawPlanLot, drawPlanMarkers, drawPlanSelection, fromPlanPoint, label,
   planBlockRect, planIcon, toPlanRect, type PlanMarker, type PlanMarkerHit } from './cityPlanDrawing';
 import { peopleList, buildingList } from '../sim/entityLists';
@@ -23,6 +22,7 @@ import { cityTramLines } from '../sim/trams';
 import { blockTypeName } from './blockTypeName';
 import { cameraApi } from './CityView';
 import { cityPlanActivity } from './cityPlanActivity';
+import { VIEW_ZOOM } from '../render/viewModes';
 
 /** Keyboard navigation for the live overhead plan, parallel to the 3D camera. */
 export const blueprintApi = { ref: null as { panBy(dx: number, dy: number): void } | null };
@@ -47,7 +47,6 @@ export const blueprintApi = { ref: null as { panBy(dx: number, dy: number): void
  */
 
 interface MapArea { x: number; y: number; w: number; h: number }
-interface MapChrome { x: number; y: number; w: number; footerY: number }
 
 const HEAT_KEYS = ['landValue', 'crime', 'security', 'hostility', 'events'] as const;
 type HeatKey = typeof HEAT_KEYS[number];
@@ -75,25 +74,6 @@ interface View {
   panY: number;
 }
 
-/** Where the plan sits: to the right of the journal, unless it is folded away. */
-function mapArea(canvas: HTMLCanvasElement, journalOpen: boolean, live: boolean): MapArea {
-  const origin = canvas.getBoundingClientRect(), width = canvas.clientWidth, height = canvas.clientHeight;
-  const journal = journalOpen ? document.querySelector('.journal')?.getBoundingClientRect() : null;
-  const x = journal && journal.width < width * .82 ? journal.right - origin.left + 18 : 24;
-  const tabs = journalOpen ? document.querySelector('.journal-tabs')?.getBoundingClientRect() : null;
-  const targetBar = !journalOpen ? document.querySelector('.order-target-bar, .plan-map-bar')?.getBoundingClientRect() : null;
-  const top = tabs ?? targetBar;
-  const weekBars = live ? document.querySelector('.week-bars')?.getBoundingClientRect() : null;
-  const y = Math.max(top ? top.bottom - origin.top + 14 : 24, weekBars ? weekBars.bottom - origin.top + 12 : 24);
-  const controls = document.querySelector('.map-buttons')?.getBoundingClientRect();
-  // Vertical map toolbar on the right: reserve its width, keep the map full height.
-  const rightPad = controls && controls.width > 0 && controls.right > origin.left + width * .6
-    ? Math.max(18, origin.left + width - controls.left + 10)
-    : 24;
-  const bottom = height - 18;
-  return { x, y, w: Math.max(100, width - x - rightPad), h: Math.max(160, bottom - y) };
-}
-
 function fit(w: WorldState, area: { x: number; y: number; w: number; h: number }, view: View): Frame {
   const cityW = w.gridW * CELL;
   const cityH = w.gridH * CELL;
@@ -105,21 +85,10 @@ function fit(w: WorldState, area: { x: number; y: number; w: number; h: number }
   };
 }
 
-/** The laid-paper texture as a canvas pattern, once it has loaded. */
-let grainImage: HTMLImageElement | null = null;
-function paperGrain(ctx: CanvasRenderingContext2D, redraw: () => void): CanvasPattern | null {
-  if (!grainImage) {
-    grainImage = new Image();
-    grainImage.onload = redraw;
-    grainImage.src = art('desk/paper-laid.jpg');
-  }
-  return grainImage.complete && grainImage.naturalWidth ? ctx.createPattern(grainImage, 'repeat') : null;
-}
-
 export function Blueprint() {
   const ref = useRef<HTMLCanvasElement>(null);
-  const header = useRef<HTMLDivElement>(null), key = useRef<HTMLDivElement>(null);
-  const [chrome, setChrome] = useState<MapChrome | null>(null);
+  const [legendOpen, setLegendOpen] = useState(false);
+  const [selectedBlock, setSelectedBlock] = useState<ID | null>(null);
   const [showActivity, setShowActivity] = useState(true);
   const mapBounds = useRef<MapArea>({ x: 0, y: 0, w: 1, h: 1 });
   const markerHits = useRef<PlanMarkerHit[]>([]);
@@ -200,11 +169,7 @@ export function Blueprint() {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const panel = mapArea(cv, !collapsed && (w.phase === 'planning' || organizerOpen), w.phase === 'week');
-      const headerH = header.current?.offsetHeight ?? 66, keyH = key.current?.offsetHeight ?? 48;
-      const layout = { x: panel.x, y: panel.y, w: panel.w, footerY: panel.y + panel.h - keyH };
-      setChrome(previous => previous && Object.keys(layout).every(k => previous[k as keyof MapChrome] === layout[k as keyof MapChrome]) ? previous : layout);
-      const area = { x: panel.x + 18, y: panel.y + headerH + 22, w: Math.max(64, panel.w - 36), h: Math.max(64, panel.h - headerH - keyH - 42) };
+      const area = { x: 0, y: 0, w: W, h: H };
       const previousArea = mapBounds.current, previousFrame = frame.current;
       if (w.phase === 'week' && framedWorld.current === w && previousFrame.scale > 0 &&
         (area.x !== previousArea.x || area.y !== previousArea.y || area.w !== previousArea.w || area.h !== previousArea.h)) {
@@ -235,23 +200,9 @@ export function Blueprint() {
       const X = (v: number) => f.ox + v * f.scale;
       const Y = (v: number) => f.oy + v * f.scale;
 
-      // A sheet of plan paper lying on the desk (the desk is the shell behind
-      // this canvas); it frames a dark map, as in the original organizer.
       ctx.clearRect(0, 0, W, H);
-      ctx.save();
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'; ctx.shadowBlur = 36; ctx.shadowOffsetY = 14;
-      ctx.fillStyle = PLAN.paper; ctx.fillRect(panel.x - 10, panel.y - 8, panel.w + 20, panel.h + 16);
-      ctx.restore();
-      const grain = paperGrain(ctx, () => paintBase.current());
-      if (grain) {
-        ctx.save(); ctx.globalAlpha = 0.55; ctx.globalCompositeOperation = 'multiply';
-        ctx.fillStyle = grain; ctx.fillRect(panel.x - 10, panel.y - 8, panel.w + 20, panel.h + 16);
-        ctx.restore();
-      }
-      ctx.strokeStyle = '#b6a583'; ctx.lineWidth = 1;
-      ctx.strokeRect(panel.x - 10.5, panel.y - 8.5, panel.w + 21, panel.h + 17);
       ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.w, area.h); ctx.clip();
-      ctx.fillStyle = PLAN.ground; ctx.fillRect(area.x, area.y, area.w, area.h);
+      ctx.fillStyle = '#2b2c2d'; ctx.fillRect(area.x, area.y, area.w, area.h);
 
       // ---- who holds what
       const territory = new Map<ID, ID[]>();
@@ -477,8 +428,6 @@ export function Blueprint() {
     paintBase.current();
     const ro = new ResizeObserver(() => paintBase.current());
     ro.observe(cv);
-    if (header.current) ro.observe(header.current);
-    if (key.current) ro.observe(key.current);
     const controls = document.querySelector('.map-buttons');
     if (controls) ro.observe(controls);
     const mapBar = document.querySelector('.order-target-bar, .plan-map-bar');
@@ -651,8 +600,10 @@ export function Blueprint() {
       composite.current();
       return;
     }
-    if (d.button !== 0) return;
-    handleMapHit(hitAt(p.x, p.y), { site: e.shiftKey, fromPlan: true });
+    if (d.button !== 0) { if (d.button === 2 && pickMode?.kind === 'streetOrder') useGame.getState().setPickMode(null); return; }
+    const hit = hitAt(p.x, p.y);
+    setSelectedBlock(hit.blockId);
+    handleMapHit(hit, { site: e.shiftKey, fromPlan: true });
   };
 
   const zoomAt = (zoom: number, p: { x: number; y: number }) => {
@@ -712,14 +663,15 @@ export function Blueprint() {
   }), [sim]);
 
   if (!sim) return null;
-  const panelStyle = { left: chrome?.x ?? 0, width: chrome?.w ?? 400, visibility: chrome ? 'visible' as const : 'hidden' as const };
+  const block = selectedBlock == null ? null : sim.world.blocks[selectedBlock];
+  const live = sim.world.phase === 'week';
   const playerColor = GANG_COLORS[sim.playerGang.color].hex;
   const target = jobCard ? ORDERS[jobCard.type].target : null;
   const targetHint = target === 'area' ? 'click a block or drag a box · Shift-click a single site'
     : target === 'building' ? 'click a site'
     : target === 'point' ? 'choose a location'
     : target === 'person' ? 'click a highlighted building or use the Clipboard' : 'confirm on the order card';
-  return <>
+  return <div className={`city-plan-pane${live && organizerOpen && !collapsed ? ' city-plan-split' : ''}`}>
     <canvas
       ref={ref}
       className={`blueprint${pickMode ? ' picking' : ''}`}
@@ -731,9 +683,9 @@ export function Blueprint() {
       onWheel={onWheel}
       onContextMenu={(e) => e.preventDefault()}
     />
-    <div ref={header} className="city-plan-header" style={{ ...panelStyle, top: chrome?.y ?? 0 }}>
-      <div className="city-plan-heading"><span>City plan · Week {sim.world.week}</span><h2>New Temperance</h2></div>
+    <div className="city-plan-floating-tools">
       <div className="city-plan-tools" role="group" aria-label="City plan navigation">
+        {live && !organizerOpen && <button onClick={()=>{useGame.getState().setWeekPlanOpen(false);cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}>Back to 3D Street [Esc]</button>}
         {sim.world.phase === 'week' && <button aria-pressed={showActivity} onClick={() => setShowActivity(!showActivity)}
           title="Show or hide moving people and cars on the city plan">People & cars: {showActivity ? 'on' : 'off'}</button>}
         <button onClick={() => zoom(1 / 1.4)} aria-label="Zoom out" title="Zoom out">−</button>
@@ -743,9 +695,16 @@ export function Blueprint() {
       <p className={jobCard || isBoxing(0) ? 'target-hint' : undefined}>{jobCard ? `${ORDERS[jobCard.type].name} · ${targetHint}`
         : pickMode?.kind === 'lieutenantArea' ? 'Allocate your territory · click or drag · repeat to remove · right-drag to pan'
         : isBoxing(0) ? 'Click or drag to select · repeat over a selected area to clear it · right-drag to pan'
-        : 'Scroll to zoom · drag to move · hold the button on a block for its type'}</p>
+        : ''}</p>
     </div>
-    <div ref={key} className="city-plan-key" style={{ ...panelStyle, top: chrome?.footerY ?? 0 }} aria-label="City plan key">
+    <nav className="city-plan-overlays" aria-label="City plan overlays">
+      {([['territory','Territory'],['lieutenant',"Lt’s Area"],['landValue','Land Value'],['security','Security'],['hostility','Hostility'],['crime','Crime Hot Spots'],['events','Events']] as const).map(([id,label])=><button key={id} aria-pressed={overlays.includes(id)} onClick={()=>useGame.getState().toggleOverlay(id)}>{label}</button>)}
+      <button onClick={()=>useGame.getState().setOverlays([])}>Clear</button>
+    </nav>
+    <div className="city-plan-bottom">
+      <button aria-expanded={legendOpen} aria-controls="city-plan-legend" onClick={()=>setLegendOpen(!legendOpen)}>[?] Legend</button>
+      {block && <div className="city-plan-block"><b>Block {block.gx}, {block.gy}</b> · {blockTypeName(sim.world,block.gx,block.gy)} <button aria-label="Close selected block" onClick={()=>setSelectedBlock(null)}>×</button></div>}
+      {legendOpen && <div id="city-plan-legend" className="city-plan-key" aria-label="City plan key">
       <div className="city-plan-key-row">
         <span><i style={{ background: playerColor }} />Your property</span>
         <span><i className="outline" style={{ borderColor: playerColor }} />Protection</span>
@@ -782,8 +741,9 @@ export function Blueprint() {
         </>}
         {knownGangs.filter(g => !g.isPlayer).map(g => <span key={g.id}><i style={{ background: GANG_COLORS[g.color].hex }} />{g.name}</span>)}
       </div>
+    </div>}
     </div>
-  </>;
+  </div>;
 }
 
 // ---------------------------------------------------------------- pieces
