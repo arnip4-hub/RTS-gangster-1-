@@ -18,7 +18,8 @@ export function massesForView(profile: Profile, edgeLot: boolean, _lowered: bool
   const desired = LOT_SIZE + .3 - profile.depth / 2;
   const available = LOT_SIZE - profile.depth / 2 - centreHalfExtent - 1.2 - .24;
   const extension = edgeLot ? Math.max(0, Math.min(desired, available)) : 0;
-  const masses = profile.masses.map(m => extension > 0 && m.y === 0 && Math.abs(m.dz) < .01 && m.d >= profile.depth * .9
+  const singleGroundMass = profile.masses.filter(m => m.y === 0).length === 1;
+  const masses = profile.masses.map(m => singleGroundMass && extension > 0 && m.y === 0 && Math.abs(m.dz) < .01 && m.d >= profile.depth * .9
     ? { ...m, d: m.d + extension, dz: m.dz - extension / 2 } : { ...m });
   return { masses, extension };
 }
@@ -265,6 +266,78 @@ export function pitchedRoofGeometry(hip = false): THREE.BufferGeometry {
   else { geometry.addGroup(0, 12, 0); geometry.addGroup(12, 6, 1); }
   geometry.userData.roofSurface = 'physical-staggered-courses';
   geometry.userData.gableEndMaterialIndex = hip ? null : 1;
+  return geometry;
+}
+
+/** Tapered unit-height works chimney. Instance Y scale supplies its final
+ * height; X/Z scale controls the stack diameter independently. */
+export function smokestackGeometry(): THREE.BufferGeometry {
+  const mesh = new MeshBuilder();
+  const brick: RGB = interiorLinearRgb(0x713b2d);
+  const darkBrick: RGB = interiorLinearRgb(0x4a2d27);
+  const stone: RGB = interiorLinearRgb(0x77726a);
+  const soot: RGB = interiorLinearRgb(0x171918);
+  const body = new THREE.CylinderGeometry(.31, .475, .82, 14, 1, false);
+  body.translate(0, .41, 0); mesh.primitive(body, brick);
+  const shoulder = new THREE.CylinderGeometry(.32, .34, .08, 14);
+  shoulder.translate(0, .86, 0); mesh.primitive(shoulder, darkBrick);
+  const neck = new THREE.CylinderGeometry(.31, .31, .08, 14);
+  neck.translate(0, .92, 0); mesh.primitive(neck, stone);
+  const lip = new THREE.CylinderGeometry(.35, .35, .06, 14);
+  lip.translate(0, .97, 0); mesh.primitive(lip, darkBrick);
+  const rim = new THREE.CylinderGeometry(.30, .30, .025, 14);
+  rim.translate(0, .9875, 0); mesh.primitive(rim, soot);
+  const geometry = mesh.finish('industrial-smokestack');
+  geometry.userData.unitHeight = 1;
+  return geometry;
+}
+
+/** One unit-height industrial tank: the renderer places two or three together
+ * to form a silo battery in an open service-yard corner. */
+export function industrialSiloGeometry(): THREE.BufferGeometry {
+  const mesh = new MeshBuilder();
+  const steel: RGB = interiorLinearRgb(0x878c88);
+  const shadow: RGB = interiorLinearRgb(0x656b68);
+  const roof: RGB = interiorLinearRgb(0x707673);
+  const tank = new THREE.CylinderGeometry(.42, .44, .76, 14);
+  tank.translate(0, .38, 0); mesh.primitive(tank, steel);
+  const cone = new THREE.ConeGeometry(.45, .20, 14);
+  cone.translate(0, .86, 0); mesh.primitive(cone, roof);
+  for (const y of [.18, .39, .60, .755]) {
+    const band = new THREE.CylinderGeometry(.455, .455, .026, 14);
+    band.translate(0, y, 0); mesh.primitive(band, shadow);
+  }
+  const geometry = mesh.finish('industrial-silo');
+  geometry.userData.unitHeight = 1;
+  return geometry;
+}
+
+/** Corrugated freight canopy. The wall connection is at local Z=0 and the
+ * roof projects 1.1 units toward the public street (+Z). */
+export function loadingCanopyGeometry(): THREE.BufferGeometry {
+  const mesh = new MeshBuilder();
+  const iron: RGB = interiorLinearRgb(0x59615f);
+  const edge: RGB = interiorLinearRgb(0x323836);
+  const sheet: RGB = interiorLinearRgb(0x77817d);
+  const beam = (a: Vec3, b: Vec3, radius: number, color: RGB) => {
+    const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b);
+    const delta = to.clone().sub(from), length = delta.length();
+    const part = new THREE.CylinderGeometry(radius, radius, length, 6);
+    part.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()));
+    const midpoint = from.add(to).multiplyScalar(.5);
+    part.translate(midpoint.x, midpoint.y, midpoint.z);
+    mesh.primitive(part, color);
+  };
+  // Thin parallel strips give the sheet a crisp corrugated rhythm without a texture.
+  for (let x = -.49; x < .5; x += .07)
+    mesh.quad([x, .08, 0], [x + .055, .08, 0], [x + .055, -.08, 1.1], [x, -.08, 1.1], sheet);
+  mesh.box(0, -.105, 1.08, 1.04, .08, .08, edge);
+  for (const x of [-.46, 0, .46]) {
+    beam([x, -.02, .02], [x, -.18, 1.08], .018, iron);
+    beam([x, -.50, .02], [x, -.15, .88], .018, edge);
+  }
+  const geometry = mesh.finish('freight-loading-canopy');
+  geometry.userData.projection = 1.1;
   return geometry;
 }
 

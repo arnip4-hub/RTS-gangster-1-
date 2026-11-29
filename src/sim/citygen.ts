@@ -496,7 +496,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
           continue;
         }
         const slot = module?.plots.find(p => p.index === lot.index);
-        const family = slot ? MODULE_BUILDING_TYPES[slot.use].map(id => BUILDING_BY_ID[id]) : [];
+        const family = slot ? (slot.buildingTypes ?? MODULE_BUILDING_TYPES[slot.use]).map(id => BUILDING_BY_ID[id]) : [];
         const suited = family.filter(t => (t.weight[block.district] ?? 0) > 0);
         const t = block.layout?.landmark ? BUILDING_BY_ID[block.layout.landmark]
           : slot ? rng.weighted((suited.length ? suited : family).map(item => ({ item, weight: item.weight[block.district] ?? 1 })))

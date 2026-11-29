@@ -3,6 +3,7 @@ import type { Block, Lot, Vec2, WorldState } from './types';
 import type { Rng } from './rng';
 import { STREET_NAMES_EW, STREET_NAMES_NS } from './data/names';
 import { BLOCK_MODULE_BY_ID, chooseBlockModule, moduleFacing, moduleRect, moduleSetback } from './blockModules';
+import { cityZones } from './zones';
 
 /** Churches are scarce landmarks: one in small cities, two from 14 × 14. */
 export function churchCountForSize(size: number): number { return size >= 14 ? 2 : 1; }
@@ -238,9 +239,13 @@ export function layOutCity(w: WorldState, rng: Rng): void {
   }
   // Assemble the urban blocks from reviewed kits. Parcels are saved explicitly;
   // this is only new-city construction, never a per-frame layout or save migration.
+  const zones = cityZones(w);
   for (const block of activeBlocks(w)) {
     if (block.layout?.use !== 'urban') continue;
-    const placement = chooseBlockModule(block, w.options.seed), module = BLOCK_MODULE_BY_ID[placement.id];
+    const placement = chooseBlockModule(block, w.options.seed, {
+      harbor: zones.harborBlocks.has(block.id),
+      heavy: zones.industrialBeltBlocks.has(block.id),
+    }), module = BLOCK_MODULE_BY_ID[placement.id];
     block.layout.module = placement;
     const origin = blockRect(block);
     for (const id of block.lotIds) delete w.lots[id];

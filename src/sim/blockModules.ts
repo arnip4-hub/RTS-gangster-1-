@@ -1,15 +1,45 @@
-import type { Block, Lot } from './types';
+import type { Block, DistrictKind, Lot } from './types';
 import { rint } from './hash';
 
 export type ModuleRect = { x: number; y: number; w: number; h: number };
 type Use = 'homes' | 'shops' | 'business' | 'works';
-export type ModulePlot = ModuleRect & { index: number; facing: NonNullable<Lot['facing']>; use: Use; vacant?: boolean; setback?: number };
+export type ModulePlot = ModuleRect & { index: number; facing: NonNullable<Lot['facing']>; use: Use; vacant?: boolean;
+  setback?: number; buildingTypes?: readonly string[] };
 export interface BlockModule {
   id: string; name: string; width: number; depth: number;
+  districts?: readonly DistrictKind[];
   plots: ModulePlot[];
-  grounds: (ModuleRect & { surface: 'lawn' | 'gravel' })[];
+  grounds: (ModuleRect & { surface: 'lawn' | 'gravel' | 'cinder' })[];
   walls: { ax: number; ay: number; bx: number; by: number }[];
   trees: { x: number; y: number }[];
+}
+
+/** Three large works parcels round the preserved centre site. Setbacks cut
+ * working aprons inside each parcel without changing saved parcel topology. */
+function worksPrecinct(id: string, name: string, harbor: boolean): BlockModule {
+  const harborTypes = ['warehouse', 'garageDepot', 'haulageCompany', 'cannery', 'mill'] as const;
+  const heavyTypes = ['foundry', 'mill', 'slaughterhouse', 'cannery', 'powerPlant', 'waterPlant', 'warehouse'] as const;
+  const types = harbor ? harborTypes : heavyTypes;
+  return {
+    id, name, width: 34, depth: 34, districts: ['industrial'],
+    plots: [
+      { index: 0, x: 0, y: 0, w: 14, h: 34, facing: 'west', use: 'works', setback: harbor ? 2.2 : 1.8, buildingTypes: types },
+      { index: 1, x: 14, y: 0, w: 20, h: 14, facing: 'north', use: 'works', setback: harbor ? 1.8 : 1.6, buildingTypes: types },
+      { index: 2, x: 14, y: 20, w: 20, h: 14, facing: 'south', use: 'works', setback: harbor ? 1.5 : 1.8, buildingTypes: types },
+      { index: 4, x: 14, y: 14, w: 6, h: 6, facing: 'south', use: 'works', setback: 1.2 },
+    ],
+    grounds: [{ x: 0, y: 0, w: 34, h: 34, surface: harbor ? 'gravel' : 'cinder' }],
+    // The open six-metre service throat is edged by low dock/factory walls;
+    // its split leaves a broad truck gate.
+    walls: harbor ? [
+      { ax: 21, ay: 14.3, bx: 25, by: 14.3 }, { ax: 30, ay: 14.3, bx: 33.5, by: 14.3 },
+      { ax: 21, ay: 19.7, bx: 25, by: 19.7 }, { ax: 30, ay: 19.7, bx: 33.5, by: 19.7 },
+    ] : [
+      { ax: 21, ay: 14.4, bx: 26, by: 14.4 }, { ax: 29, ay: 14.4, bx: 33.5, by: 14.4 },
+      { ax: 21, ay: 19.6, bx: 26, by: 19.6 }, { ax: 29, ay: 19.6, bx: 33.5, by: 19.6 },
+    ],
+    trees: [],
+  };
 }
 
 /** Authored in metres on a 2 m planning grid. IDs are versioned: saved cities
@@ -126,6 +156,8 @@ export const BLOCK_MODULES: readonly BlockModule[] = [
   row('terrace-row-v1', 'Long residential terrace', 'homes', true),
   commercial('shopping-row-v2', 'Back-to-back shopping terrace', 'shops', true),
   compact(row('works-row-v1', 'Workshops and service passage', 'works', false)),
+  worksPrecinct('harbor-wharf-v1', 'Harbor wharf and cargo aprons', true),
+  worksPrecinct('heavy-foundry-v1', 'Heavy foundry precinct', false),
 ];
 export const BLOCK_MODULE_BY_ID = Object.fromEntries([...LEGACY_BLOCK_MODULES, ...BLOCK_MODULES].map(m => [m.id, m]));
 
@@ -141,10 +173,12 @@ export const MODULE_BUILDING_TYPES: Record<Use, readonly string[]> = {
   works: ['warehouse', 'garageDepot', 'printers', 'foundry', 'mill', 'cannery', 'tradeUnion'],
 };
 
-export function chooseBlockModule(block: Block, seed: number): { id: string; turn: number } {
+export function chooseBlockModule(block: Block, seed: number,
+  zone: { harbor?: boolean; heavy?: boolean } = {}): { id: string; turn: number } {
   const long = Math.max(block.layout?.spanX ?? 1, block.layout?.spanY ?? 1) > 1;
   const d = block.district;
-  const id = long ? d === 'industrial' ? 'works-row-v1' : d === 'residential' ? 'terrace-row-v1' : 'shopping-row-v2'
+  const id = !long && zone.harbor ? 'harbor-wharf-v1' : !long && zone.heavy ? 'heavy-foundry-v1'
+    : long ? d === 'industrial' ? 'works-row-v1' : d === 'residential' ? 'terrace-row-v1' : 'shopping-row-v2'
     : d === 'industrial' ? 'works-court-v1' : d === 'downtown' || d === 'civic' ? 'mercantile-court-v2'
       : d === 'residential' ? rint(block.id, seed + 832, 4) === 0 ? 'terrace-court-v1' : 'residential-row-v1' : 'corner-shops-v2';
   return { id, turn: (long && block.layout!.spanY > block.layout!.spanX ? 1 : 0) + 2 * rint(block.id, seed + 831, 2) };

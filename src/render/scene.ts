@@ -81,7 +81,7 @@ import { siteBuilding } from '../sim/premises';
 import { createVehicleMaterial, VEHICLE_PROFILE, vehicleGeometry, vehicleForPerson, vehicleLightGeometry } from './vehicles';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SCULPT_VEHICLE_PROFILE } from './sculptVehicles';
-import { FACING_YAW, lotFacing, profileForLot, profileFor, storefrontStyle } from './profile';
+import { FACING_YAW, lotFacing, profileForLot, profileFor, storefrontStyle, type LotRenderContext } from './profile';
 import { createPitchedRoofMaterials } from './roofMaterials';
 import { createInteriorMaterials } from './interiorMaterials';
 import { industrialFixtureFor, industrialFixtureOffsets } from './interiorFixtures';
@@ -90,7 +90,7 @@ import { VIEW_ZOOM } from './viewModes';
 import { cutawayRoomLayout, furnitureGeometry, FURNITURE_KINDS, kitFor, type FurnitureKind } from './cutawayRooms';
 import { churchBelfryLayout, civicDomeLayout, porticoColumnScale, CIVIC_STONE } from './ornamentLayout';
 import { dailyMotion, deliveryDriver, loadingShuttle } from './dailyMotion';
-import { dockCraneGeometry, stationClockGeometry, trainShedGeometry } from './architecture';
+import { dockCraneGeometry, industrialSiloGeometry, loadingCanopyGeometry, smokestackGeometry, stationClockGeometry, trainShedGeometry } from './architecture';
 import { centreSiteHalfExtent, entryDoorGeometry, mouldingsFor, rusticationCourses, frontOf, frontageGeometry, interiorGeometry, massesForView, sectionMasses, pitchedRoofGeometry, storedGoodsGeometry, worksMachineGeometry } from './architecture';
 import { cityTextures, loadIllustratedCityArt, type CityArt, type CityTextures } from './textures';
 import {
@@ -108,6 +108,7 @@ import {
   smoothstep,
 } from './util';
 import { peopleList, buildingList } from '../sim/entityLists';
+import { cityZones } from '../sim/zones';
 
 export type OverlayKind =
   | 'territory'
@@ -418,6 +419,9 @@ export class CityRenderer {
   private skylights!: InstancePool;
   private fireEscapes!: InstancePool;
   private sawteeth!: InstancePool;
+  private smokestacks!: InstancePool;
+  private industrialSilos!: InstancePool;
+  private loadingCanopies!: InstancePool;
   private columns!: InstancePool;
   private pediments!: InstancePool;
   private spires!: InstancePool;
@@ -887,9 +891,9 @@ export class CityRenderer {
     this.entryDoors = new InstancePool(entryDoorGeometry(), doorMat, nB, { color: true, castShadow: true, receiveShadow: true });
     this.cutawayDoors = new InstancePool(entryDoorGeometry(true), doorMat, nB, { color: true, castShadow: true, receiveShadow: true });
     const pitchedMat = createPitchedRoofMaterials(this.ownedTextures);
-    this.gableRoofs = new InstancePool(pitchedRoofGeometry(), pitchedMat.gable, nB, { color: true, castShadow: true, receiveShadow: true });
-    this.hipRoofs = new InstancePool(pitchedRoofGeometry(true), pitchedMat.hip, nB, { color: true, castShadow: true, receiveShadow: true });
-    this.mansardRoofs = new InstancePool(pitchedRoofGeometry(true), pitchedMat.hip, nB, { color: true, castShadow: true, receiveShadow: true });
+    this.gableRoofs = new InstancePool(pitchedRoofGeometry(), pitchedMat.gable, nB * 3, { color: true, castShadow: true, receiveShadow: true });
+    this.hipRoofs = new InstancePool(pitchedRoofGeometry(true), pitchedMat.hip, nB * 3, { color: true, castShadow: true, receiveShadow: true });
+    this.mansardRoofs = new InstancePool(pitchedRoofGeometry(true), pitchedMat.hip, nB * 3, { color: true, castShadow: true, receiveShadow: true });
 
     const front = frontageGeometry();
     const slab = slabGeometry();
@@ -975,9 +979,19 @@ export class CityRenderer {
     });
     // The saw-tooth roofs get a material of their own so the glazing can be mapped in later.
     this.sawMat = new THREE.MeshStandardMaterial({ roughness: 0.9, vertexColors: true });
-    this.sawteeth = new InstancePool(sawtoothGeometry(), this.sawMat, nB, {
+    this.sawteeth = new InstancePool(sawtoothGeometry(), this.sawMat, nB * 4, {
       castShadow: true,
       receiveShadow: true,
+    });
+    const worksExteriorMat = new THREE.MeshStandardMaterial({ roughness: .82, metalness: .12, vertexColors: true });
+    this.smokestacks = new InstancePool(smokestackGeometry(), worksExteriorMat, nB * 2, {
+      castShadow: true, receiveShadow: true,
+    });
+    this.industrialSilos = new InstancePool(industrialSiloGeometry(), worksExteriorMat, nB * 3, {
+      castShadow: true, receiveShadow: true,
+    });
+    this.loadingCanopies = new InstancePool(loadingCanopyGeometry(), worksExteriorMat, nB, {
+      castShadow: true, receiveShadow: true,
     });
     this.tanks = new InstancePool(waterTankGeometry(), roofPropMat, Math.ceil(nB / 2), { castShadow: true });
     // Landmark dressing (playtest, 1 October): the Docks' crane, the terminal's glazed shed and clock.
@@ -1025,6 +1039,9 @@ export class CityRenderer {
       this.awnings, this.marquees, this.bladeSigns, this.pilasters, this.stoops, this.skylights,
       this.fireEscapes,
       this.sawteeth,
+      this.smokestacks,
+      this.industrialSilos,
+      this.loadingCanopies,
       this.tanks,
       this.dockCranes,
       this.trainSheds,
@@ -1565,6 +1582,8 @@ export class CityRenderer {
       centreHalfExtents.set(block.id, centreSiteHalfExtent(profile));
     }
 
+    const renderZones = cityZones(w);
+
     for (const actual of buildingList(w)) {
       const b=this.cityEffects?.buildingBeforeImpact(actual.id)??actual;
       if (b.cls === 'empty' && b.state !== 'destroyed') continue;
@@ -1573,7 +1592,16 @@ export class CityRenderer {
       const blk = w.blocks[b.blockId];
       const t = BUILDING_BY_ID[b.typeId];
       const facing = lotFacing(lot, blk?.center, b.id);
-      const prof = profileForLot(b, t, lot, facing);
+      const facingYaw = FACING_YAW[facing];
+      const relX = blk ? (lot.center.x - blk.center.x) * Math.cos(facingYaw)
+        - (lot.center.y - blk.center.y) * Math.sin(facingYaw) : 0;
+      const renderContext: LotRenderContext = {
+        district: blk?.district,
+        waterfront: renderZones.harborBlocks.has(b.blockId),
+        isCornerLot: lot.index === 0 || lot.index === 2 || lot.index === 6 || lot.index === 8,
+        cornerSide: relX < 0 ? -1 : 1,
+      };
+      const prof = profileForLot(b, t, lot, facing, renderContext);
       const fireStage=fireDamageStage(b,w.week);
       // An apartment block's terraces are marked with its tenement.
       const siteId = b.cls === 'residential' ? siteBuilding(w, b).id : b.id;
@@ -1582,7 +1610,7 @@ export class CityRenderer {
       const targetStarts = targetColor ? targetPools.map(p => p.count) : null;
 
       // Face the street (local +Z); the same facing sized the profile above.
-      const yaw = FACING_YAW[facing];
+      const yaw = facingYaw;
       const sinY = Math.sin(yaw);
       const cosY = Math.cos(yaw);
       const px = lot.center.x;
@@ -1858,15 +1886,20 @@ export class CityRenderer {
       if ((!lowered || !groundCutaway) && !prof.ruin) {
         const m0 = masses[0];
         if (!lowered && prof.roof !== 'flat') {
-          const [rx, rz] = local(m0.dx, m0.dz);
-          this.dummy.position.set(rx, KERB_H + m0.h, rz);
-          this.dummy.rotation.set(0, yaw, 0);
-          this.dummy.scale.set(m0.w + .28, prof.roofHeight, m0.d + .28);
-          this.dummy.updateMatrix();
           this.tintScratch.setRGB(.90 + r01(b.id, 93) * .16, .90 + r01(b.id, 94) * .14, .90 + r01(b.id, 95) * .12);
           if(fireStage)this.tintScratch.setRGB(.19,.18,.17);
-          (prof.roof === 'gable' ? this.gableRoofs : prof.roof === 'mansard' ? this.mansardRoofs : this.hipRoofs).push(this.dummy.matrix, this.tintScratch);
-          top = Math.max(top, m0.h + prof.roofHeight);
+          // Compound halls and L/U wings each keep their own pitched cap.
+          for (const roofMass of masses.filter(m => m.y === 0 && m.cap)) {
+            const [rx, rz] = local(roofMass.dx, roofMass.dz);
+            this.dummy.position.set(rx, KERB_H + roofMass.h, rz);
+            this.dummy.rotation.set(0, yaw, 0);
+            this.dummy.scale.set(roofMass.w + .28, prof.roofHeight, roofMass.d + .28);
+            this.dummy.updateMatrix();
+            const pool = prof.roof === 'gable' ? this.gableRoofs : prof.roof === 'mansard' ? this.mansardRoofs : this.hipRoofs;
+            if (pool.push(this.dummy.matrix, this.tintScratch) >= 0)
+              this.buildingPickBounds.include(pool.mesh.geometry, this.dummy.matrix);
+            top = Math.max(top, roofMass.h + prof.roofHeight);
+          }
         }
         // --- fire escapes on the tenements
         for (const level of fireEscapeLevels(prof, m0)) {
@@ -1881,15 +1914,19 @@ export class CityRenderer {
             this.buildingPickBounds.include(this.fireEscapes.mesh.geometry, this.dummy.matrix);
         }
 
-        // --- saw-tooth roofs over the works
-        for (let k = 0; !lowered && k < prof.sawtooth; k++) {
-          const bay = m0.w / prof.sawtooth;
-          const [gx2, gz2] = local(m0.dx - m0.w / 2 + (k + 0.5) * bay, m0.dz);
-          this.dummy.position.set(gx2, KERB_H + prof.height - 0.1, gz2);
-          this.dummy.rotation.set(0, yaw, 0);
-          this.dummy.scale.set(bay * 0.98, 2.1, m0.d * 0.96);
-          this.dummy.updateMatrix();
-          this.sawteeth.push(this.dummy.matrix);
+        // --- saw-tooth roofs over each production/freight hall
+        for (const hall of !lowered && prof.sawtooth ? masses.filter(m => m.y === 0 && m.cap) : []) {
+          const teeth = Math.max(2, Math.round(prof.sawtooth * hall.w / prof.width));
+          for (let k = 0; k < teeth; k++) {
+            const bay = hall.w / teeth;
+            const [gx2, gz2] = local(hall.dx - hall.w / 2 + (k + .5) * bay, hall.dz);
+            this.dummy.position.set(gx2, KERB_H + hall.h - .1, gz2);
+            this.dummy.rotation.set(0, yaw, 0);
+            this.dummy.scale.set(bay * .98, Math.min(2.1, hall.h * .32), hall.d * .96);
+            this.dummy.updateMatrix();
+            if (this.sawteeth.push(this.dummy.matrix) >= 0)
+              this.buildingPickBounds.include(this.sawteeth.mesh.geometry, this.dummy.matrix);
+          }
         }
 
         // --- a portico for the banks and the civic buildings
@@ -1953,6 +1990,51 @@ export class CityRenderer {
           this.tanks.push(this.dummy.matrix);
         }
 
+        // Yard equipment is distinct geometry rather than painted facade
+        // detail. All three disappear with the roof in cutaway mode.
+        if (!lowered && prof.smokestacks > 0) {
+          const serviceSide = Math.sign(masses[1]?.dx || 1);
+          for (let k = 0; k < prof.smokestacks; k++) {
+            const stackX = serviceSide * (prof.width * .5 - 1.25);
+            const stackZ = prof.depth * .14 + k * 2.15;
+            const [sx, sz] = local(stackX, stackZ);
+            const stackH = prof.height * (1.45 + r01(b.id, 110 + k) * .40);
+            this.dummy.position.set(sx, KERB_H, sz);
+            this.dummy.rotation.set(0, yaw, 0);
+            this.dummy.scale.set(2, stackH, 2);
+            this.dummy.updateMatrix();
+            if (this.smokestacks.push(this.dummy.matrix) >= 0)
+              this.buildingPickBounds.include(this.smokestacks.mesh.geometry, this.dummy.matrix);
+            top = Math.max(top, stackH);
+          }
+        }
+        if (!lowered && prof.silos > 0) {
+          const yardSide = -Math.sign(masses[0]?.dx || -1);
+          const siloH = Math.max(4.8, Math.min(8, prof.height * .72));
+          for (let k = 0; k < prof.silos; k++) {
+            const siloX = yardSide * (prof.width * .5 - 1.2);
+            const siloZ = prof.depth * .16 + (k - (prof.silos - 1) / 2) * 2.15;
+            const [sx, sz] = local(siloX, siloZ);
+            this.dummy.position.set(sx, KERB_H, sz);
+            this.dummy.rotation.set(0, yaw, 0);
+            this.dummy.scale.set(2.15, siloH, 2.15);
+            this.dummy.updateMatrix();
+            if (this.industrialSilos.push(this.dummy.matrix) >= 0)
+              this.buildingPickBounds.include(this.industrialSilos.mesh.geometry, this.dummy.matrix);
+            top = Math.max(top, siloH);
+          }
+        }
+        if (!lowered && prof.loadingCanopy) {
+          const canopyFront = frontOf(m0, .02);
+          const [cx, cz] = local(canopyFront.x, canopyFront.z);
+          this.dummy.position.set(cx, KERB_H + Math.min(3.15, m0.h - .25), cz);
+          this.dummy.rotation.set(0, yaw, 0);
+          this.dummy.scale.set(Math.min(9, m0.w * .72), 1, 1);
+          this.dummy.updateMatrix();
+          if (this.loadingCanopies.push(this.dummy.matrix) >= 0)
+            this.buildingPickBounds.include(this.loadingCanopies.mesh.geometry, this.dummy.matrix);
+        }
+
         // Landmark identity: a crane over the Docks' street front; a glazed
         // shed over the Railroad Terminal with a clock above its entrance.
         if (!lowered && b.typeId === 'docks') {
@@ -1980,7 +2062,7 @@ export class CityRenderer {
         if (!lowered) {
           const topMass = masses[masses.length - 1];
           const roofY = KERB_H + topMass.y + topMass.h - .25 + (prof.roof === 'flat' ? 0 : prof.roofHeight * .70);
-          const nChim = prof.spire ? 0 : prof.sawtooth || prof.roof !== 'flat' ? 1 : rint(b.id, 56, 3);
+          const nChim = prof.spire || prof.smokestacks > 0 ? 0 : prof.sawtooth || prof.roof !== 'flat' ? 1 : rint(b.id, 56, 3);
           for (let k = 0; k < nChim; k++) {
             const [chx, chz] = local(
               topMass.dx + (prof.roof === 'flat' ? (r01(b.id, 60 + k) - .5) * topMass.w * .72 : topMass.w * .15),

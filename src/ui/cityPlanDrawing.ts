@@ -4,6 +4,9 @@ import { buildingMapIntel } from '../sim/mapIntel';
 import type { Block, Building, BuildingClass, ID, WorldState } from '../sim/types';
 import { activeBlocks, blockRect } from '../sim/cityLayout';
 import { cityTramLines } from '../sim/trams';
+import { riverBank } from '../render/riverBanks';
+import { cityZones } from '../sim/zones';
+import { FACING_YAW, lotFacing, profileForLot, type Mass, type Profile } from '../render/profile';
 
 /**
  * The City Plan, drawn after the original's organizer map: dark asphalt
@@ -18,6 +21,7 @@ export const PLAN = {
   selected: '#e2338c', target: '#1fb5aa',
   park: '#56643b', parkPath: '#8b8565', tree: '#3c4829', plaza: '#8a8378',
   water: '#2f5f5c', waterLight: '#4c7d78', bank: '#5f5a50', rail: '#2a2724', sleeper: '#7a6248',
+  cinder: '#514f49', harbor: '#5b564c', quay: '#817b6e', timber: '#594536', steel: '#303837',
 };
 
 /**
@@ -103,7 +107,7 @@ export function planLandmark(b: Building): string | null { return planIcon(b); }
 /** Streets, pavements, avenues, parks, plazas and the river: everything under the rooftops. */
 export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
   X: (x: number) => number, Y: (y: number) => number, S: (n: number) => number): void {
-  const blocks = activeBlocks(w), px = S(1);
+  const blocks = activeBlocks(w), px = S(1), zones = cityZones(w);
   // Asphalt across the whole city; each block then sits on its pavement.
   ctx.fillStyle = PLAN.road; ctx.fillRect(X(0), Y(0), S(w.gridW * CELL), S(w.gridH * CELL));
   // The original city's wide stone pavements and narrow carriageways.
@@ -114,6 +118,15 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
     const r = planBlockRect(b);
     ctx.fillStyle = PLAN.pavement;
     ctx.fillRect(X(r.x) - pave, Y(r.y) - pave, S(r.w) + pave * 2, S(r.h) + pave * 2);
+  }
+  // Broad tonal zoning under the parcel roofs: cinder in the heavy belt and
+  // salt-weathered stone/gravel on the working waterfront.
+  for (const b of blocks) {
+    if (!zones.industrialBeltBlocks.has(b.id) && !zones.harborBlocks.has(b.id)) continue;
+    if (b.layout?.use === 'water' || b.layout?.use === 'avenue') continue;
+    const r = planBlockRect(b);
+    ctx.fillStyle = zones.harborBlocks.has(b.id) ? PLAN.harbor : PLAN.cinder;
+    ctx.fillRect(X(r.x), Y(r.y), S(r.w), S(r.h));
   }
   // Avenue lane markings (the original's double-width avenues).
   if (px * CELL >= 22) {
@@ -218,6 +231,24 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
     ctx.moveTo(x + (s + deckW) / 2, y + s * .18); ctx.lineTo(x + (s + deckW) / 2, y + s * .82);
     ctx.stroke();
   }
+  // Working quays and finger piers are derived from the same bank edges as the
+  // 3D scene, so old saved cities gain the port without stored migration data.
+  for (const b of w.blocks.filter(block => block.layout?.use === 'water')) {
+    for (const wharf of riverBank(w, b).quays) {
+      const q = wharf.quay;
+      ctx.fillStyle = PLAN.quay; ctx.fillRect(X(q.x), Y(q.y), S(q.w), S(q.h));
+      ctx.fillStyle = PLAN.timber;
+      for (const pier of wharf.piers) ctx.fillRect(X(pier.x), Y(pier.y), S(pier.w), S(pier.h));
+      const horizontal = wharf.edge === 'N' || wharf.edge === 'S';
+      const cx = X(horizontal ? q.x + q.w * .52 : q.x + q.w / 2);
+      const cy = Y(horizontal ? q.y + q.h / 2 : q.y + q.h * .52);
+      const dx = wharf.edge === 'W' ? 1 : wharf.edge === 'E' ? -1 : 0;
+      const dy = wharf.edge === 'N' ? 1 : wharf.edge === 'S' ? -1 : 0;
+      ctx.strokeStyle = PLAN.steel; ctx.lineWidth = Math.max(1, S(.55)); ctx.beginPath();
+      ctx.moveTo(cx - S(dx * 2), cy - S(dy * 2)); ctx.lineTo(cx + S(dx * 8), cy + S(dy * 8)); ctx.stroke();
+      ctx.fillStyle = PLAN.steel; ctx.fillRect(cx - S(.8), cy - S(.8), S(1.6), S(1.6));
+    }
+  }
 }
 
 /** The elevated railway and its station, drawn above the rooftops. */
@@ -259,8 +290,21 @@ export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Bui
   const gap = Math.max(.5, Math.min(1.6, Math.min(s, height) * .05));
   const rx = x + gap, ry = y + gap, rw = s - gap * 2, rh = height - gap * 2;
   if (rw <= 0 || rh <= 0) return;
+  let roofRects: Rect[] = [{ x: rx, y: ry, w: rw, h: rh }];
   if (b.state === 'destroyed') drawRubble(ctx, b.id, rx, ry, rw, rh);
-  else drawRoof(ctx, b, cls, rx, ry, rw, rh);
+  else {
+    const lot = w.lots[b.lotId], block = w.blocks[b.blockId];
+    if (lot) {
+      const facing = lotFacing(lot, block?.center, b.id), yaw = FACING_YAW[facing];
+      const relX = block ? (lot.center.x - block.center.x) * Math.cos(yaw) - (lot.center.y - block.center.y) * Math.sin(yaw) : 0;
+      const profile = profileForLot(b, BUILDING_BY_ID[b.typeId], lot, facing, {
+        district: block?.district, waterfront: cityZones(w).harborBlocks.has(b.blockId),
+        isCornerLot: [0, 2, 6, 8].includes(lot.index), cornerSide: relX < 0 ? -1 : 1,
+      });
+      roofRects = profile.masses.map(mass => planMassRect(mass, profile, facing, rx, ry, rw, rh));
+      drawProfileRoof(ctx, b, cls, rx, ry, rw, rh, profile, facing, roofRects);
+    } else drawRoofMass(ctx, b, cls, rx, ry, rw, rh);
+  }
   if (b.state === 'damaged') {
     ctx.fillStyle = 'rgba(20,14,10,.45)'; ctx.beginPath();
     ctx.ellipse(rx + rw * .6, ry + rh * .45, rw * .32, rh * .28, .4, 0, Math.PI * 2); ctx.fill();
@@ -268,8 +312,10 @@ export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Bui
   if (heatMap) { ctx.fillStyle = 'rgba(20,22,24,.25)'; ctx.fillRect(rx, ry, rw, rh); }
   if (owner) {
     const hex = GANG_COLORS[owner.color].hex;
-    ctx.fillStyle = hex; ctx.globalAlpha = .55; ctx.fillRect(rx, ry, rw, rh); ctx.globalAlpha = 1;
-    ctx.strokeStyle = shade(hex, .35); ctx.lineWidth = Math.max(1, Math.min(2, rw * .08)); ctx.strokeRect(rx + .5, ry + .5, rw - 1, rh - 1);
+    ctx.save(); ctx.beginPath(); for (const r of roofRects) ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.fillStyle = hex; ctx.globalAlpha = .55; ctx.fillRect(rx, ry, rw, rh); ctx.restore(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = shade(hex, .35); ctx.lineWidth = Math.max(1, Math.min(2, rw * .08));
+    for (const r of roofRects) ctx.strokeRect(r.x + .5, r.y + .5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
   }
   if (protector) {
     ctx.strokeStyle = GANG_COLORS[protector.color].hex;
@@ -289,7 +335,51 @@ export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Bui
   if (picked) drawPlanSelection(ctx, x, y, s, height);
 }
 
-function drawRoof(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingClass, x: number, y: number, w: number, h: number): void {
+function planMassRect(m: Mass, p: Profile, facing: NonNullable<ReturnType<typeof lotFacing>>,
+  x: number, y: number, w: number, h: number): Rect {
+  let cx: number, cy: number, rw: number, rh: number;
+  if (facing === 'south') {
+    cx = x + (.5 + m.dx / p.width) * w; cy = y + (.5 + m.dz / p.depth) * h;
+    rw = m.w / p.width * w; rh = m.d / p.depth * h;
+  } else if (facing === 'north') {
+    cx = x + (.5 - m.dx / p.width) * w; cy = y + (.5 - m.dz / p.depth) * h;
+    rw = m.w / p.width * w; rh = m.d / p.depth * h;
+  } else if (facing === 'east') {
+    cx = x + (.5 + m.dz / p.depth) * w; cy = y + (.5 - m.dx / p.width) * h;
+    rw = m.d / p.depth * w; rh = m.w / p.width * h;
+  } else {
+    cx = x + (.5 - m.dz / p.depth) * w; cy = y + (.5 + m.dx / p.width) * h;
+    rw = m.d / p.depth * w; rh = m.w / p.width * h;
+  }
+  return { x: cx - rw / 2, y: cy - rh / 2, w: rw, h: rh };
+}
+
+function drawProfileRoof(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingClass,
+  x: number, y: number, w: number, h: number, profile: Profile, facing: ReturnType<typeof lotFacing>,
+  rects = profile.masses.map(mass => planMassRect(mass, profile, facing, x, y, w, h))): void {
+  const masses = profile.masses.slice().sort((a, e) => a.y + a.h - e.y - e.h);
+  for (const mass of masses) {
+    const r = rects[profile.masses.indexOf(mass)];
+    if (r.w > .4 && r.h > .4) drawRoofMass(ctx, b, cls, r.x, r.y, r.w, r.h);
+  }
+  if (profile.smokestacks > 0) {
+    ctx.fillStyle = '#322b28';
+    for (let i = 0; i < profile.smokestacks; i++) {
+      const radius = Math.max(1, Math.min(w, h) * .055);
+      ctx.beginPath(); ctx.arc(x + w * (.78 - i * .13), y + h * .28, radius, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  if (profile.silos > 0) {
+    for (let i = 0; i < profile.silos; i++) {
+      const radius = Math.max(1.2, Math.min(w, h) * .075);
+      ctx.fillStyle = i & 1 ? '#77807d' : '#8b918d'; ctx.beginPath();
+      ctx.arc(x + w * .78, y + h * (.48 + i * .16), radius, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#454c49'; ctx.lineWidth = 1; ctx.stroke();
+    }
+  }
+}
+
+function drawRoofMass(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingClass, x: number, y: number, w: number, h: number): void {
   const tones = ROOFS[cls] ?? ROOFS.commercial, id = b.id;
   const base = b.typeId === 'church' ? '#7f766b' : tones[Math.floor(r01(id, 1) * tones.length)];
   ctx.fillStyle = base; ctx.fillRect(x, y, w, h);

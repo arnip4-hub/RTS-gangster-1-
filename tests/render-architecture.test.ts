@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { BUILDING_TYPES } from '../src/sim/data/buildings';
-import type { Building } from '../src/sim/types';
-import { profileFor } from '../src/render/profile';
-import { centreSiteHalfExtent, entryDoorGeometry, frontOf, frontageGeometry, interiorGeometry, massesForView, pitchedRoofGeometry } from '../src/render/architecture';
+import type { Building, Lot } from '../src/sim/types';
+import { profileFor, profileForLot } from '../src/render/profile';
+import { centreSiteHalfExtent, entryDoorGeometry, frontOf, frontageGeometry, industrialSiloGeometry, interiorGeometry, loadingCanopyGeometry, massesForView, pitchedRoofGeometry, smokestackGeometry } from '../src/render/architecture';
 import { CENTRE_LOT, LOT_SIZE } from '../src/sim/world';
 import { hydrantGeometry, lampGlowGeometry, lampPostGeometry, trashCanGeometry, wallShellGeometry } from '../src/render/geometry';
 
@@ -12,6 +12,10 @@ function building(type: (typeof BUILDING_TYPES)[number], id = 404): Building {
     ownerGangId: null, managerId: null, ownerPersonId: null, protection: null, frontId: null, hidesId: null,
     stock: { liquor: 0, stolen: 0, counterfeit: 0 }, lastProfit: 0, repairCost: 0, cover: 0, fbiSuspicion: 0,
     discovered: false, knowledge: {}, guardIds: [], isHQ: false };
+}
+
+function lot(index = 0): Lot {
+  return { id: index + 900, blockId: 41, index, center: { x: 0, y: 0 }, buildingId: 404 };
 }
 
 describe('architecture candidate invariants', () => {
@@ -26,8 +30,18 @@ describe('architecture candidate invariants', () => {
       expect(frontOf(full.masses[0]).z).toBeCloseTo(frontOf(profile.masses[0]).z, 10);
       expect(profile).toEqual(before);
       expect(profileFor(b, type)).toEqual(profile);
-      for (const m of full.masses) for (const dimension of [m.w, m.d, m.h]) {
-        expect(Number.isFinite(dimension)).toBe(true); expect(dimension).toBeGreaterThan(0);
+      for (const m of full.masses) {
+        for (const dimension of [m.w, m.d, m.h]) {
+          expect(Number.isFinite(dimension)).toBe(true); expect(dimension).toBeGreaterThan(0);
+        }
+        // Authored masses never leak outside their lot envelope. Edge-view
+        // rear clearance may extend only the legacy single ground slab.
+        if (!edge || full.extension === 0 || profile.masses.filter(mass => mass.y === 0).length > 1) {
+          expect(m.dx - m.w / 2).toBeGreaterThanOrEqual(-profile.width / 2 - 1e-8);
+          expect(m.dx + m.w / 2).toBeLessThanOrEqual(profile.width / 2 + 1e-8);
+          expect(m.dz - m.d / 2).toBeGreaterThanOrEqual(-profile.depth / 2 - 1e-8);
+          expect(m.dz + m.d / 2).toBeLessThanOrEqual(profile.depth / 2 + 1e-8);
+        }
       }
     }
   });
@@ -48,6 +62,54 @@ describe('architecture candidate invariants', () => {
       }
       if (type.id === 'church') expect(profile.roof).toBe('gable');
     }
+  });
+
+  it('builds non-box works and freight profiles with yard equipment inside the envelope', () => {
+    for (const typeId of ['foundry', 'mill', 'warehouse']) {
+      const type = BUILDING_TYPES.find(candidate => candidate.id === typeId)!;
+      const profile = profileFor(building(type, 733), type);
+      expect(profile.masses.length, typeId).toBeGreaterThanOrEqual(2);
+      expect(profile.smokestacks > 0 || profile.loadingCanopy, typeId).toBe(true);
+      for (const mass of profile.masses) {
+        expect(mass.dx - mass.w / 2, typeId).toBeGreaterThanOrEqual(-profile.width / 2 - 1e-8);
+        expect(mass.dx + mass.w / 2, typeId).toBeLessThanOrEqual(profile.width / 2 + 1e-8);
+        expect(mass.dz - mass.d / 2, typeId).toBeGreaterThanOrEqual(-profile.depth / 2 - 1e-8);
+        expect(mass.dz + mass.d / 2, typeId).toBeLessThanOrEqual(profile.depth / 2 + 1e-8);
+      }
+      const viewed = massesForView(profile, true, false);
+      expect(viewed.masses).toEqual(profile.masses);
+    }
+  });
+
+  it('provides bounded finite industrial exterior geometry with unit normals', () => {
+    for (const geometry of [smokestackGeometry(), industrialSiloGeometry(), loadingCanopyGeometry()]) {
+      const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+      expect(positions.count).toBeGreaterThan(0);
+      expect(positions.count).toBeLessThan(1600);
+      expect(positions.count % 3).toBe(0);
+      for (let i = 0; i < positions.count; i++) {
+        for (const value of [positions.getX(i), positions.getY(i), positions.getZ(i)])
+          expect(Number.isFinite(value)).toBe(true);
+        expect(Math.hypot(normals.getX(i), normals.getY(i), normals.getZ(i))).toBeCloseTo(1, 5);
+      }
+      expect(geometry.boundingBox).not.toBeNull();
+      geometry.dispose();
+    }
+  });
+
+  it('zones downtown and waterfront facades from distinct period palettes', () => {
+    const type = BUILDING_TYPES.find(candidate => candidate.id === 'hotelSmall')!;
+    const downtown = new Set<number>(), waterfront = new Set<number>();
+    for (let index = 0; index < 12; index++) {
+      downtown.add(profileForLot(building(type), type, lot(index), 'south', { district: 'downtown' }).facade);
+      waterfront.add(profileForLot(building(type), type, lot(index), 'south', { district: 'industrial', waterfront: true }).facade);
+    }
+    expect([...downtown].every(facade => [3, 6, 7, 10, 2, 11].includes(facade))).toBe(true);
+    expect(downtown.has(9)).toBe(false);
+    expect(downtown.has(4)).toBe(false);
+    expect([...waterfront].every(facade => [9, 1, 0, 7, 4].includes(facade))).toBe(true);
+    expect(waterfront.has(9) || waterfront.has(4)).toBe(true);
+    expect(downtown).not.toEqual(waterfront);
   });
 
   it('keeps all eight edge sites and their picking margins clear of rotated centre sites', () => {

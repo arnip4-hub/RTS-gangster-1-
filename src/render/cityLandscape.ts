@@ -11,6 +11,7 @@ import { ElevatedTrains } from './elevatedTrains';
 import { StreetTrams } from './streetTrams';
 import { cityTramLines } from '../sim/trams';
 import { BLOCK_MODULE_BY_ID, modulePoint, moduleRect } from '../sim/blockModules';
+import { cityZones } from '../sim/zones';
 
 /** Width of the planted strip down the middle of an avenue, in metres. */
 export const AVENUE_MEDIAN = 14;
@@ -35,12 +36,13 @@ export class CityLandscape {
   constructor(w: WorldState, detailedTrees = false) {
     this.group.name = 'parks-civic-grounds-and-tramways';
     if (!w.cityLayout) return;
-    // 12: the original city's river, one continuous surface. 13: the elevated
-    // railway's dark riveted iron. 14: worn off-white avenue lane paint.
+    // 12: river, 13: elevated iron, 14: lane paint. 15..18 are the working
+    // waterfront's timber, dressed quay stone, steel and compacted cinders.
     const materials = [0x7f9067, 0xb9b29b, 0x416b69, 0x414c43, 0x695847, 0x394b35, 0x526347, 0x7e817a, 0x414c43,
-      0x8a8576, 0x75695b, 0xaaa18d, 0x416b69, 0x2c302d, 0xc9c3ad]
+      0x8a8576, 0x75695b, 0xaaa18d, 0x416b69, 0x2c302d, 0xc9c3ad, 0x594536, 0x77736a, 0x343b3b, 0x555550]
       .map((color, i) => i === 2 ? new PondWaterMaterial() : i === 12 ? new PondWaterMaterial(true)
-        : new THREE.MeshStandardMaterial({ color, roughness: i === 13 ? .7 : .93, metalness: i === 7 ? .35 : i === 13 ? .3 : 0 }));
+        : new THREE.MeshStandardMaterial({ color, roughness: i === 13 || i === 17 ? .7 : .93,
+          metalness: i === 7 ? .35 : i === 13 || i === 17 ? .3 : 0 }));
     this.materials = materials;
     this.water = materials[2] as PondWaterMaterial;
     this.river = materials[12] as PondWaterMaterial;
@@ -88,6 +90,19 @@ export class CityLandscape {
     const gravelMap = new THREE.CanvasTexture(gravel); gravelMap.colorSpace = THREE.SRGBColorSpace;
     gravelMap.wrapS = gravelMap.wrapT = THREE.RepeatWrapping; gravelMap.anisotropy = 8;
     materials[9].map = gravelMap; this.textures.push(gravelMap);
+    const zones = cityZones(w);
+
+    // Existing original-city saves have no authored module metadata. Their
+    // industrial belt still receives a continuous cinder/gravel working yard
+    // beneath the preserved parcels and buildings.
+    for (const b of activeBlocks(w)) {
+      if ((!zones.industrialBeltBlocks.has(b.id) && !zones.harborBlocks.has(b.id)) || b.layout?.module ||
+          ['water', 'avenue', 'park'].includes(b.layout?.use ?? 'urban')) continue;
+      const r = blockRect(b), g = new THREE.PlaneGeometry(r.w - .8, r.h - .8).rotateX(-Math.PI / 2);
+      const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + r.x + r.w / 2) / 2, (pos.getZ(i) + r.y + r.h / 2) / 2);
+      add(g, zones.harborBlocks.has(b.id) ? 9 : 18, r.x + r.w / 2, KERB_H + .016, r.y + r.h / 2);
+    }
 
     for (const b of activeBlocks(w)) {
       const placement = b.layout?.module, module = placement && BLOCK_MODULE_BY_ID[placement.id];
@@ -100,7 +115,8 @@ export class CityLandscape {
         for (let n = 0; n < uv.count; n++) uv.setXY(n,
           (pos.getX(n) + x + r.w / 2) / scale, (pos.getZ(n) + z + r.h / 2) / scale);
         // Below every building's ground floor, including future construction.
-        add(g, patch.surface === 'lawn' ? 0 : 9, x + r.w / 2, ground + i * .0005, z + r.h / 2);
+        add(g, patch.surface === 'lawn' ? 0 : patch.surface === 'cinder' ? 18 : 9,
+          x + r.w / 2, ground + i * .0005, z + r.h / 2);
       }
       for (const wall of module.walls) {
         const a = modulePoint(module, placement.turn, wall.ax, wall.ay), e = modulePoint(module, placement.turn, wall.bx, wall.by);
@@ -116,6 +132,23 @@ export class CityLandscape {
           add(new THREE.CylinderGeometry(.10, .19, height * .6, 6), 4, x, ground + height * .3, z);
           const crown = new THREE.IcosahedronGeometry(1.7, 2); crown.scale(1, 1.35, 1);
           add(crown, 5, x, ground + height * .7, z);
+        }
+      }
+      // Cargo and works furniture occupies the module's deliberately open
+      // six-metre service throat. It remains below/away from every saved lot.
+      if (zones.industrialBeltBlocks.has(b.id) && (module.id === 'harbor-wharf-v1' || module.id === 'heavy-foundry-v1')) {
+        const cargo = module.id === 'harbor-wharf-v1';
+        for (let i = 0; i < 3; i++) {
+          const p = modulePoint(module, placement.turn, 23 + i * 3.2, 17);
+          if (cargo) {
+            box(15, origin.x + p.x, ground + .55, origin.y + p.y, 2.2, 1.1 + (i & 1) * .35, 1.6,
+              placement.turn * Math.PI / 2);
+            box(10, origin.x + p.x, ground + 1.2, origin.y + p.y, 2.3, .09, 1.7,
+              placement.turn * Math.PI / 2);
+          } else {
+            const tank = new THREE.CylinderGeometry(.75, .78, 2.2 + i * .35, 12);
+            add(tank, i === 2 ? 17 : 7, origin.x + p.x, ground + 1.1 + i * .175, origin.y + p.y);
+          }
         }
       }
     }
@@ -191,7 +224,7 @@ export class CityLandscape {
       if (water) {
         // One channel between the banks; railings along the water's edge, which
         // at a bridge are its parapets.
-        const { water: wr, railings } = riverBank(w, b);
+        const { water: wr, railings, quays } = riverBank(w, b);
         const sheet = new THREE.PlaneGeometry(wr.w, wr.h).rotateX(-Math.PI / 2);
         add(sheet, 12, wr.x + wr.w / 2, .03, wr.y + wr.h / 2);
         riverRects.push(wr);
@@ -203,6 +236,31 @@ export class CityLandscape {
           }
           line(3, rl.x0, rl.y0, rl.x1, rl.y1, KERB_H + 1.05, .08, .08);
           line(3, rl.x0, rl.y0, rl.x1, rl.y1, KERB_H + .5, .07, .07);
+        }
+        for (const wharf of quays) {
+          const q = wharf.quay;
+          box(16, q.x + q.w / 2, KERB_H * .58, q.y + q.h / 2, q.w, KERB_H * 1.16, q.h);
+          for (const pier of wharf.piers) {
+            box(15, pier.x + pier.w / 2, .20, pier.y + pier.h / 2, pier.w, .34, pier.h);
+            const horizontal = pier.w > pier.h, length = horizontal ? pier.w : pier.h;
+            for (let along = 1; along < length; along += 3.5) for (const side of [-1, 1]) {
+              const x = horizontal ? pier.x + along : pier.x + pier.w / 2 + side * (pier.w / 2 - .25);
+              const z = horizontal ? pier.y + pier.h / 2 + side * (pier.h / 2 - .25) : pier.y + along;
+              box(15, x, -.18, z, .22, 1.05, .22);
+            }
+          }
+          // One compact travelling crane per quay: masonry foot, riveted mast,
+          // counterweight and a jib aimed over the water.
+          const edge = wharf.edge, horizontal = edge === 'N' || edge === 'S';
+          const bx = horizontal ? q.x + q.w * .52 : q.x + q.w / 2;
+          const bz = horizontal ? q.y + q.h / 2 : q.y + q.h * .52;
+          const dx = edge === 'W' ? 1 : edge === 'E' ? -1 : 0;
+          const dz = edge === 'N' ? 1 : edge === 'S' ? -1 : 0;
+          box(16, bx, KERB_H + .18, bz, 1.8, .36, 1.8);
+          box(17, bx, 3.9, bz, .34, 7.1, .34);
+          line(17, bx - dx * 2.2, bz - dz * 2.2, bx + dx * 8.2, bz + dz * 8.2, 7.35, .28, .3);
+          box(17, bx - dx * 2.1, 7.05, bz - dz * 2.1, 1.1, 1.05, 1.1);
+          box(17, bx + dx * 7.8, 4.85, bz + dz * 7.8, .22, 4.8, .22);
         }
         continue;
       }
@@ -378,7 +436,7 @@ export class CityLandscape {
       const geometry = mergeGeometries(batch); batch.forEach(g => g.dispose());
       if (!geometry) throw Error('Invalid landscape geometry');
       const mesh = new THREE.Mesh(geometry, materials[i]); mesh.receiveShadow = true;
-      mesh.castShadow = [3, 4, 5, 6, 10, 11, 13].includes(i); this.group.add(mesh);
+      mesh.castShadow = [3, 4, 5, 6, 10, 11, 13, 15, 16, 17].includes(i); this.group.add(mesh);
     });
     if (cityTramLines(w).length) { this.trams = new StreetTrams(w); this.group.add(this.trams.group); }
   }
