@@ -8204,10 +8204,10 @@
           "shape": {
             "union": [
               {
-                "literal": "premise"
+                "literal": "lieutenant"
               },
               {
-                "literal": "lieutenant"
+                "literal": "premise"
               }
             ]
           }
