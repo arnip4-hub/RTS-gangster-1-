@@ -40,6 +40,7 @@ export function useGameKeyboard() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       const target = e.target instanceof Element ? e.target : null;
+      if (useGame.getState().businessOverviewOpen && e.key === 'Escape') { e.preventDefault(); closeLiveBook(); useGame.getState().setPlanningView('city'); return; }
       if (target?.closest('button, [role=tab]') && (e.key === ' ' || e.key === 'Enter')) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'))
         return;
@@ -49,7 +50,7 @@ export function useGameKeyboard() {
       if (!world) return;
 
       if (s.businessOverviewOpen) {
-        if (e.key === 'Escape' || e.key === 'F7' || e.key.toLowerCase() === 'b') { e.preventDefault(); closeBusinessOverview(); }
+        if (e.key === 'F7' || e.key.toLowerCase() === 'b') { e.preventDefault(); closeBusinessOverview(); }
         return;
       }
       if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.key.toLowerCase() === 'b' || e.key === 'F7')) {
@@ -59,7 +60,7 @@ export function useGameKeyboard() {
       const gang = s.sim!.playerGang;
       const organizerTabs: Record<string, Parameters<typeof setTab>[0]> = {
         F1: 'lieutenants', F2: 'accountant', F3: 'lawyer', F4: 'diplomacy',
-        F5: 'newspaper', F6: 'graphs', F7: 'maps', F8: 'options',
+        F5: 'newspaper', F6: 'graphs', F8: 'options',
       };
       // Ctrl+S / Ctrl+L / Ctrl+Q: save, load, quit — as the original had them.
       if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
@@ -201,7 +202,7 @@ export function useGameKeyboard() {
           if (planning) setTab('graphs');
           break;
         case 'F7':
-          if (planning) setTab('maps');
+          if (planning && e.shiftKey) setTab('maps');
           break;
         case 'F8':
           if (planning) setTab('options');
