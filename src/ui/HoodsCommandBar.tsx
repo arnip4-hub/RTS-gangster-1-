@@ -30,7 +30,7 @@ function isFighter(p: Person): boolean {
 }
 
 /** Eight persistent visible slots, crew/pool paging and direct live RTS commands. */
-export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter: ReactNode }) {
+export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }) {
   const sim = useGame(s => s.sim)!;
   const selectedTeamId = useGame(s => s.selectedTeamId);
   const selectedIds = useGame(s => s.selectedPersonIds);
@@ -143,7 +143,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter: ReactNode })
         <div className="rts-equipment">{loadout.get(single.id) ? WEAPONS[loadout.get(single.id)!].name : 'Unarmed'} · {single.inVehicle ? 'In vehicle' : 'On foot'}</div>
       </> : ownSelected.length ? <>
         <b>{ownSelected.length} Selected</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
-        <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={e => choose(p,e)}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
+        <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={() => game().selectPeople([p.id])}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
       </> : <><b>Gang readiness</b><small>{allIds.filter(id => w.people[id]?.status === 'active').length} available</small><button disabled={!gang.teamIds.length} onClick={() => showGroup(String(gang.teamIds[0]))}>Select crew</button></>}
     </div>
         <div className="hood-bar-controls">
@@ -209,7 +209,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter: ReactNode })
         </button> : <div className="hood-bar-empty" key={`empty-${index}`} aria-label={`Empty slot ${index + 1}`}><span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span></div>)}
       </div>
     </section>
-    {!organizerOpen && (weekPlanOpen ? <details className="rts-map-orders"><summary>Hood orders &amp; details</summary><div>{commandControls}</div></details> :
+    {!organizerOpen && (weekPlanOpen ? <details className="rts-map-orders"><summary>Hood orders &amp; details</summary><div>{commandControls}{sidebarFooter}</div></details> :
       <aside className="rts-left-sidebar" aria-label="Live hood orders"><div className="rts-sidebar-scroll">{commandControls}</div>{sidebarFooter}</aside>)}
   </>;
 }
