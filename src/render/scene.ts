@@ -3609,6 +3609,16 @@ export class CityRenderer {
   }
 
   /** Convert a canvas click into whatever is under it. */
+  /** Ground-only hover lookup; avoids raycasting every person and building. */
+  groundPoint(clientX: number, clientY: number, rect: DOMRect): { x: number; y: number } | null {
+    if (!rect.width || !rect.height) return null;
+    this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObject(this.ground, false)[0];
+    return hit ? { x: hit.point.x, y: hit.point.z } : null;
+  }
+
   pick(clientX: number, clientY: number, rect: DOMRect): PickResult {
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
