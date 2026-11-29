@@ -119,6 +119,7 @@ interface GameState {
   overlays: OverlayKind[];
   /** The Organizer can be called up over the live city during the working week. */
   organizerOpen: boolean;
+  businessOverviewOpen: boolean;
   organizerCollapsed: boolean;
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
@@ -255,7 +256,7 @@ function fitJobCard(sim: Sim | null, jc: JobCard, refit = false): JobCard {
 
 const endingUi = {
   screen: 'gameOver', streetLoading: false, finishingWeek: false, paused: true,
-  jobCard: null, specialistCard: null, pickMode: null, sheet: null, organizerOpen: false, organizerCollapsed: false, weekPlanOpen: false,
+  jobCard: null, specialistCard: null, pickMode: null, sheet: null, organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false, weekPlanOpen: false,
 } satisfies Partial<GameState>;
 
 function readMouseReversal(): boolean {
@@ -326,6 +327,7 @@ export const useGame = create<GameState>((set, get) => ({
   pickMode: null,
   overlays: ['territory'],
   organizerOpen: false,
+  businessOverviewOpen: false,
   organizerCollapsed: false,
   sheet: null,
   planningView: 'plan',
