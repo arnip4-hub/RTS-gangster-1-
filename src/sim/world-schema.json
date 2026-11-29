@@ -1914,6 +1914,16 @@
           "shape": {
             "type": "boolean"
           }
+        },
+        "interimGross": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -7672,6 +7682,16 @@
           }
         },
         "auditBuildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "auditTourId": {
           "optional": true,
           "shape": {
             "union": [
