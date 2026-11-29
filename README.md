@@ -16,11 +16,11 @@ The latest Windows packages include the integrated wardrobe, enamel-painted
 period vehicles, revised building masses and storefronts, and the latest
 police, body-handling, and street fixes.
 
-- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261123.3/RTS-gangster-beta-Setup-0.3.0-beta.11.exe)
-- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261123.3/RTS-gangster-beta-Portable-0.3.0-beta.11.exe)
+- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.1/RTS-gangster-beta-Setup-0.3.0-beta.13.exe)
+- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.1/RTS-gangster-beta-Portable-0.3.0-beta.13.exe)
 - [Latest beta release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/rts-beta-20261123.3)
 
-**Upcoming beta.12 (prepared 28 November 2026):** The development branch is preparing version `0.3.0-beta.12`. See the [beta.12 release candidate notes](docs/releases/rts-beta-20261128.1.md) for changes and the Windows validation procedure. The working beta.11 download links above remain in place until both new Windows packages are tested and published.
+**Beta.13 (29 November 2026):** Version `0.3.0-beta.13` adds clean 1920s street surfaces, compound building silhouettes and derived harbor/heavy-industrial districts. See the [beta.13 release notes](docs/releases/rts-beta-20261129.1.md).
 
 Existing save data remains supported. This is a work-in-progress beta, not a
 final production release. Older 2D experiments are kept in repository history
