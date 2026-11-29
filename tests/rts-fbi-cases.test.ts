@@ -21,8 +21,11 @@ function fixture() {
   const agent = w.people[w.fbiIds[0]]; w.fbiIds = [agent.id];
   agent.buildingId = null; agent.status = 'active'; agent.inVehicle = false;
   agent.dest = null; agent.path = []; delete agent.fbiAssignment; delete agent.policeTask;
-  const site = Object.values(w.buildings).find(b => b.cls === 'empty' && w.lots[b.lotId].index === 4)!;
-  const front = Object.values(w.buildings).find(b => b.blockId === site.blockId && b.cls === 'commercial' && b.ownerPersonId != null)!;
+  const buildings = Object.values(w.buildings);
+  const pair = buildings.map(site => ({ site, front: buildings.find(b => b.blockId === site.blockId &&
+    b.cls === 'commercial' && b.ownerPersonId != null) }))
+    .find(({ site, front }) => site.cls === 'empty' && w.lots[site.lotId].index === 4 && front)!;
+  const site = pair.site, front = pair.front!;
   site.ownerGangId = gang.id; site.typeId = 'casino'; site.cls = 'illegal'; site.state = 'trading'; site.cover = .1;
   site.frontId = front.id; front.hidesId = site.id; front.ownerGangId = gang.id; front.cover = .1;
   site.stock = { liquor: 50, stolen: 20, counterfeit: 0 };

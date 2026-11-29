@@ -4,11 +4,11 @@ on:
   pull_request:
     branches: [rts-development]
   push:
-    tags: [rts-beta-20261129.2]
+    tags: [rts-beta-20261129.3]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Blank: artifact only; rts-beta-20261129.2: publish after Windows smoke test'
+        description: 'Blank: artifact only; rts-beta-20261129.3: publish after Windows smoke test'
         required: false
         default: ''
 
@@ -27,8 +27,8 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          if ($env:GITHUB_REF -ne 'refs/heads/rts-development' -or $env:TAG -ne 'rts-beta-20261129.2') {
-            throw 'Publishing requires rts-development and the beta.14 tag'
+          if ($env:GITHUB_REF -ne 'refs/heads/rts-development' -or $env:TAG -ne 'rts-beta-20261129.3') {
+            throw 'Publishing requires rts-development and the beta.15 tag'
           }
 
       - uses: actions/checkout@v4
@@ -58,12 +58,12 @@ jobs:
       - name: Check live building stays, vehicle routing, purchases, finance and Book regressions
         run: npx vitest run tests/street-building.test.ts tests/street-motion-controls.test.ts tests/vehicle-navigation.test.ts tests/vehicle-choice.test.ts tests/asset-wealth.test.ts tests/finances.test.ts tests/live-city-plan.test.ts tests/render-architecture.test.ts
 
-      - name: Verify beta.14 package and lockfile versions
+      - name: Verify beta.15 package and lockfile versions
         shell: pwsh
         run: |
           $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $lock = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable
-          if ($packageVersion -ne '0.3.0-beta.14' -or $lock['version'] -ne $packageVersion -or $lock['packages']['']['version'] -ne $packageVersion) {
+          if ($packageVersion -ne '0.3.0-beta.15' -or $lock['version'] -ne $packageVersion -or $lock['packages']['']['version'] -ne $packageVersion) {
             throw "Release version mismatch: package=$packageVersion lock=$($lock['version'])"
           }
 
@@ -93,8 +93,8 @@ jobs:
 
       - name: Publish Windows packages to a new prerelease
         if: >-
-          (github.event_name == 'workflow_dispatch' && inputs.tag == 'rts-beta-20261129.2' && github.ref == 'refs/heads/rts-development') ||
-          (github.event_name == 'push' && github.ref == 'refs/tags/rts-beta-20261129.2')
+          (github.event_name == 'workflow_dispatch' && inputs.tag == 'rts-beta-20261129.3' && github.ref == 'refs/heads/rts-development') ||
+          (github.event_name == 'push' && github.ref == 'refs/tags/rts-beta-20261129.3')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
