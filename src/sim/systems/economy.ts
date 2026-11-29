@@ -29,6 +29,7 @@ export function dailyBusinessIncome(w: WorldState, rng: Rng): void {
     if (!receipt) continue;
     receiveCash(w,gang,b.cls === 'illegal' ? 'illegal' : 'legal',receipt);
     b.interimIncome = (b.interimIncome ?? 0) + receipt;
+    if (b.managerId != null && w.people[b.managerId]) recordTakings(w, b.managerId, receipt, receipt, `building:${b.id}`);
   }
 }
 
@@ -141,7 +142,7 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     b.lastProfit = declared + interim;
     b.interimIncome = 0;
     b.leisureVisits = 0;
-    if (b.managerId != null && w.people[b.managerId]) recordTakings(w, b.managerId, profit, declared);
+    if (b.managerId != null && w.people[b.managerId]) recordTakings(w, b.managerId, profit, declared, `building:${b.id}`);
     if (b.cls === 'illegal') {
       receiveCash(w, gang, 'illegal', declared);
     } else {
