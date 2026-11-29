@@ -4,6 +4,8 @@ on:
     branches: [rts-development]
     paths:
       - 'src/ui/**'
+      - 'src/sim/**'
+      - 'src/app/store.ts'
       - 'src/styles.css'
       - 'src/render/scene.ts'
       - 'src/render/profile.ts'
@@ -20,6 +22,8 @@ jobs:
       matrix:
         command:
           - 'npx vitest run tests/render-interior-fixtures.test.ts tests/render-architecture.test.ts'
+          - 'npx vitest run tests/specialist-jobs.test.ts tests/week-quick-navigation.test.ts'
+          - 'npm run schema:check'
           - 'npm test'
           - 'npm run build'
     steps:
