@@ -225,7 +225,7 @@ export function Organizer() {
                 {TABS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>}
               <button className={`journal-fold${compactBook && !bookMode ? ' book-return' : ''}`} onClick={() => live && !jobCard && !staff ? closeLiveOrganizer() : setCollapsed(true)} title={live && !jobCard && !staff ? 'Close the Organizer and return to the city' : 'Fold the journal away to see the whole city'}>
-                {live && !jobCard && !staff ? (compactBook ? 'Back to the City [Esc] ×' : '× Close Organizer') : jobCard ? '▼ Pick on map' : '▼ See the city'}
+                {live && !jobCard && !staff ? (compactBook ? 'BACK TO THE CITY [ESC]' : '× Close Organizer') : jobCard ? '▼ Pick on map' : '▼ See the city'}
               </button>
             </div>
           </div>
