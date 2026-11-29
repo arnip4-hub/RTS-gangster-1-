@@ -7,9 +7,10 @@ import { killPerson } from '../src/sim/execution';
 import { recordTakings, skimRate } from '../src/sim/finances';
 import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
 import { setSpecialistWaiting, specialistJobActive, specialistTargetEligible } from '../src/sim/specialistJobs';
-import { weeklyEconomy } from '../src/sim/systems/economy';
+import { dailyBusinessIncome, weeklyEconomy } from '../src/sim/systems/economy';
+import { FULL_DAY_MINUTES } from '../src/sim/calendar';
 import { onRoad } from '../src/sim/vehicleNavigation';
-import { buildingDoor, dist } from '../src/sim/world';
+import { buildingDoor, dayIndex, dist } from '../src/sim/world';
 
 function fixture() {
   const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10, startMoney: 500_000 });
@@ -72,9 +73,40 @@ describe('scheduled specialist visits through the real simulation', () => {
     expect(records[`building:${site.id}`]).toMatchObject({ scope: 'premise', targetPersonId: mgr.id, buildingId:site.id, withheld:150 });
     expect(records[`person:${lt.id}`]).toMatchObject({ scope: 'lieutenant', targetPersonId: lt.id, withheld:0 });
     expect(restored.world.week).toBe(s.w.week);
+    expect(dayIndex(restored.world.minute)).toBe(dayIndex(s.w.minute));
     expect(orderAudit(restored.world,s.gang.id,lt.id).ok).toBe(true);
     expect(cancelAuditTour(restored.world,s.gang.id).ok).toBe(true);
     expect(orderAudit(restored.world,s.gang.id,lt.id).ok).toBe(true);
+  });
+
+  it('keeps distinct crew and premise ledgers even when the same lieutenant manages a site', () => {
+    const s=fixture(), lt=s.w.people[s.w.teams[s.gang.teamIds[0]].lieutenantId];
+    const site=Object.values(s.w.buildings).find(b=>b.ownerGangId===s.gang.id&&b.managerId!=null)!;
+    site.managerId=lt.id;
+    expect(orderAuditTour(s.w,s.gang.id,{buildingIds:[site.id,site.id],personIds:[lt.id,lt.id]}).ok).toBe(true);
+    const jobs=Object.values(s.w.specialistJobs!);
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0].auditTourId).toBe(jobs[1].auditTourId);
+    expect(jobs.some(j=>j.auditBuildingId===site.id)).toBe(true);
+    expect(jobs.some(j=>j.auditBuildingId==null&&j.targetPersonId===lt.id)).toBe(true);
+  });
+
+  it('books skimming on daily premise receipts and settles only the remaining gross', () => {
+    const s=fixture(), site=Object.values(s.w.buildings).find(b=>b.ownerGangId===s.gang.id&&b.managerId!=null)!;
+    const mgr=s.w.people[site.managerId!];
+    s.w.options.continuousTime=true; s.w.minute=FULL_DAY_MINUTES;
+    site.typeId='grocers'; site.cls='commercial'; site.state='trading';
+    mgr.loyalty=20; mgr.skills.organization=1;
+    dailyBusinessIncome(s.w,s.sim.rng);
+    const ledger=s.w.auditTakings![`building:${site.id}`];
+    expect(ledger.gross).toBeGreaterThan(0);
+    expect(ledger.declared).toBeLessThan(ledger.gross);
+    expect(site.interimGross).toBe(ledger.gross);
+    expect(site.interimIncome).toBe(ledger.declared);
+    weeklyEconomy(s.w,s.sim.rng);
+    expect(site.interimGross).toBe(0);
+    expect(site.interimIncome).toBe(0);
+    expect(site.lastProfit).toBe(s.w.auditTakings![`building:${site.id}`].declared);
   });
 
   it('a cancelled planning audit releases the accountant before the week starts', () => {
@@ -223,8 +255,9 @@ describe('scheduled specialist visits through the real simulation', () => {
     site.protection!.weekly = 1000; site.protection!.refusing = false;
     const rate = skimRate(lt.loyalty, lt.skills.organization), expected = Math.round(1000 * (1 - rate));
     expect(issueOrder(s.w, s.gang.id, { teamId: team.id, type: 'collectProtection', buildingIds: [site.id], opts: { manpower: 1, preferredHoodId: team.memberIds[0] } }).ok).toBe(true);
-    expect(orderAudit(s.w, s.gang.id, lt.id).ok).toBe(true);
     s.sim.launchWeek();
+    until(s.sim, () => s.w.personTakings?.[lt.id]?.gross === 1000);
+    expect(orderAudit(s.w, s.gang.id, lt.id).ok).toBe(true);
     until(s.sim, () => jobFor(s.sim, s.accountant.id).state === 'working');
     const hq = Object.values(s.w.buildings).find(b => b.isHQ && b.ownerGangId === s.gang.id)!;
     expect(dist(s.accountant.pos, buildingDoor(s.w, hq))).toBeLessThanOrEqual(3);
@@ -232,8 +265,8 @@ describe('scheduled specialist visits through the real simulation', () => {
     until(s.sim, () => s.w.personTakings?.[lt.id]?.gross === 1000 && jobFor(s.sim, s.accountant.id).state === 'done');
     expect(s.w.personTakings![lt.id].declared).toBe(expected);
     const sim = Sim.fromSave(structuredClone(s.w));
-    expect(sim.world.auditRecords?.[`person:${lt.id}`]?.targetPersonId).toBe(lt.id);
-    expect(sim.world.auditResults[s.gang.id]?.personId).toBe(lt.id);
+    expect(sim.world.auditRecords?.[`person:${lt.id}`]).toMatchObject({targetPersonId:lt.id, gross:1000, declared:expected, withheld:1000-expected});
+    expect(sim.world.auditResults[s.gang.id]).toEqual({personId:lt.id,brought:1000,declared:expected});
     sim.world.minute = MINUTES_PER_WEEK - 1; tick(sim);
     expect(sim.playerGang.lastWeekIncome.protection).toBe(expected);
   });
