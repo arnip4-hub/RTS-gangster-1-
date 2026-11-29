@@ -9,18 +9,18 @@ and open the Organizer whenever you need it.
 This is a **work in progress**, not a finished RTS conversion. Financial
 reports still close weekly; RTS investigations and hearings now run on live deadlines; crews, vehicles, deliveries and live orders carry on.
 
-## Windows download — 0.3.0-beta.15 (updated 29 November 2026)
+## Windows download — 0.3.0-beta.16 (updated 29 November 2026)
 
 The supported city renderer is now the **single painted 3D 1930s style**.
 The latest Windows packages include the integrated wardrobe, enamel-painted
 period vehicles, revised building masses and storefronts, and the latest
 police, body-handling, and street fixes.
 
-- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.3/RTS-gangster-beta-Setup-0.3.0-beta.15.exe)
-- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.3/RTS-gangster-beta-Portable-0.3.0-beta.15.exe)
-- [Latest beta release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/rts-beta-20261129.3)
+- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.4/RTS-gangster-beta-Setup-0.3.0-beta.16.exe)
+- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.4/RTS-gangster-beta-Portable-0.3.0-beta.16.exe)
+- [Latest beta release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/rts-beta-20261129.4)
 
-**Beta.15 (29 November 2026):** Version `0.3.0-beta.15` adds clean 1920s street surfaces, compound building silhouettes and derived harbor/heavy-industrial districts, with corrected night-home and regenerated-city test coverage. See the [beta.15 release notes](docs/releases/rts-beta-20261129.3.md).
+**Beta.16 (29 November 2026):** Version `0.3.0-beta.16` adds clean 1920s street surfaces, compound building silhouettes and derived harbor/heavy-industrial districts, with corrected night-home and regenerated-city coverage. See the [beta.16 release notes](docs/releases/rts-beta-20261129.4.md).
 
 Existing save data remains supported. This is a work-in-progress beta, not a
 final production release. Older 2D experiments are kept in repository history

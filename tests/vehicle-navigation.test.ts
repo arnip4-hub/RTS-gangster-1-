@@ -157,6 +157,9 @@ describe('vehicle save repair and indoor boss presentation', () => {
   it.each(['sync','responsive'])('repairs an old indoor car and bad path on %s restore, preserving the job', async mode => {
     const sim = fixture(), w = sim.world, team = w.teams[sim.playerGang.teamIds[0]], driver = w.people[team.memberIds[0]];
     sim.launchWeek();
+    team.vehicles.coupe = Math.max(1, team.vehicles.coupe ?? 0);
+    delete w.vehicleFleet;
+    for (const person of Object.values(w.people)) { delete person.vehicleKey; person.inVehicle = false; }
     const hq = Object.values(w.buildings).find(b=>b.isHQ && b.ownerGangId===sim.playerGang.id)!;
     driver.pos = {...w.lots[hq.lotId].center}; driver.inVehicle = true;
     driver.dest = {x:driver.pos.x+15,y:driver.pos.y+15}; driver.path=[{...driver.dest}];

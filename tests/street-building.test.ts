@@ -7,6 +7,7 @@ import { tickStreetOrders } from '../src/sim/systems/street';
 import { tickOrders } from '../src/sim/execution';
 import { clearDestination } from '../src/sim/movement';
 import { restoreLegacyTransport } from '../src/sim/transport';
+import { parkingSpot } from '../src/sim/vehicleNavigation';
 
 function fixture() {
   const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10, startMoney: 500000 });
@@ -82,7 +83,8 @@ describe('enter and stay in gang premises', () => {
   it.each([false, true])('parks the car and walks all selected occupants indoors (passenger=%s)', withPassenger => {
     const s = fixture(); s.team.vehicles.coupe = 1;
     const riders = withPassenger ? [s.p, s.w.people[s.team.memberIds[0]]] : [s.p];
-    for (const rider of riders) { rider.inVehicle = true; rider.pos = { x: 81, y: 52.05 }; clearDestination(rider); }
+    const parked = parkingSpot(s.w, buildingDoor(s.w, s.site), []);
+    for (const rider of riders) { rider.inVehicle = true; rider.pos = { ...parked }; clearDestination(rider); }
     delete s.w.vehicleFleet;
     restoreLegacyTransport(s.w);
     const key = s.p.vehicleKey!;
