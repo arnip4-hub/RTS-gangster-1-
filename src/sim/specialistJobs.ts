@@ -272,18 +272,20 @@ function completeAudit(w: WorldState, j: SpecialistJob, p: Person): string {
 }
 export function tickSpecialistJobs(w: WorldState, minutes: number): void {
   const activeActors = new Set<ID>();
-  const jobs = Object.values(w.specialistJobs ?? {});
+  const jobs = Object.values(w.specialistJobs ?? {}).filter(specialistJobActive);
+  const audits = jobs.filter(j => j.type === 'audit');
+  const others = jobs.filter(j => j.type !== 'audit');
   const route = (j: SpecialistJob) => {
     const p = j.targetPersonId == null ? undefined : w.people[j.targetPersonId];
     return p ? visitDestination(w, j, p) : w.people[j.actorId]?.pos;
   };
-  jobs.sort((a, b) => {
-    if (a.actorId !== b.actorId || a.type !== 'audit' || b.type !== 'audit') return a.id - b.id;
+  audits.sort((a, b) => {
+    if (a.actorId !== b.actorId) return a.actorId - b.actorId;
     if ((a.state === 'queued') !== (b.state === 'queued')) return a.state === 'queued' ? 1 : -1;
     const origin = w.people[a.actorId]?.pos, pa = route(a), pb = route(b);
     return origin && pa && pb ? dist(origin, pa) - dist(origin, pb) || a.id - b.id : a.id - b.id;
   });
-  for (const j of jobs) {
+  for (const j of [...others, ...audits]) {
     if (j.type === 'investigateCrime' && j.week < w.week && specialistJobActive(j)) {
       j.week = w.week;
     }
