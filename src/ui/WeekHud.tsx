@@ -127,15 +127,15 @@ export function WeekHud() {
             aria-controls="person-lists-window" onClick={()=>setListsOpen(!listsOpen)}/>
           <InterfaceButton label="Clear Tagged Windows" glyph="×" caption="Untag" disabled={!taggedIds.length} onClick={()=>state().clearTaggedWindows()}/>
 </div>
-    <div className="week-minimap"><Minimap size={154}/>
+    {!weekPlanOpen && <div className="week-minimap"><Minimap size={154}/>
       <div className="rts-minimap-controls"><button onClick={mapToggle} title="City Map (M)">Map</button>          <InterfaceButton label="Center on Headquarters" glyph="⌂" caption="HQ" onClick={()=>{
             const hq=buildingList(w).find(b=>b.ownerGangId===gang.id&&b.isHQ);
             if(hq)state().requestCamera(w.lots[hq.lotId].center);
           }}/>
 </div>
-    </div>
+    </div>}
   </div>;
-  const sectionLinks = [{id:'lieutenants',label:'Book [O]'}, ...WEEK_QUICK_LINKS.filter(l=>l.id==='accountant'||l.id==='lawyer'), {id:'diplomacy',label:'Diplomacy'}, ...WEEK_QUICK_LINKS.filter(l=>l.id==='newspaper'||l.id==='graphs')] as const;
+  const sectionLinks = [{id:'lieutenants' as const,label:'Book [O]'}, ...WEEK_QUICK_LINKS.filter(l=>l.id==='accountant'||l.id==='lawyer'), {id:'diplomacy' as const,label:'Diplomacy'}, ...WEEK_QUICK_LINKS.filter(l=>l.id==='newspaper'||l.id==='graphs')] as const;
   return <div className="classic-hud">
     <header className="rts-top-bar">
       <div className="rts-time-pod">
@@ -153,7 +153,7 @@ export function WeekHud() {
           title={`Open ${label} in the Organizer`} onClick={()=>openWeekSection(id)}><Icon name={`tabs/${id}`} size={13}/><span>{label}</span></button>)}
       </nav>
       <nav className="rts-system" aria-label="System controls">
-        <MapAccess className="interface-map-search rts-find" label="⌕ Find"/>
+        <MapAccess className="interface-map-search rts-find" label="⌕ Find [F]"/>
         <button title="Help (?)" onClick={()=>state().setHelpOpen(true)}>Help [?]</button>
         <button title="City map (M)" aria-pressed={weekPlanOpen} onClick={mapToggle}>Map [M]</button>
         <button title="Open game Options" aria-pressed={organizerOpen&&organizerTab==='options'} onClick={()=>openWeekSection('options')}>⚙ Options</button>
@@ -165,24 +165,12 @@ export function WeekHud() {
       <div className={`rts-camera-pill${sheet?' sheet-open':''}`} aria-label="3D camera controls">
         <InterfaceButton label="Street View" icon="orders/explore" caption="Street" aria-pressed={view==='street'} title="Street View (Page Up)" onClick={()=>zoom('street')}/>
         <InterfaceButton label="Rooftop View" glyph="▱" caption="Rooftop" aria-pressed={view==='roof'} title="Rooftop View (Home)" onClick={()=>zoom('roof')}/>
-                    <InterfaceButton label="Reverse view" glyph="↔" caption="Reverse" aria-pressed={flipped} title="Reverse view (Shift+F)" onClick={()=>cameraApi.ref?.flipView()}/>
-            <InterfaceButton label={removed?'Restore buildings':'Remove buildings'} icon="orders/buyPremises" caption={removed?'Restore':'Remove'} aria-pressed={removed} title="Remove or restore buildings (B)" onClick={()=>cameraApi.ref?.toggleBuildingsRemoved()}/>
-            <InterfaceButton label="Automatic cutaway" icon="orders/setUpBusiness" caption="Cutaway" aria-pressed={autoCut} onClick={()=>state().setAutoLowerRoofs(!autoCut)}/>
-          </>}
-        </div>
-        <div className="interface-control-group message-controls" aria-label="Messages">
-          {(Object.keys(CATEGORIES) as MessageCategory[]).map(c=><InterfaceButton key={c} label={CATEGORIES[c].name} icon={`messages/${c}`} caption={CATEGORIES[c].short} count={counts[c]}
-            className={flashes.includes(c)?'message-flash':''} aria-pressed={messageBox===c} title={`${CATEGORIES[c].name} (${CATEGORIES[c].key}); right-click to view latest event`}
-            onClick={()=>{setMessageBox(c);setMessageId(null);}} onContextMenu={e=>{e.preventDefault();eventView(w.messages.filter(m=>m.category===c).at(-1));}}/>) }
-          <InterfaceButton label="Message Override" icon="hud/override" caption="Override" aria-pressed={override} title="Message Override — keep accelerated time when reports arrive" onClick={()=>state().toggleMessageOverride()}/>
-        </div>
-        <MapAccess className="interface-map-search" label="Find…"/>
-      </nav>
-    </header>
-    <HoodsCommandBar/>
+        <InterfaceButton label="Automatic cutaway" icon="orders/setUpBusiness" caption="Cutaway" aria-pressed={autoCut} onClick={()=>state().setAutoLowerRoofs(!autoCut)}/>
+        <InterfaceButton label={removed?'Restore buildings':'Remove buildings'} icon="orders/buyPremises" caption={removed?'Restore':'Remove'} aria-pressed={removed} title="Remove or restore buildings (B)" onClick={()=>cameraApi.ref?.toggleBuildingsRemoved()}/>
+        <InterfaceButton label="Reverse view" glyph="↔" caption="Reverse" aria-pressed={flipped} title="Reverse view (Shift+F)" onClick={()=>cameraApi.ref?.flipView()}/>
       </div>
-      {view==='roof' && <div className="rts-roof-overlays">          {view!=='street' && <>{OVERLAYS.map(o=><InterfaceButton key={o.id} label={o.label} icon={`overlays/${o.id}`} caption={o.caption} aria-pressed={overlays.includes(o.id)} onClick={()=>state().toggleOverlay(o.id)}/>)}
-            <InterfaceButton label="Clear overlays" glyph="∅" caption="Clear" onClick={()=>state().setOverlays([])}/></>}
+      {view==='roof' && <div className="rts-roof-overlays">{OVERLAYS.map(o=><InterfaceButton key={o.id} label={o.label} icon={`overlays/${o.id}`} caption={o.caption} aria-pressed={overlays.includes(o.id)} onClick={()=>state().toggleOverlay(o.id)}/>)}
+            <InterfaceButton label="Clear overlays" glyph="∅" caption="Clear" onClick={()=>state().setOverlays([])}/>
 </div>}
       <span className="rts-street-address" title={place}>{place}</span>
     </>}
