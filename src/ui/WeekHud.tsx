@@ -26,7 +26,7 @@ import { cameraApi } from './CityView';
 import { Icon } from './common';
 import { InterfaceButton, WindowHeading } from './InterfaceControls';
 import { MapAccess } from './MapAccess';
-import { closeLiveBook, openWeekSection, WEEK_QUICK_LINKS } from './weekQuickNavigation';
+import { closeLiveBook, openWeekSection, RTS_BOOK_LINKS } from './weekQuickNavigation';
 import { RightSheet } from './organizer/RightSheet';
 import { HoodsCommandBar } from './HoodsCommandBar';
 import { Minimap } from './Minimap';
@@ -135,7 +135,6 @@ export function WeekHud() {
 </div>
     </div>}
   </div>;
-  const sectionLinks = [{id:'lieutenants' as const,label:'Book [O]'}, ...WEEK_QUICK_LINKS.filter(l=>l.id==='accountant'||l.id==='lawyer'), {id:'diplomacy' as const,label:'Diplomacy'}, ...WEEK_QUICK_LINKS.filter(l=>l.id==='newspaper'||l.id==='graphs')] as const;
   return <div className="classic-hud">
     <header className="rts-top-bar">
       <div className="rts-time-pod">
@@ -149,7 +148,7 @@ export function WeekHud() {
       </div>
       <HoodsCommandBar sidebarFooter={sidebarFooter}/>
       <nav className="rts-book-links" aria-label="Organizer shortcuts">
-        {sectionLinks.map(({id,label})=><button key={id} type="button" className="week-quick-button" aria-pressed={organizerOpen&&organizerTab===id}
+        {RTS_BOOK_LINKS.map(({id,label})=><button key={id} type="button" className="week-quick-button" aria-pressed={organizerOpen&&organizerTab===id}
           title={`Open ${label} in the Organizer`} onClick={()=>openWeekSection(id)}><Icon name={`tabs/${id}`} size={13}/><span>{label}</span></button>)}
       </nav>
       <nav className="rts-system" aria-label="System controls">
