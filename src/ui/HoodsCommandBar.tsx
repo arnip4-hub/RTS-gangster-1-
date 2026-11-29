@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { allocateWeapons } from '../sim/weapons';
+import { WEAPONS } from '../sim/constants';
+import { Icon } from './common';
 import { act, useGame } from '../app/store';
 import { clearStreetOrder, returnToBase } from '../sim/api';
 import type { Person } from '../sim/types';
@@ -27,25 +30,26 @@ function isFighter(p: Person): boolean {
 }
 
 /** Eight persistent visible slots, crew/pool paging and direct live RTS commands. */
-export function HoodsCommandBar() {
+export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter: ReactNode }) {
   const sim = useGame(s => s.sim)!;
   const selectedTeamId = useGame(s => s.selectedTeamId);
   const selectedIds = useGame(s => s.selectedPersonIds);
   const weekPlanOpen = useGame(s => s.weekPlanOpen);
   useGame(s => s.version);
 
-  const [group, setGroup] = useState<string>(() => selectedTeamId != null ? String(selectedTeamId) : 'pool');
+  const [group, setGroup] = useState<string>(() => selectedTeamId != null ? String(selectedTeamId) : 'all');
   const [page, setPage] = useState(0);
   const [anchor, setAnchor] = useState<number | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const organizerOpen = useGame(s => s.organizerOpen);
   const game = useGame.getState;
   const w = sim.world, gang = sim.playerGang;
   const teamId = group === 'pool' ? null : Number(group);
   const team = teamId != null && gang.teamIds.includes(teamId) ? w.teams[teamId] : null;
-  const poolMode = !team;
-  const people: Person[] = (team
-    ? [team.lieutenantId, ...team.memberIds]
-    : gang.poolIds
+  const allIds = [...new Set([...gang.teamIds.flatMap(id => {
+    const t = w.teams[id]; return t ? [t.lieutenantId, ...t.memberIds] : [];
+  }), ...gang.poolIds])];
+  const people: Person[] = (group === 'all' ? allIds : team
+    ? [team.lieutenantId, ...team.memberIds] : gang.poolIds
   ).map(id => w.people[id])
     .filter((p): p is Person => !!p && p.gangId === gang.id && p.status !== 'dead');
   const { page: activePage, pageCount, slots } = hoodPage(people, page);
@@ -57,10 +61,12 @@ export function HoodsCommandBar() {
   const fighters = movable.filter(isFighter);
   const streetOrders = ownSelected.filter(p => !!p.streetOrder);
   const activePick = useGame(s => s.pickMode);
+  const loadout = allocateWeapons(w, allIds.map(id => w.people[id]).filter((p): p is Person => !!p));
+  const single = ownSelected.length === 1 ? ownSelected[0] : null;
 
   const showGroup = (key: string) => {
     setGroup(key); setPage(0); setAnchor(null);
-    if (key === 'pool') {
+    if (key === 'pool' || key === 'all') {
       game().selectPeople([]);
     } else {
       const t = w.teams[Number(key)];
@@ -73,11 +79,11 @@ export function HoodsCommandBar() {
     const next = updateHoodSelection(selectedIds, p.id, shownIds, anchor, modifiers);
     game().selectPeople(next);
     if (!modifiers.shiftKey) setAnchor(p.id);
-    if (!modifiers.ctrlKey && !modifiers.metaKey && !modifiers.shiftKey)
-      game().centreOnPerson(p.id);
+
   };
 
   const startCommand = (kind: LiveCommand) => {
+    if (activePick?.kind === 'streetOrder' && activePick.orderType === kind) { game().setPickMode(null); return; }
     const targeted = kind === 'kill' || kind === 'assault' || kind === 'tail';
     const actors = targeted ? fighters : movable;
     if (!actors.length) {
@@ -127,41 +133,19 @@ export function HoodsCommandBar() {
     openLiveBook();
   };
 
-  return (
-    <section className={`hood-command-bar${collapsed ? ' is-collapsed' : ''}`} aria-label="Hoods command bar">
-      <div className="hood-bar-header">
-        <strong className="hood-bar-title">HOODS <small>LIVE COMMAND</small></strong>
-        <div className="hood-crew-tabs" role="group" aria-label="Select a crew or the pool">
-          {gang.teamIds.map(id => {
-            const t = w.teams[id];
-            if (!t) return null;
-            return <button key={id} aria-pressed={!poolMode && team?.id === id}
-              onClick={() => showGroup(String(id))} title={`Select all members of ${t.name}`}>{t.name}</button>;
-          })}
-          <button aria-pressed={poolMode} onClick={() => showGroup('pool')}>Pool ({gang.poolIds.length})</button>
-        </div>
-        <div className="hood-bar-pages" aria-label="Hood pages">
-          <button disabled={activePage === 0} onClick={() => setPage(Math.max(0, activePage - 1))} aria-label="Previous eight hoods">‹</button>
-          <span>{activePage + 1} / {pageCount}</span>
-          <button disabled={activePage >= pageCount - 1} onClick={() => setPage(activePage + 1)} aria-label="Next eight hoods">›</button>
-        </div>
-        <button className="hood-bar-collapse" aria-expanded={!collapsed} aria-label={collapsed ? 'Expand Hoods bar' : 'Collapse Hoods bar'}
-          onClick={() => setCollapsed(!collapsed)}>{collapsed ? '▾ Expand' : '▴ Hide'}</button>
-      </div>
-      {!collapsed && <>
-        <div className="hood-bar-roster" role="group" aria-label="Eight Hoods slots">
-          {slots.map((p, index) => p ? <button key={p.id}
-            className="hood-bar-slot" aria-pressed={selectedIds.includes(p.id)}
-            aria-label={`Slot ${index + 1}: ${p.name}, ${personDuty(p)}`}
-            title={`${p.name} · ${p.role} · ${personDuty(p)} · Ctrl-click to multi-select; Shift-click for a range`}
-            onClick={e => choose(p, e)}>
-            <span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span>
-            <Portrait person={p} gang={gang} size={34}/>
-            <span className="hood-slot-text"><b>{p.name}</b><small>{personDuty(p)}</small></span>
-          </button> : <div className="hood-bar-empty" key={`empty-${index}`} aria-label={`Empty slot ${index + 1}`}>
-            <span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span><span>Empty</span>
-          </div>)}
-        </div>
+  const commandControls = <>
+    <div className="rts-selection-card">
+      {single ? <>
+        <div className="rts-selected-heading"><Portrait person={single} gang={gang} size={42}/><b>{single.name}</b></div>
+        <label>Health <meter min={0} max={100} value={Math.max(0, Math.min(100, single.hp))}/></label>
+        <label>Loyalty <meter min={0} max={100} value={single.loyalty}/></label>
+        {(['firearms','fists','driving','stealth'] as const).map(skill => <div className="rts-skill" key={skill}><span>{skill}</span><span title={String(single.skills[skill])}>{'★'.repeat(Math.round(single.skills[skill]))}{'☆'.repeat(5-Math.round(single.skills[skill]))}</span></div>)}
+        <div className="rts-equipment">{loadout.get(single.id) ? WEAPONS[loadout.get(single.id)!].name : 'Unarmed'} · {single.inVehicle ? 'In vehicle' : 'On foot'}</div>
+      </> : ownSelected.length ? <>
+        <b>{ownSelected.length} Selected</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
+        <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={e => choose(p,e)}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
+      </> : <><b>Gang readiness</b><small>{allIds.filter(id => w.people[id]?.status === 'active').length} available</small><button disabled={!gang.teamIds.length} onClick={() => showGroup(String(gang.teamIds[0]))}>Select crew</button></>}
+    </div>
         <div className="hood-bar-controls">
           <div className="hood-bar-selection">
             <b>{ownSelected.length} selected</b>
@@ -171,20 +155,20 @@ export function HoodsCommandBar() {
           </div>
           <div className="hood-bar-orders" role="group" aria-label="Live orders">
             {([
-              ['goTo','Move'],['enterBuilding','Enter building'],['guard','Guard'],['patrol','Patrol'],['tail','Tail'],
-              ['kill','Kill'],['assault','Assault'],
+              ['kill','Attack'],['guard','Guard'],['patrol','Patrol'],['goTo','Go To'],['enterBuilding','Enter Building'],['assault','Assault'],['tail','Tail'],
             ] as [LiveCommand,string][]).map(([kind,label]) =>
               <button key={kind} className="hood-action" disabled={kind === 'tail' || kind === 'kill' || kind === 'assault' ? !fighters.length : !movable.length}
                 aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === kind}
-                onClick={() => startCommand(kind)} title={kind === 'guard' ? 'Hold the position selected on the map' :
+                onClick={() => startCommand(kind)} onContextMenu={e => { e.preventDefault(); game().setPickMode(null); }} title={kind === 'guard' ? 'Hold the position selected on the map' :
                   kind === 'patrol' ? 'Keep travelling between current and selected positions' :
                   kind === 'tail' ? 'Follow a person selected on the street' :
                   kind === 'enterBuilding' ? 'Enter a gang-owned building and stay until given another command' :
                   kind === 'goTo' ? 'Move selected people to a location' : `${label} a selected target`}>{label}</button>)}
+            <button className="hood-action" onClick={() => openPanel('vehicles')}>Vehicle</button>
             <button className="hood-action hood-action-retreat" disabled={!movable.length} onClick={flee}
               title="Break off assignments and retreat to the nearest gang office">Flee / HQ</button>
-            <button className="hood-action" disabled={!streetOrders.length} onClick={stop}
-              title="Cancel selected live street orders; do not cancel planned weekly work">Stop</button>
+            <button className="hood-action" disabled={!streetOrders.length && activePick?.kind !== 'streetOrder'} onClick={() => { if (activePick?.kind === 'streetOrder') game().setPickMode(null); else stop(); }}
+              title="Cancel selected live street orders; do not cancel planned weekly work">Override / Stop</button>
           </div>
         </div>
         <div className="hood-bar-resources">
@@ -196,7 +180,36 @@ export function HoodsCommandBar() {
           <button onClick={() => openPanel('weapons')}>Weapons</button>
           <button onClick={() => openPanel('vehicles')}>Cars</button>
         </div>
-      </>}
+
+  </>;
+  return <>
+    <section className="hood-command-bar" aria-label="Hoods command bar">
+      <div className="hood-bar-header">
+        <select className="hood-crew-tabs" aria-label="Select a crew or the pool" value={group} onChange={e => showGroup(e.target.value)}>
+          <option value="all">All</option>
+          {gang.teamIds.map(id => w.teams[id] && <option key={id} value={String(id)}>{w.teams[id].name}</option>)}
+          <option value="pool">Pool ({gang.poolIds.length})</option>
+        </select>
+        <div className="hood-bar-pages" aria-label="Hood pages">
+          <button disabled={activePage === 0} onClick={() => setPage(Math.max(0, activePage - 1))} aria-label="Previous eight hoods">‹</button>
+          <span>{activePage + 1} / {pageCount}</span>
+          <button disabled={activePage >= pageCount - 1} onClick={() => setPage(activePage + 1)} aria-label="Next eight hoods">›</button>
+        </div>
+      </div>
+      <div className="hood-bar-roster" role="group" aria-label="Eight Hoods slots">
+        {slots.map((p, index) => p ? <button key={p.id} className="hood-bar-slot" aria-pressed={selectedIds.includes(p.id)}
+          aria-label={`Slot ${index + 1}: ${p.name}, ${personDuty(p)}`} title={`${p.name} · ${personDuty(p)} · Ctrl-click to multi-select; Shift-click for a range`}
+          onClick={e => choose(p, e)} onDoubleClick={() => game().centreOnPerson(p.id)}>
+          <span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span>
+          <Portrait person={p} gang={gang} size={30}/>
+          <span className="rts-slot-badges">{loadout.has(p.id) && <Icon name={`weapons/${loadout.get(p.id)}`} size={12}/>}
+          {p.inVehicle && <Icon name="vehicles/coupe" size={12}/>}
+          <i className="rts-activity-dot" title={personDuty(p)} data-duty={p.wanted > 0 ? 'police' : p.streetOrder?.type ?? (p.dest ? 'goTo' : p.buildingId != null ? 'inside' : 'idle')}/></span>
+          <span className="hood-slot-text"><b>{p.name}</b></span>
+        </button> : <div className="hood-bar-empty" key={`empty-${index}`} aria-label={`Empty slot ${index + 1}`}><span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span></div>)}
+      </div>
     </section>
-  );
+    {!organizerOpen && (weekPlanOpen ? <details className="rts-map-orders"><summary>Hood orders &amp; details</summary><div>{commandControls}</div></details> :
+      <aside className="rts-left-sidebar" aria-label="Live hood orders"><div className="rts-sidebar-scroll">{commandControls}</div>{sidebarFooter}</aside>)}
+  </>;
 }
