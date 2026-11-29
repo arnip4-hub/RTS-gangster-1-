@@ -81,6 +81,12 @@ export function useGameKeyboard() {
         else openLiveBook();
         return;
       }
+      if (!planning && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        if (s.organizerOpen) closeLiveBook();
+        else { s.setWeekPlanOpen(!s.weekPlanOpen); cameraApi.ref?.setZoom(s.weekPlanOpen ? VIEW_ZOOM.street : VIEW_ZOOM.plan); }
+        return;
+      }
       // The Organizer's sheets on their letters, and the week's street orders
       // and message boxes on the function keys.
       if (planning && !e.ctrlKey && !e.altKey) {
@@ -235,7 +241,8 @@ export function useGameKeyboard() {
           break;
         case 'f':
         case 'F':
-          cameraApi.ref?.flipView();
+          if (!planning && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) (document.querySelector('.rts-find') as HTMLButtonElement | null)?.click();
+          else cameraApi.ref?.flipView();
           break;
         case 'Escape':
           if (s.sheet) s.setSheet(null);
@@ -243,6 +250,7 @@ export function useGameKeyboard() {
           else if (s.specialistCard) s.cancelSpecialistCard();
           else if (!planning && s.organizerOpen && !s.pickMode) closeLiveBook();
           else if (!s.pickMode && s.messageBox) s.setMessageBox(null);
+          else if (!planning && s.weekPlanOpen && !s.pickMode) { s.setWeekPlanOpen(false); cameraApi.ref?.setZoom(VIEW_ZOOM.street); }
           else setPickMode(null);
           break;
         default:
