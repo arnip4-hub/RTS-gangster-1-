@@ -573,6 +573,15 @@ export function repeatOrder(w: WorldState, gangId: ID, archived: Order): ApiResu
 
 // ---------------------------------------------------------------- personnel
 
+export function payCrewBonus(w: WorldState, gangId: ID, personId: ID): ApiResult {
+  const gang = w.gangs[gangId], p = w.people[personId], amount = 100;
+  if (!gang || !p || p.gangId !== gangId || p.status !== 'active' || !gang.teamIds.some(id => w.teams[id]?.lieutenantId === personId)) return fail('Choose an active lieutenant.');
+  if (gang.cash < amount) return fail('You need $100 for this bonus.');
+  payCash(w, gang, 'wages', amount);
+  p.loyalty = Math.min(100, p.loyalty + 5);
+  return ok(`Paid ${p.name} a $100 bonus.`);
+}
+
 export function setPay(w: WorldState, personId: ID, pay: number): ApiResult {
   const p = w.people[personId];
   if (!p) return fail('No such person.');
