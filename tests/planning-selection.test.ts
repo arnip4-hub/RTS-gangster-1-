@@ -88,14 +88,15 @@ describe('planning map selection', () => {
     const blocks = activeBlocks(w), good = blocks.filter(b => blockOrderSites(w, g.id, card(), b.id).length);
     const bad = blocks.find(b => !blockOrderSites(w, g.id, card(), b.id).length)!;
     handleMapBox([good[0].id, bad.id]);
-    const extraSites = blockOrderSites(w, g.id, card(), good[1].id);
+    const single = good.find(b => b.id !== good[0].id && blockOrderSites(w, g.id, card(), b.id).length === 1)!;
+    const extraSites = blockOrderSites(w, g.id, card(), single.id);
     expect(extraSites).toHaveLength(1);
     const extra = extraSites[0]; hit(w.buildings[extra], true);
     expect(card().blockIds).toEqual([good[0].id]); expect(card().buildingIds).toEqual([extra]);
-    handleMapBox([good[1].id]);
+    handleMapBox([single.id]);
     expect(card().buildingIds).toEqual([]); expect(card().blockIds).toEqual([good[0].id]);
-    handleMapBox([good[1].id]);
-    expect(card().buildingIds).toEqual([]); expect(card().blockIds).toEqual([good[0].id, good[1].id]);
+    handleMapBox([single.id]);
+    expect(card().buildingIds).toEqual([]); expect(card().blockIds).toEqual([good[0].id, single.id]);
     expect(new Set(selected()).size).toBe(selected().length);
   });
 

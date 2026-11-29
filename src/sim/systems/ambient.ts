@@ -415,6 +415,16 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
     return false;
   }
 
+  // An official who has already reached their own front door is done for the
+  // night. Enter before considering an optional leisure trip: regenerated
+  // cities can assign different stable person IDs, but arriving home must not
+  // turn into an immediate drive back across town.
+  if (official && p.buildingId == null && !p.dest && dist(p.pos, buildingDoor(w, home)) < 5) {
+    delete p.leisureVisit;
+    enterHome(w, p, home);
+    return true;
+  }
+
   const day = Math.floor(campaignMinute(w) / FULL_DAY_MINUTES);
   const clock = w.minute % FULL_DAY_MINUTES;
   if (p.leisureVisit?.day !== day) delete p.leisureVisit;
