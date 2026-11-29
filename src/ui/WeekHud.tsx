@@ -29,6 +29,7 @@ import { MapAccess } from './MapAccess';
 import { closeLiveBook, openWeekSection, RTS_BOOK_LINKS } from './weekQuickNavigation';
 import { RightSheet } from './organizer/RightSheet';
 import { HoodsCommandBar } from './HoodsCommandBar';
+import { BusinessOverview } from './BusinessOverview';
 import { Minimap } from './Minimap';
 import { TaggedWindow } from './TaggedWindow';
 import { TutorialPanel } from './TutorialPanel';
@@ -41,7 +42,7 @@ import { personMapPosition } from '../sim/mapIntel';
 const CATEGORIES:Record<MessageCategory,{name:string;short:string;key:string}>={
   combat:{name:'Combat messages',short:'Combat',key:'F5'},
   police:{name:'Gangsters and Police messages',short:'Police',key:'F6'},
-  failed:{name:'Failed Order messages',short:'Failed',key:'F7'},
+  failed:{name:'Failed Order messages',short:'Failed',key:'Shift+F7'},
   waiting:{name:'Waiting and Priority messages',short:'Waiting',key:'F8'},
 };
 const OVERLAYS:{id:OverlayKind;label:string;caption:string}[]=[
@@ -63,6 +64,7 @@ function currentOrder(p:Person,w:WorldState) {
 export function WeekHud() {
   const sim=useGame(s=>s.sim)!;
   const organizerOpen=useGame(s=>s.organizerOpen);
+  const businessOpen=useGame(s=>s.businessOverviewOpen);
   const organizerTab=useGame(s=>s.organizerTab);
   const sheet=useGame(s=>s.sheet);
   const weekPlanOpen=useGame(s=>s.weekPlanOpen);
@@ -136,6 +138,7 @@ export function WeekHud() {
     </div>}
   </div>;
   return <div className="classic-hud">
+    {businessOpen && <BusinessOverview/>}
     <header className="rts-top-bar">
       <div className="rts-time-pod">
         <div className="rts-time-readout"><strong>{weekTime24(w.minute,!!w.options.continuousTime)}</strong><span>{WEEK_DAYS[dayIndex(w.minute,!!w.options.continuousTime)].toUpperCase()} · WK {w.week}</span><b><MoneyRoll value={gang.cash}/></b></div>
@@ -148,8 +151,8 @@ export function WeekHud() {
       </div>
       <HoodsCommandBar sidebarFooter={sidebarFooter}/>
       <nav className="rts-book-links" aria-label="Organizer shortcuts">
-        {RTS_BOOK_LINKS.map(({id,label})=><button key={id} type="button" className="week-quick-button" aria-pressed={organizerOpen&&organizerTab===id}
-          title={`Open ${label} in the Organizer`} onClick={()=>openWeekSection(id)}><Icon name={`tabs/${id}`} size={13}/><span>{label}</span></button>)}
+        {RTS_BOOK_LINKS.map(({id,label})=><button key={id} type="button" className="week-quick-button" aria-pressed={id==='businesses'?businessOpen:organizerOpen&&organizerTab===id}
+          title={id==='businesses'?'Open Business Overview (B / F7)':`Open ${label} in the Organizer`} onClick={()=>openWeekSection(id)}><Icon name={id==='businesses'?'orders/runBusiness':`tabs/${id}`} size={13}/><span>{label}</span></button>)}
       </nav>
       <nav className="rts-system" aria-label="System controls">
         <MapAccess className="interface-map-search rts-find" label="⌕ Find [F]"/>
@@ -165,7 +168,7 @@ export function WeekHud() {
         <InterfaceButton label="Street View" icon="orders/explore" caption="Street" aria-pressed={view==='street'} title="Street View (Page Up)" onClick={()=>zoom('street')}/>
         <InterfaceButton label="Rooftop View" glyph="▱" caption="Rooftop" aria-pressed={view==='roof'} title="Rooftop View (Home)" onClick={()=>zoom('roof')}/>
         <InterfaceButton label="Automatic cutaway" icon="orders/setUpBusiness" caption="Cutaway" aria-pressed={autoCut} onClick={()=>state().setAutoLowerRoofs(!autoCut)}/>
-        <InterfaceButton label={removed?'Restore buildings':'Remove buildings'} icon="orders/buyPremises" caption={removed?'Restore':'Remove'} aria-pressed={removed} title="Remove or restore buildings (B)" onClick={()=>cameraApi.ref?.toggleBuildingsRemoved()}/>
+        <InterfaceButton label={removed?'Restore buildings':'Remove buildings'} icon="orders/buyPremises" caption={removed?'Restore':'Remove'} aria-pressed={removed} title="Remove or restore buildings (Shift+B)" onClick={()=>cameraApi.ref?.toggleBuildingsRemoved()}/>
         <InterfaceButton label="Reverse view" glyph="↔" caption="Reverse" aria-pressed={flipped} title="Reverse view (Shift+F)" onClick={()=>cameraApi.ref?.flipView()}/>
       </div>
       {view==='roof' && <div className="rts-roof-overlays">{OVERLAYS.map(o=><InterfaceButton key={o.id} label={o.label} icon={`overlays/${o.id}`} caption={o.caption} aria-pressed={overlays.includes(o.id)} onClick={()=>state().toggleOverlay(o.id)}/>)}
