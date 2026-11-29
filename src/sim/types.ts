@@ -516,6 +516,8 @@ export interface Building {
   reportedOwners?: Record<ID, ID>;
   guardIds: ID[];
   isHQ: boolean;
+  /** Gross daily advances, before the manager's skim; interimIncome is the net amount paid. */
+  interimGross?: number;
 }
 
 export type OrderGroup = 'business' | 'personnel' | 'minor' | 'violent';
@@ -581,6 +583,7 @@ export interface SpecialistJob {
   result: string;
   paused?: boolean;
   auditBuildingId?: ID;
+  auditTourId?: ID;
 }
 
 export interface OrderOptions {
