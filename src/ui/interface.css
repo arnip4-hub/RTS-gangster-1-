@@ -580,3 +580,7 @@
   .classic-hud .rts-top-bar .hood-bar-roster { gap:1px; }
 }
 @media (max-width:900px) { .classic-hud .rts-top-bar { overflow-x:auto; } .classic-hud .rts-top-bar .hood-command-bar { min-width:350px; } }
+
+.rts-equipment { display:grid; gap:2px; }
+.rts-equipment span { display:flex; gap:3px; align-items:center; }
+.working-interface .building-dispatch { top:82px; bottom:auto; max-height:calc(100dvh - 132px); }
