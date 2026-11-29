@@ -389,6 +389,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
   if (!Number.isSafeInteger(w.nextId) || w.nextId < 1 || Object.values(candidate.sequences).some(n => !Number.isSafeInteger(n) || n < 1)) throw Error('Save has invalid sequence counters.');
   for (const j of Object.values(w.specialistJobs ?? {})) {
     if (!w.gangs[j.gangId] || !w.people[j.actorId] || (j.targetPersonId != null && !w.people[j.targetPersonId]) ||
+      (j.auditBuildingId != null && (j.type !== 'audit' || !w.buildings[j.auditBuildingId])) ||
       j.blockIds.some(id => !w.blocks[id]) || !ids(j.visitedPersonIds) || j.visitedPersonIds.some(id => !w.people[id]) ||
       !Number.isInteger(j.week) || j.week < 1 || j.week > w.week || j.quotedPrice < 0 || j.workLeft < 0 ||
       (j.progressMinutes != null && (!Number.isFinite(j.progressMinutes) || j.progressMinutes < 0)) ||
@@ -397,6 +398,15 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
         (['queued', 'travelling', 'working'].includes(j.state) && !w.crimes.some(c => c.id === j.crimeId)))) ||
       (j.targetPersonId == null && j.type !== 'investigateCrime' && (j.type !== 'employPolice' || !j.blockIds.length)))
       throw Error('Save has an invalid specialist job.');
+  }
+  for (const [key, r] of Object.entries(w.auditRecords ?? {})) {
+    if (!w.gangs[r.gangId] || !w.people[r.targetPersonId] || r.week < 1 || r.week > w.week || r.minute < 0 ||
+      r.declared > r.gross || r.withheld < 0 || r.skimRate < 0 || r.skimRate > 1 ||
+      (r.scope === 'premise' ? r.buildingId == null || !w.buildings[r.buildingId] || key !== `building:${r.buildingId}` : r.buildingId != null || key !== `person:${r.targetPersonId}`)) throw Error('Save has an invalid audit record.');
+  }
+  for (const [key, t] of Object.entries(w.auditTakings ?? {})) {
+    if (!w.people[t.targetPersonId] || t.week < 1 || t.week > w.week || t.declared > t.gross ||
+      !(key === `person:${t.targetPersonId}` || (key.startsWith('building:') && w.buildings[Number(key.slice(9))]))) throw Error('Save has invalid scoped audit takings.');
   }
   for (const [id, t] of Object.entries(w.personTakings ?? {})) {
     // Businesses can run at a loss; skimming still cannot increase what is handed over.
