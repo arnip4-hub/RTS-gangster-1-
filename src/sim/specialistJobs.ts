@@ -321,6 +321,7 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     if (j.paused) continue;
     if (j.state === 'queued') {
       j.state = 'travelling'; actor.buildingId = null; clearDestination(actor);
+      if (j.type === 'audit' && actor.vehicleKey) dismount(w, actor);
       const office = allBuildings(w).find(b => b.ownerGangId === gang.id && b.isHQ && dist(w.lots[b.lotId].center, actor.pos) < 2);
       if (office) actor.pos = buildingDoor(w, office);
       actor.inVehicle=false;
@@ -404,8 +405,7 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
 
 export function settleSpecialistJobs(w: WorldState): void {
   for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j)) {
-    // Visits already in progress continue into the next RTS week. An audit is
-    // still tied to this week's books and must close with its report.
+    // In continuous RTS, unfinished inspections and visits continue into the next week.
     if (w.options.continuousTime) continue;
     if (j.type === 'employPolice' && j.completed > 0) finish(w, j, 'done', `${j.completed} officers employed before the end of the week.`);
     else finish(w, j, 'failed', 'The visit was not completed before the end of the week.');
