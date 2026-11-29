@@ -73,8 +73,10 @@ export function queueAuditTour(w: WorldState, gangId: ID, targets: AuditTourTarg
     else for (const b of allBuildings(w)) if (b.ownerGangId === gangId && b.managerId === p.id) add(p, b.id);
   }
   if (!candidates.length) return pending.length && !skipped ? { ok: true, message: 'Those audit stops are already queued.' } : { ok: false, error: 'No eligible targets; choose managed premises or current lieutenants.' };
+  const tourId = pending[0]?.auditTourId ?? pending[0]?.id ?? w.nextId;
+  for (const j of pending) j.auditTourId ??= tourId;
   for (const { person, buildingId } of candidates) {
-    const job: SpecialistJob = { id: newId(w), gangId, actorId: actor.id, week: w.week, type: 'audit', targetPersonId: person.id,
+    const job: SpecialistJob = { id: newId(w), gangId, actorId: actor.id, week: w.week, type: 'audit', auditTourId: tourId, targetPersonId: person.id,
       ...(buildingId == null ? {} : { auditBuildingId: buildingId }), blockIds: [], state: 'queued', quotedPrice: 0, workLeft: 0, visitedPersonIds: [], completed: 0, patrolIndex: 0, targetPos: null, result: '' };
     (w.specialistJobs ??= {})[job.id] = job;
   }
@@ -245,7 +247,7 @@ function approach(w: WorldState, actor: Person, j: SpecialistJob, to: Vec2, minu
   return false;
 }
 
-function visitDestination(w: WorldState, j: SpecialistJob, p: Person): Vec2 {
+export function visitDestination(w: WorldState, j: SpecialistJob, p: Person): Vec2 {
   const b = j.auditBuildingId == null ? undefined : w.buildings[j.auditBuildingId];
   return b ? buildingDoor(w, b) : visitPosition(w, p);
 }
@@ -263,6 +265,7 @@ function completeAudit(w: WorldState, j: SpecialistJob, p: Person): string {
   const rate = withheld > 0 && gross > 0 ? Math.min(1, withheld / gross) : liveRate;
   (w.auditRecords ??= {})[key] = { gangId: j.gangId, week: w.week, minute: w.minute, targetPersonId: p.id,
     ...(j.auditBuildingId == null ? {} : { buildingId: j.auditBuildingId }), scope: j.auditBuildingId == null ? 'lieutenant' : 'premise', gross, declared, withheld, skimRate: rate, estimated };
+  delete w.auditTargets[j.gangId];
   w.auditResults[j.gangId] = { personId: p.id, brought: gross, declared };
   const label = j.auditBuildingId == null ? p.name + ' (crew)' : p.name + ' (premise #' + j.auditBuildingId + ')';
   return `${label}: ${withheld > 0 ? `SKIMMING ${Math.round(rate * 100)}% — ${withheld} withheld!` : estimated ? `Estimated skimming risk ${Math.round(rate * 100)}%; no withheld receipts confirmed.` : 'Clean — 0% skim.'}`;
