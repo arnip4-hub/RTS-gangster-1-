@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { act, useGame } from '../app/store';
-import { cancelAuditTour, demote, orderAuditTour, payCrewBonus, recallManager, sackManager, sackPerson } from '../sim/api';
+import { cancelAuditTour, demote, orderAuditTour, payCrewBonus, recallManager, sackManager, sackPerson, type ApiResult } from '../sim/api';
 import { businessCarryingCost } from '../sim/businessState';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { VEHICLES } from '../sim/constants';
 import { auditJobKey, auditWorkMinutes, specialistJobActive, specialistTargetEligible } from '../sim/specialistJobs';
+import type { Sim } from '../sim/sim';
 import type { AuditRecord, Building, Person, Team } from '../sim/types';
 import { dayIndex, dist, money, placeName, buildingDoor } from '../sim/world';
 import { streetLocation } from '../sim/cityLayout';
@@ -88,7 +89,7 @@ export function BusinessOverview() {
     useGame.getState().notify(act(s=>orderAuditTour(s.world,gang.id,{buildingIds:list.flatMap(r=>r.building?[r.building.id]:[]),personIds:list.flatMap(r=>!r.building&&r.person?[r.person.id]:[])}))!);
     setSelected([]);
   };
-  const mutate = (fn: Parameters<typeof act>[0]) => { const result=act(fn); if(result) useGame.getState().notify(result); };
+  const mutate = (fn: (s: Sim) => ApiResult) => { const result=act(fn); if(result) useGame.getState().notify(result); };
   const locate = (r:LedgerRow) => {
     closeBusinessOverview(); closeLiveBook(); const s=useGame.getState(); s.setPlanningView('city');
     if(r.building){s.selectBuilding(r.building.id);s.requestCamera(w.lots[r.building.lotId].center);}
