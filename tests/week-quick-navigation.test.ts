@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { useGame } from '../src/app/store';
-import { closeLiveBook, openLiveBook, openWeekSection, WEEK_QUICK_LINKS, RTS_BOOK_LINKS } from '../src/ui/weekQuickNavigation';
+import { closeLiveBook, openLiveBook, openWeekSection, WEEK_QUICK_LINKS, RTS_BOOK_LINKS, ACCOUNTANT_SUBTABS, closeBusinessOverview } from '../src/ui/weekQuickNavigation';
 
 afterEach(() => useGame.setState({
-  organizerTab: 'lieutenants', organizerOpen: false, organizerCollapsed: false,
+  organizerTab: 'lieutenants', organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false,
   planningView: 'city', weekPlanOpen: false, jobCard: null, pickMode: null, specialistCard: null,
 }));
 
@@ -16,7 +16,7 @@ describe('working week top-bar navigation', () => {
   });
 
   it('keeps the six live Book controls in the fixed grid order', () => {
-    expect(RTS_BOOK_LINKS.map(link => link.id)).toEqual(['lieutenants','accountant','lawyer','diplomacy','newspaper','graphs']);
+    expect(RTS_BOOK_LINKS.map(link => link.id)).toEqual(['lieutenants','accountant','lawyer','diplomacy','newspaper','businesses']);
     expect(new Set(RTS_BOOK_LINKS.map(link => link.id)).size).toBe(6);
   });
 
@@ -36,6 +36,14 @@ describe('working week top-bar navigation', () => {
       expect(state.weekPlanOpen).toBe(true);
     },
   );
+
+  it('opens Businesses independently and puts Graphs inside Accountant', () => {
+    openWeekSection('businesses');
+    expect(useGame.getState().businessOverviewOpen).toBe(true);
+    expect(ACCOUNTANT_SUBTABS).toEqual(['Finances & Tax','Graphs']);
+    closeBusinessOverview();
+    expect(useGame.getState().businessOverviewOpen).toBe(false);
+  });
 
   it('switches pages through the same store action as the journal tabs', () => {
     openWeekSection('graphs');
