@@ -85,7 +85,7 @@ export function WeekHud() {
   const state=useGame.getState;
   const worldRef=useRef(w);worldRef.current=w;
   useEffect(()=>{
-    const sync=()=>{const city=cameraApi.ref;if(city){setView(useGame.getState().weekPlanOpen?'plan':viewForZoom(city.getZoom()));setRemoved(city.areBuildingsRemoved());setFlipped(city.isFlipped());setPlace(streetLocation(worldRef.current,city.getTarget()));}};
+    const sync=()=>{const city=cameraApi.ref;if(city){setView(useGame.getState().weekPlanOpen?'plan':viewForZoom(city.getZoom()));setRemoved(city.areBuildingsRemoved());setFlipped(city.isFlipped());setPlace(streetLocation(worldRef.current,cameraApi.hoverPoint??city.getTarget()));}};
     sync();const timer=window.setInterval(sync,150);return ()=>clearInterval(timer);
   },[]);
   const latest=w.messages.at(-1)?.id??0;
