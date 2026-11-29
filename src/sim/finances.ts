@@ -7,11 +7,16 @@ export function skimRate(loyalty: number, organization: number): number {
   return Math.min(.4, Math.max(0, (60 - loyalty) / 260) + Math.max(0, (3 - organization) * .02));
 }
 
-export function recordTakings(w: WorldState, personId: ID, gross: number, declared: number): void {
+export function recordTakings(w: WorldState, personId: ID, gross: number, declared: number, scopeKey?: string): void {
   w.personTakings ??= {};
   const old = w.personTakings[personId];
   const entry = old?.week === w.week ? old : { week: w.week, gross: 0, declared: 0 };
   entry.gross += gross; entry.declared += declared; w.personTakings[personId] = entry;
+  if (scopeKey) {
+    const ledger = (w.auditTakings ??= {}), prior = ledger[scopeKey];
+    const scoped = prior?.week === w.week && prior.targetPersonId === personId ? prior : { week: w.week, gross: 0, declared: 0, targetPersonId: personId };
+    scoped.gross += gross; scoped.declared += declared; ledger[scopeKey] = scoped;
+  }
 }
 
 /** The lieutenant handles the crew's takings, using the same skimming rule as managers. */
@@ -21,7 +26,7 @@ export function receiveOrderCash(w: WorldState, gang: Gang, order: Order, kind: 
   // The original city uses the original greed skim (0x48E140).
   const rate = !collector ? 0 : w.cityLayout?.original ? originalSkimFraction(collector, gang.id) : skimRate(collector.loyalty, collector.skills.organization);
   const declared = collector && gross > 0 ? Math.round(gross * (1 - rate)) : gross;
-  if (collector) recordTakings(w, collector.id, gross, declared);
+  if (collector) recordTakings(w, collector.id, gross, declared, `person:${collector.id}`);
   receiveCash(w, gang, kind, declared);
   return declared;
 }

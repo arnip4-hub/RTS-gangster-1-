@@ -11,18 +11,21 @@ import { dismount, sendHome, startStaffJourney, vehicleOf } from './transport';
 import type { Gang, ID, Person, SpecialistJob, Vec2, WorldState } from './types';
 import { allBuildings, buildingDoor, dist } from './world';
 import { quitGangPayroll } from './payrollMark';
+import { skimRate } from './finances';
+import { originalSkimFraction } from './originalWages';
 
 export const SPECIALIST_JOB_NAMES = { audit: 'Audit', bribeOfficials: 'Bribe Officials', employPolice: 'Employ Police', investigateCrime: 'Investigate case' };
 export const specialistJobActive = (j: SpecialistJob) => ['queued', 'travelling', 'working'].includes(j.state);
 const roleFor = (j: Pick<SpecialistJob, 'type'>) => j.type === 'audit' ? 'accountant' : 'lawyer';
-const workMinutes = (j: SpecialistJob) => j.type === 'audit' ? 30 : 5;
+export const auditWorkMinutes = (actor: Person) => actor.skills.business >= 4 ? 20 : 30;
+const workMinutes = (j: SpecialistJob, actor: Person) => j.type === 'audit' ? auditWorkMinutes(actor) : 5;
 export const CRIME_INQUIRY_REQUIRED_MINUTES = 30;
 const CRIME_INQUIRY_PROGRESS_PER_GAME_MINUTE = 1;
 
-/** The inspection is followed by bookkeeping at HQ until Friday's report. */
+/** Only pending inspections reserve the accountant. */
 export function reservedAudit(w: WorldState, gangId: ID): SpecialistJob | undefined {
   return Object.values(w.specialistJobs ?? {}).find(j => j.gangId === gangId && j.week === w.week &&
-    j.type === 'audit' && (specialistJobActive(j) || j.state === 'done'));
+    j.type === 'audit' && specialistJobActive(j));
 }
 
 export function specialistTargetEligible(w: WorldState, gangId: ID, type: SpecialistJob['type'], p: Person): boolean {
@@ -43,7 +46,52 @@ function availableLawyerForJob(w: WorldState, gang: Gang): Person | undefined {
   return alreadyWorking ? undefined : lawyer;
 }
 
+export interface AuditTourTargets { buildingIds?: ID[]; personIds?: ID[] }
+export function auditJobKey(j: SpecialistJob): string {
+  return j.auditBuildingId == null ? `person:${j.targetPersonId}` : `building:${j.auditBuildingId}`;
+}
+export function queueAuditTour(w: WorldState, gangId: ID, targets: AuditTourTargets): ApiResult {
+  const gang = w.gangs[gangId], actor = gang && availableSpecialist(w, gang, 'accountant');
+  if (!actor) return { ok: false, error: 'You need an available accountant.' };
+  const pending = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gangId && j.type === 'audit' && specialistJobActive(j));
+  const keys = new Set(pending.map(auditJobKey));
+  const candidates: { person: Person; buildingId?: ID }[] = [];
+  let skipped = 0;
+  const add = (p: Person, buildingId?: ID) => {
+    const key = buildingId == null ? `person:${p.id}` : `building:${buildingId}`;
+    if (!keys.has(key)) { keys.add(key); candidates.push({ person: p, buildingId }); }
+  };
+  for (const id of new Set(targets.buildingIds ?? [])) {
+    const b = w.buildings[id], p = b?.managerId == null ? undefined : w.people[b.managerId];
+    if (!b || b.ownerGangId !== gangId || !p || !specialistTargetEligible(w, gangId, 'audit', p)) { skipped++; continue; }
+    add(p, b.id);
+  }
+  for (const id of new Set(targets.personIds ?? [])) {
+    const p = w.people[id];
+    if (!p || !specialistTargetEligible(w, gangId, 'audit', p)) { skipped++; continue; }
+    if (gang.teamIds.some(id => w.teams[id]?.lieutenantId === p.id)) add(p);
+    else for (const b of allBuildings(w)) if (b.ownerGangId === gangId && b.managerId === p.id) add(p, b.id);
+  }
+  if (!candidates.length) return pending.length && !skipped ? { ok: true, message: 'Those audit stops are already queued.' } : { ok: false, error: 'No eligible targets; choose managed premises or current lieutenants.' };
+  const tourId = pending[0]?.auditTourId ?? pending[0]?.id ?? w.nextId;
+  for (const j of pending) j.auditTourId ??= tourId;
+  for (const { person, buildingId } of candidates) {
+    const job: SpecialistJob = { id: newId(w), gangId, actorId: actor.id, week: w.week, type: 'audit', auditTourId: tourId, targetPersonId: person.id,
+      ...(buildingId == null ? {} : { auditBuildingId: buildingId }), blockIds: [], state: 'queued', quotedPrice: 0, workLeft: 0, visitedPersonIds: [], completed: 0, patrolIndex: 0, targetPos: null, result: '' };
+    (w.specialistJobs ??= {})[job.id] = job;
+  }
+  delete w.auditTargets[gangId];
+  return { ok: true, message: `${actor.name}: ${candidates.length} audit stop(s) queued.${skipped ? ` ${skipped} unavailable or unmanaged targets skipped.` : ''}` };
+}
+export function cancelAuditTour(w: WorldState, gangId: ID): ApiResult {
+  const jobs = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gangId && j.type === 'audit' && specialistJobActive(j));
+  if (!jobs.length) return { ok: false, error: 'No pending audit tour.' };
+  for (const j of jobs.filter(j => j.state === 'queued')) cancelSpecialistJob(w, gangId, j.id);
+  for (const j of jobs.filter(j => specialistJobActive(j))) cancelSpecialistJob(w, gangId, j.id);
+  return { ok: true, message: 'Audit tour cancelled.' };
+}
 export function queueSpecialistJob(w: WorldState, gangId: ID, type: SpecialistJob['type'], targetPersonId: ID | null, blockIds: ID[] = []): ApiResult {
+  if (type === 'audit') return queueAuditTour(w, gangId, { personIds: targetPersonId == null ? [] : [targetPersonId] });
   if (type === 'investigateCrime') return { ok: false, error: 'Choose a reported crime from the lawyer’s investigations.' };
   const gang = w.gangs[gangId];
   if (!gang) return { ok: false, error: 'No such gang.' };
@@ -58,16 +106,13 @@ export function queueSpecialistJob(w: WorldState, gangId: ID, type: SpecialistJo
   const price = type === 'bribeOfficials' ? bribePrice(w, target!, gangId) : 0;
   if (price > gang.cash) return { ok: false, error: `That will cost ${price.toLocaleString('en-US')}.` };
   const pending = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gangId && j.week === w.week && specialistJobActive(j));
-  const audit = type === 'audit' ? reservedAudit(w, gangId) : null;
-  if (audit && audit.state !== 'queued') return { ok: false, error: 'Audit reserves the accountant for the whole week. The report is due at week\'s end.' };
-  if (pending.filter(j => j.actorId === actor.id).length >= 16 && !audit) return { ok: false, error: 'That specialist already has a full job list.' };
+  if (pending.filter(j => j.actorId === actor.id).length >= 16) return { ok: false, error: 'That specialist already has a full job list.' };
   if (type === 'employPolice' && pending.some(j => j.type === type && j.targetPersonId === targetPersonId && j.blockIds.join() === blocks.join()))
     return { ok: true, message: 'That police visit is already scheduled.' };
-  const job: SpecialistJob = { id: audit?.id ?? newId(w), gangId, actorId: actor.id, week: w.week, type,
+  const job: SpecialistJob = { id: newId(w), gangId, actorId: actor.id, week: w.week, type,
     targetPersonId, blockIds: blocks, state: 'queued', quotedPrice: price, workLeft: 0, visitedPersonIds: [],
     completed: 0, patrolIndex: 0, targetPos: null, result: '' };
   (w.specialistJobs ??= {})[job.id] = job;
-  if (type === 'audit') w.auditTargets[gangId] = targetPersonId!;
   return { ok: true, message: `${SPECIALIST_JOB_NAMES[type]} scheduled for ${actor.name}${price ? '; payment is due at the visit' : ''}.` };
 }
 
@@ -100,7 +145,8 @@ function home(w: WorldState, gang: Gang, actor: Person): void {
 function finish(w: WorldState, j: SpecialistJob, state: 'done' | 'failed' | 'cancelled', message: string): void {
   j.state = state; j.result = message;
   const gang = w.gangs[j.gangId], actor = w.people[j.actorId];
-  if (actor && gang && actor.gangId === gang.id && !actor.streetOrder) home(w, gang, actor);
+  const moreStops = j.type === 'audit' && Object.values(w.specialistJobs ?? {}).some(other => other.id !== j.id && other.actorId === j.actorId && other.type === 'audit' && specialistJobActive(other));
+  if (actor && gang && actor.gangId === gang.id && !actor.streetOrder && !moreStops) home(w, gang, actor);
   if (j.type === 'audit' && state !== 'done') delete w.auditTargets[j.gangId];
   // The player's report: a rival's lawyer and accountant work in private.
   if (gang?.isPlayer) w.weekLog.push(`${SPECIALIST_JOB_NAMES[j.type]}: ${message}`);
@@ -141,7 +187,7 @@ export function setSpecialistWaiting(w: WorldState, gangId: ID, jobId: ID, waiti
 export function specialistVisitTargets(w: WorldState): Set<ID> {
   const people = new Set<ID>();
   for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j) &&
-    !j.paused && (j.state === 'working' || j.state === 'travelling') && j.targetPersonId != null) people.add(j.targetPersonId);
+    !j.paused && (j.state === 'working' || j.state === 'travelling') && j.targetPersonId != null && j.auditBuildingId == null) people.add(j.targetPersonId);
   return people;
 }
 
@@ -149,7 +195,7 @@ export function specialistParticipants(w: WorldState): Set<ID> {
   const people = new Set<ID>();
   for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j)) {
     people.add(j.actorId);
-    if (!j.paused && j.state === 'working' && j.targetPersonId != null) people.add(j.targetPersonId);
+    if (!j.paused && j.state === 'working' && j.targetPersonId != null && j.auditBuildingId == null) people.add(j.targetPersonId);
   }
   return people;
 }
@@ -201,9 +247,45 @@ function approach(w: WorldState, actor: Person, j: SpecialistJob, to: Vec2, minu
   return false;
 }
 
+export function visitDestination(w: WorldState, j: SpecialistJob, p: Person): Vec2 {
+  const b = j.auditBuildingId == null ? undefined : w.buildings[j.auditBuildingId];
+  return b ? buildingDoor(w, b) : visitPosition(w, p);
+}
+function completeAudit(w: WorldState, j: SpecialistJob, p: Person): string {
+  const key = auditJobKey(j), scoped = w.auditTakings?.[key];
+  const managed = allBuildings(w).filter(b => b.ownerGangId === j.gangId && b.managerId === p.id);
+  const isLt = w.gangs[j.gangId].teamIds.some(id => w.teams[id]?.lieutenantId === p.id);
+  const legacy = (j.auditBuildingId == null ? managed.length === 0 : managed.length === 1 && !isLt) && !w.auditTakings ? w.personTakings?.[p.id] : undefined;
+  const ledger = scoped?.targetPersonId === p.id ? scoped : legacy;
+  const gross = ledger?.week === w.week ? ledger.gross : 0;
+  const declared = ledger?.week === w.week ? ledger.declared : 0;
+  const withheld = Math.max(0, gross - declared);
+  const liveRate = w.cityLayout?.original ? originalSkimFraction(p, j.gangId) : skimRate(p.loyalty, p.skills.organization);
+  const estimated = withheld === 0 && liveRate > 0;
+  const rate = withheld > 0 && gross > 0 ? Math.min(1, withheld / gross) : liveRate;
+  (w.auditRecords ??= {})[key] = { gangId: j.gangId, week: w.week, minute: w.minute, targetPersonId: p.id,
+    ...(j.auditBuildingId == null ? {} : { buildingId: j.auditBuildingId }), scope: j.auditBuildingId == null ? 'lieutenant' : 'premise', gross, declared, withheld, skimRate: rate, estimated };
+  delete w.auditTargets[j.gangId];
+  w.auditResults[j.gangId] = { personId: p.id, brought: gross, declared };
+  const label = j.auditBuildingId == null ? p.name + ' (crew)' : p.name + ' (premise #' + j.auditBuildingId + ')';
+  return `${label}: ${withheld > 0 ? `SKIMMING ${Math.round(rate * 100)}% — ${withheld} withheld!` : estimated ? `Estimated skimming risk ${Math.round(rate * 100)}%; no withheld receipts confirmed.` : 'Clean — 0% skim.'}`;
+}
 export function tickSpecialistJobs(w: WorldState, minutes: number): void {
   const activeActors = new Set<ID>();
-  for (const j of Object.values(w.specialistJobs ?? {})) {
+  const jobs = Object.values(w.specialistJobs ?? {}).filter(specialistJobActive);
+  const audits = jobs.filter(j => j.type === 'audit');
+  const others = jobs.filter(j => j.type !== 'audit');
+  const route = (j: SpecialistJob) => {
+    const p = j.targetPersonId == null ? undefined : w.people[j.targetPersonId];
+    return p ? visitDestination(w, j, p) : w.people[j.actorId]?.pos;
+  };
+  audits.sort((a, b) => {
+    if (a.actorId !== b.actorId) return a.actorId - b.actorId;
+    if ((a.state === 'queued') !== (b.state === 'queued')) return a.state === 'queued' ? 1 : -1;
+    const origin = w.people[a.actorId]?.pos, pa = route(a), pb = route(b);
+    return origin && pa && pb ? dist(origin, pa) - dist(origin, pb) || a.id - b.id : a.id - b.id;
+  });
+  for (const j of [...others, ...audits]) {
     if (j.type === 'investigateCrime' && j.week < w.week && specialistJobActive(j)) {
       j.week = w.week;
     }
@@ -223,6 +305,7 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
       if (alternate) { j.actorId = -1; continue; }
     }
     if (actor && activeActors.has(actor.id)) {
+      if (j.type === 'audit') continue;
       const pendingLongInquiry = Object.values(w.specialistJobs ?? {}).find(other => other !== j && other.gangId === j.gangId &&
         other.type === 'investigateCrime' && specialistJobActive(other) && other.actorId === actor.id);
       if (pendingLongInquiry && j.type !== 'investigateCrime') continue;
@@ -243,6 +326,7 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     if (j.paused) continue;
     if (j.state === 'queued') {
       j.state = 'travelling'; actor.buildingId = null; clearDestination(actor);
+      if (j.type === 'audit' && actor.vehicleKey) dismount(w, actor);
       const office = allBuildings(w).find(b => b.ownerGangId === gang.id && b.isHQ && dist(w.lots[b.lotId].center, actor.pos) < 2);
       if (office) actor.pos = buildingDoor(w, office);
       actor.inVehicle=false;
@@ -300,19 +384,20 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
         continue;
       }
     }
-    if (!target || !specialistTargetEligible(w, gang.id, j.type, target)) { finish(w, j, 'failed', 'The person to visit is no longer available.'); continue; }
+    const premise = j.auditBuildingId == null ? undefined : w.buildings[j.auditBuildingId];
+    if (!target || !specialistTargetEligible(w, gang.id, j.type, target) || (j.auditBuildingId != null && (!premise || premise.ownerGangId !== gang.id || premise.managerId !== target.id))) { finish(w, j, 'failed', 'The person or assigned premise manager is no longer available.'); continue; }
     // A live order or emergency can move the subject during a meeting.
     // Resume pursuit without discarding the inspection already performed.
-    if (j.state === 'working' && dist(actor.pos, visitPosition(w, target)) > 3) j.state = 'travelling';
+    if (j.state === 'working' && dist(actor.pos, visitDestination(w, j, target)) > 3) j.state = 'travelling';
     if (j.state === 'travelling') {
-      if (approach(w, actor, j, visitPosition(w, target), minutes)) { j.state = 'working'; if (j.workLeft <= 0) j.workLeft = workMinutes(j); }
+      if (approach(w, actor, j, visitDestination(w, j, target), minutes)) { j.state = 'working'; if (j.workLeft <= 0) j.workLeft = workMinutes(j, actor); }
       continue;
     }
     j.workLeft = Math.max(0, j.workLeft - minutes);
     if (j.workLeft > 0) continue;
     const result = j.type === 'bribeOfficials' ? completeOfficialBribe(w, gang.id, target, j.quotedPrice)
       : j.type === 'employPolice' ? completePoliceEmployment(w, gang.id, target)
-      : { ok: true as const, message: `${target.name}'s books were inspected. The Audit report will be ready at week's end.` };
+      : { ok: true as const, message: completeAudit(w, j, target) };
     if (!result.ok) { finish(w, j, 'failed', result.error); continue; }
     j.completed++; j.visitedPersonIds.push(target.id);
     if (areaTour) {
@@ -325,9 +410,8 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
 
 export function settleSpecialistJobs(w: WorldState): void {
   for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j)) {
-    // Visits already in progress continue into the next RTS week. An audit is
-    // still tied to this week's books and must close with its report.
-    if (w.options.continuousTime && j.type !== 'audit') continue;
+    // In continuous RTS, unfinished inspections and visits continue into the next week.
+    if (w.options.continuousTime) continue;
     if (j.type === 'employPolice' && j.completed > 0) finish(w, j, 'done', `${j.completed} officers employed before the end of the week.`);
     else finish(w, j, 'failed', 'The visit was not completed before the end of the week.');
   }

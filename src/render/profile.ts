@@ -271,7 +271,8 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   // hall and a lower boiler/machine return wing.
   if (HEAVY_INDUSTRIAL.has(b.typeId)) {
     const side = r01(id, 101) < .5 ? -1 : 1;
-    const hallW = w * .68, hallD = d * .62, wingW = w * .38, wingD = d * .60;
+    // Keep the main hall deep enough for three longitudinal cutaway machines.
+    const hallW = w * .64, hallD = d * .88, wingW = w * .36, wingD = d * .44;
     masses.length = 0;
     masses.push({ dx: -side * (w - hallW) / 2, dz: (d - hallD) / 2, y: 0,
       w: hallW, d: hallD, h: height, cap: true });
@@ -294,8 +295,10 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
         w: bW, d: bD, h: height * (.86 + r01(id, 106) * .10), cap: true });
     } else {
       // An L-shaped shed frames a recessed cargo yard.
-      const frontD = d * .44, returnW = w * .44, returnD = d * .60;
-      masses.push({ dx: 0, dz: (d - frontD) / 2, y: 0, w, d: frontD, h: height, cap: true });
+      // The longitudinal primary shed accommodates three separate storage bays.
+      const shedW = w * .58, shedD = d * .86, returnW = w * .42, returnD = d * .48;
+      masses.push({ dx: -side * (w - shedW) / 2, dz: (d - shedD) / 2, y: 0,
+        w: shedW, d: shedD, h: height, cap: true });
       masses.push({ dx: side * (w - returnW) / 2, dz: -(d - returnD) / 2, y: 0,
         w: returnW, d: returnD, h: height * .88, cap: true });
     }

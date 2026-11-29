@@ -27,8 +27,13 @@ export function dailyBusinessIncome(w: WorldState, rng: Rng): void {
     if (!gang || gang.eliminated) continue;
     const receipt = Math.max(0, Math.floor(businessProfit(w,b,rng) * .6 / 7));
     if (!receipt) continue;
-    receiveCash(w,gang,b.cls === 'illegal' ? 'illegal' : 'legal',receipt);
-    b.interimIncome = (b.interimIncome ?? 0) + receipt;
+    const mgr = b.managerId == null ? undefined : w.people[b.managerId];
+    const rate = mgr ? w.cityLayout?.original ? originalSkimFraction(mgr, gang.id) : skimRate(mgr.loyalty, mgr.skills.organization) : 0;
+    const declared = Math.round(receipt * (1 - rate));
+    b.interimGross = (b.interimGross ?? b.interimIncome ?? 0) + receipt;
+    b.interimIncome = (b.interimIncome ?? 0) + declared;
+    if (mgr) recordTakings(w, mgr.id, receipt, declared, `building:${b.id}`);
+    receiveCash(w,gang,b.cls === 'illegal' ? 'illegal' : 'legal',declared);
   }
 }
 
@@ -87,14 +92,15 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     if (b.ownerGangId == null) {
       b.lastProfit = 0;
       b.leisureVisits = 0;
-      b.interimIncome = 0;
+      b.interimIncome = 0; b.interimGross = 0;
       continue;
     }
     const gang = w.gangs[b.ownerGangId];
     if (!gang) continue;
 
     const interim = b.interimIncome ?? 0;
-    let profit = b.state === 'trading' ? businessProfit(w, b, rng) - interim : 0;
+    const grossAdvance = b.interimGross ?? interim;
+    let profit = b.state === 'trading' ? businessProfit(w, b, rng) - grossAdvance : 0;
     let laundered = 0;
 
     // Speakeasies drink their way through the stock.
@@ -139,9 +145,9 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     }
 
     b.lastProfit = declared + interim;
-    b.interimIncome = 0;
+    b.interimIncome = 0; b.interimGross = 0;
     b.leisureVisits = 0;
-    if (b.managerId != null && w.people[b.managerId]) recordTakings(w, b.managerId, profit, declared);
+    if (b.managerId != null && w.people[b.managerId]) recordTakings(w, b.managerId, profit, declared, `building:${b.id}`);
     if (b.cls === 'illegal') {
       receiveCash(w, gang, 'illegal', declared);
     } else {

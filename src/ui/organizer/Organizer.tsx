@@ -7,13 +7,13 @@ import { ORDERS } from '../../sim/constants';
 import { weekDuration } from '../../sim/calendar';
 import { gangAssets, territoryCount, gangManpower, money, dayIndex } from '../../sim/world';
 import { WEEK_DAYS } from '../WeekClock';
-import { closeLiveBook } from '../weekQuickNavigation';
+import { closeLiveBook, openWeekSection } from '../weekQuickNavigation';
+import { BusinessOverview } from '../BusinessOverview';
 import { cameraApi } from '../CityView';
 import { VIEW_ZOOM } from '../../render/viewModes';
 import { Icon, Kicker, Rivets } from '../common';
 import { AccountantTab } from './AccountantTab';
 import { DiplomacyTab } from './DiplomacyTab';
-import { GraphsTab } from './GraphsTab';
 import { LawyerTab } from './LawyerTab';
 import { LieutenantStrip, LieutenantsTab } from './LieutenantsTab';
 import { MapsTab } from './MapsTab';
@@ -32,8 +32,7 @@ const TABS: { id: OrganizerTab; label: string; key: string }[] = [
   { id: 'lawyer', label: 'Lawyer', key: 'F3' },
   { id: 'diplomacy', label: 'Diplomacy', key: 'F4' },
   { id: 'newspaper', label: 'Newspaper', key: 'F5' },
-  { id: 'graphs', label: 'Graphs', key: 'F6' },
-  { id: 'maps', label: 'City Maps', key: 'F7' },
+  { id: 'maps', label: 'City Maps', key: 'M' },
   { id: 'options', label: 'Game Options', key: 'F8' },
 ];
 
@@ -57,6 +56,7 @@ export function Organizer() {
   const selectedTeamId = useGame(s => s.selectedTeamId);
   const sim = useGame((s) => s.sim);
   const tab = useGame((s) => s.organizerTab);
+  const businessOpen = useGame(s=>s.businessOverviewOpen);
   const setTab = useGame((s) => s.setTab);
   const launchWeek = useGame((s) => s.launchWeek);
   const collapsed = useGame((s) => s.organizerCollapsed);
@@ -75,6 +75,7 @@ export function Organizer() {
   const gang = sim.playerGang;
   const live = w.phase === 'week';
   const closeLiveOrganizer = closeLiveBook;
+  if (!live && businessOpen) return <BusinessOverview/>;
 
   const mapButtons = (
     <div className="brass flat map-buttons">
@@ -203,7 +204,7 @@ export function Organizer() {
       <div className={`organizer-frame${live ? ' live-organizer' : ''}${bookMode ? ' job-book-mode' : ''}${compactBook ? ' compact-live-book' : ''}`}>
         {!bookMode && !compactBook && <div className="journal-tabs" role="tablist" aria-label="Organizer sections">
           {TABS.map((t) => (
-            <button key={t.id} role="tab" tabIndex={tab === t.id ? 0 : -1} onKeyDown={e => {
+            <button key={t.id} role="tab" tabIndex={(tab === 'graphs' ? 'accountant' : tab) === t.id ? 0 : -1} onKeyDown={e => {
               const i = TABS.findIndex(x => x.id === t.id);
               const next = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
               if (next >= 0) { e.preventDefault(); setTab(TABS[next].id); (e.currentTarget.parentElement?.children[next] as HTMLElement)?.focus(); }
@@ -221,11 +222,12 @@ export function Organizer() {
             <div className="journal-tools">
               <button className="journal-help" aria-label="Help" title="Help (?)" onClick={()=>useGame.getState().setHelpOpen(true)}>?</button>
               {!jobCard && <MapAccess />}
-              {compactBook && !bookMode && <select className="book-section-select" aria-label="Organizer section" value={tab} onChange={e => setTab(e.target.value as typeof tab)}>
+              {!bookMode && <button className="btn sm" onClick={()=>openWeekSection('businesses')}>Businesses [B]</button>}
+              {compactBook && !bookMode && <select className="book-section-select" aria-label="Organizer section" value={tab === 'graphs' ? 'accountant' : tab} onChange={e => setTab(e.target.value as typeof tab)}>
                 {TABS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>}
               <button className={`journal-fold${compactBook && !bookMode ? ' book-return' : ''}`} onClick={() => live && !jobCard && !staff ? closeLiveOrganizer() : setCollapsed(true)} title={live && !jobCard && !staff ? 'Close the Organizer and return to the city' : 'Fold the journal away to see the whole city'}>
-                {live && !jobCard && !staff ? (compactBook ? 'Back to the City [Esc] ×' : '× Close Organizer') : jobCard ? '▼ Pick on map' : '▼ See the city'}
+                {live && !jobCard && !staff ? (compactBook ? 'BACK TO THE CITY [ESC]' : '× Close Organizer') : jobCard ? '▼ Pick on map' : '▼ See the city'}
               </button>
             </div>
           </div>
@@ -249,11 +251,10 @@ export function Organizer() {
               <div className="page-body">
                 <TutorialPanel />
                 {tab === 'lieutenants' && <LieutenantsTab />}
-                {tab === 'accountant' && <AccountantTab />}
+                {(tab === 'accountant'||tab==='graphs') && <AccountantTab initialGraphs={tab==='graphs'}/>}
                 {tab === 'lawyer' && <LawyerTab />}
                 {tab === 'diplomacy' && <DiplomacyTab />}
                 {tab === 'newspaper' && <NewspaperTab />}
-                {tab === 'graphs' && <GraphsTab />}
                 {tab === 'maps' && <MapsTab />}
                 {tab === 'options' && <OptionsTab />}
               </div>

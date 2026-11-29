@@ -3,7 +3,7 @@ import { useGame } from '../app/store';
 import type { MessageCategory } from '../sim/types';
 import { cameraApi } from './CityView';
 import { blueprintApi } from './Blueprint';
-import { closeLiveBook, openLiveBook } from './weekQuickNavigation';
+import { closeBusinessOverview, closeLiveBook, openLiveBook, openWeekSection } from './weekQuickNavigation';
 import { VIEW_ZOOM, viewForZoom } from '../render/viewModes';
 
 type PannableCamera = Pick<NonNullable<typeof cameraApi.ref>, 'panBy'>;
@@ -40,6 +40,7 @@ export function useGameKeyboard() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       const target = e.target instanceof Element ? e.target : null;
+      if (useGame.getState().businessOverviewOpen && e.key === 'Escape') { e.preventDefault(); closeLiveBook(); useGame.getState().setPlanningView('city'); return; }
       if (target?.closest('button, [role=tab]') && (e.key === ' ' || e.key === 'Enter')) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'))
         return;
@@ -48,11 +49,18 @@ export function useGameKeyboard() {
       const world = s.sim?.world;
       if (!world) return;
 
+      if (s.businessOverviewOpen) {
+        if (e.key === 'F7' || e.key.toLowerCase() === 'b') { e.preventDefault(); closeBusinessOverview(); }
+        return;
+      }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.key.toLowerCase() === 'b' || e.key === 'F7')) {
+        e.preventDefault(); if (!e.repeat) openWeekSection('businesses'); return;
+      }
       const planning = world.phase === 'planning';
       const gang = s.sim!.playerGang;
       const organizerTabs: Record<string, Parameters<typeof setTab>[0]> = {
         F1: 'lieutenants', F2: 'accountant', F3: 'lawyer', F4: 'diplomacy',
-        F5: 'newspaper', F6: 'graphs', F7: 'maps', F8: 'options',
+        F5: 'newspaper', F6: 'graphs', F8: 'options',
       };
       // Ctrl+S / Ctrl+L / Ctrl+Q: save, load, quit — as the original had them.
       if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
@@ -79,6 +87,12 @@ export function useGameKeyboard() {
         e.preventDefault();
         if (s.organizerOpen) closeLiveBook();
         else openLiveBook();
+        return;
+      }
+      if (!planning && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        if (s.organizerOpen) closeLiveBook();
+        else { s.setWeekPlanOpen(!s.weekPlanOpen); cameraApi.ref?.setZoom(s.weekPlanOpen ? VIEW_ZOOM.street : VIEW_ZOOM.plan); }
         return;
       }
       // The Organizer's sheets on their letters, and the week's street orders
@@ -188,7 +202,7 @@ export function useGameKeyboard() {
           if (planning) setTab('graphs');
           break;
         case 'F7':
-          if (planning) setTab('maps');
+          if (planning && e.shiftKey) setTab('maps');
           break;
         case 'F8':
           if (planning) setTab('options');
@@ -231,11 +245,12 @@ export function useGameKeyboard() {
         }
         case 'b':
         case 'B':
-          cameraApi.ref?.toggleBuildingsRemoved();
+          if (e.shiftKey) cameraApi.ref?.toggleBuildingsRemoved();
           break;
         case 'f':
         case 'F':
-          cameraApi.ref?.flipView();
+          if (!planning && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) (document.querySelector('.rts-find') as HTMLButtonElement | null)?.click();
+          else cameraApi.ref?.flipView();
           break;
         case 'Escape':
           if (s.sheet) s.setSheet(null);
@@ -243,6 +258,7 @@ export function useGameKeyboard() {
           else if (s.specialistCard) s.cancelSpecialistCard();
           else if (!planning && s.organizerOpen && !s.pickMode) closeLiveBook();
           else if (!s.pickMode && s.messageBox) s.setMessageBox(null);
+          else if (!planning && s.weekPlanOpen && !s.pickMode) { s.setWeekPlanOpen(false); cameraApi.ref?.setZoom(VIEW_ZOOM.street); }
           else setPickMode(null);
           break;
         default:

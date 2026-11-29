@@ -411,6 +411,26 @@
           "shape": {
             "ref": "T24"
           }
+        },
+        "auditTakings": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T131"
+              }
+            ]
+          }
+        },
+        "auditRecords": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T133"
+              }
+            ]
+          }
         }
       }
     },
@@ -1893,6 +1913,16 @@
           "optional": false,
           "shape": {
             "type": "boolean"
+          }
+        },
+        "interimGross": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
           }
         }
       }
@@ -7650,6 +7680,26 @@
               }
             ]
           }
+        },
+        "auditBuildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "auditTourId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -8089,6 +8139,127 @@
           "optional": false,
           "shape": {
             "type": "number"
+          }
+        }
+      }
+    },
+    "T131": {
+      "object": {},
+      "values": {
+        "ref": "T132"
+      }
+    },
+    "T132": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "gross": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T133": {
+      "object": {},
+      "values": {
+        "ref": "T134"
+      }
+    },
+    "T134": {
+      "object": {
+        "gangId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "minute": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "buildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "scope": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "lieutenant"
+              },
+              {
+                "literal": "premise"
+              }
+            ]
+          }
+        },
+        "gross": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "withheld": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "skimRate": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "estimated": {
+          "optional": false,
+          "shape": {
+            "type": "boolean"
           }
         }
       }

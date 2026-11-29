@@ -1,0 +1,41 @@
+name: RTS HUD validation
+on:
+  pull_request:
+    branches: [rts-development]
+    paths:
+      - 'src/ui/**'
+      - 'src/sim/**'
+      - 'src/app/store.ts'
+      - 'src/styles.css'
+      - 'src/render/scene.ts'
+      - 'src/render/profile.ts'
+      - 'tests/**'
+      - '.github/workflows/rts-hud-validation.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        command:
+          - 'npx vitest run tests/render-interior-fixtures.test.ts tests/render-architecture.test.ts'
+          - 'npx vitest run tests/specialist-jobs.test.ts tests/week-quick-navigation.test.ts'
+          - 'npm run schema:check'
+          - 'npm test'
+          - 'npm run build'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: ${{ matrix.command }}
+      - name: Show generated schema difference
+        if: failure() && matrix.command == 'npm run schema:check'
+        run: |
+          node scripts/build-save-schema.mjs
+          git diff -- src/sim/world-schema.json

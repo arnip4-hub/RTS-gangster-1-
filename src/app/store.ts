@@ -119,6 +119,7 @@ interface GameState {
   overlays: OverlayKind[];
   /** The Organizer can be called up over the live city during the working week. */
   organizerOpen: boolean;
+  businessOverviewOpen: boolean;
   organizerCollapsed: boolean;
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
@@ -255,7 +256,7 @@ function fitJobCard(sim: Sim | null, jc: JobCard, refit = false): JobCard {
 
 const endingUi = {
   screen: 'gameOver', streetLoading: false, finishingWeek: false, paused: true,
-  jobCard: null, specialistCard: null, pickMode: null, sheet: null, organizerOpen: false, organizerCollapsed: false, weekPlanOpen: false,
+  jobCard: null, specialistCard: null, pickMode: null, sheet: null, organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false, weekPlanOpen: false,
 } satisfies Partial<GameState>;
 
 function readMouseReversal(): boolean {
@@ -290,7 +291,7 @@ function freshWorldUi() {
     selectedBuildingId: null, selectedPersonId: null, selectedPersonIds: [] as ID[], taggedPersonIds: [] as ID[],
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
-    overlays: ['territory'] as OverlayKind[], organizerOpen: false, organizerCollapsed: false,
+    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false,
     sheet: null, planningView: 'plan' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false, toast: null, cameraRequest: null,
   };
@@ -326,6 +327,7 @@ export const useGame = create<GameState>((set, get) => ({
   pickMode: null,
   overlays: ['territory'],
   organizerOpen: false,
+  businessOverviewOpen: false,
   organizerCollapsed: false,
   sheet: null,
   planningView: 'plan',
@@ -542,6 +544,7 @@ export const useGame = create<GameState>((set, get) => ({
         jobCard: null,
         pickMode: null,
         organizerOpen: false,
+        businessOverviewOpen: false,
         organizerCollapsed: false,
         sheet: null,
         version: get().version + 1,

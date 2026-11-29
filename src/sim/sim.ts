@@ -518,7 +518,7 @@ export class Sim {
     const w = this.world;
     for (const gang of Object.values(w.gangs)) {
       const targetId = w.auditTargets[gang.id];
-      w.auditResults[gang.id] = null;
+      // New inspections are final snapshots at the moment of the visit.
       if (targetId == null) continue;
       delete w.auditTargets[gang.id];
       const target = w.people[targetId];

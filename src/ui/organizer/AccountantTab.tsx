@@ -11,14 +11,16 @@ import {
 } from '../../sim/api';
 import { VEHICLES, VEHICLE_ORDER } from '../../sim/constants';
 import { gangHoldings, money, placeName } from '../../sim/world';
-import { reservedAudit, specialistTargetEligible } from '../../sim/specialistJobs';
+import { specialistTargetEligible, specialistJobActive } from '../../sim/specialistJobs';
+import { GraphsTab } from './GraphsTab';
+import { ACCOUNTANT_SUBTABS, openWeekSection } from '../weekQuickNavigation';
 import { Avatar, ConfirmDialog, Empty, Hint, Meter, Panel, Pill, Stars } from '../common';
 import { SpecialistJobList } from '../SpecialistJobCard';
 import { peopleList } from '../../sim/entityLists';
 import { taxNotCoveredUp } from '../../sim/systems/taxes';
 import { specialistAskingWage } from '../../sim/originalWages';
 
-export function AccountantTab() {
+export function AccountantTab({ initialGraphs = false }: { initialGraphs?: boolean } = {}) {
   const sim = useGame((s) => s.sim)!;
   const notify = useGame((s) => s.notify);
   const bureauGauges = useGame((s) => s.bureauGauges);
@@ -28,6 +30,7 @@ export function AccountantTab() {
   const gang = sim.playerGang;
   const acct = gang.accountantId != null ? w.people[gang.accountantId] : null;
   const audit = w.auditResults[gang.id];
+  const [subtab,setSubtab] = useState<typeof ACCOUNTANT_SUBTABS[number]>(initialGraphs ? 'Graphs' : 'Finances & Tax');
   const [period, setPeriod] = useState<'current' | 'last'>('last');
   const [sacking, setSacking] = useState(false);
   const report = (period === 'last' ? gang.lastFinanceReport : null) ?? gang.finances!;
@@ -37,14 +40,16 @@ export function AccountantTab() {
   const holdings = gangHoldings(w, gang);
 
   const auditable = peopleList(w).filter(p => specialistTargetEligible(w, gang.id, 'audit', p));
-  const reservation = reservedAudit(w, gang.id);
+  const pending = Object.values(w.specialistJobs??{}).filter(j=>j.gangId===gang.id&&j.type==='audit'&&specialistJobActive(j));
 
   const freeAccountants = peopleList(w).filter(
     (p) => p.role === 'accountant' && p.gangId == null && p.employedBy == null && p.status === 'active',
   ).sort((a, b) => Number(gang.recruitIds.includes(b.id)) - Number(gang.recruitIds.includes(a.id)) || a.name.localeCompare(b.name));
 
+  const subnav = <div className="row wrap" role="tablist" aria-label="Accountant sections">{ACCOUNTANT_SUBTABS.map(t=><button key={t} role="tab" aria-selected={subtab===t} className="btn" onClick={()=>setSubtab(t)}>{t}</button>)}<button className="btn" onClick={()=>openWeekSection('businesses')}>Businesses [B]</button></div>;
+  if(subtab==='Graphs') return <div>{subnav}<GraphsTab/></div>;
   return (
-    <div>
+    <div>{subnav}
       <Panel title="The Accountant">
         {acct ? (
           <>
@@ -261,12 +266,11 @@ export function AccountantTab() {
 
       {acct && (
         <Panel title="Audit">
-          <Hint>Compare what a lieutenant or business manager took in with what they handed over. Audit reserves the accountant for the whole week.</Hint>
+          <Hint>Inspect individual premise and crew ledgers. Findings arrive as soon as each inspection finishes.</Hint>
           <div className="row between tiny" style={{ marginBottom: 4 }}>
-            <span>Accountant's week assigned</span><b>{reservation ? '100%' : '0%'}</b>
+            <span>Pending stops</span><b>{pending.length}</b>
           </div>
-          <Meter value={reservation ? 100 : 0} />
-          {reservation?.state === 'done' && <Hint>The inspection is complete. Your accountant is preparing the report for the end of the week.</Hint>}
+          <button className="btn" onClick={()=>openWeekSection('businesses')}>Plan mixed audit tour</button>
           {audit && (
             <div className="panel" style={{ background: 'rgba(200,149,47,0.16)' }}>
               <b className="tiny">{w.people[audit.personId]?.name}</b>
@@ -293,11 +297,10 @@ export function AccountantTab() {
               <button
                 key={p.id}
                 className="list-row"
-                disabled={!!reservation && reservation.state !== 'queued'}
                 onClick={() => useGame.getState().beginSpecialistOrder('audit', p.id)}
               >
                 <span className="name tiny">{p.name}</span>
-                {w.auditTargets[gang.id] === p.id && <Pill kind="warn">scheduled</Pill>}
+                {pending.some(j=>j.targetPersonId===p.id) && <Pill kind="warn">scheduled</Pill>}
               </button>
             ))
           )}
