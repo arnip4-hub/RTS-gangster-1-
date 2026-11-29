@@ -291,7 +291,7 @@ function freshWorldUi() {
     selectedBuildingId: null, selectedPersonId: null, selectedPersonIds: [] as ID[], taggedPersonIds: [] as ID[],
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
-    overlays: ['territory'] as OverlayKind[], organizerOpen: false, organizerCollapsed: false,
+    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false,
     sheet: null, planningView: 'plan' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false, toast: null, cameraRequest: null,
   };
@@ -544,6 +544,7 @@ export const useGame = create<GameState>((set, get) => ({
         jobCard: null,
         pickMode: null,
         organizerOpen: false,
+        businessOverviewOpen: false,
         organizerCollapsed: false,
         sheet: null,
         version: get().version + 1,
