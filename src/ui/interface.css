@@ -616,3 +616,5 @@
 .business-inspector h2{font-size:23px;margin:0;color:#5f2631}.business-inspector h3{font-size:15px;letter-spacing:.06em;border-bottom:1px solid #aa9164;padding-bottom:6px;margin:18px 0 8px}
 .business-inspector p{margin:6px 0 12px;line-height:1.4}.business-inspector dl{display:grid;grid-template-columns:1fr auto;gap:7px;margin:8px 0 12px}.business-inspector dd{margin:0;font-weight:bold}.business-inspector button{margin:4px 4px 4px 0}.business-inspector .business-stream{display:block;width:100%;text-align:left;font-weight:normal}
 @media(max-width:1400px){.business-header{padding:10px 12px;gap:8px}.business-header h1{font-size:23px}.business-overview td,.business-overview th{padding:5px 4px}.business-overview table{font-size:11px}.business-inspector{padding:12px}.business-filters,.business-bulk{padding:6px}}
+
+.business-notice{display:flex;justify-content:space-between;align-items:center;padding:5px 16px;background:#e7d19e;border-bottom:1px solid #aa8e59;color:#50341f}.business-notice button{padding:2px 9px}.business-overview td .business-low-stock{color:#8c1e2c;font-weight:bold}
