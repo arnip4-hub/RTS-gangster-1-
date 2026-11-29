@@ -580,6 +580,7 @@ export interface SpecialistJob {
   targetPos: Vec2 | null;
   result: string;
   paused?: boolean;
+  auditBuildingId?: ID;
 }
 
 export interface OrderOptions {
@@ -1239,4 +1240,20 @@ export interface WorldState {
   auditResults: Record<ID, { personId: ID; brought: number; declared: number } | null>;
   /** Per-week accumulators the UI reads. */
   weekLog: string[];
+  auditTakings?: Record<string, { week: number; gross: number; declared: number; targetPersonId: ID }>;
+  auditRecords?: Record<string, AuditRecord>;
+}
+
+export interface AuditRecord {
+  gangId: ID;
+  week: number;
+  minute: number;
+  targetPersonId: ID;
+  buildingId?: ID;
+  scope: 'premise' | 'lieutenant';
+  gross: number;
+  declared: number;
+  withheld: number;
+  skimRate: number;
+  estimated: boolean;
 }
