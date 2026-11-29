@@ -6,6 +6,7 @@ on:
       - 'src/ui/**'
       - 'src/styles.css'
       - 'src/render/scene.ts'
+      - 'src/render/profile.ts'
       - 'tests/**'
       - '.github/workflows/rts-hud-validation.yml'
 permissions:
@@ -17,7 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        command: ['npm test', 'npm run build']
+        command:
+          - 'npx vitest run tests/render-interior-fixtures.test.ts tests/render-architecture.test.ts'
+          - 'npm test'
+          - 'npm run build'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
