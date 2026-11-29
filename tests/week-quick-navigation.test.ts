@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { useGame } from '../src/app/store';
-import { closeLiveBook, openLiveBook, openWeekSection, WEEK_QUICK_LINKS } from '../src/ui/weekQuickNavigation';
+import { closeLiveBook, openLiveBook, openWeekSection, WEEK_QUICK_LINKS, RTS_BOOK_LINKS } from '../src/ui/weekQuickNavigation';
 
 afterEach(() => useGame.setState({
   organizerTab: 'lieutenants', organizerOpen: false, organizerCollapsed: false,
@@ -15,7 +15,12 @@ describe('working week top-bar navigation', () => {
     expect(new Set(WEEK_QUICK_LINKS.map(link => link.id)).size).toBe(5);
   });
 
-  it.each(['accountant', 'lawyer', 'newspaper', 'graphs', 'maps', 'options'] as const)(
+  it('keeps the six live Book controls in the fixed grid order', () => {
+    expect(RTS_BOOK_LINKS.map(link => link.id)).toEqual(['lieutenants','accountant','lawyer','diplomacy','newspaper','graphs']);
+    expect(new Set(RTS_BOOK_LINKS.map(link => link.id)).size).toBe(6);
+  });
+
+  it.each(['lieutenants', 'diplomacy', 'accountant', 'lawyer', 'newspaper', 'graphs', 'maps', 'options'] as const)(
     'opens the %s page in the live Organizer',
     section => {
       useGame.setState({
