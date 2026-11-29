@@ -25,9 +25,9 @@ import { centreLotNeedsFront, purchasablePremisesType } from './premises';
 import { donationAmount, donationTarget } from './charity';
 import { alight, releaseTransportOrder, removeFleetVehicle, sendHome } from './transport';
 import { availableSpecialist, reclaimStaffVehicle } from './specialists';
-import { cancelSpecialistVisits, queueSpecialistJob } from './specialistJobs';
+import { cancelSpecialistVisits, queueSpecialistJob, queueAuditTour, type AuditTourTargets } from './specialistJobs';
 export { bribePrice } from './officials';
-export { cancelSpecialistJob } from './specialistJobs';
+export { cancelSpecialistJob, cancelAuditTour } from './specialistJobs';
 import { addMessage, reportBusinessMove } from './events';
 import { prepareStreetPursuit, streetOrderRange } from './streetPursuit';
 import { allocateWeapons } from './weapons';
@@ -1051,6 +1051,10 @@ export function toggleEvadeTax(w: WorldState, gangId: ID): ApiResult {
   if (!gang.evadingTax && !availableSpecialist(w, gang, 'accountant')) return fail('You need an available accountant.');
   gang.evadingTax = !gang.evadingTax;
   return ok(gang.evadingTax ? 'The accountant will hold back what he can.' : 'Taxes will be paid in full.');
+}
+
+export function orderAuditTour(w: WorldState, gangId: ID, targets: AuditTourTargets): ApiResult {
+  return queueAuditTour(w, gangId, targets);
 }
 
 export function orderAudit(w: WorldState, gangId: ID, targetPersonId: ID): ApiResult {
