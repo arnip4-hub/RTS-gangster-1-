@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { allocateWeapons } from '../sim/weapons';
-import { WEAPONS } from '../sim/constants';
+import { VEHICLES, WEAPONS } from '../sim/constants';
 import { Icon } from './common';
 import { act, useGame } from '../app/store';
 import { clearStreetOrder, returnToBase } from '../sim/api';
@@ -63,6 +63,8 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   const activePick = useGame(s => s.pickMode);
   const loadout = allocateWeapons(w, allIds.map(id => w.people[id]).filter((p): p is Person => !!p));
   const single = ownSelected.length === 1 ? ownSelected[0] : null;
+  const singleCar = single?.vehicleKey ? w.vehicleFleet?.[single.vehicleKey] : undefined;
+  const singleWeapon = single ? loadout.get(single.id) : undefined;
 
   const showGroup = (key: string) => {
     setGroup(key); setPage(0); setAnchor(null);
@@ -139,8 +141,8 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
         <div className="rts-selected-heading"><Portrait person={single} gang={gang} size={42}/><b>{single.name}</b></div>
         <label>Health <meter min={0} max={100} value={Math.max(0, Math.min(100, single.hp))}/></label>
         <label>Loyalty <meter min={0} max={100} value={single.loyalty}/></label>
-        {(['firearms','fists','driving','stealth'] as const).map(skill => <div className="rts-skill" key={skill}><span>{skill}</span><span title={String(single.skills[skill])}>{'★'.repeat(Math.round(single.skills[skill]))}{'☆'.repeat(5-Math.round(single.skills[skill]))}</span></div>)}
-        <div className="rts-equipment">{loadout.get(single.id) ? WEAPONS[loadout.get(single.id)!].name : 'Unarmed'} · {single.inVehicle ? 'In vehicle' : 'On foot'}</div>
+        {(['firearms','fists','driving','stealth'] as const).map(skill => <div className="rts-skill" key={skill}><span>{skill}</span><span title={String(single.skills[skill])}>{'★'.repeat(Math.max(0,Math.min(5,Math.round(single.skills[skill]))))}{'☆'.repeat(5-Math.max(0,Math.min(5,Math.round(single.skills[skill]))))}</span></div>)}
+        <div className="rts-equipment"><span>{singleWeapon && <Icon name={`weapons/${singleWeapon}`} size={13}/>} {singleWeapon ? WEAPONS[singleWeapon].name : 'Unarmed'}</span><span><Icon name={`vehicles/${singleCar?.kind ?? 'coupe'}`} size={13}/> {singleCar ? VEHICLES[singleCar.kind].name : single.inVehicle ? 'In vehicle' : 'On foot'}</span></div>
       </> : ownSelected.length ? <>
         <b>{ownSelected.length} Selected</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
         <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={() => game().selectPeople([p.id])}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
