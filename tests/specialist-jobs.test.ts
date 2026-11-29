@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
-import { assignStaffVehicle, bribeOfficial, bribePrice, cancelSpecialistJob, employPoliceInArea, employPoliceOfficer, hireRecruit, issueOrder, orderAudit, returnToBase } from '../src/sim/api';
+import { assignStaffVehicle, bribeOfficial, bribePrice, cancelSpecialistJob, employPoliceInArea, employPoliceOfficer, hireRecruit, issueOrder, orderAudit, orderAuditTour, cancelAuditTour, returnToBase } from '../src/sim/api';
 import { blockPavement, cityBlockAt } from '../src/sim/cityLayout';
 import { CELL, MINUTES_PER_WEEK } from '../src/sim/constants';
 import { killPerson } from '../src/sim/execution';
-import { skimRate } from '../src/sim/finances';
+import { recordTakings, skimRate } from '../src/sim/finances';
 import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
 import { setSpecialistWaiting, specialistJobActive, specialistTargetEligible } from '../src/sim/specialistJobs';
 import { weeklyEconomy } from '../src/sim/systems/economy';
@@ -46,21 +46,35 @@ describe('scheduled specialist visits through the real simulation', () => {
     expect(Object.values(s.w.specialistJobs!)).toHaveLength(0);
   });
 
-  it('reserves the whole week after the inspection, including after save/restore', () => {
-    const s = fixture(), team = s.w.teams[s.gang.teamIds[0]];
-    const manager = Object.values(s.w.buildings).find(b => b.ownerGangId === s.gang.id && b.managerId != null)!.managerId!;
-    expect(orderAudit(s.w, s.gang.id, team.lieutenantId).ok).toBe(true);
-    // A planning edit replaces the queued audit, without a second reservation.
-    expect(orderAudit(s.w, s.gang.id, manager).ok).toBe(true);
-    expect(Object.values(s.w.specialistJobs!)).toHaveLength(1);
-    s.sim.launchWeek(); until(s.sim, () => jobFor(s.sim, s.accountant.id).state === 'done');
-    const sim = Sim.fromSave(structuredClone(s.w)), before = structuredClone(sim.world.specialistJobs);
-    expect(orderAudit(sim.world, s.gang.id, team.lieutenantId).ok).toBe(false);
-    expect(sim.world.specialistJobs).toEqual(before);
-    expect(sim.world.auditTargets[s.gang.id]).toBe(manager);
-    sim.world.minute = MINUTES_PER_WEEK - 1; tick(sim);
-    expect(sim.world.auditResults[s.gang.id]?.personId).toBe(manager);
-    expect(orderAudit(sim.world, s.gang.id, team.lieutenantId).ok).toBe(true);
+  it('inspects premise and crew stops sequentially, persists reports immediately, and releases the accountant', () => {
+    const s = fixture(), team = s.w.teams[s.gang.teamIds[0]], lt = s.w.people[team.lieutenantId];
+    const site = Object.values(s.w.buildings).find(b => b.ownerGangId === s.gang.id && b.managerId != null && b.managerId !== lt.id)!;
+    const mgr = s.w.people[site.managerId!];
+    s.accountant.skills.business = 3;
+    mgr.loyalty = 35; mgr.skills.organization = 2;
+    lt.loyalty = 100; lt.skills.organization = 5;
+    recordTakings(s.w, mgr.id, 1000, 850, `building:${site.id}`);
+    recordTakings(s.w, lt.id, 500, 500, `person:${lt.id}`);
+    expect(orderAuditTour(s.w, s.gang.id, { buildingIds: [site.id,site.id], personIds: [lt.id,mgr.id,lt.id] }).ok).toBe(true);
+    const jobs = Object.values(s.w.specialistJobs!);
+    expect(jobs).toHaveLength(2);
+    s.sim.launchWeek();
+    until(s.sim, () => jobs.some(j => j.state === 'working'));
+    const first = jobs.find(j => j.state === 'working')!;
+    expect(first.workLeft).toBe(30);
+    expect(jobs.filter(j => j.state === 'working' || j.state === 'travelling')).toHaveLength(1);
+    until(s.sim, () => first.state === 'done');
+    expect(Object.keys(s.w.auditRecords ?? {})).toHaveLength(1);
+    const restored = Sim.fromSave(structuredClone(s.w));
+    expect(restored.world.auditRecords).toEqual(s.w.auditRecords);
+    until(restored, () => Object.values(restored.world.specialistJobs!).every(j => j.state === 'done'));
+    const records = restored.world.auditRecords!;
+    expect(records[`building:${site.id}`]).toMatchObject({ scope: 'premise', targetPersonId: mgr.id, buildingId:site.id, withheld:150 });
+    expect(records[`person:${lt.id}`]).toMatchObject({ scope: 'lieutenant', targetPersonId: lt.id, withheld:0 });
+    expect(restored.world.week).toBe(s.w.week);
+    expect(orderAudit(restored.world,s.gang.id,lt.id).ok).toBe(true);
+    expect(cancelAuditTour(restored.world,s.gang.id).ok).toBe(true);
+    expect(orderAudit(restored.world,s.gang.id,lt.id).ok).toBe(true);
   });
 
   it('a cancelled planning audit releases the accountant before the week starts', () => {
@@ -218,8 +232,9 @@ describe('scheduled specialist visits through the real simulation', () => {
     until(s.sim, () => s.w.personTakings?.[lt.id]?.gross === 1000 && jobFor(s.sim, s.accountant.id).state === 'done');
     expect(s.w.personTakings![lt.id].declared).toBe(expected);
     const sim = Sim.fromSave(structuredClone(s.w));
+    expect(sim.world.auditRecords?.[`person:${lt.id}`]?.targetPersonId).toBe(lt.id);
+    expect(sim.world.auditResults[s.gang.id]?.personId).toBe(lt.id);
     sim.world.minute = MINUTES_PER_WEEK - 1; tick(sim);
-    expect(sim.world.auditResults[s.gang.id]).toEqual({ personId: lt.id, brought: 1000, declared: expected });
     expect(sim.playerGang.lastWeekIncome.protection).toBe(expected);
   });
 
@@ -234,9 +249,10 @@ describe('scheduled specialist visits through the real simulation', () => {
     delete withoutAudit.world.auditTargets[s.gang.id];
     withoutAudit.world.minute = MINUTES_PER_WEEK - 1; tick(withoutAudit);
     s.w.minute = MINUTES_PER_WEEK - 1; tick(s.sim);
-    const report = s.w.auditResults[s.gang.id]!, takings = s.w.personTakings![mgr.id];
-    expect(report.brought).toBe(takings.gross); expect(report.declared).toBe(takings.declared);
-    expect(report.brought).toBeGreaterThan(report.declared);
+    const report = s.w.auditRecords?.[`building:${site.id}`];
+    expect(report?.targetPersonId).toBe(mgr.id);
+    expect(report?.skimRate).toBeGreaterThan(0);
+    expect(report?.estimated).toBe(true);
     // Reading the report does not discipline a skimmer on the player's behalf.
     expect(mgr.loyalty).toBe(withoutAudit.world.people[mgr.id].loyalty);
   });
