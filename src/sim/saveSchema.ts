@@ -390,6 +390,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
   for (const j of Object.values(w.specialistJobs ?? {})) {
     if (!w.gangs[j.gangId] || !w.people[j.actorId] || (j.targetPersonId != null && !w.people[j.targetPersonId]) ||
       (j.auditBuildingId != null && (j.type !== 'audit' || !w.buildings[j.auditBuildingId])) ||
+      (j.auditTourId != null && (j.type !== 'audit' || !Number.isSafeInteger(j.auditTourId) || j.auditTourId < 1 || j.auditTourId > j.id)) ||
       j.blockIds.some(id => !w.blocks[id]) || !ids(j.visitedPersonIds) || j.visitedPersonIds.some(id => !w.people[id]) ||
       !Number.isInteger(j.week) || j.week < 1 || j.week > w.week || j.quotedPrice < 0 || j.workLeft < 0 ||
       (j.progressMinutes != null && (!Number.isFinite(j.progressMinutes) || j.progressMinutes < 0)) ||
