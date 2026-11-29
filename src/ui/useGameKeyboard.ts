@@ -3,7 +3,7 @@ import { useGame } from '../app/store';
 import type { MessageCategory } from '../sim/types';
 import { cameraApi } from './CityView';
 import { blueprintApi } from './Blueprint';
-import { closeLiveBook, openLiveBook } from './weekQuickNavigation';
+import { closeBusinessOverview, closeLiveBook, openLiveBook, openWeekSection } from './weekQuickNavigation';
 import { VIEW_ZOOM, viewForZoom } from '../render/viewModes';
 
 type PannableCamera = Pick<NonNullable<typeof cameraApi.ref>, 'panBy'>;
@@ -48,6 +48,13 @@ export function useGameKeyboard() {
       const world = s.sim?.world;
       if (!world) return;
 
+      if (s.businessOverviewOpen) {
+        if (e.key === 'Escape' || e.key === 'F7' || e.key.toLowerCase() === 'b') { e.preventDefault(); closeBusinessOverview(); }
+        return;
+      }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.key.toLowerCase() === 'b' || e.key === 'F7')) {
+        e.preventDefault(); if (!e.repeat) openWeekSection('businesses'); return;
+      }
       const planning = world.phase === 'planning';
       const gang = s.sim!.playerGang;
       const organizerTabs: Record<string, Parameters<typeof setTab>[0]> = {
@@ -237,7 +244,7 @@ export function useGameKeyboard() {
         }
         case 'b':
         case 'B':
-          cameraApi.ref?.toggleBuildingsRemoved();
+          if (e.shiftKey) cameraApi.ref?.toggleBuildingsRemoved();
           break;
         case 'f':
         case 'F':
