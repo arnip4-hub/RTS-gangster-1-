@@ -10,6 +10,16 @@ export const WEEK_QUICK_LINKS = [
   { id: 'maps', label: 'City maps' },
 ] as const satisfies ReadonlyArray<{ id: OrganizerTab; label: string }>;
 
+/** The live HUD's fixed two-row, three-column Book grid. */
+export const RTS_BOOK_LINKS = [
+  { id: 'lieutenants', label: 'Book [O]' },
+  { id: 'accountant', label: 'Accountant' },
+  { id: 'lawyer', label: 'Lawyer' },
+  { id: 'diplomacy', label: 'Diplomacy' },
+  { id: 'newspaper', label: 'Newspaper' },
+  { id: 'graphs', label: 'Graphs' },
+] as const satisfies ReadonlyArray<{ id: OrganizerTab; label: string }>;
+
 export type WeekQuickSection = OrganizerTab;
 
 /** Open a top-bar section without creating a second screen or interrupting the
