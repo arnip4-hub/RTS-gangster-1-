@@ -5,6 +5,7 @@ import { VIEW_ZOOM, viewForZoom } from '../render/viewModes';
 /** Lets the HUD drive the camera without threading refs through the tree. */
 export const cameraApi = {
   ref: null as CityRenderer | null,
+  hoverPoint: null as {x:number;y:number} | null,
 };
 
 /** The transparent opening in the HUD is drawn by the city's shared WebGL canvas. */
@@ -363,7 +364,11 @@ export function CityView() {
       }
       return;
     }
-    if (!dragging.current || !rendererRef.current) return;
+    if (!dragging.current) {
+      cameraApi.hoverPoint = rendererRef.current?.groundPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect()) ?? null;
+      return;
+    }
+    if (!rendererRef.current) return;
     const dx = e.clientX - lastPointer.current.x;
     const dy = e.clientY - lastPointer.current.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) dragMoved.current = true;
@@ -410,6 +415,8 @@ export function CityView() {
     }
     if (dragging.current) {
       dragging.current = false;
+      const state = useGame.getState();
+      if (e.button === 2 && !dragMoved.current && state.pickMode?.kind === 'streetOrder') state.setPickMode(null);
       try {
         (e.target as HTMLElement).releasePointerCapture(e.pointerId);
       } catch {
@@ -458,6 +465,7 @@ export function CityView() {
       className={`city-canvas${pickMode ? ' picking' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
+      onPointerLeave={() => { cameraApi.hoverPoint = null; }}
       onPointerUp={onPointerUp}
       onPointerCancel={() => { boxing.current = false; dragging.current = false; dragMoved.current = true; if (boxRef.current) boxRef.current.hidden = true; }}
       onWheel={onWheel}
