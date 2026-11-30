@@ -47,7 +47,7 @@ class AudioEngine {
   /** Browsers require a gesture before audio can start. */
   ensure(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') void this.ctx.resume().catch(() => {});
+      if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
       this.loadRecordings();
       return;
     }
@@ -266,19 +266,7 @@ class AudioEngine {
 
   siren(): void {
     this.ensure();
-    if (!this.ctx || !this.sfxGain) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(620, now);
-    osc.frequency.linearRampToValueAtTime(880, now + 0.4);
-    osc.frequency.linearRampToValueAtTime(620, now + 0.8);
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.linearRampToValueAtTime(0, now + 0.9);
-    osc.connect(gain).connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.95);
+    this.cue('siren', 0.25);
   }
 
   typewriter(): void {
