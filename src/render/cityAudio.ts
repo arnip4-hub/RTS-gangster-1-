@@ -11,7 +11,7 @@ const BURST_LIMIT = 6;
  * Hears the city the camera is looking at: the presentation stream's shots,
  * blows, falls, blasts and flashes become placed sounds, louder near the
  * centre of the view and in Street View; traffic and fire beds follow the
- * camera; horns and sirens come and go. Purely presentational.
+ * camera; responder sirens use recorded audio. Purely presentational.
  */
 export class CityAudio {
   private sequence = 0;
@@ -19,7 +19,6 @@ export class CityAudio {
   private week = -1;
   private window = 0;
   private started = 0;
-  private nextHorn = 25;
   private nextSiren = 0;
   private clock = 0;
   /** When each gunman in a car was last given the engine roar, and which step-outs have had their door. */
@@ -75,10 +74,6 @@ export class CityAudio {
     streetSound.setBeds(running ? .25 + .75 * zoom : zoom * .3, fire);
 
     if (!running || fast) return;
-    if (this.clock > this.nextHorn) {
-      this.nextHorn = this.clock + 30 + Math.random() * 45;
-      streetSound.horn((.08 + .08 * Math.random()) * near, Math.random() * 1.6 - .8);
-    }
     if (responders > 0 && this.clock > this.nextSiren) {
       this.nextSiren = this.clock + 9 + Math.random() * 6;
       streetSound.siren(.6 * near, Math.random() * 1.2 - .6);

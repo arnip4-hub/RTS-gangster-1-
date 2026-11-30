@@ -9,7 +9,7 @@ vi.mock('../src/audio/streetSound', () => ({
     fall: (gain: number, pan: number) => calls.push({ kind: 'fall', gain, pan }),
     explosion: (gain: number, pan: number) => calls.push({ kind: 'explosion', gain, pan }),
     flash: (gain: number, pan: number) => calls.push({ kind: 'flash', gain, pan }),
-    horn: () => {}, siren: () => {}, setBeds: () => {},
+    horn: () => calls.push({ kind: 'horn', gain: 0, pan: 0 }), siren: () => {}, setBeds: () => {},
   },
 }));
 
@@ -22,13 +22,18 @@ function setup() {
   camera.position.set(100, 100, 100); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const audio = new CityAudio();
   const target = new THREE.Vector3(0, 0, 0);
-  const run = (fast = false) => audio.update(world, camera, target, 60, 1, .016, true, fast, [], 0);
+  const run = (fast = false, delta = .016) => audio.update(world, camera, target, 60, 1, delta, true, fast, [], 0);
   run();
   return { world, run };
 }
 const person = (id: number, x: number, y: number) => ({ id, pos: { x, y } }) as never;
 
 describe('the city heard from the camera', () => {
+  it('does not play periodic traffic horns', () => {
+    const { run } = setup(); calls.length = 0;
+    for (let i = 0; i < 20; i++) run(false, 30);
+    expect(calls.filter(c => c.kind === 'horn')).toEqual([]);
+  });
   it('plays a gunshot near the view loud and one far off quietly or not at all', () => {
     const { world, run } = setup(); calls.length = 0;
     presentAttack(world, person(1, 2, 2), person(2, 4, 4), 'pistol', true);

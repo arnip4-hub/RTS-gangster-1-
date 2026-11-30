@@ -20,6 +20,8 @@ interface Rig {
 }
 
 let rig: Rig | null = null;
+let trafficRetryAt = 0;
+let trafficFile = Math.floor(Math.random() * 3);
 const CITY_AMBIENCE = ['bed-street.mp3', 'bed-street-sidewalk.mp3', 'bed-street-sidewalk-alt.mp3'];
 
 function stopTraffic(traffic: NonNullable<Rig['traffic']>): void {
@@ -169,31 +171,10 @@ export const streetSound = {
     thump(r, v, t, 110, 50, .12, .7); burst(r, v, t, .05, 'bandpass', 1800, .25);
   },
 
-  /** A motor horn, two-tone, somewhere down the street. */
-  horn(gain: number, pan: number): void {
-    const r = ready(); if (!r || gain < .01) return;
-    if (recorded(r, 'horn', gain * .35, pan, .4)) return;
-    const t = r.ctx.currentTime, v = voice(r, gain * .25, pan, .7);
-    const lp = r.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400; lp.connect(v);
-    const len = .25 + Math.random() * .35;
-    for (const f of [330, 415]) {
-      const o = r.ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * (.9 + Math.random() * .2);
-      const g = r.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.3, t + .02);
-      g.gain.setValueAtTime(.3, t + len); g.gain.linearRampToValueAtTime(0, t + len + .05);
-      o.connect(g).connect(lp); o.start(t); o.stop(t + len + .1);
-    }
-  },
-
   /** A police bell or a fire engine's siren passing. */
   siren(gain: number, pan: number): void {
     const r = ready(); if (!r || gain < .01) return;
-    if (recorded(r, 'siren', gain * .3, pan, .4)) return;
-    const t = r.ctx.currentTime, v = voice(r, gain * .2, pan, .7);
-    const o = r.ctx.createOscillator(); o.type = 'triangle';
-    o.frequency.setValueAtTime(520, t);
-    for (let i = 0; i < 3; i++) { o.frequency.linearRampToValueAtTime(860, t + i * 1.1 + .55); o.frequency.linearRampToValueAtTime(520, t + i * 1.1 + 1.1); }
-    const g = r.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + .3); g.gain.linearRampToValueAtTime(0, t + 3.3);
-    o.connect(g).connect(v); o.start(t); o.stop(t + 3.4);
+    recorded(r, 'siren', gain * .3, pan, .4);
   },
 
   /**
@@ -206,13 +187,14 @@ export const streetSound = {
     if (rig.traffic) stopTraffic(rig.traffic);
     try { rig.fire?.stop(); } catch { /* already stopped */ }
     rig.traffic = null; rig.fire = null;
+    trafficRetryAt = 0;
   },
 
   setBeds(traffic: number, fire: number): void {
     const r = ready(); if (!r) return;
     const now = r.ctx.currentTime;
-    if (!r.traffic && traffic > 0) {
-      const file = CITY_AMBIENCE[Math.floor(Math.random() * CITY_AMBIENCE.length)];
+    if (!r.traffic && traffic > 0 && Date.now() >= trafficRetryAt) {
+      const file = CITY_AMBIENCE[trafficFile];
       const element = new Audio(`${import.meta.env.BASE_URL}audio/${file}`);
       element.loop = true; element.preload = 'auto';
       const src = r.ctx.createMediaElementSource(element);
@@ -221,21 +203,23 @@ export const streetSound = {
       src.connect(filter).connect(gain).connect(r.ambience);
       const stream: NonNullable<Rig['traffic']> = { gain, filter, src, element, recorded: true };
       r.traffic = stream;
-      const fallback = () => {
+      const retry = () => {
         if (r.traffic !== stream) return;
-        element.pause(); element.removeAttribute('src');
-        try { src.disconnect(); } catch { /* already disconnected */ }
-        const noise = r.ctx.createBufferSource(); noise.buffer = r.noise; noise.loop = true;
-        noise.connect(filter); noise.start();
-        r.traffic = { gain, filter, src: noise, element: null, recorded: false };
+        r.traffic = null;
+        element.onerror = null;
+        stopTraffic(stream);
+        filter.disconnect(); gain.disconnect();
+        trafficFile = (trafficFile + 1) % CITY_AMBIENCE.length;
+        trafficRetryAt = Date.now() + 5000;
+        console.warn(`Street recording unavailable: ${file}`);
       };
-      element.onerror = fallback;
-      void element.play().catch(fallback);
+      element.onerror = retry;
+      void element.play().catch(retry);
     }
     if (r.traffic) {
       // Far off, the street is a muffled hum; close, its detail comes through.
-      r.traffic.gain.gain.setTargetAtTime(traffic * (r.traffic.recorded ? .5 : .12), now, .6);
-      r.traffic.filter.frequency.setTargetAtTime(r.traffic.recorded ? 600 + traffic * 9000 : 260 + traffic * 500, now, .6);
+      r.traffic.gain.gain.setTargetAtTime(traffic * .5, now, .6);
+      r.traffic.filter.frequency.setTargetAtTime(600 + traffic * 9000, now, .6);
     }
     const flames = sample('bed-fire');
     if (r.fire && !r.fire.recorded && flames) { r.fire.stop(); r.fire = null; }
@@ -245,26 +229,6 @@ export const streetSound = {
       src.connect(gain); gain.connect(r.dry); gain.connect(r.wet); src.start(0, Math.random() * flames.duration);
       r.fire = { gain, stop: () => src.stop(), recorded: true };
     }
-    if (!r.fire && fire > 0) {
-      // Crackle: sparse, randomly loud snaps of wood, looped, over a low roar.
-      const seconds = 3, rate = r.ctx.sampleRate, crackle = r.ctx.createBuffer(1, seconds * rate, rate);
-      const data = crackle.getChannelData(0);
-      for (let k = 0; k < seconds * 38; k++) {
-        const at = Math.floor(Math.random() * (seconds * rate - 2000)), amp = Math.pow(Math.random(), 2.2);
-        const len = 80 + Math.floor(Math.random() * 900);
-        for (let i = 0; i < len; i++) data[at + i] += (Math.random() * 2 - 1) * amp * Math.exp(-i / (len / 4));
-      }
-      const snaps = r.ctx.createBufferSource(); snaps.buffer = crackle; snaps.loop = true;
-      const bright = r.ctx.createBiquadFilter(); bright.type = 'highpass'; bright.frequency.value = 700;
-      const roarSrc = r.ctx.createBufferSource(); roarSrc.buffer = r.noise; roarSrc.loop = true;
-      const roar = r.ctx.createBiquadFilter(); roar.type = 'lowpass'; roar.frequency.value = 260;
-      const roarGain = r.ctx.createGain(); roarGain.gain.value = .6;
-      const gain = r.ctx.createGain(); gain.gain.value = 0;
-      snaps.connect(bright).connect(gain);
-      roarSrc.connect(roar).connect(roarGain).connect(gain);
-      gain.connect(r.wet); gain.connect(r.dry); snaps.start(); roarSrc.start();
-      r.fire = { gain, stop: () => { snaps.stop(); roarSrc.stop(); }, recorded: false };
-    }
-    if (r.fire) r.fire.gain.gain.setTargetAtTime(fire * (r.fire.recorded ? .7 : .35), now, .4);
+    if (r.fire) r.fire.gain.gain.setTargetAtTime(fire * .7, now, .4);
   },
 };

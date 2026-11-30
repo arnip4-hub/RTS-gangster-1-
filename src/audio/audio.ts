@@ -1,11 +1,8 @@
 /**
  * The game's audio. Recorded sounds and score (samples.ts, public/audio) load
- * in the background after the first gesture; everything also has a
- * synthesised Web Audio stand-in, used until the recordings arrive or if they
- * cannot be loaded: a 1920s small band for the score (jazz.ts), the street's
- * sounds (streetSound.ts) and the interface's cues.
+ * in the background. The score is recordings only; missing music stays
+ * silent until its MP3 becomes available. Interface effects have their own bus.
  */
-import { JazzBand } from './jazz';
 import { loadSamples, playSample, sample, type SampleName } from './samples';
 
 /** Which piece of score is wanted: the menu's ballad, planning's speakeasy band, or the week's tension. */
@@ -36,9 +33,7 @@ class AudioEngine {
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
-  private band: JazzBand | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private started = false;
   private track: MusicTrack | null = null;
   private playing: { track: MusicTrack; src: AudioBufferSourceNode; gain: GainNode } | null = null;
 
@@ -52,7 +47,8 @@ class AudioEngine {
   /** Browsers require a gesture before audio can start. */
   ensure(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') void this.ctx.resume().catch(() => {});
+      this.loadRecordings();
       return;
     }
     try {
@@ -75,10 +71,14 @@ class AudioEngine {
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
       // Recordings arrive in the background; the score switches over when its track has.
-      void loadSamples(() => { if (this.track) this.music(this.track); });
+      this.loadRecordings();
     } catch {
       this.ctx = null;
     }
+  }
+
+  private loadRecordings(): void {
+    void loadSamples(() => { if (this.track) this.music(this.track); });
   }
 
   /** The live context and effects bus, for the street sound layer (streetSound.ts). */
@@ -122,13 +122,12 @@ class AudioEngine {
   }
 
   private silenceMusic(): void {
-    if (this.started) { this.band?.stop(); this.started = false; }
     this.fadeOutRecorded();
   }
 
   /**
    * Play a piece of the score, crossfading from whatever is playing. The
-   * recorded track loops; until it has loaded, the procedural band plays.
+   * recorded track loops; no synthetic score plays while it loads.
    */
   music(track: MusicTrack): void {
     this.ensure();
@@ -137,15 +136,7 @@ class AudioEngine {
     if (!(track === 'menu' ? this.prefs.menuMusic : this.prefs.gameMusic)) { this.silenceMusic(); return; }
     if (this.playing?.track === track) return;
     const buf = sample(TRACKS[track]);
-    if (!buf) {
-      if (!this.playing && !this.started) {
-        this.started = true;
-        this.band ??= new JazzBand(this.ctx, this.musicGain, this.noiseBuffer);
-        this.band.start();
-      }
-      return;
-    }
-    if (this.started) { this.band?.stop(); this.started = false; }
+    if (!buf) { this.fadeOutRecorded(); return; }
     this.fadeOutRecorded();
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
@@ -161,8 +152,6 @@ class AudioEngine {
   startMusic(track: MusicTrack = 'planning'): void { this.music(track); }
 
   stopMusic(): void {
-    this.band?.stop();
-    this.started = false;
     this.fadeOutRecorded();
     this.track = null;
   }
@@ -171,11 +160,12 @@ class AudioEngine {
     const p = this.playing;
     if (!p || !this.ctx) return;
     const now = this.ctx.currentTime;
+    this.playing = null;
     p.gain.gain.cancelScheduledValues(now);
     p.gain.gain.setValueAtTime(Math.max(0.0001, p.gain.gain.value), now);
     p.gain.gain.exponentialRampToValueAtTime(0.0001, now + CROSSFADE);
+    p.src.onended = () => { p.src.disconnect(); p.gain.disconnect(); };
     p.src.stop(now + CROSSFADE + 0.05);
-    this.playing = null;
   }
 
   /** A recorded interface cue straight to the effects bus; false if not loaded. */
