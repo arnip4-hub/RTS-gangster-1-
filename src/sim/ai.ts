@@ -170,8 +170,8 @@ type LiveJob = {
 
 /** One scored job for each genuinely idle crew. The planner sees its own
  * assets, mapped fronts and reported attacks, never the player's live orders. */
-export function planIdleCrews(w: WorldState, gang: Gang): void {
-  if (!w.options.continuousTime || w.phase !== 'week' || w.settlementStage != null || gang.isPlayer || gang.eliminated) return;
+export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): void {
+  if (!w.options.continuousTime || w.phase !== 'week' || w.settlementStage != null || (gang.isPlayer && !autopilot) || gang.eliminated) return;
   const law = observedLaw(w, gang);
   const goal = liveGoal(w, gang, law);
   const teams = teamsOf(w, gang).filter(team => idleCrew(w, team));

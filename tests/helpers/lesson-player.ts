@@ -38,10 +38,10 @@ export async function playLesson(hooks: LessonHooks) {
     return result.ok;
   }
   if (tutorial.id === 1) { await hooks.visit('lieutenantsViewed'); await observe(); }
-  for (let round = 0; round < 20; round++) {
+  for (let round = 0; round < 35; round++) {
     let sim = hooks.sim(), w = sim.world, gang = sim.playerGang;
     if (w.phase === 'gameOver') throw new Error(`${tutorial.name}: ${w.outcome?.reason}; ${events.slice(-6).join('; ')}`);
-    if (tutorial.id === 1 && w.week > 1) { await hooks.visit('reportsViewed'); await observe(); }
+    if (tutorial.id === 1 && (w.week > 1 || captureTutorialProgress(w).includes(3))) { await hooks.visit('reportsViewed'); await observe(); }
     if (captureTutorialProgress(w).length === 5) break;
     const boss = w.people[gang.bossId];
     const nearby = [...allBuildings(w)].sort((a, b) => dist(w.lots[a.lotId].center, boss.pos) - dist(w.lots[b.lotId].center, boss.pos));

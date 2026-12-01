@@ -394,9 +394,10 @@ export const useGame = create<GameState>((set, get) => ({
   startAttract: () => {
     if (get().screen !== 'menu' || get().loadingSave != null) return;
     const names = ['Sal Benedetto', 'Frankie Doyle', 'Mo Kaplan', 'Vito Russo', 'Eddie Malone'];
-    const options: GameOptions = { ...newCampaignOptions(), continuousTime: false, seed: defaultGameOptions().seed,
+    const options: GameOptions = { ...newCampaignOptions(), continuousTime: true, seed: defaultGameOptions().seed,
       playerName: names[Math.floor(Math.random() * names.length)], playerPortrait: Math.floor(Math.random() * 8) };
     const sim = new Sim(options);
+    sim.autopilot = true;
     set({
       ...freshWorldUi(),
       sim, screen: 'game', attract: true, version: 1, worldSession: get().worldSession + 1,
@@ -408,7 +409,8 @@ export const useGame = create<GameState>((set, get) => ({
   attractWeek: () => {
     const sim = get().sim;
     if (!get().attract || !sim || sim.world.phase !== 'planning' || get().streetLoading) return;
-    planGang(sim.world, sim.rng, sim.playerGang, true);
+    sim.autopilot = true;
+    planGang(sim.world, sim.rng, sim.playerGang, true, !sim.world.options.continuousTime);
     set({ streetLoading: true });
     sim.launchWeek();
     if ((sim.world.phase as Sim['world']['phase']) !== 'week') { get().endAttract(); return; }
@@ -446,6 +448,7 @@ export const useGame = create<GameState>((set, get) => ({
       // store would otherwise become the live world — so loading the same slot
       // twice would restore nothing.
       const snapshot = await cloneSavedWorldResponsive(slot.world, request.signal);
+      snapshot.options.continuousTime ??= false;
       const sim = await Sim.fromSaveResponsive(snapshot, request.signal);
       // A newer load, new game or navigation must win over this request.
       if (activeLoad !== request || request.signal.aborted || get().worldSession !== worldSession) return false;
@@ -563,9 +566,11 @@ export const useGame = create<GameState>((set, get) => ({
     ? { organizerCollapsed: false, sheet: null }
     : { organizerTab, jobCard: null, specialistCard: null, pickMode: null, organizerCollapsed: false, sheet: null }),
   recordTutorialVisit: (view) => {
-    const w = get().sim?.world;
-    if (!w || w.options.tutorialId !== 1 || w.phase !== 'planning') return;
-    if (view === 'reportsViewed' && w.week <= 1) return;
+    const sim = get().sim, w = sim?.world;
+    if (!sim || !w || w.options.tutorialId !== 1 || (w.phase !== 'planning' && w.phase !== 'week')) return;
+    const hasExecutedOrder = [...Object.values(w.orders), ...w.lastWeekOrders]
+      .some(o => o.gangId === sim.playerGang.id && (o.state === 'done' || o.completedTargets > 0 || (o.state === 'failed' && o.results.length > 0)));
+    if (view === 'reportsViewed' && w.week <= 1 && !hasExecutedOrder) return;
     if (w.tutorialActions?.[view]) return;
     (w.tutorialActions ??= {})[view] = true;
     get().bump();

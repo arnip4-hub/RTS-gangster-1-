@@ -3,7 +3,6 @@ import { tickBodyRecovery } from './bodyRecovery';
 import { driveFrom, earlySteps, finishMovementTick, repairVehicleRoutes } from './movement';
 import { reconcileTransport, resetWeekTransport, restoreLegacyTransport } from './transport';
 import { recoverExportGoods } from './exportGoods';
-import { availableSpecialist } from './specialists';
 import { beginSpecialistJobs, settleSpecialistJobs, tickSpecialistJobs } from './specialistJobs';
 import {finishBuildingRepairs} from './buildingDamage';
 import { finishTradingRestarts } from './businessState';
@@ -19,8 +18,8 @@ import { finalScore, recordScorePeaks, scoreMeasures } from './scoring';
 import { observeTargetRace, tieRank } from './targetRace';
 import { weeklyTaxes } from './systems/taxes';
 import { buildingValue, releaseGangHoldings, standingBlocks } from './execution';
-import { minuteRate, ORDERS } from './constants';
-import { campaignMinute, weekDuration } from './calendar';
+import { DAY_START_HOUR, MINUTES_PER_DAY, minuteRate, ORDERS } from './constants';
+import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES, weekDuration } from './calendar';
 import { addMessage, addNews } from './events';
 import { beginWeekOrders, disbandTeam, promoteToLieutenant, replaceLieutenant, tickOrders } from './execution';
 import { Rng } from './rng';
@@ -58,9 +57,31 @@ import { peopleList, buildingList } from './entityLists';
 /** The clock lives with the other units; see constants.ts. */
 export { MINUTES_PER_SECOND } from './constants';
 
+function migrateLegacyClassicSave(state: WorldState): void {
+  normalizeFbiInvestigations(state);
+  state.options.continuousTime = true;
+  if (state.phase === 'planning') {
+    state.minute = 0;
+  } else {
+    const raw = Math.max(0, Math.floor(state.minute));
+    const day = Math.min(6, Math.floor(raw / MINUTES_PER_DAY));
+    const withinDay = raw % MINUTES_PER_DAY;
+    state.minute = Math.max(0, Math.min(FULL_WEEK_MINUTES - 1, day * FULL_DAY_MINUTES + DAY_START_HOUR * 60 + withinDay));
+  }
+  const now = campaignMinute(state);
+  for (const crime of state.crimes) {
+    if (crime.reportedAt != null && crime.reportedAt > now) crime.reportedAt = now;
+  }
+  beginSpecialistJobs(state);
+  state.auditTargets = {};
+  normalizeRtsCourts(state);
+  normalizeRtsPolice(state);
+}
+
 export class Sim {
   world: WorldState;
   rng: Rng;
+  autopilot = false;
   private accumulator = 0;
   /** The last tick's score peaks are still to be taken (settleDeferred). */
   private peaksDue = false;
@@ -101,6 +122,7 @@ export class Sim {
     sim.rng.state = state.rngState;
     ensureRefusingOwnerFamilies(state,sim.rng);
     state.rngState=sim.rng.state;
+    sim.autopilot = false;
     sim.accumulator = 0;
     for (const gang of Object.values(state.gangs)) {
       if (!gang.finances) openFinances(state, gang, true);
@@ -118,9 +140,17 @@ export class Sim {
     repairVehicleRoutes(state);
     restoreLegacyTransport(state);
     reconcileTransport(state);
-    normalizeFbiInvestigations(state);
-    normalizeRtsCourts(state);
-    normalizeRtsPolice(state);
+    if (state.options.continuousTime === false) {
+      migrateLegacyClassicSave(state);
+    } else {
+      if (Object.keys(state.auditTargets).length > 0) {
+        beginSpecialistJobs(state);
+        state.auditTargets = {};
+      }
+      normalizeFbiInvestigations(state);
+      normalizeRtsCourts(state);
+      normalizeRtsPolice(state);
+    }
     restoreElectionTiming(state);
     observeTargetRace(state, undefined, 'legacy');
     sim.resolveImmediateOutcome();
@@ -170,7 +200,7 @@ export class Sim {
     for (const b of buildingList(w)) b.guardIds = b.guardIds.filter((id) => id === -1);
     dispatchFbi(w,this.rng);
     if (w.options.continuousTime) {
-      for (const gang of Object.values(w.gangs)) planIdleCrews(w, gang);
+      for (const gang of Object.values(w.gangs)) planIdleCrews(w, gang, this.autopilot);
     }
   }
 
@@ -316,7 +346,7 @@ export class Sim {
     if (this.resolveImmediateOutcome()) return;
     if (w.options.continuousTime) {
       for (const gang of Object.values(w.gangs))
-        if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang);
+        if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot);
     }
     tickStreetOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
@@ -389,7 +419,7 @@ export class Sim {
         break;
       case 1: weeklyEconomy(w, this.rng); break;
       case 2: weeklyTaxes(w, this.rng); break;
-      case 3: this.settleAudits(); break;
+      case 3: break; // Stage 3 preserved for settlementStage save numbering; audits settle live on-site.
       case 4: weeklyLaw(w, this.rng); break;
       case 5: weeklyFbi(w, this.rng); break;
       case 6: weeklyOpinion(w, this.rng); break;
@@ -443,7 +473,7 @@ export class Sim {
       default: {
         const gang = Object.values(w.gangs)[stage - 17];
         if (gang) {
-          if (!gang.isPlayer && !gang.eliminated) planGang(w, this.rng, gang, false, !w.options.continuousTime);
+          if ((!gang.isPlayer || this.autopilot) && !gang.eliminated) planGang(w, this.rng, gang, this.autopilot, !w.options.continuousTime);
         } else {
           w.minute = 0;
           if (w.options.continuousTime) {
@@ -511,29 +541,6 @@ export class Sim {
       delete p.beatenUntil;
       delete p.resumeOrderId;
       if (p.status !== 'dead') p.hp = Math.min(100, p.hp + 35);
-    }
-  }
-
-  private settleAudits(): void {
-    const w = this.world;
-    for (const gang of Object.values(w.gangs)) {
-      const targetId = w.auditTargets[gang.id];
-      // New inspections are final snapshots at the moment of the visit.
-      if (targetId == null) continue;
-      delete w.auditTargets[gang.id];
-      const target = w.people[targetId];
-      const acct = availableSpecialist(w, gang, 'accountant');
-      const visited = Object.values(w.specialistJobs ?? {}).some(j => j.week === w.week && j.gangId === gang.id && j.type === 'audit' && j.state === 'done' && j.targetPersonId === targetId);
-      if (!visited || !target || target.status === 'dead' || target.gangId !== gang.id || !acct) {
-        const message = 'The audit could not be completed: the accountant or subject is no longer available.';
-        if (gang.isPlayer) { w.weekLog.push(`${gang.name}: ${message}`); addMessage(w, 'failed', message); }
-        continue;
-      }
-
-      const takings = w.personTakings?.[targetId];
-      const declared = takings?.week === w.week ? takings.declared : 0;
-      const actual = takings?.week === w.week ? takings.gross : 0;
-      w.auditResults[gang.id] = { personId: targetId, brought: actual, declared };
     }
   }
 

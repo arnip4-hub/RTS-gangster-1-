@@ -11,6 +11,8 @@ describe('attract mode', () => {
     const { sim, attract, screen } = useGame.getState();
     expect(attract).toBe(true);
     expect(screen).toBe('game');
+    expect(sim?.world.options.continuousTime).toBe(true);
+    expect(sim?.autopilot).toBe(true);
     expect(sim?.world.phase).toBe('week');
     const orders = Object.values(sim!.world.orders).filter(o => o.gangId === sim!.playerGang.id);
     expect(orders.length).toBeGreaterThan(0);

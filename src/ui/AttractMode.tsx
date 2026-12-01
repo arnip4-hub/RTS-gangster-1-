@@ -19,7 +19,8 @@ export function AttractMode() {
     const cut = () => {
       const { sim, requestCamera } = useGame.getState();
       if (!sim || sim.world.phase !== 'week') return;
-      const busy = Object.values(sim.world.people).filter(p => p.gangId != null && p.status === 'active' && !p.inVehicle && p.dest);
+      const onFoot = Object.values(sim.world.people).filter(p => p.gangId != null && p.status === 'active' && !p.inVehicle && p.dest);
+      const busy = onFoot.length ? onFoot : Object.values(sim.world.people).filter(p => p.gangId != null && p.status === 'active' && p.dest);
       const pick = busy[Math.floor(Math.random() * busy.length)];
       if (pick) requestCamera({ x: pick.pos.x, y: pick.pos.y });
     };

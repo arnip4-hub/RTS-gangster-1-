@@ -15,9 +15,16 @@ describe('complete lessons through public game actions', () => {
       week: async () => {
         const s = useGame.getState().sim!;
         s.launchWeek(); useGame.getState().bump();
-        // Observe the live lesson during the week, as the browser card does.
-        // A business opened successfully may be raided before Friday's report.
-        while (s.world.phase === 'week') { s.finishWeekSlice(); captureTutorialProgress(s.world); }
+        const startWeek = s.world.week;
+        const targetMinute = s.world.minute + 24 * 60 + 60;
+        // Advance ~one RTS day per round (finishing any active settlement) so
+        // live multi-step lessons issue follow-up orders without idling 7 days.
+        while (s.world.phase === 'week') {
+          s.finishWeekSlice();
+          const done = captureTutorialProgress(s.world);
+          if (done.length === 5 || (tutorial.id === 1 && done.includes(3))) break;
+          if (s.world.settlementStage == null && (s.world.week > startWeek || s.world.minute >= targetMinute)) break;
+        }
         useGame.getState().bump();
       },
       checkpoint: async () => {

@@ -40,7 +40,12 @@ const cases: { lesson: number; step: number; setup: (s: Sim) => () => void }[] =
   { lesson: 1, step: 0, setup: s => { s.world.tutorialActions = { lieutenantsViewed: true }; return () => { s.world.tutorialActions = {}; }; } },
   { lesson: 1, step: 1, setup: s => ordered(s, 'extort') },
   { lesson: 1, step: 2, setup: s => { s.world.phase = 'week'; return () => { s.world.phase = 'planning'; }; } },
-  { lesson: 1, step: 3, setup: s => { s.world.week = 2; return () => { s.world.week = 1; }; } },
+  { lesson: 1, step: 3, setup: s => {
+    const cancel = ordered(s, 'extort');
+    const order = s.world.orders[s.world.teams[s.playerGang.teamIds[0]].orderIds.at(-1)!];
+    order.state = 'done';
+    return () => { cancel(); };
+  } },
   { lesson: 1, step: 4, setup: s => { s.world.tutorialActions = { reportsViewed: true }; return () => { s.world.tutorialActions = {}; }; } },
   { lesson: 2, step: 0, setup: s => ordered(s, 'buyPremises') },
   { lesson: 2, step: 1, setup: s => { const { front } = frontedLand(s); return () => { front.state = 'destroyed'; }; } },
@@ -64,8 +69,13 @@ const cases: { lesson: number; step: number; setup: (s: Sim) => () => void }[] =
   } },
   { lesson: 4, step: 2, setup: s => { const rival = Object.values(s.world.gangs).find(g => !g.isPlayer)!; setDiplomacy(s.world, s.playerGang.id, rival.id, 'war'); return () => { rival.eliminated = true; }; } },
   { lesson: 4, step: 3, setup: s => ordered(s, 'ambush') },
-  // Through a week of war: a violent order given, and the boss alive in week 2.
-  { lesson: 4, step: 4, setup: s => { ordered(s, 'ambush'); s.world.week = 2; return () => { delete s.world.people[s.playerGang.bossId]; }; } },
+  // Through live war: a violent order completed (or a day survived), and the boss alive.
+  { lesson: 4, step: 4, setup: s => {
+    const cancel = ordered(s, 'smashUp');
+    const order = s.world.orders[s.world.teams[s.playerGang.teamIds[0]].orderIds.at(-1)!];
+    order.state = 'done';
+    return () => { cancel(); delete s.world.people[s.playerGang.bossId]; };
+  } },
 ];
 
 describe('every tutorial step', () => {

@@ -71,7 +71,7 @@ export function NewGameScreen() {
   };
   const beginGame = () => {
     try {
-      startGame({ ...options, continuousTime: options.tutorialId == null && options.scenarioId == null,
+      startGame({ ...options, continuousTime: true,
         cityLayout: 'varied', playerPortrait: options.playerPortrait || portraitFromName(options.playerName) });
     } catch (error) {
       if (error instanceof TerritoryTargetError) {

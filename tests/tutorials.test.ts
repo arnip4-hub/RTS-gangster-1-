@@ -119,6 +119,18 @@ describe('War tutorial action tracking', () => {
     }
   });
 
+  it('starts in continuous RTS mode and completes the final war step once an attack finishes or a day passes', () => {
+    const sim = newLesson();
+    const w = sim.world, gang = sim.playerGang;
+    expect(w.options.continuousTime).toBe(true);
+    const { building } = rivalTarget(sim);
+    expect(issueOrder(w, gang.id, { teamId: gang.teamIds[0], type: 'smashUp', buildingIds: [building.id] }).ok).toBe(true);
+    expect(war.steps[4].done(w, gang.id)).toBe(false);
+    sim.launchWeek();
+    w.minute = 8 * 60 + 24 * 60;
+    expect(war.steps[4].done(w, gang.id)).toBe(true);
+  });
+
   it('loads older saves without inventing completed actions from spending or inventory', () => {
     const sim = newLesson();
     const w = sim.world;

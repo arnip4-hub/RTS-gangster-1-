@@ -507,7 +507,8 @@ function LieutenantTab({ team: t, index, selected, onSelect }: { team: Team; ind
 
 function ReportsPanel({ teamId }: { teamId: ID }) {
   const sim = useGame((s) => s.sim)!;
-  useEffect(() => { useGame.getState().recordTutorialVisit('reportsViewed'); }, [sim, sim.world.week]);
+  const version = useGame((s) => s.version);
+  useEffect(() => { useGame.getState().recordTutorialVisit('reportsViewed'); }, [sim, sim.world.week, version]);
   const notify = useGame((s) => s.notify);
   const centreOnPerson = useGame((s) => s.centreOnPerson);
   const selectBuilding = useGame((s) => s.selectBuilding);
@@ -515,7 +516,13 @@ function ReportsPanel({ teamId }: { teamId: ID }) {
   const w = sim.world;
   const gang = sim.playerGang;
 
-  const results = w.lastWeekOrders.filter((o) => o.teamId === teamId);
+  const currentDone = w.options.continuousTime
+    ? Object.values(w.orders).filter((o) => o.teamId === teamId && (o.state === 'done' || o.state === 'failed'))
+    : [];
+  const results = [
+    ...currentDone,
+    ...w.lastWeekOrders.filter((o) => o.teamId === teamId && !currentDone.some((c) => c.id === o.id)),
+  ];
   const prisoners = gang.prisonerIds.map((id) => w.people[id]).filter(Boolean);
   const deaths = w.weekLog;
   const seen = gang.knownPeople

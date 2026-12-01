@@ -4,6 +4,7 @@ import { assignStaffVehicle, bribeOfficial, canGoStraight, dismissPoliceOfficer,
 import { MINUTES_PER_WEEK } from '../src/sim/constants';
 import { killPerson } from '../src/sim/execution';
 import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
+import { reservedAudit } from '../src/sim/specialistJobs';
 import { weeklyFbi } from '../src/sim/systems/fbi';
 import type { PersonStatus } from '../src/sim/types';
 import { gangAssets } from '../src/sim/world';
@@ -52,7 +53,7 @@ describe('specialist planning validation and ownership', () => {
     const s = fixture(), rival = Object.values(s.w.gangs).find(g => !g.isPlayer)!;
     expect(orderAudit(s.w, s.gang.id, s.manager.managerId!).ok).toBe(true);
     expect(orderAudit(s.w, s.gang.id, rival.bossId).ok).toBe(false);
-    expect(s.w.auditTargets[s.gang.id]).toBe(s.manager.managerId);
+    expect(reservedAudit(s.w, s.gang.id)?.targetPersonId).toBe(s.manager.managerId);
   });
 
   it('retainers cannot steal rival officers, dismiss them or bribe ordinary residents as officials', () => {
@@ -125,7 +126,7 @@ describe('losing a specialist before weekly settlement', () => {
     const sim = Sim.fromSave(structuredClone(s.w));
     settle(sim);
     const gang = sim.playerGang;
-    expect(sim.world.auditTargets[gang.id]).toBeUndefined(); expect(sim.world.auditResults[gang.id]).toBeNull();
+    expect(sim.world.auditTargets[gang.id]).toBeUndefined(); expect(reservedAudit(sim.world, gang.id)).toBeUndefined(); expect(sim.world.auditResults[gang.id] ?? null).toBeNull();
     expect(gang.taxEvaded.at(-1)).toBe(0);
     expect(gang.lastFinanceReport!.costs.tax).toBe(Math.round(Math.max(0, gang.lastFinanceReport!.taxableProfit!) * 0.24));
     expect(sim.world.weekLog.some(x => /audit/i.test(x) && /available|unable|could not/i.test(x))).toBe(true);
