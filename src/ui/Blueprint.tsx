@@ -68,10 +68,40 @@ interface Frame {
   oy: number;
 }
 
-interface View {
+export interface PlanView {
   zoom: number;
   panX: number;
   panY: number;
+}
+type View = PlanView;
+
+const FOCUS_BLOCK_PX = 96;
+
+/**
+ * Compute 2D City Plan pan + zoom for a `cameraRequest`. When an explicit
+ * `zoom` is supplied (e.g. locating a recruit's venue), zoom into a crisp,
+ * readable building/street scale (~96 px per block, clamped to 2.5..12).
+ */
+export function computePlanCameraView(
+  w: WorldState,
+  area: { x: number; y: number; w: number; h: number },
+  currentZoom: number,
+  pos: { x: number; y: number; zoom?: number },
+): PlanView {
+  let zoom: number;
+  if (pos.zoom != null && Number.isFinite(pos.zoom)) {
+    const base = fit(w, area, { zoom: 1, panX: 0, panY: 0 });
+    const minBlockZoom = FOCUS_BLOCK_PX / Math.max(1, CELL * base.scale);
+    zoom = Math.max(2.5, Math.min(12, Math.max(pos.zoom, minBlockZoom)));
+  } else {
+    zoom = currentZoom > 1 ? currentZoom : 3;
+  }
+  const f = fit(w, area, { zoom, panX: 0, panY: 0 });
+  return {
+    zoom,
+    panX: area.x + area.w / 2 - f.ox - pos.x * f.scale,
+    panY: area.y + area.h / 2 - f.oy - pos.y * f.scale,
+  };
 }
 
 function fit(w: WorldState, area: { x: number; y: number; w: number; h: number }, view: View): Frame {
@@ -95,6 +125,8 @@ export function Blueprint() {
   const sheet = useRef<HTMLCanvasElement | null>(null);
   const frame = useRef<Frame>({ scale: 1, ox: 0, oy: 0 });
   const view = useRef<View>({ zoom: 1, panX: 0, panY: 0 });
+  /** Capture any cameraRequest present when Blueprint mounts before CityView's RAF clears it. */
+  const mountCamera = useRef(useGame.getState().cameraRequest);
   /** The plan opens on the boss's neighbourhood once per loaded world. */
   const framedWorld = useRef<WorldState | null>(null);
   /** The block-type tag: its top-left corner in city coordinates, pinned to the map as the original's is. */
@@ -184,13 +216,19 @@ export function Blueprint() {
       mapBounds.current = area;
       if (framedWorld.current !== w) {
         framedWorld.current = w;
-        view.current = openingView(w, area, gang.id);
-        if (w.phase === 'week') {
-          const target = cameraApi.ref?.getTarget();
-          if (target) {
-            const initial = fit(w, area, { ...view.current, panX: 0, panY: 0 });
-            view.current.panX = area.x + area.w / 2 - initial.ox - target.x * initial.scale;
-            view.current.panY = area.y + area.h / 2 - initial.oy - target.y * initial.scale;
+        const pendingCamera = useGame.getState().cameraRequest ?? mountCamera.current;
+        mountCamera.current = null;
+        if (pendingCamera) {
+          view.current = computePlanCameraView(w, area, 1, pendingCamera);
+        } else {
+          view.current = openingView(w, area, gang.id);
+          if (w.phase === 'week') {
+            const target = cameraApi.ref?.getTarget();
+            if (target) {
+              const initial = fit(w, area, { ...view.current, panX: 0, panY: 0 });
+              view.current.panX = area.x + area.w / 2 - initial.ox - target.x * initial.scale;
+              view.current.panY = area.y + area.h / 2 - initial.oy - target.y * initial.scale;
+            }
           }
         }
       }
@@ -321,7 +359,13 @@ export function Blueprint() {
             const part = w.buildings[w.lots[lotId].buildingId];
             if (!part || siteBuilding(w, part).id !== b.id) continue;
             const r = toPlanRect(w.blocks[b.blockId], lotRect(w.lots[lotId]));
-            drawPlanSelection(ctx, X(r.x), Y(r.y), S(r.w), S(r.h));
+            const rx = X(r.x), ry = Y(r.y), rw = S(r.w), rh = S(r.h);
+            ctx.save();
+            ctx.strokeStyle = '#ffd66b';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(rx - 2, ry - 2, rw + 4, rh + 4);
+            ctx.restore();
+            drawPlanSelection(ctx, rx, ry, rw, rh);
           }
         }
       }
@@ -640,13 +684,10 @@ export function Blueprint() {
     zoomAt(view.current.zoom * factor, { x: a.x + a.w / 2, y: a.y + a.h / 2 });
   };
   const fitCity = () => { view.current = { zoom: 1, panX: 0, panY: 0 }; paintBase.current(); syncCityCamera(); };
-  // Keep the player's chosen zoom. A fitted city needs a closer view before
-  // centring can distinguish a particular place from the rest of the city.
-  const centreOn = (pos: { x: number; y: number }) => {
+  // Keep the player's chosen zoom unless a closer zoom is explicitly requested.
+  const centreOn = (pos: { x: number; y: number; zoom?: number }) => {
     if (!sim) return;
-    const zoom = view.current.zoom > 1 ? view.current.zoom : 3;
-    const a = mapBounds.current, f = fit(sim.world, a, { zoom, panX: 0, panY: 0 });
-    view.current = { zoom, panX: a.x + a.w / 2 - f.ox - pos.x * f.scale, panY: a.y + a.h / 2 - f.oy - pos.y * f.scale };
+    view.current = computePlanCameraView(sim.world, mapBounds.current, view.current.zoom, pos);
     paintBase.current();
   };
   const focusHq = () => {

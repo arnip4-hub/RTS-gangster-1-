@@ -4,6 +4,7 @@ import * as THREE from 'three';
 const calls: { kind: string; gain: number; pan: number }[] = [];
 let lastVehicles: { key: string; gain: number; pan: number }[] = [];
 let lastSirenTarget: { key: string; gain: number; pan: number; doppler: number } | null = null;
+let lastNightlife: { buildingId?: number; proximity: number; pan: number; indoorsDuck: boolean } | null = null;
 
 vi.mock('../src/audio/streetSound', () => ({
   streetSound: {
@@ -24,10 +25,14 @@ vi.mock('../src/audio/streetSound', () => ({
     updateSiren: (target: { key: string; gain: number; pan: number; doppler: number } | null) => {
       lastSirenTarget = target;
     },
+    updateNightlife: (spillover: { buildingId?: number; proximity: number; pan: number; indoorsDuck: boolean } | null) => {
+      lastNightlife = spillover;
+    },
   },
 }));
 
 const { CityAudio } = await import('../src/render/cityAudio');
+const { NightlifeSpilloverController } = await import('../src/audio/nightlifeSpillover');
 const { presentAttack, presentBuildingEffect } = await import('../src/sim/presentationEvents');
 
 function setup() {
@@ -140,5 +145,157 @@ describe('the city heard from the camera', () => {
     });
     expect(lastVehicles).toEqual([]);
     expect(lastSirenTarget).toBeNull();
+  });
+
+  it('activates muffled 1920s nightlife spillover outside open speakeasy, jazzClub, and brothel venues only at night and street zoom', () => {
+    const { camera, target, audio } = setup();
+    const nightWorld = {
+      week: 1,
+      minute: 21 * 60 + 30, // 21:30 evening
+      rngState: 987654321,
+      people: {},
+      buildings: {
+        1: { id: 1, typeId: 'speakeasy', state: 'trading', fbiClosedWeek: null, pos: { x: -12, y: 12 } },
+      },
+    } as never;
+
+    // Close to an open speakeasy at 21:30 -> active & panned left in isometric view.
+    audio.update(nightWorld, camera, target, 60, 0.85, 0.05, true, false, [], 0);
+    expect(lastNightlife).not.toBeNull();
+    expect(lastNightlife!.buildingId).toBe(1);
+    expect(lastNightlife!.proximity).toBeGreaterThan(0.4);
+    expect(lastNightlife!.pan).toBeLessThan(0);
+
+    // Late night 01:30 outside an open brothel (`whorehouse`) to the right -> active & panned right.
+    const lateNightWorld = {
+      week: 1,
+      minute: 1 * 60 + 30, // 01:30
+      people: {},
+      buildings: {
+        2: { id: 2, typeId: 'whorehouse', state: 'trading', fbiClosedWeek: null, pos: { x: 14, y: -14 } },
+      },
+    } as never;
+    audio.update(lateNightWorld, camera, target, 60, 0.9, 0.05, true, false, [], 0);
+    expect(lastNightlife).not.toBeNull();
+    expect(lastNightlife!.buildingId).toBe(2);
+    expect(lastNightlife!.pan).toBeGreaterThan(0);
+
+    // Jazz club right outside the door is louder than half a block away.
+    const jazzDoorWorld = {
+      week: 1,
+      minute: 22 * 60,
+      people: {},
+      buildings: {
+        3: { id: 3, typeId: 'jazzClub', state: 'trading', fbiClosedWeek: null, pos: { x: 2, y: 2 } },
+      },
+    } as never;
+    audio.update(jazzDoorWorld, camera, target, 60, 1, 0.05, true, false, [], 0);
+    const doorProx = lastNightlife!.proximity;
+    (jazzDoorWorld as { buildings: Record<number, { pos: { x: number; y: number } }> }).buildings[3].pos = { x: 32, y: 0 };
+    audio.update(jazzDoorWorld, camera, target, 60, 1, 0.05, true, false, [], 0);
+    expect(lastNightlife!.proximity).toBeLessThan(doorProx);
+
+    // Silent at midday (12:00).
+    const middayWorld = { ...(nightWorld as object), minute: 12 * 60 } as never;
+    audio.update(middayWorld, camera, target, 60, 0.9, 0.05, true, false, [], 0);
+    expect(lastNightlife).toBeNull();
+
+    // Silent when zoomed out to overhead plan height (`zoom < 0.35`), paused, or fast-forwarding.
+    audio.update(nightWorld, camera, target, 60, 0.2, 0.05, true, false, [], 0);
+    expect(lastNightlife).toBeNull();
+    audio.update(nightWorld, camera, target, 60, 0.9, 0.05, false, false, [], 0);
+    expect(lastNightlife).toBeNull();
+    audio.update(nightWorld, camera, target, 60, 0.9, 0.05, true, true, [], 0);
+    expect(lastNightlife).toBeNull();
+
+    // Silent when venue is FBI-closed or damaged/derelict.
+    const closedWorld = {
+      week: 1,
+      minute: 22 * 60,
+      people: {},
+      buildings: {
+        1: { id: 1, typeId: 'speakeasy', state: 'trading', fbiClosedWeek: 1, pos: { x: 2, y: 2 } },
+        2: { id: 2, typeId: 'jazzClub', state: 'damaged', fbiClosedWeek: null, pos: { x: 3, y: 3 } },
+      },
+    } as never;
+    audio.update(closedWorld, camera, target, 60, 0.9, 0.05, true, false, [], 0);
+    expect(lastNightlife).toBeNull();
+    expect((nightWorld as { rngState: number }).rngState).toBe(987654321);
+  });
+
+  it('routes muffled upright bass and detuned saloon piano through a heavy lowpass occlusion filter and pauses when silent', () => {
+    let createdOscillators = 0;
+    const detunes: number[] = [];
+    let filterCutoff = 0;
+    let masterTarget = 0;
+
+    const makeParam = (onTarget?: (v: number) => void) => ({
+      value: 0,
+      setValueAtTime: vi.fn((v: number) => { onTarget?.(v); }),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn((v: number) => { onTarget?.(v); }),
+    });
+
+    const mockCtx = {
+      currentTime: 10,
+      createGain: () => {
+        let isMaster = false;
+        const node = {
+          gain: makeParam((v) => { if (isMaster) masterTarget = v; }),
+          connect: vi.fn((dest: unknown) => {
+            if (dest === ambienceOut) isMaster = true;
+            return dest;
+          }),
+          disconnect: vi.fn(),
+        };
+        return node;
+      },
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam((v) => { filterCutoff = v; }),
+        Q: { value: 1 },
+        connect: vi.fn((dest: unknown) => dest),
+        disconnect: vi.fn(),
+      }),
+      createStereoPanner: () => ({
+        pan: makeParam(),
+        connect: vi.fn((dest: unknown) => dest),
+        disconnect: vi.fn(),
+      }),
+      createOscillator: () => {
+        createdOscillators++;
+        return {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam((v) => detunes.push(v)),
+          connect: vi.fn((dest: unknown) => dest),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      },
+    } as unknown as AudioContext;
+    const ambienceOut = {} as GainNode;
+
+    const ctrl = new NightlifeSpilloverController();
+    ctrl.update(mockCtx, ambienceOut, { proximity: 0.9, pan: -0.4, indoorsDuck: false }, 0.05, true, false);
+    expect(ctrl.status.active).toBe(true);
+    expect(filterCutoff).toBeGreaterThan(500);
+    expect(filterCutoff).toBeLessThanOrEqual(580);
+    expect(masterTarget).toBeGreaterThan(0.1);
+    expect(createdOscillators).toBeGreaterThanOrEqual(2);
+    expect(detunes).toContain(-3.5);
+    expect(detunes).toContain(3.5);
+
+    // Pause / leave earshot -> ramps master gain to 0 and stops scheduling new oscillators.
+    const countBeforeSilence = createdOscillators;
+    ctrl.update(mockCtx, ambienceOut, null, 0.7, true, false);
+    ctrl.update(mockCtx, ambienceOut, null, 0.7, true, false);
+    expect(ctrl.status.active).toBe(false);
+    expect(masterTarget).toBe(0);
+    expect(createdOscillators).toBe(countBeforeSilence);
+
+    ctrl.dispose();
+    expect(ctrl.status.active).toBe(false);
   });
 });

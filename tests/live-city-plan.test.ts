@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
-import { useGame } from '../src/app/store';
+import { RECRUIT_VENUE_ZOOM, useGame } from '../src/app/store';
 import { VIEW_ZOOM } from '../src/render/viewModes';
+import { CELL } from '../src/sim/constants';
+import { siteBuilding } from '../src/sim/premises';
+import { computePlanCameraView } from '../src/ui/Blueprint';
 import { handleMapHit } from '../src/ui/mapClick';
 
 function liveCity() {
@@ -80,5 +83,58 @@ describe('live overhead City Plan', () => {
     useGame.getState().beginSpecialistOrder('employPolice');
     expect(useGame.getState().planningView).toBe('city');
     expect(useGame.getState().weekPlanOpen).toBe(false);
+  });
+
+  it('focuses a recruit venue in the 2D City Plan while keeping Recruits open and leaving simulation RNG untouched', () => {
+    const sim = liveCity();
+    const w = sim.world;
+    const recruit = Object.values(w.people).find(
+      (p) => p.status !== 'dead' && p.gangId === null && p.role === 'hood' && p.buildingId != null && w.buildings[p.buildingId],
+    )!;
+    expect(recruit).toBeDefined();
+    if (!sim.playerGang.recruitIds.includes(recruit.id)) {
+      sim.playerGang.recruitIds.push(recruit.id);
+    }
+    const rngBefore = w.rngState;
+    const venue = siteBuilding(w, w.buildings[recruit.buildingId!]);
+    const lotCenter = w.lots[venue.lotId].center;
+
+    useGame.setState({
+      organizerOpen: true,
+      organizerCollapsed: true,
+      planningView: 'city',
+      weekPlanOpen: false,
+      sheet: { kind: 'recruits' },
+      selectedBuildingId: null,
+    });
+
+    useGame.getState().focusRecruit(recruit.id);
+
+    const after = useGame.getState();
+    expect(after.organizerOpen).toBe(true);
+    expect(after.organizerCollapsed).toBe(false);
+    expect(after.planningView).toBe('plan');
+    expect(after.weekPlanOpen).toBe(true);
+    expect(after.sheet).toEqual({ kind: 'recruits' });
+    expect(after.selectedBuildingId).toBe(venue.id);
+    expect(after.selectedPersonId).toBe(recruit.id);
+    expect(after.cameraRequest).toEqual({
+      x: lotCenter.x,
+      y: lotCenter.y,
+      zoom: RECRUIT_VENUE_ZOOM,
+    });
+
+    const area = { x: 0, y: 0, w: 640, h: 480 };
+    const zoomedView = computePlanCameraView(w, area, 1, after.cameraRequest!);
+    expect(zoomedView.zoom).toBeGreaterThanOrEqual(RECRUIT_VENUE_ZOOM);
+    // Target lot projects cleanly onto the centre of the 2D City Plan viewport.
+    const cityW = w.gridW * CELL;
+    const cityH = w.gridH * CELL;
+    const scale = Math.min(area.w / cityW, area.h / cityH) * zoomedView.zoom;
+    const ox = area.x + (area.w - cityW * scale) / 2 + zoomedView.panX;
+    const oy = area.y + (area.h - cityH * scale) / 2 + zoomedView.panY;
+    expect(ox + lotCenter.x * scale).toBeCloseTo(area.x + area.w / 2, 4);
+    expect(oy + lotCenter.y * scale).toBeCloseTo(area.y + area.h / 2, 4);
+    expect(w.rngState).toBe(rngBefore);
   });
 });

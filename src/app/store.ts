@@ -23,6 +23,10 @@ import { yieldForPaint } from '../yieldForPaint';
 import { captureTutorialProgress } from './tutorials';
 import { addOrderBlocks, blockOrderSites, selectableOrderSite, toggleOrderBlock, toggleOrderSite } from './orderSelection';
 import { personMapPosition } from '../sim/mapIntel';
+import { siteBuilding } from '../sim/premises';
+
+/** Close 2D City Plan / 3D building zoom when locating a recruit's venue. */
+export const RECRUIT_VENUE_ZOOM = 6;
 
 /** Colour washes: the map draws one of these at a time. */
 const HEAT_OVERLAYS: readonly OverlayKind[] = ['landValue', 'crime', 'security', 'hostility', 'events'];
@@ -237,6 +241,8 @@ interface GameState {
   requestCamera: (p: (Vec2 & { zoom?: number }) | null) => void;
   /** Centre the map on a person, where this gang's map can place him. */
   centreOnPerson: (id: ID) => void;
+  /** Open the live 2D City Plan alongside Recruits, highlight a recruit's venue, and zoom in on it. */
+  focusRecruit: (id: ID) => void;
 }
 
 /** An area selection the crew has not got the time for loses its farthest
@@ -961,6 +967,27 @@ export const useGame = create<GameState>((set, get) => ({
     if (!sim || !p) return;
     const at = personMapPosition(sim.world, sim.playerGang.id, p);
     if (at) get().requestCamera({ ...at }); else get().notify(`You do not know where ${p.name} is.`);
+  },
+  focusRecruit: (id) => {
+    const { sim, sheet } = get();
+    const w = sim?.world;
+    const p = w?.people[id];
+    if (!sim || !w || !p) return;
+    const rawSite = p.buildingId != null ? w.buildings[p.buildingId] : null;
+    const site = rawSite ? siteBuilding(w, rawSite) : null;
+    const pos = site
+      ? w.lots[site.lotId]?.center ?? null
+      : personMapPosition(w, sim.playerGang.id, p);
+    set({
+      organizerOpen: true,
+      organizerCollapsed: false,
+      planningView: 'plan',
+      weekPlanOpen: true,
+      sheet: sheet?.kind === 'recruits' ? sheet : { kind: 'recruits' },
+      selectedBuildingId: site ? site.id : null,
+      selectedPersonId: p.id,
+      ...(pos ? { cameraRequest: { x: pos.x, y: pos.y, zoom: RECRUIT_VENUE_ZOOM } } : {}),
+    });
   },
 }));
 

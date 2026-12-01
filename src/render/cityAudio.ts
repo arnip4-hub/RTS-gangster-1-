@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_AMBIENCE_WEIGHTS, type DistrictAmbienceWeights } from '../audio/cityAmbience';
+import type { NightlifeSpilloverInput } from '../audio/nightlifeSpillover';
 import { streetSound, type ShotKind } from '../audio/streetSound';
 import {
   MAX_VEHICLE_VOICES,
@@ -12,7 +13,8 @@ import { hourOfDay } from '../sim/calendar';
 import { CELL } from '../sim/constants';
 import { presentationEvents } from '../sim/presentationEvents';
 import { tramsAt } from '../sim/trams';
-import type { Block, WorldState } from '../sim/types';
+import type { Block, Building, WorldState } from '../sim/types';
+import { buildingDoor } from '../sim/world';
 import { cityZones } from '../sim/zones';
 
 /** At most this many one-shots start in any tenth of a second; a fast clock
@@ -177,6 +179,101 @@ function computeDoppler(x: number, z: number, vx: number, vz: number, target: TH
   return THREE.MathUtils.clamp(1 + radialApproach * 0.012, 0.88, 1.14);
 }
 
+/** Minimum camera street zoom (0..1) required to hear muffled nightlife spillover. */
+export const MIN_NIGHTLIFE_AUDIO_ZOOM = 0.35;
+/** Maximum street earshot (~1.25 city blocks) for muffled nightlife music spillover. */
+export const MAX_NIGHTLIFE_EARSHOT = CELL * 1.25;
+
+const NIGHTLIFE_VENUE_TYPES = new Set<string>(['speakeasy', 'jazzClub', 'whorehouse', 'brothel']);
+
+export function isNightlifeHour(hour: number): boolean {
+  const h = ((hour % 24) + 24) % 24;
+  return h >= 19 || h < 3;
+}
+
+function isOpenNightlifeVenue(world: WorldState, b: Building): boolean {
+  if (!NIGHTLIFE_VENUE_TYPES.has(b.typeId as string)) return false;
+  if (b.state !== undefined) {
+    if (b.state !== 'trading') return false;
+    if (b.fbiClosedWeek != null) return false;
+    if (b.fireWeek != null && b.fireWeek === world.week) return false;
+    if (b.frontId != null) {
+      const front = world.buildings?.[b.frontId];
+      if (front && front.state === 'destroyed') return false;
+    }
+    return true;
+  }
+  const mock = b as unknown as {
+    trading?: boolean;
+    shutdown?: boolean;
+    damaged?: boolean;
+    fbiClosedWeek?: number | null;
+  };
+  return mock.trading !== false && !mock.shutdown && !mock.damaged && mock.fbiClosedWeek == null;
+}
+
+function nightlifeDoorPosition(world: WorldState, b: Building): { x: number; y: number } | null {
+  const entrance = b.frontId != null ? world.buildings?.[b.frontId] ?? b : b;
+  if (entrance.lotId != null && world.lots?.[entrance.lotId] && world.blocks?.[entrance.blockId]) {
+    return buildingDoor(world, b);
+  }
+  const fallback = (b as unknown as { pos?: { x: number; y: number } }).pos ?? world.lots?.[b.lotId]?.center;
+  return fallback ? { x: fallback.x, y: fallback.y } : null;
+}
+
+/**
+ * Pure evening/late-night street proximity & stereo pan check for open
+ * `speakeasy`, `jazzClub`, and `whorehouse` (`brothel`) venues.
+ */
+export function findNearestNightlifeSpillover(
+  world: WorldState,
+  camera: THREE.Camera,
+  target: THREE.Vector3,
+  zoom: number,
+  running: boolean,
+  fast: boolean,
+  indoors = false,
+  scratch = new THREE.Vector3(),
+): NightlifeSpilloverInput | null {
+  if (!running || fast || zoom < MIN_NIGHTLIFE_AUDIO_ZOOM || !world.buildings) return null;
+  if (!isNightlifeHour(hourOfDay(world.minute ?? 480))) return null;
+
+  let bestBuildingId = -1;
+  let bestDist = MAX_NIGHTLIFE_EARSHOT;
+  let bestDoor: { x: number; y: number } | null = null;
+
+  for (const key of Object.keys(world.buildings)) {
+    const b = world.buildings[Number(key) as keyof typeof world.buildings] ?? (world.buildings as Record<string, Building>)[key];
+    if (!b || !isOpenNightlifeVenue(world, b)) continue;
+    const door = nightlifeDoorPosition(world, b);
+    if (!door) continue;
+    const d = Math.hypot(door.x - target.x, door.y - target.z);
+    if (d < bestDist) {
+      bestDist = d;
+      bestBuildingId = b.id;
+      bestDoor = door;
+    }
+  }
+
+  if (!bestDoor || bestBuildingId < 0) return null;
+
+  const linear = Math.max(0, Math.min(1, 1 - Math.max(0, bestDist - 3) / (MAX_NIGHTLIFE_EARSHOT - 3)));
+  const smoothDist = linear * linear * (3 - 2 * linear);
+  const zoomFactor = Math.min(1, 0.5 + ((zoom - MIN_NIGHTLIFE_AUDIO_ZOOM) / (1 - MIN_NIGHTLIFE_AUDIO_ZOOM)) * 0.5);
+  const proximity = smoothDist * zoomFactor;
+  if (proximity <= 0.008) return null;
+
+  scratch.set(bestDoor.x, 1, bestDoor.y).project(camera);
+  const pan = THREE.MathUtils.clamp(scratch.x * 0.85, -0.95, 0.95);
+
+  return {
+    buildingId: bestBuildingId,
+    proximity,
+    pan,
+    indoorsDuck: indoors,
+  };
+}
+
 /**
  * Hears the city the camera is looking at: the presentation stream's shots,
  * blows, falls, blasts and flashes become placed sounds, louder near the
@@ -280,6 +377,19 @@ export class CityAudio {
     for (const f of fires) fire = Math.max(fire, place(f.x, f.z).gain);
     const trafficBed = running ? 0.25 + 0.75 * zoom : zoom * 0.3;
     streetSound.setBeds(trafficBed, fire, weights, delta, running, fast);
+
+    // Muffled 1920s nightlife spillover outside open speakeasies, jazz clubs, and brothels at night.
+    const nightlife = findNearestNightlifeSpillover(
+      world,
+      camera,
+      target,
+      zoom,
+      running,
+      fast,
+      !!sceneDetails?.indoors,
+      this.scratch,
+    );
+    streetSound.updateNightlife?.(nightlife, delta, running, fast);
 
     // Pooled 1920s vehicle engines (strictly capped at 4 nearest moving vehicles; silent on fast/pause/high plan zoom).
     const vehicleVoices: VehicleVoiceInput[] = [];

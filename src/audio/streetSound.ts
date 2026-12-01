@@ -5,6 +5,10 @@ import {
   DEFAULT_AMBIENCE_WEIGHTS,
   type DistrictAmbienceWeights,
 } from './cityAmbience';
+import {
+  NightlifeSpilloverController,
+  type NightlifeSpilloverInput,
+} from './nightlifeSpillover';
 import { playSample, sample, type SampleName } from './samples';
 import {
   synthesizeCarSpeed,
@@ -45,6 +49,7 @@ interface Rig {
 let rig: Rig | null = null;
 const vehiclePool = new VehicleAudioPool();
 const ambienceController = new CityAmbienceController();
+const nightlifeController = new NightlifeSpilloverController();
 
 function ready(): Rig | null {
   const bus = audio.bus();
@@ -55,6 +60,7 @@ function ready(): Rig | null {
 
   vehiclePool.dispose();
   ambienceController.dispose();
+  nightlifeController.dispose();
 
   const { ctx, out, noise } = bus;
   // Street reverb: 1.4 s of decaying, slightly darkened noise as an impulse.
@@ -275,10 +281,28 @@ export const streetSound = {
     return vehiclePool.sirenState;
   },
 
-  /** Stop all continuous beds, pooled vehicle oscillators, and sirens outright. */
+  /** Update muffled 1920s nightlife spillover (`speakeasy`, `jazzClub`, `whorehouse`/`brothel`) on `ambienceGain`. */
+  updateNightlife(
+    spillover: NightlifeSpilloverInput | null,
+    dt: number,
+    running: boolean,
+    fast: boolean,
+  ): void {
+    const r = ready();
+    if (!r) return;
+    nightlifeController.update(r.ctx, r.ambience, spillover, dt, running, fast);
+  },
+
+  /** Current muffled nightlife spillover status for diagnostics/tests. */
+  nightlifeStatus(): { active: boolean; proximity: number; pan: number; cutoffHz: number } {
+    return nightlifeController.status;
+  },
+
+  /** Stop all continuous beds, pooled vehicle oscillators, nightlife spillover, and sirens outright. */
   quiet(): void {
     vehiclePool.dispose();
     ambienceController.dispose();
+    nightlifeController.dispose();
     if (!rig) return;
     try { rig.fire?.stop(); } catch { /* already stopped */ }
     rig.fire = null;
@@ -303,6 +327,7 @@ export const streetSound = {
     if (traffic <= 0) {
       vehiclePool.updateVehicles(r, [], null, 0, false, fast);
       vehiclePool.updateSiren(r, null, dt, false, fast);
+      nightlifeController.update(r.ctx, r.ambience, null, dt, false, fast);
     }
 
     ambienceController.update(r.ctx, r.ambience, r.noise, traffic, weights, dt, running, fast);
