@@ -13,11 +13,12 @@ payroll knows the files assigned to him, and his influence affects that
 investigation. A killed officer is replaced. Police reports from owners appear
 in the Squealers panel, where the player can prepare a hit.
 
-RTS charging reviews and hearings now use live game deadlines; see
-[Police, FBI and prosecution](RTS_LAW.md). The classic mode retains weekly trials. Convicted members serve their
-sentence in County Jail or the State Penitentiary. Prison contacts and attacks
-resolve at a daily morning roll call in RTS mode; the prisons are virtual and
-do not have walkable interiors.
+Charging reviews and court hearings run on live game deadlines; see
+[Police, FBI and prosecution](RTS_LAW.md). Convicted members serve their
+sentence in County Jail or the State Penitentiary, with sentence length
+accounting settled weekly while prison contacts and attacks resolve at a daily
+morning roll call. The prisons are virtual facilities and do not have walkable
+interiors.
 
 ## Prison rules in the beta
 

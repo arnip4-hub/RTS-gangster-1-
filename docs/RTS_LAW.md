@@ -1,7 +1,8 @@
 # Police, FBI and courts in RTS gangster beta
 
-The continuous-time police and court simulation is available in **0.3.0-beta.6**.
-Classic five-day mode keeps its own case rules.
+The continuous-time police, Bureau and court simulation is the sole active law
+system on `rts-development`. Legacy five-day saves migrate onto this live case
+and warrant state when loaded.
 
 ## From a crime report to a verdict
 
@@ -70,10 +71,11 @@ continue.
 
 ## Scope and saves
 
-The clock remains **24 real minutes per full game day at normal speed**. Weekly
-accounts and sentence settlement remain, but the city and crew positions do not
-reset. Existing saves acquire new optional case and career fields when needed.
-The classic mode retains its separate rules.
+The clock runs at **24 real minutes per full game day at normal speed** across a
+continuous seven-day week. Weekly accounts and sentence settlement remain, while
+the city and crew positions never reset. Existing saves acquire optional case
+and career fields on load, and legacy five-day saves normalize onto the live
+RTS law and court state automatically.
 
 This is an abstract simulation rather than a procedural courtroom recreation.
 There is no forensic laboratory, player-directed interview dialogue, detailed

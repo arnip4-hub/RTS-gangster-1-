@@ -3,11 +3,15 @@
 A standalone real-time strategy adaptation based on the MIT-licensed
 [Original Gangster](https://github.com/daleeb/original-gangster-release),
 the independent fan reimagining of *Gangsters: Organized Crime* (1998). The goal is
-to run your gang from the city itself: move crews, issue orders while time passes,
-and open the Organizer whenever you need it.
+to run your gang directly from the live city: move crews, issue street and crew orders
+while time passes, and open the Organizer or Business Overview whenever you need them.
 
-This is a **work in progress**, not a finished RTS conversion. Financial
-reports still close weekly; RTS investigations and hearings now run on live deadlines; crews, vehicles, deliveries and live orders carry on.
+The game runs exclusively on a single continuous **7-day × 24-hour RTS simulation**
+across Campaigns, Scenarios, Tutorials, and main-menu Attract Mode; legacy 5-day
+classic saves automatically migrate to RTS state when loaded. This remains a
+**work in progress**: financial reports, wages, and tax filings still close at
+weekly settlement, while investigations, court hearings, specialist tours,
+crews, vehicles, deliveries, and street orders run continuously on live clocks.
 
 ## Windows download — 0.3.0-beta.16 (updated 29 November 2026)
 
@@ -35,41 +39,45 @@ and art archives, not as separate supported game modes.
 Work happens on the [`rts-development`](https://github.com/arnip4-hub/RTS-gangster-1-/tree/rts-development)
 branch. It is the sole active development branch; legacy prototypes are preserved through Git history and archived refs.
 
-- **City and controls:** watch the 3D city, click the minimap
-  to jump across town, open the Organizer with `O` or **Book**, use **Move crew**
-  in the People roster, and pan the
-  city with `W/A/S/D` or the arrow keys during the working week. **City plan**
-  now opens the same overhead map used in the Organizer, with drag and zoom
-  controls; **Rooftop** and **Street** return to the 3D city at that location.
-  New campaigns run through all 24 hours of Monday through Sunday, with city
-  lighting and street activity changing at night. Most residents go home after
-  dark; a small nightlife crowd heads for cafes, pool halls, hotels, clubs and
-  gambling rooms, while officials and most police go home. Police no longer
-  wander aimlessly: a small night-shift group waits at headquarters, and a
-  witnessed, reported crime can call an available officer out by car. The
-  officer returns home or to headquarters after the response. Mayors, police
-  chiefs, judges, DAs and the FBI head use a lightweight service car for long
-  evening commutes without adding a permanent fleet to the save. Weekly
-  finances still settle, but the city stays open: people, cars and unfinished
-  orders keep their positions and continue into the next week. The Organizer
-  remains available on demand. Options now has a **Light graphics** switch:
-  it lowers drawing resolution, disables real-time shadows and limits detailed
-  street characters to eight. It applies immediately and does not change the
-  number of people simulated. The separate Standard textures option reduces
-  graphics memory use when the city next loads. Rival gangs now check for idle
-  crews every 30 game minutes. A six-hour goal steers each free crew toward
-  scouting, income or nearby expansion. Reported attacks or visible damage can
-  prompt a temporary guard, patrol or a limited retaliation when the attacker
-  and a rival site are known. Existing orders are left in progress. Scouting
-  reveals sites before the live planner targets them; there is no new district
-  ownership system.
-- **Time and city life:** the RTS clock now
-  takes 24 real minutes for a full day at normal speed.
-  People, cars and delivery trucks keep roughly the same screen pace; the
-  classic five-day mode keeps its original clock rate. The existing speed
-  controls still let players accelerate the longer day. The city also has a
+- **City, HUD, and direct launch:** choosing **Hit the Streets** from New Game,
+  Scenarios, or Tutorials launches directly into Monday morning on the live 3D
+  street outside your headquarters without stopping at a pre-week planning desk.
+  The live view uses an L-shaped RTS HUD: a bottom crew command bar
+  (`HoodsCommandBar`) for direct 3D street selection and crew orders, top-left
+  People/Orders rosters (with **Move crew**) and Watch/Hit **Lists**, and a
+  top-right minimap with quick-access buttons (`Book [O]`, `Businesses [B]`,
+  `Accountant`, `Lawyer`, `Diplomacy`, `Newspaper`). Opening the Organizer
+  (`Book [O]`) pairs the binder alongside the live overhead 2D **City Plan**,
+  automatically surfacing the map when picking order or specialist targets;
+  **Rooftop** and **Street** return to the 3D city at that location, and you can
+  pan with `W/A/S/D` or the arrow keys or click the minimap to jump across town.
+  The painted 1920s/1930s 3D city features compound building silhouettes and
+  derived harbor and heavy-industrial districts across all 24 hours of Monday
+  through Sunday, with city lighting and street activity shifting at night. Most
+  residents go home after dark; a small nightlife crowd heads for cafes, pool
+  halls, hotels, clubs and gambling rooms, while officials and most police go
+  home. Police no longer wander aimlessly: a small night-shift group waits at
+  headquarters, and a witnessed, reported crime can call an available officer
+  out by car before returning home or to headquarters. Mayors, police chiefs,
+  judges, DAs and the FBI head use a lightweight service car for long evening
+  commutes without adding a permanent fleet to the save. Weekly finances still
+  settle after Sunday, but the city never closes: people, cars and unfinished
+  orders keep their positions and continue into the next week. Options provides
+  a **Light graphics** switch (lowering drawing resolution, disabling real-time
+  shadows, and limiting detailed street characters to eight without changing the
+  simulated population) and a **Standard textures** option to reduce graphics
+  memory use when the city next loads. Rival gangs check for idle crews every
+  30 game minutes, guided by a six-hour goal toward scouting, income or nearby
+  expansion, while reported attacks or visible damage can prompt a temporary
+  guard, patrol or limited retaliation when the attacker and a rival site are
+  known. Scouting reveals sites before the live planner targets them; there is
+  no separate district ownership system.
+- **Time and city life:** the continuous clock takes 24 real minutes for a full
+  day (1,440 game minutes) and 168 real minutes for a full week (10,080 game
+  minutes) at normal speed, with speed controls to accelerate play while keeping
+  people, cars and delivery trucks at a readable street pace. The city includes a
   haulage company, jazz club, movie theater, theater, ice house, bookmaker and
-  larger illegal brewery. The existing brothel is now labelled **Brothel**.
+  larger illegal brewery, and the brothel is labelled **Brothel**.
   Haulage companies and ice houses hold stock and send goods by truck; jazz
   clubs buy liquor. Residents, shopkeepers, officials and off-duty police take
   individual leisure trips, especially at weekends. Shopkeepers work 8 a.m. to
@@ -80,20 +88,28 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   visitors affect weekly venue income. An official seen inside a gang-owned
   brothel or casino gives that gang a one-week discount on a lawyer-arranged
   bribe; the leverage is used up when the bribe is paid. On long trips, people
-  on foot can now walk to a tram stop, ride a scheduled tram, and walk from the
+  on foot can walk to a tram stop, ride a scheduled tram, and walk from the
   stop to their destination when that is faster than walking the whole way.
   This also works for a player crew member given a long **Move** order on foot.
-- **Business and freight:** a slaughterhouse produces meat and the ice house
-  produces ice on workdays. Service trucks carry these physical loads to owned
-  butchers, restaurants and other eligible shops. Haulage companies and other
-  depots include one service truck; you can buy up to four more for $3,000 each,
-  with $150 weekly upkeep per extra truck. Choose **fast**, **cheap** or **quiet**
-  dispatch at a freight business. Cheap waits for fuller loads; quiet schedules
-  night trips in RTS games. A contraband truck can carry a legitimate load and
-  manifest too, reducing but never eliminating the gang's exposure. Existing
-  saves get the included truck and empty legal stock. Profitable businesses
-  pay a conservative daily advance in RTS mode; the weekly ledger reconciles
-  those advances, wages, upkeep and taxes.
+- **Business Overview, audits, and freight:** **`Businesses [B]`** opens the
+  fullscreen **Business Overview** ledger covering owned premises, protection
+  rackets, stock levels, and crew Lieutenants in one place, while **Graphs** now
+  lives inside the **Accountant** section alongside **Finances & Tax** controls.
+  Accountant inspections run as multi-stop real-time **Audit Tours** (~30 game
+  minutes on site per stop, or 20 minutes for high-skill accountants), letting
+  one route inspect both premises managers and crew lieutenants with immediate
+  on-site skimming reports and no whole-week lock on the accountant. A
+  slaughterhouse produces meat and the ice house produces ice on workdays.
+  Service trucks carry these physical loads to owned butchers, restaurants and
+  other eligible shops. Haulage companies and other depots include one service
+  truck; you can buy up to four more for $3,000 each, with $150 weekly upkeep
+  per extra truck. Choose **fast**, **cheap** or **quiet** dispatch at a freight
+  business: cheap waits for fuller loads, and quiet schedules night trips. A
+  contraband truck can carry a legitimate load and manifest too, reducing but
+  never eliminating the gang's exposure. Existing saves get the included truck
+  and empty legal stock. Profitable businesses bank a conservative daily advance
+  at midnight, and the weekly ledger reconciles those advances, wages, upkeep
+  and taxes.
 - **Kidnapping and rescue:** crews can kidnap ordinary civilians, business
   owners and rival gang members. Each mayor, police chief, FBI chief, judge and
   district attorney has a named adult civilian relative in the city. Relatives
@@ -118,57 +134,54 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   address separately before trying a rescue. A player can also raid a known
   rival safe house to recover a captured gang member. Losing the office frees
   its captives.
-- **People and investigations in the current development branch:** click a
-  person in the live city to open a camera window, then use **Person profile**
-  to see their age, spouse, children and household size. Spouses without a
-  named city character and children are background household records. A
-  profile can add someone to a persistent **Watch list** or **Hit list**; open
-  **Lists** in the city toolbar to revisit or remove names. The hit list can
-  open a **Kill** order card for a name; the player must still confirm the
-  order. Lists do not reveal hidden rival locations. A
-  planned **Kill** or live street **Kill** order can target any available
-  person in RTS mode, including civilians and officials; held captives can be
+- **People, profiles, and lists:** click a person in the live city to open a
+  camera window, then use **Person profile** to see their age, spouse, children
+  and household size. Spouses without a named city character and children are
+  background household records. A profile can add someone to a persistent
+  **Watch list** or **Hit list**; open **Lists** in the city toolbar to revisit
+  or remove names. The hit list can open a **Kill** order card for a name; the
+  player must still confirm the order. Lists do not reveal hidden rival
+  locations. A planned **Kill** or live street **Kill** order can target any
+  available person, including civilians and officials; held captives can be
   **Executed** from the Prisoners panel. Unwitnessed kidnappings lead to a
   missing-person report after a delay. Police must trace the safe house before
   dispatching an officer, and a visit there can supply evidence for a live
   arrest review. The family of the FBI chief draws extra Bureau attention.
-- **Police files and court interference (development branch):** a reported
-  crime has a lead officer. Open the police message's **Investigations** button
-  to reach the lawyer's panel. Send the lawyer to the courthouse to identify
-  that officer; an officer already on your payroll can identify his own file.
-  Bribing the assigned officer can buy a finite investigation delay or weaken a trial,
-  while killing him leads to reassignment. The prosecutor can be bribed to
-  reveal witnesses and jurors, or targeted like other people. Once named,
-  witnesses and jurors can be bribed or marked for a planned hit. Bribed
-  witnesses withdraw from that trial; bribed jurors help the defence. A dead
-  witness cannot testify; a dead juror is replaced and the trial is delayed.
-  Every hit remains an ordinary risky crime. The **Squealers** panel now shows
-  actual police informants rather than everyone hostile to the gang, with
-  actions to add them to the hit list or prepare a Kill order.
-- **Prison, witnesses and freight (development branch):** convicted gang members
-  are assigned to County Jail or the State Penitentiary. An inmate can ask
-  around for a limited name, buy protection, or arrange an attack on a known
-  rival in the same prison. Each action waits for morning roll call; an attack
-  can fail, extend a sentence and raise police evidence. Rival inmates have
-  the same limited chance to learn names and attack. A crew can now **Pressure
-  Witness** after learning a witness's name; refusal strengthens the case and
-  alerts police. **Hijack Truck** holds a roadside point until a rival freight
-  truck passes. A successful crew diverts that actual truck and manifest to
-  storage it owns; a failed attempt is reported to police.
-- **Daily paper:** in RTS mode a new edition appears at 6 a.m. each day in the
-  Organizer. It carries the previous day's reported crimes, deaths, business
-  moves, politics, charity appeals and period stories. Events after printing
-  wait for the next morning, including Sunday news across the weekly accounts.
-  The classic calendar retains its weekly newspaper.
-- **Still to build:** simpler group selection and move orders, better live reports,
-  broader AI goals, day/night tactics and more live responses to events, and a deeper
-  redesign of weekly crew orders and accounting so the game can become a full RTS.
-  RTS week boundaries still settle finances, payroll and weekly specialist work;
-  lawyer file investigations and police payroll tours now carry on across weeks.
-  Freight trucks
-  are owned by businesses, not assigned to individual drivers; there is
-  no manual route editor. Prison is represented through two named
-  facilities and daily actions rather than a walkable prison map.
+- **Police files and court interference:** a reported crime has a lead officer.
+  Open the police message's **Investigations** button to reach the lawyer's
+  panel. Send the lawyer to the courthouse to identify that officer; an officer
+  already on your payroll can identify his own file. Bribing the assigned
+  officer can buy a finite investigation delay or weaken a trial, while killing
+  him leads to reassignment. The prosecutor can be bribed to reveal witnesses
+  and jurors, or targeted like other people. Once named, witnesses and jurors
+  can be bribed or marked for a planned hit. Bribed witnesses withdraw from that
+  trial; bribed jurors help the defence. A dead witness cannot testify; a dead
+  juror is replaced and the trial is delayed. Every hit remains an ordinary
+  risky crime. The **Squealers** panel shows actual police informants rather
+  than everyone hostile to the gang, with actions to add them to the hit list or
+  prepare a Kill order.
+- **Prison, witnesses, and hijackings:** convicted gang members are assigned to
+  County Jail or the State Penitentiary. An inmate can ask around for a limited
+  name, buy protection, or arrange an attack on a known rival in the same
+  prison. Each action waits for morning roll call; an attack can fail, extend a
+  sentence and raise police evidence. Rival inmates have the same limited chance
+  to learn names and attack. A crew can **Pressure Witness** after learning a
+  witness's name; refusal strengthens the case and alerts police. **Hijack
+  Truck** holds a roadside point until a rival freight truck passes. A
+  successful crew diverts that actual truck and manifest to storage it owns; a
+  failed attempt is reported to police.
+- **Daily paper:** a new edition appears at 6 a.m. each day in the Organizer. It
+  carries the previous day's reported crimes, deaths, business moves, politics,
+  charity appeals and period stories. Events after printing wait for the next
+  morning, including Sunday news across the weekly accounts.
+- **Still to build:** simpler multi-crew group selection and formation moves,
+  clearer live reports, deeper AI day/night tactics and live event responses,
+  and further work on weekly financial, tax, and payroll reconciliation (while
+  lawyer courthouse visits, police payroll tours, and accountant audit tours all
+  run in real-time minutes across week boundaries). Freight trucks are owned by
+  businesses rather than assigned to individual drivers, and there is no manual
+  route editor. Prisons and courthouses are represented through named facilities
+  and scheduled actions rather than walkable interiors.
 
 The [RTS time audit](docs/RTS_TIME_AUDIT.md) records which systems use game
 minutes, daily boundaries and the weekly settlement.
@@ -176,8 +189,9 @@ The [police and FBI guide](docs/RTS_LAW.md) explains statements, warrants, physi
 arrests and live prosecution. The [crime and prison guide](docs/CRIME_AND_PRISON.md)
 records implemented prison contacts and proposed further additions.
 
-New games currently start at the planning desk. Press **Hit the Streets!** to enter
-the live city. The original GOG installation is separate from this remake fork.
+Choosing **Hit the Streets** launches directly into Monday morning on the live
+3D street outside your headquarters. The original GOG installation is separate
+from this remake fork.
 
 To run the newest source code locally, use the `rts-development` branch and the
 commands below. Browser saves stay in that browser; the desktop app saves to disk.
@@ -191,12 +205,10 @@ test saves remain accessible after the application is renamed.
 
 ## Getting started
 
-The stable **Detailed** city artwork is selected by default. Game Options also
-offers **Illustrated 1930s (preview)**, with directional people and illustrated
-city materials; save and reopen the city after changing the setting. The
-previous animated Illustrated 3D wardrobe mode was removed from the game
-options because moving characters stretched their clothing meshes. The separate
-art direction page keeps its prototype captures for reference.
+The unified painted 3D 1930s style (`illustrated3d`, with 3D period wardrobe and
+enamel-painted vehicles) is the single active renderer. For lower-spec hardware,
+Game Options provides **Light graphics** (applied immediately) and **Standard
+textures** (applied when the city next loads).
 
 ```bash
 git clone --branch rts-development https://github.com/arnip4-hub/RTS-gangster-1-.git
@@ -236,16 +248,20 @@ folders electron-builder renames; set `OG_RELEASE_DIR` to override.
 ## Project layout
 
 ```
+AGENTS.md         architecture rules and domain boundaries
 src/
-  app/      game state, saves, scenarios and tutorials
-  sim/      the simulation: economy, combat, AI gangs, elections, police
-  render/   the Three.js city, characters, vehicles and effects
-  ui/       React interface: desk, menus, city view
-  audio/    music and street sound
-electron/   desktop shell and on-disk save store
-public/     art, models and audio
-scripts/    build, packaging and asset tools
-tests/      Vitest suites
+  app/            game state, saves, scenarios and tutorials
+  sim/            the simulation: economy, combat, AI gangs, elections, police, FBI, courts
+    api/          modular command APIs (orders, street orders, personnel, buildings, specialists, diplomacy)
+    execution/    crew lifecycle, site pricing, order planning and live order execution
+  render/         the Three.js city, painted 3D characters, vehicles and effects
+    scene/        CityRenderer subsystems (actors, vehicles, buildings, camera, overlays, picking)
+  ui/             React interface: L-shaped RTS HUD, Organizer Book, Business Overview, City Plan
+  audio/          music and street sound
+electron/         desktop shell and on-disk save store
+public/           art, models and audio
+scripts/          build, packaging and asset tools
+tests/            Vitest suites
 ```
 
 ## Credits
