@@ -9,6 +9,7 @@ import { FLAT_OUT_BUDGET_MS, SPEED_STAGES, isFlatOut, nearestStage, stageIndex }
 import { automaticRoofsPreference } from '../render/viewModes';
 import { create } from 'zustand';
 import { fitAreaToWeek, siteAlreadyOrdered, type ApiResult } from '../sim/api';
+import { ORDERS } from '../sim/constants';
 import { isValidAreaTarget, weekCharge } from '../sim/execution';
 import { Sim } from '../sim/sim';
 import { planGang } from '../sim/ai';
@@ -674,6 +675,7 @@ export const useGame = create<GameState>((set, get) => ({
   beginOrder: (type, teamId) => {
     set({ specialistCard: null });
     const sim = get().sim;
+    const openPlan = get().organizerOpen && ORDERS[type].target !== 'none';
     const allocated = sim && (type === 'patrol' || type === 'collectProtection')
       ? sim.world.teams[teamId]?.allocatedBlockIds ?? [] : [];
     set({
@@ -685,8 +687,8 @@ export const useGame = create<GameState>((set, get) => ({
       organizerCollapsed: false,
       // The orders list makes way for the map the targets are picked on.
       sheet: null,
-      // Open the overview / planner map with the job book.
-      planningView: 'plan',
+      // Open the right-hand 2D City Plan for target picking when acting from the Organizer.
+      ...(openPlan ? { planningView: 'plan' as const, weekPlanOpen: true } : {}),
       jobCard: {
         type,
         teamId,
@@ -748,7 +750,8 @@ export const useGame = create<GameState>((set, get) => ({
   beginSpecialistOrder: (type, personId) => set({ specialistCard: { type, personId: personId ?? null }, jobCard: null,
     selectedBuildingId: null, selectedPersonId: null,
     pickMode: { kind: type === 'employPolice' && personId == null ? 'policeArea' : 'specialist' },
-    policeAreaBlockIds: [], sheet: null, organizerCollapsed: false }),
+    policeAreaBlockIds: [], sheet: null, organizerCollapsed: false,
+    ...(get().organizerOpen ? { planningView: 'plan' as const, weekPlanOpen: true } : {}) }),
   selectSpecialistTarget: (personId) => {
     const { sim, specialistCard } = get();
     if (!sim || !specialistCard) return;

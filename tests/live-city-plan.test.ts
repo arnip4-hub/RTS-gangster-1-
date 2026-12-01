@@ -54,4 +54,31 @@ describe('live overhead City Plan', () => {
     expect(useGame.getState().weekPlanOpen).toBe(true);
     expect(useGame.getState().pickMode).toBeNull();
   });
+
+  it('opens the 2D City Plan for crew and specialist orders when the Organizer is open, and preserves the 3D city view when closed', () => {
+    const sim = liveCity();
+    const teamId = sim.playerGang.teamIds[0];
+
+    useGame.setState({ organizerOpen: true, planningView: 'city', weekPlanOpen: false });
+    useGame.getState().beginOrder('extort', teamId);
+    expect(useGame.getState().planningView).toBe('plan');
+    expect(useGame.getState().weekPlanOpen).toBe(true);
+
+    useGame.getState().cancelJobCard();
+    useGame.setState({ organizerOpen: true, planningView: 'city', weekPlanOpen: false });
+    useGame.getState().beginSpecialistOrder('employPolice');
+    expect(useGame.getState().planningView).toBe('plan');
+    expect(useGame.getState().weekPlanOpen).toBe(true);
+
+    useGame.getState().cancelSpecialistCard();
+    useGame.setState({ organizerOpen: false, planningView: 'city', weekPlanOpen: false });
+    useGame.getState().beginOrder('extort', teamId);
+    expect(useGame.getState().planningView).toBe('city');
+    expect(useGame.getState().weekPlanOpen).toBe(false);
+
+    useGame.getState().cancelJobCard();
+    useGame.getState().beginSpecialistOrder('employPolice');
+    expect(useGame.getState().planningView).toBe('city');
+    expect(useGame.getState().weekPlanOpen).toBe(false);
+  });
 });
