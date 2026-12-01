@@ -3,6 +3,7 @@ import { BLOCK_SIZE, CELL } from '../../sim/constants';
 import { carsAt, MAX_CARS } from '../../sim/traffic';
 import type { VehicleId, WorldState } from '../../sim/types';
 import { kerbside } from '../../sim/vehicleNavigation';
+import type { MovingVehicleAudioSource } from '../cityAudio';
 import { InstancePool } from '../pool';
 import { SculptReviewLayer } from '../sculptReviewLayer';
 import { TaggedViews } from '../taggedView';
@@ -78,6 +79,7 @@ export interface SceneVehiclesHost {
   sculptModels: SculptReviewLayer | null;
   sculptModelsActive: boolean;
   drivers: DriverEntry[];
+  audioVehicles?: MovingVehicleAudioSource[];
   standingCars: { x: number; y: number }[];
   pulledIn: Map<string, number>;
   kerbScratch: { x: number; y: number };
@@ -200,7 +202,9 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.activeVehicleYaw.clear();
 
   const carReach = host.groundReach() + BLOCK_SIZE, carCx = host.target.x, carCz = host.target.z;
+  const audioReach = host.groundReach() * 1.35;
   const mainView = camera === host.camera;
+  if (mainView && host.audioVehicles) host.audioVehicles.length = 0;
   for (const [carIndex, c] of carsAt(w, w.minute + host.subMinute).entries()) {
     const out = host.standingCars.length ? edgeOutVehicle(host.standingCars, c) : 0;
     const x = c.axisX ? c.x : c.x - out;
@@ -210,6 +214,18 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const yaw = c.axisX ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
 
     const trafficKey = `t:${carIndex}:${c.line}:${c.dir}`;
+    if (mainView && host.audioVehicles && !c.halted && Math.abs(x - carCx) <= audioReach && Math.abs(z - carCz) <= audioReach) {
+      const mps = Math.max(1.5, c.speed * 1.8);
+      host.audioVehicles.push({
+        key: trafficKey,
+        kind: truck ? 'truck' : 'coupe',
+        x,
+        z,
+        vx: c.axisX ? c.dir * mps : 0,
+        vz: c.axisX ? 0 : c.dir * mps,
+        speed: THREE.MathUtils.clamp(c.speed / 3.4, 0.35, 1.25),
+      });
+    }
     const roll = nextSceneVehicleRoll(host, trafficKey, yaw, !c.halted);
     host.dummy.position.set(x, VEHICLE_GROUND_CLEARANCE, z);
     host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
@@ -233,6 +249,18 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       if (axisX) d.z -= out; else d.x -= out;
     }
     const yaw = d.facing - Math.PI / 2;
+    if (mainView && host.audioVehicles && d.moving && !d.pullingIn && Math.abs(d.x - carCx) <= audioReach && Math.abs(d.z - carCz) <= audioReach) {
+      const mps = d.emergency ? 8.5 : d.kind === 'speedster' ? 7.5 : d.kind === 'truck' ? 5.2 : 6.2;
+      host.audioVehicles.push({
+        key: d.carKey,
+        kind: d.coroner ? 'hearse' : d.kind,
+        x: d.x,
+        z: d.z,
+        vx: Math.sin(d.facing) * mps,
+        vz: Math.cos(d.facing) * mps,
+        speed: d.emergency ? 1.35 : d.kind === 'speedster' ? 1.2 : d.kind === 'truck' ? 0.8 : 1.0,
+      });
+    }
     const roll = nextSceneVehicleRoll(host, d.carKey, yaw, !!d.moving);
     host.dummy.position.set(d.x, VEHICLE_GROUND_CLEARANCE, d.z);
     host.dummy.rotation.set(roll, yaw, 0, 'YXZ');

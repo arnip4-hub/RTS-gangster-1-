@@ -14,7 +14,7 @@ import { CarGunfire } from './carGunfire';
 import { CharacterActions } from './characterActions';
 import { bossInsideOffice, useDetailedModels } from './characterPresentation';
 import { resolveCharacterWardrobe, type CharacterWardrobe } from './characterWardrobe';
-import { CityAudio } from './cityAudio';
+import { CityAudio, type MovingVehicleAudioSource, type ResponderAudioSource } from './cityAudio';
 import { CityEffects } from './cityEffects';
 import { CityLandscape } from './cityLandscape';
 import type { FurnitureKind } from './cutawayRooms';
@@ -227,6 +227,8 @@ export class CityRenderer implements
 
   // --- movers
   drivers: DriverEntry[] = [];
+  audioVehicles: MovingVehicleAudioSource[] = [];
+  private indoorsAudio = false;
   actors!: ActorLayer;
   actorMotion = new ActorMotion();
   characterActions: CharacterActions;
@@ -868,6 +870,10 @@ export class CityRenderer implements
     this.subMinute = Math.max(0, Math.min(1, fraction));
   }
 
+  setIndoorsAudio(indoors: boolean): void {
+    this.indoorsAudio = indoors;
+  }
+
   setStreetsOpen(open: boolean): void {
     if (open === this.streetsOpen) return;
     this.streetsOpen = open;
@@ -992,26 +998,6 @@ export class CityRenderer implements
     ]);
     this.cityEffects?.update(this.world, dt * Math.min(2, this.timeScale), this.streetsOpen && !this.buildingsRemoved);
     if (effectRevision !== this.cityEffects?.revision) { this.buildingsDirty = true; this.buildingsUrgent = true; }
-    if (this.streetsOpen) {
-      const zoom01 = THREE.MathUtils.clamp((this.zoom - 0.8) / (VIEW_ZOOM.street - 0.8), 0, 1);
-      let responders = 0;
-      for (const id of this.agentIds) {
-        const r = this.world.people[id]?.emergencyResponse;
-        if (r && r.week === this.world.week && r.stage === 'approaching' && r.kind !== 'reporter') { responders++; break; }
-      }
-      this.cityAudio.update(
-        this.world,
-        this.camera,
-        this.target,
-        this.groundReach(),
-        zoom01,
-        dt,
-        this.timeScale > 0,
-        this.timeScale >= 8,
-        this.cityEffects?.activeFires() ?? [],
-        responders,
-      );
-    } else streetSound.setBeds(0, 0);
 
     const groundNow = performance.now();
     if (this.groundDirty && (this.groundUrgent || !(groundNow - this.groundCheckedAt < 500))) {
@@ -1048,7 +1034,52 @@ export class CityRenderer implements
     if (this.streetsOpen) {
       this.refreshAgents();
       this.refreshTraffic(dusk);
-    }
+      const zoom01 = THREE.MathUtils.clamp((this.zoom - 0.8) / (VIEW_ZOOM.street - 0.8), 0, 1);
+      const responderList: ResponderAudioSource[] = [];
+      for (const id of this.agentIds) {
+        const p = this.world.people[id];
+        if (!p) continue;
+        const r = p.emergencyResponse;
+        const emergencyApproaching = !!(r && r.week === this.world.week && r.stage === 'approaching' && r.kind !== 'reporter');
+        const arrestTask = p.policeTask?.kind === 'arrest' && (p.policeTask.phase === 'travelling' || p.policeTask.phase === 'searching')
+          ? p.policeTask
+          : undefined;
+        const isResponderRole = p.role === 'police' || p.role === 'policeChief' || p.role === 'fbi';
+        if (!emergencyApproaching && !(arrestTask && isResponderRole)) continue;
+        const pos = previewStreetPosition(p, this.world, this.subMinute, this.taggedPreview);
+        const inVehicle = !!p.inVehicle || !!(emergencyApproaching && r?.vehicle);
+        const goal = p.dest ?? r?.target ?? arrestTask?.target;
+        let vx = 0, vz = 0;
+        if (goal) {
+          const dx = goal.x - pos.x, dz = goal.y - pos.y, len = Math.hypot(dx, dz);
+          if (len > 0.1) {
+            const speed = inVehicle ? 7.5 : 2.1;
+            vx = (dx / len) * speed;
+            vz = (dz / len) * speed;
+          }
+        }
+        const pursuingFoot = !inVehicle && (p.role === 'police' || p.role === 'policeChief') && !!p.dest;
+        responderList.push({ id: p.id, x: pos.x, z: pos.y, vx, vz, inVehicle, pursuingFoot });
+      }
+      this.cityAudio.update(
+        this.world,
+        this.camera,
+        this.target,
+        this.groundReach(),
+        zoom01,
+        dt,
+        this.timeScale > 0,
+        this.timeScale >= 8,
+        this.cityEffects?.activeFires() ?? [],
+        responderList.filter(r => r.inVehicle).length,
+        {
+          responderList,
+          vehicles: this.audioVehicles,
+          subMinute: this.subMinute,
+          indoors: this.indoorsAudio,
+        },
+      );
+    } else streetSound.setBeds(0, 0);
   }
 
   isPrepared(): boolean {

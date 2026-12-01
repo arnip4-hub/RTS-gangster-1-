@@ -500,6 +500,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       hex: vehiclePaintFor(deliveryKey),
       kind: 'truck',
       delivery: true,
+      moving: delivery.path.length > 0 && deliveryPull === 0,
       carKey: deliveryKey,
       pullingIn: deliveryPull > 0.05 && deliveryPull < 0.95,
     });

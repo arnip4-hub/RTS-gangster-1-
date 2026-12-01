@@ -249,6 +249,7 @@ export function CityView() {
         // snaps back next frame (people and cars flickered once a game minute).
         renderer.setSubMinute(s.subMinute);
         renderer.setTimeScale(readyForInput.current && !state.streetLoading && s.world.phase === 'week' && !state.paused ? state.speed : 0);
+        renderer.setIndoorsAudio(state.organizerOpen || state.businessOverviewOpen);
 
         // The clock and Stop Skipping control stay live while fast-forwarding;
         // hold the city image instead of spending half the skip drawing it.
