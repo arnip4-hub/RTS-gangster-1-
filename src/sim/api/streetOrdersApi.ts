@@ -5,6 +5,7 @@ import { clearDestination, setDestination } from '../movement';
 import { cancelSpecialistVisits } from '../specialistJobs';
 import { leaveStreetBuilding } from '../streetBuilding';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
+import { cancelTramTrip } from '../tramCommute';
 import { alight, sendHome } from '../transport';
 import type { ID, Vec2, WorldState } from '../types';
 import { allocateWeapons } from '../weapons';
@@ -119,10 +120,19 @@ export function clearStreetOrder(w: WorldState, personIds: ID[]): ApiResult {
     const p = w.people[id];
     if (!p?.streetOrder) continue;
     leaveStreetBuilding(w, p);
-    p.streetOrder = null; delete p.tramTrip; clearDestination(p);
+    if (p.tramTrip) cancelTramTrip(w, p);
+    p.streetOrder = null;
+    clearDestination(p);
     const car = p.inVehicle && p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
     if (car?.driverId === p.id) for (const other of car.occupantIds.map(o => w.people[o]).filter(Boolean))
-      if (other.id !== p.id && other.streetOrder) alight(w, other);
+      if (other.id !== p.id && other.streetOrder) {
+        alight(w, other);
+        if (other.streetOrder.pos && ['goTo', 'guard', 'patrol'].includes(other.streetOrder.type)) {
+          setDestination(w, other, other.streetOrder.pos);
+        } else if (other.streetOrder.type === 'enterBuilding' && other.streetOrder.buildingId != null && w.buildings[other.streetOrder.buildingId]) {
+          setDestination(w, other, buildingDoor(w, w.buildings[other.streetOrder.buildingId]));
+        }
+      }
   }
   return ok();
 }

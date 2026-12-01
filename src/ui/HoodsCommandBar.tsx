@@ -19,6 +19,8 @@ type LiveCommand = keyof typeof ORDER_NAMES;
 
 function personDuty(p: Person): string {
   if (p.status !== 'active') return p.status === 'beaten' ? 'Recovering' : p.status;
+  if (p.tramTrip?.phase === 'riding') return 'Riding tram';
+  if (p.tramTrip?.phase === 'waiting') return 'Waiting for tram';
   if (p.streetOrder) return p.streetOrder.type === 'enterBuilding' && p.buildingId != null ? 'Inside building' : ORDER_NAMES[p.streetOrder.type];
   if (p.orderId != null) return 'On assignment';
   if (p.dest) return 'Travelling';

@@ -2,6 +2,7 @@ import type { Person, Vec2, WorldState } from '../sim/types';
 import { previewPosition } from '../sim/movement';
 import { escapeSample } from '../sim/burningEscape';
 import { MINUTES_PER_SECOND } from '../sim/constants';
+import { tramsAt } from '../sim/trams';
 
 export interface PreviewActorMotion { x: number; y: number; facing: number; moving: boolean }
 
@@ -34,6 +35,12 @@ export function previewStreetPosition(p: Person, world: Pick<WorldState, 'week' 
     out.y = reaction.from.y + (reaction.to.y - reaction.from.y) * step;
   } else if (p.emergencyResponse?.week === world.week && now < p.emergencyResponse.startMinute) {
     Object.assign(out, p.pos);
+  } else if (p.tramTrip?.phase === 'riding' && p.tramTrip.tram != null && (world as WorldState).cityLayout) {
+    const tram = tramsAt(world as WorldState, now)[p.tramTrip.tram];
+    if (tram) {
+      out.x = tram.x;
+      out.y = tram.y;
+    } else Object.assign(out, p.pos);
   } else previewPosition(p, subMinute, out,world.people ? world as WorldState : undefined);
   return out;
 }

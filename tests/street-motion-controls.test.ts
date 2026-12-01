@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { applyLiveMovement, personSpeed, stepPerson } from '../src/sim/movement';
 import { buildingDoor } from '../src/sim/world';
 import { cancelOrder, clearStreetOrder, issueStreetOrder, setWaiting } from '../src/sim/api';
@@ -27,13 +28,13 @@ describe('visible street-order movement', () => {
     const step = personSpeed(person);
     // A walker is drawn part way to where the next tick puts them; a car is
     // drawn along the minute it has just driven, so it sets off at the tick.
-    sim.advance(.5 / MINUTES_PER_SECOND, 1);
+    sim.advance(.5 / RTS_MINUTES_PER_SECOND, 1);
     expect(preview(person, sim.subMinute).x).toBeCloseTo(driving ? 100 : 100 + step * .5);
-    sim.advance(.5 / MINUTES_PER_SECOND, 1);
+    sim.advance(.5 / RTS_MINUTES_PER_SECOND, 1);
     expect(person.pos.x).toBeCloseTo(100 + step);
     expect(preview(person, sim.subMinute).x).toBeCloseTo(driving ? 100 : 100 + step);
     if (driving) {
-      sim.advance(.5 / MINUTES_PER_SECOND, 1);
+      sim.advance(.5 / RTS_MINUTES_PER_SECOND, 1);
       expect(preview(person, sim.subMinute).x).toBeCloseTo(100 + step * .5);
     }
   });
@@ -85,12 +86,12 @@ describe('visible street-order movement', () => {
 
   it.each([false, true])('cancels at the displayed position between ticks (driving=%s)', driving => {
     const { sim, person, w } = fixture(); person.inVehicle = driving;
-    sim.advance(.65 / MINUTES_PER_SECOND, 1);
+    sim.advance(.65 / RTS_MINUTES_PER_SECOND, 1);
     const shown = preview(person, sim.subMinute);
     applyLiveMovement(w, sim.subMinute, () => clearStreetOrder(w, [person.id]));
     expect(preview(person, sim.subMinute).x).toBeCloseTo(shown.x);
     expect(person.dest).toBeNull();
-    sim.advance(.35 / MINUTES_PER_SECOND, 1);
+    sim.advance(.35 / RTS_MINUTES_PER_SECOND, 1);
     expect(person.pos.x).toBeCloseTo(shown.x);
   });
 
@@ -99,7 +100,7 @@ describe('visible street-order movement', () => {
     // Use a real open road: the old fixture drove through a building at 100,100.
     person.pos = { x:10, y:1.95 }; person.dest = { x:200, y:1.95 }; person.path = [{...person.dest}];
     const speed = personSpeed(person);
-    sim.advance(.6 / MINUTES_PER_SECOND, 1);
+    sim.advance(.6 / RTS_MINUTES_PER_SECOND, 1);
     const shown = preview(person, sim.subMinute);
     applyLiveMovement(w, sim.subMinute, () => issueStreetOrder(w, sim.playerGang.id,
       [person.id], 'goTo', null, {x:shown.x+100,y:shown.y}));
@@ -107,18 +108,18 @@ describe('visible street-order movement', () => {
     expect(immediate.x).toBeCloseTo(shown.x); expect(immediate.y).toBeCloseTo(shown.y);
     // The car holds where it is shown until the tick, drives the whole minute
     // on its new route (nothing is lost to the command), and is drawn along it.
-    sim.advance(.2 / MINUTES_PER_SECOND, 1);
+    sim.advance(.2 / RTS_MINUTES_PER_SECOND, 1);
     expect(preview(person, sim.subMinute).x).toBeCloseTo(shown.x);
-    sim.advance(.2 / MINUTES_PER_SECOND, 1);
+    sim.advance(.2 / RTS_MINUTES_PER_SECOND, 1);
     expect(person.pos.x).toBeCloseTo(shown.x + speed);
     expect(preview(person, sim.subMinute).x).toBeCloseTo(shown.x);
-    sim.advance(.5 / MINUTES_PER_SECOND, 1);
+    sim.advance(.5 / RTS_MINUTES_PER_SECOND, 1);
     expect(preview(person, sim.subMinute).x).toBeCloseTo(shown.x + speed * .5);
   });
 
   it('leaves motion untouched for unrelated commands', () => {
     const { sim, person, w } = fixture();
-    sim.advance(.6 / MINUTES_PER_SECOND, 1);
+    sim.advance(.6 / RTS_MINUTES_PER_SECOND, 1);
     const path = person.path, position = {...person.pos};
     const result = applyLiveMovement(w, sim.subMinute, () => 'no route change');
     expect(result).toBe('no route change'); expect(person.path).toBe(path); expect(person.pos).toEqual(position);

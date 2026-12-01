@@ -1,8 +1,9 @@
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueOrder, cancelOrder, issueStreetOrder, returnToBase } from '../src/sim/api';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
 import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 
 describe('standing orders selected by individual properties', () => {
@@ -13,7 +14,7 @@ describe('standing orders selected by individual properties', () => {
     expect(site).toBeDefined(); const hidden = w.buildings[site.hidesId!];
     expect(issueOrder(w, g.id, { teamId: t.id, type: 'guardBusiness', buildingIds: [site.id] }).ok).toBe(true);
     sim.launchWeek(); const order = w.orders[t.orderIds[0]], actor = w.people[order.assignedIds[0]];
-    for (let minute = 0; minute < 200 && !site.guardIds.includes(actor.id); minute++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let minute = 0; minute < 200 && !site.guardIds.includes(actor.id); minute++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(site.guardIds).toContain(actor.id); expect(hidden.guardIds).toContain(actor.id);
     const result = command === 'cancel' ? cancelOrder(w, order.id) : command === 'return'
       ? returnToBase(w, g.id, actor.id) : issueStreetOrder(w, g.id, [actor.id], 'goTo', null, { x: 20, y: 20 });
@@ -29,7 +30,7 @@ describe('standing orders selected by individual properties', () => {
     expect(issueOrder(w, g.id, { teamId: t.id, type: 'guardBusiness', buildingIds: [site.id] }).ok).toBe(true);
     sim.launchWeek();
     const order = w.orders[t.orderIds[0]], actor = w.people[order.assignedIds[0]];
-    for (let minute = 0; minute < 200 && !site.guardIds.includes(actor.id); minute++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let minute = 0; minute < 200 && !site.guardIds.includes(actor.id); minute++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(order.state).toBe('executing');
     expect(site.guardIds).toContain(actor.id);
     expect(dist(actor.pos, buildingDoor(w, site))).toBeLessThanOrEqual(5);
@@ -46,7 +47,7 @@ describe('standing orders selected by individual properties', () => {
     const pos = buildingDoor(w, site);
     expect(issueOrder(w, g.id, { teamId: t.id, type: 'goTo', pos }).ok).toBe(true);
     sim.launchWeek(); const order = w.orders[t.orderIds[0]], actor = w.people[order.assignedIds[0]];
-    for (let minute = 0; minute < MINUTES_PER_WEEK && (order.state !== 'executing' || actor.dest); minute++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let minute = 0; minute < FULL_WEEK_MINUTES && (order.state !== 'executing' || actor.dest); minute++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(order.state).toBe('executing'); expect(dist(actor.pos, pos)).toBeLessThan(1);
     expect(actor.dest).toBeNull(); expect(actor.orderId).toBe(order.id);
     expect(cancelOrder(w, order.id).ok).toBe(true); expect(actor.orderId).toBeNull();
@@ -65,7 +66,7 @@ describe('standing orders selected by individual properties', () => {
     const start = { ...w.people[actorId].pos };
     // Exercise persisted explicit-site orders, including older accepted saves.
     sim = Sim.fromSave(structuredClone(w));
-    for (let minute = 0; minute < 400 && sim.world.orders[id].state !== 'executing'; minute++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let minute = 0; minute < 400 && sim.world.orders[id].state !== 'executing'; minute++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(sim.world.orders[id].failReason).toBeNull();
     expect(sim.world.orders[id].state).toBe('executing');
     expect(dist(sim.world.people[actorId].pos, start)).toBeGreaterThan(5);

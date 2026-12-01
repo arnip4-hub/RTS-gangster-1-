@@ -9,7 +9,7 @@ import { trafficContext } from '../traffic';
 import { peopleSlice } from '../peopleSlices';
 import { hash32 } from '../hash';
 import { alight } from '../transport';
-import { planTramTrip } from '../tramCommute';
+import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import type { Rng } from '../rng';
 import type { Block, Building, Person, PersonRole, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist } from '../world';
@@ -298,12 +298,18 @@ function goHome(w: WorldState, p: Person, home: Building, minutes: number, traff
     return true;
   }
   if (p.inVehicle) p.inVehicle = false;
-  if (!p.dest || dist(p.dest, target) > 1) {
+  const homeGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
+  if (!homeGoal || dist(homeGoal, target) > 1) {
     clearDestination(p);
     if (official && dist(p.pos, target) > DRIVE_MIN_DISTANCE) p.inVehicle = true;
     setDestination(w, p, target);
   }
-  if (stepPerson(p, minutes, traffic)) { p.inVehicle = false; enterHome(w, p, home); }
+  const stepped = stepPerson(p, minutes, traffic);
+  if (p.tramTrip) {
+    arriveAtTramPlatformIfClose(w, p);
+    return true;
+  }
+  if (stepped) { p.inVehicle = false; enterHome(w, p, home); }
   return true;
 }
 
@@ -377,15 +383,14 @@ function commuteToWork(w: WorldState, p: Person, workplace: Building, minutes: n
   const target = buildingDoor(w, workplace);
   if (!p.dest || dist(p.dest, target) > 1) {
     clearDestination(p);
-    const trip = planTramTrip(w, p, target);
-    if (trip) {
-      p.tramTrip = trip;
-      setDestination(w, p, trip.boardPos);
-      return;
-    }
     setDestination(w, p, target);
   }
-  if (stepPerson(p, minutes, traffic)) enterBuilding(w, p, workplace);
+  const stepped = stepPerson(p, minutes, traffic);
+  if (p.tramTrip) {
+    arriveAtTramPlatformIfClose(w, p);
+    return;
+  }
+  if (stepped) enterBuilding(w, p, workplace);
 }
 
 /** Returns true while home, on weekend leave, or taking a leisure trip. */
@@ -442,8 +447,15 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
   const venue = visit ? w.buildings[visit.venueId] : undefined;
   if (visit && venue?.state === 'trading' && clock >= visit.startMinute && clock < visit.endMinute) {
     if (p.buildingId === venue.id) return true;
-    if (!p.dest || dist(p.dest, buildingDoor(w, venue)) > 1) goToNightVenue(w, p, venue);
-    if (stepPerson(p, minutes, traffic)) enterNightVenue(w, p, venue);
+    const venueDoor = buildingDoor(w, venue);
+    const venueGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
+    if (!venueGoal || dist(venueGoal, venueDoor) > 1) goToNightVenue(w, p, venue);
+    const stepped = stepPerson(p, minutes, traffic);
+    if (p.tramTrip) {
+      arriveAtTramPlatformIfClose(w, p);
+      return true;
+    }
+    if (stepped) enterNightVenue(w, p, venue);
     return true;
   }
   if (p.buildingId != null && p.buildingId !== home.id) {

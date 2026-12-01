@@ -26,6 +26,7 @@ export function applyLiveMovement<T>(w: WorldState, fraction: number, command: (
   const before = peopleList(w).map(person => ({
     person, x: person.pos.x, y: person.pos.y, path: person.path, dest: person.dest,
     inVehicle: person.inVehicle, halted: person.halted,
+    ridingTram: person.tramTrip?.phase === 'riding' || person.tram?.phase === 'riding',
     visible: previewPosition(person, fraction, { x: 0, y: 0 }, w),
   }));
   const result = command();
@@ -38,12 +39,14 @@ export function applyLiveMovement<T>(w: WorldState, fraction: number, command: (
     // is: it takes the new route from where it really is, at once, with no
     // part-minute owing (taking it back to the drawn place cost it a minute).
     if (p.inVehicle && old.inVehicle) continue;
-    p.pos = old.visible;
+    if (!old.ridingTram) p.pos = old.visible;
     // Drawn from where he stands now, not along the step he had taken early.
     earlySteps.delete(p);
     driveFrom.delete(p);
-    // Regenerate a new route from the position on screen, not the earlier tick.
-    if (p.dest) setDestination(w, p, p.dest);
+    // Regenerate a new route from the position on screen, preserving any planned
+    // tram commute's true final destination rather than overwriting it with boardPos.
+    const target = p.tramTrip ? { ...p.tramTrip.finalDest } : p.dest ? { ...p.dest } : null;
+    if (target) setDestination(w, p, target);
     p.commandFraction = fraction;
     if (!(w.commandFractionIds ??= []).includes(p.id)) w.commandFractionIds.push(p.id);
   }

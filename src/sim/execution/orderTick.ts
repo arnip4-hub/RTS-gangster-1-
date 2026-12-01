@@ -42,6 +42,7 @@ import { originalHuntArrived, originalHuntFinds, startOriginalHunt } from '../sy
 import { observeTargetRace } from '../targetRace';
 import { claimedTerritoryBlocks, distanceToTerritory } from '../territory';
 import { trafficContext } from '../traffic';
+import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import {
   allocateTransport,
   alight,
@@ -372,8 +373,9 @@ function tickStandingOrder(
       for (const a of actors) {
         if (a.inVehicle) { dismount(w, a); clearDestination(a); }
         if (dist(a.pos, door) > 5) {
-          if (!a.dest) setDestination(w, a, door);
+          if (!a.dest && !a.tramTrip) setDestination(w, a, door);
           stepPerson(a, minutes, trafficContext(w));
+          if (a.tramTrip) arriveAtTramPlatformIfClose(w, a);
         } else if (!b.guardIds.includes(a.id)) {
           b.guardIds.push(a.id);
         }
@@ -385,7 +387,10 @@ function tickStandingOrder(
       break;
     }
     case 'goTo': {
-      for (const a of actors) if (a.dest) stepPerson(a, minutes, trafficContext(w));
+      for (const a of actors) {
+        if (a.dest) stepPerson(a, minutes, trafficContext(w));
+        if (a.tramTrip) arriveAtTramPlatformIfClose(w, a);
+      }
       break;
     }
     case 'hijack': {
@@ -1357,10 +1362,15 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         for (const a of actors) {
           const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
           const boarding = !!car?.boarding;
-          const asked = (a.inVehicle ? car?.destination : null) ?? a.dest;
+          const asked = (a.inVehicle ? car?.destination : null) ?? (a.tramTrip ? a.tramTrip.finalDest : a.dest);
           if (!boarding && def.target === 'person' && (!a.dest || !asked || dist(asked, tp) > 12)) replanPursuit(w, a, tp);
-          else if (!boarding && !a.dest && dist(a.pos, tp) > 6) setDestination(w, a, tp);
-          if (stepPerson(a, minutes, trafficContext(w)) || !boarding && !a.inVehicle && dist(a.pos, tp) <= 6) arrived++;
+          else if (!boarding && !a.dest && !a.tramTrip && dist(a.pos, tp) > 6) setDestination(w, a, tp);
+          const stepped = stepPerson(a, minutes, trafficContext(w));
+          if (a.tramTrip) {
+            arriveAtTramPlatformIfClose(w, a);
+            continue;
+          }
+          if (stepped || !boarding && !a.inVehicle && dist(a.pos, tp) <= 6) arrived++;
         }
         if (order.kidnapDelivery) {
           const captive = w.people[order.kidnapDelivery.victimId];

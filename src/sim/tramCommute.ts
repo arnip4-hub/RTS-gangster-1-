@@ -61,13 +61,45 @@ function nearest(stopsOnLine: Stop[], point: Vec2): Stop[] {
   return [...stopsOnLine].sort((a, b) => dist(a.pos, point) - dist(b.pos, point)).slice(0, 3);
 }
 
+const TRAM_STREET_ORDERS = new Set(['goTo', 'enterBuilding', 'guard']);
+const TRAM_PLANNED_ORDERS = new Set(['goTo', 'guardBusiness']);
+
+/**
+ * Motor vehicles (`inVehicle` or a reserved `vehicleKey` seat) always take
+ * priority over streetcars. Only genuinely on-foot travellers (citizens,
+ * off-duty staff, on-foot `goTo`/`enterBuilding`/`guard` street orders, and
+ * on-foot `goTo`/`guardBusiness` crew walkers without a car seat) may ride.
+ */
+export function canUseTramCommute(w: WorldState, p: Person): boolean {
+  if (!w.cityLayout || p.status !== 'active' || p.inVehicle || p.vehicleKey != null || p.buildingId != null) {
+    return false;
+  }
+  if (p.emergencyResponse || p.fbiAssignment || p.policeTask || p.tram) return false;
+  if (p.orderId != null) {
+    const order = w.orders[p.orderId];
+    if (!order || order.state !== 'travelling' || !TRAM_PLANNED_ORDERS.has(order.type)) return false;
+  }
+  if (p.streetOrder && !TRAM_STREET_ORDERS.has(p.streetOrder.type)) return false;
+  if ((p.role === 'lawyer' || p.role === 'accountant') && (!p.streetOrder || !TRAM_STREET_ORDERS.has(p.streetOrder.type))) {
+    return false;
+  }
+  return true;
+}
+
+/** Transition an approaching walker to `waiting` as soon as their step reaches the platform. */
+export function arriveAtTramPlatformIfClose(w: WorldState, p: Person): boolean {
+  const trip = p.tramTrip;
+  if (!trip) return false;
+  if (trip.phase === 'approaching' && !p.dest && dist(p.pos, trip.boardPos) <= BOARD_REACH) {
+    trip.phase = 'waiting';
+    trip.waitSince = campaignMinute(w);
+  }
+  return true;
+}
+
 /** Plan only trips that save meaningful time after access, waiting and the final walk. */
 export function planTramTrip(w: WorldState, p: Person, to: Vec2): TramTrip | undefined {
-  if (!w.cityLayout || p.inVehicle || p.buildingId != null ||
-      p.orderId != null || p.streetOrder && p.streetOrder.type !== 'goTo' ||
-      (p.role === 'lawyer' || p.role === 'accountant') && p.streetOrder?.type !== 'goTo' ||
-      p.emergencyResponse || p.fbiAssignment || p.tram ||
-      p.status !== 'active' || dist(p.pos, to) < MIN_WALK) return;
+  if (!canUseTramCommute(w, p) || dist(p.pos, to) < MIN_WALK) return;
   const speed = TRAM_SPEED * movementScale(true), walking = WALK_SPEED * movementScale(true);
   const walkTime = dist(p.pos, to) / walking;
   const active = tramsAt(w, w.minute);
@@ -113,8 +145,7 @@ export function tickTramCommutes(w: WorldState): void {
     const trip = p.tramTrip;
     if (!trip) continue;
     const line = lines[trip.line], route = line && tramRoute(line);
-    if (!route || p.status !== 'active' || p.orderId != null ||
-        p.streetOrder && p.streetOrder.type !== 'goTo' || p.inVehicle || p.emergencyResponse) {
+    if (!route || !canUseTramCommute(w, p)) {
       delete p.tramTrip;
       if (trip.phase === 'riding' && trip.tram != null && trams[trip.tram])
         p.pos = { x: trams[trip.tram].x, y: trams[trip.tram].y };
