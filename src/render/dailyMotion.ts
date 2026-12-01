@@ -1,5 +1,6 @@
+import { WALK_SPEED, movementScale } from '../sim/constants';
 import type { GoodsDelivery, Person, WorldState } from '../sim/types';
-import { runningCivilian, vehicleOf } from '../sim/transport';
+import { isPersonRunningOnFoot, transportSpeed, vehicleOf } from '../sim/transport';
 import { buildingDoor } from '../sim/world';
 
 /** Animation clips for ordinary work. */
@@ -7,15 +8,25 @@ export type DailyGait = 'run' | 'carry';
 export type DailyGesture = 'talk' | 'offer' | 'scheme' | 'lookAround';
 export type DailyMotionName = DailyGait | DailyGesture;
 
+/** True when a pedestrian's on-foot speed exceeds normal walking pace (runners, pursuers, fleeing citizens). */
+export function isRunningFootMotion(w: WorldState, p: Person): boolean {
+  if (p.inVehicle) return false;
+  return (
+    isPersonRunningOnFoot(p, w) ||
+    transportSpeed(p, w) > WALK_SPEED * movementScale() * 1.05 ||
+    (p.shockReaction?.week === w.week && p.dest != null)
+  );
+}
+
 /**
  * Which gait a walking character uses, and which gesture a standing one makes,
- * read from the simulation: a hood sent after someone hurries; a lawyer or
- * accountant at a meeting talks (and the person visited answers); an FBI
- * agent searching premises looks about.
+ * read from the simulation: a hood running or sent after someone hurries; a
+ * lawyer or accountant at a meeting talks (and the person visited answers); an
+ * FBI agent searching premises looks about.
  */
 export function dailyMotion(w: WorldState, p: Person): { gait?: DailyGait; gesture?: DailyGesture } {
   if (p.inVehicle) return {};
-  if (p.streetOrder?.type === 'assault' || p.streetOrder?.type === 'kill' || runningCivilian(p)) return { gait: 'run' };
+  if (isRunningFootMotion(w, p)) return { gait: 'run' };
   if (p.fbiAssignment?.kind === 'search' && p.fbiAssignment.phase === 'working') return { gesture: 'lookAround' };
   for (const j of Object.values(w.specialistJobs ?? {})) {
     if (j.week !== w.week || j.state !== 'working' || j.paused || j.targetPersonId == null) continue;

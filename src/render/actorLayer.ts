@@ -24,15 +24,16 @@ export class ActorMotion {
 
   clear(): void { this.samples.clear(); }
 
-  sample(id: number, x: number, z: number, moving: boolean, facing: number): { phase: number; facing: number } {
+  sample(id: number, x: number, z: number, moving: boolean, facing: number, running = false): { phase: number; facing: number } {
     let previous = this.samples.get(id);
     if (!previous) {
       previous = { x, z, phase: ((id * 1.37) % (Math.PI * 2)), facing };
       this.samples.set(id, previous);
     } else {
       const travelled = Math.hypot(x - previous.x, z - previous.z);
+      const stride = running ? ACTOR_STRIDE_METRES * 0.86 : ACTOR_STRIDE_METRES;
       // Camera culling, save restore or teleport must not animate a long unseen journey.
-      if (moving && travelled < 12) previous.phase = (previous.phase + travelled * Math.PI * 2 / ACTOR_STRIDE_METRES) % (Math.PI * 2);
+      if (moving && travelled < 12) previous.phase = (previous.phase + travelled * Math.PI * 2 / stride) % (Math.PI * 2);
       if (moving) previous.facing = facing;
       previous.x = x;
       previous.z = z;

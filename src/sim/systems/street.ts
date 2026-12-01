@@ -71,6 +71,8 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         continue;
       }
       p.buildingId = building.id;
+      delete p.sprintLeg;
+      if (so.running && !p.runMode) delete so.running;
       p.pos = { ...w.lots[building.lotId].center };
       clearDestination(p);
       continue;

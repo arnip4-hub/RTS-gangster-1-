@@ -22,8 +22,10 @@ export function vehicleDriver(w: WorldState, p: Person): Person {
 /** Game minutes a returning truck stays at the warehouse while its goods go in. */
 export const RETURN_UNLOAD_MINUTES = 8;
 const absoluteMinute = stampedMinute;
+/** Sprint / pursuit foot-speed multiplier over normal walking pace. */
+export const SPRINT_PACE = 1.65;
 /** A pursuer on foot moves this much faster than a walker. */
-export const PURSUIT_PACE = 1.5;
+export const PURSUIT_PACE = SPRINT_PACE;
 /** The original runs 1 in 64 civilian errand legs (POP §4.1, rand 0x281 → run
  * flag). Chosen from the person and the leg's destination, so nothing extra is
  * saved and a restored game makes the same choice. */
@@ -38,11 +40,23 @@ function closingOnHisMan(p: Person, w?: WorldState): boolean {
   return !!order && order.state === 'travelling' && !order.hunting && !order.exportDelivery && !order.raidDelivery &&
     ORDERS[order.type].target === 'person';
 }
+/** True when a person on foot is sprinting or pursuing above normal walking speed. */
+export function isPersonRunningOnFoot(p: Person, w?: WorldState): boolean {
+  return !p.inVehicle && !!(
+    p.runMode ||
+    p.sprintLeg ||
+    p.streetOrder?.running ||
+    p.streetOrder?.type === 'assault' ||
+    p.streetOrder?.type === 'kill' ||
+    runningCivilian(p) ||
+    closingOnHisMan(p, w)
+  );
+}
 export function transportSpeed(p: Person, w?: WorldState): number {
   const pace = movementScale();
-  // Someone sent after a person on foot hurries, or an ambling target would
-  // keep the same lead for ever at the original's walking pace.
-  if (!p.inVehicle) return (p.streetOrder?.type === 'assault' || p.streetOrder?.type === 'kill' || runningCivilian(p) || closingOnHisMan(p, w) ? WALK_SPEED * PURSUIT_PACE : WALK_SPEED) * pace;
+  // Someone sent after a person on foot or placed in Run Mode hurries, so an
+  // ambling target cannot hold a lead at walking pace.
+  if (!p.inVehicle) return (isPersonRunningOnFoot(p, w) ? WALK_SPEED * SPRINT_PACE : WALK_SPEED) * pace;
   const v = vehicleOf(w,p), driver = v?.driverId == null ? p : w?.people[v.driverId] ?? p;
   const kind = v?.kind ?? (p.role === 'accountant' || p.role === 'lawyer' ?
     w?.gangs[p.gangId!]?.staffVehicles?.[p.role] : null);
@@ -113,7 +127,13 @@ export function tryBoard(w: WorldState, v: FleetVehicle): void {
   const people = v.occupantIds.map(id=>w.people[id]);
   if (people.some(p=>!p || dist(p.pos,v.pos)>3)) return;
   v.boarding = false;
-  for(const p of people){p.inVehicle=true;p.pos={...v.pos};clearDestination(p);}
+  for(const p of people){
+    p.inVehicle=true;
+    delete p.sprintLeg;
+    if (p.streetOrder?.running && !p.runMode) delete p.streetOrder.running;
+    p.pos={...v.pos};
+    clearDestination(p);
+  }
   const driver = w.people[v.driverId!];
   if(v.destination)setDestination(w,driver,v.destination);
   syncVehicle(w,v);

@@ -8,7 +8,7 @@ import { observeTargetRace } from '../sim/targetRace';
 import { FLAT_OUT_BUDGET_MS, SPEED_STAGES, isFlatOut, nearestStage, stageIndex } from './speed';
 import { automaticRoofsPreference } from '../render/viewModes';
 import { create } from 'zustand';
-import { fitAreaToWeek, siteAlreadyOrdered, type ApiResult } from '../sim/api';
+import { fitAreaToWeek, setRunMode, siteAlreadyOrdered, type ApiResult } from '../sim/api';
 import { ORDERS } from '../sim/constants';
 import { isValidAreaTarget, weekCharge } from '../sim/execution';
 import { Sim } from '../sim/sim';
@@ -243,6 +243,8 @@ interface GameState {
   centreOnPerson: (id: ID) => void;
   /** Open the live 2D City Plan alongside Recruits, highlight a recruit's venue, and zoom in on it. */
   focusRecruit: (id: ID) => void;
+  /** Toggle or set Walk / Run stance on currently selected active gang members. */
+  toggleSelectedRunMode: (running?: boolean) => void;
 }
 
 /** An area selection the crew has not got the time for loses its farthest
@@ -988,6 +990,22 @@ export const useGame = create<GameState>((set, get) => ({
       selectedPersonId: p.id,
       ...(pos ? { cameraRequest: { x: pos.x, y: pos.y, zoom: RECRUIT_VENUE_ZOOM } } : {}),
     });
+  },
+  toggleSelectedRunMode: (running) => {
+    const { sim, selectedPersonIds, selectedPersonId } = get();
+    if (!sim) return;
+    const w = sim.world;
+    const gang = sim.playerGang;
+    const rawIds = selectedPersonIds.length ? selectedPersonIds : selectedPersonId != null ? [selectedPersonId] : [];
+    const ids = [...new Set(rawIds)].filter(
+      (id) => w.people[id]?.gangId === gang.id && w.people[id]?.status === 'active',
+    );
+    if (!ids.length) {
+      get().notify('Select an available member of your gang.');
+      return;
+    }
+    const res = act((s) => setRunMode(s.world, s.playerGang.id, ids, running));
+    if (res) get().notify(res);
   },
 }));
 

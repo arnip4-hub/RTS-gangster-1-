@@ -162,6 +162,10 @@ export interface Person {
   path: PathPoint[];
   /** Standing at a kerb waiting for a gap in the traffic. */
   halted?: boolean;
+  /** Player-toggled RTS run stance on foot. */
+  runMode?: boolean;
+  /** Temporary sprint flag for a non-streetOrder foot leg (e.g. returnToBase sprint), cleared on arrival or boarding. */
+  sprintLeg?: boolean;
   inVehicle: boolean;
   /** Saved reservation/seat in an actual fleet vehicle; absent in legacy saves. */
   vehicleKey?: string;
@@ -267,6 +271,8 @@ export interface Person {
     patrolOrigin?: Vec2;
     /** Whether the patrol is returning to its starting point. */
     patrolReturning?: boolean;
+    /** Sprint on foot for this direct street order. */
+    running?: boolean;
   } | null;
   /** Absolute minute until which he counts as under fire (shot at, hit or not). */
   underFireUntil?: number;

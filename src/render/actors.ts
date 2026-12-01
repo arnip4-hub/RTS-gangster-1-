@@ -224,13 +224,21 @@ mat3 actorRx(float a) {
 }
 void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
   float amplitude = clamp(aWalk.y, 0.0, 1.0);
+  float runBlend = clamp((aWalk.y - 1.0) / 0.65, 0.0, 1.0);
   float phase = aWalk.x;
-  float bodyY = amplitude * (-0.085 + 0.015 * cos(phase * 2.0));
+  float bodyY = amplitude * (-0.085 + mix(0.015, 0.028, runBlend) * cos(phase * 2.0));
   posedP = bindP + vec3(0.0, bodyY, 0.0);
   posedN = bindN;
   // Idle is the authored bind pose. Bypass the fully extended IK GPU path;
   // negative amplitudes still select the driving pose below.
   if (aWalk.y == 0.0) return;
+  if (aWalk.y > 0.0 && aPart < 0.5 && runBlend > 0.0 && bindP.y > 0.86) {
+    vec3 pivot = vec3(0.0, ${HIP.toFixed(3)} + bodyY, 0.0);
+    mat3 lean = actorRx(0.14 * runBlend);
+    posedP = pivot + lean * (posedP - pivot);
+    posedN = lean * bindN;
+    return;
+  }
   // Negative amplitude selects a stable driving pose. Root/seat translation
   // is caller-owned; the phase does not move a seated person's joints.
   if (aWalk.y < 0.0) {
@@ -265,14 +273,15 @@ void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
     float section = aPart - (right ? 4.0 : 1.0);
     float t = fract(phase / 6.28318530718 + (right ? 0.5 : 0.0));
     float stepZ, lift = 0.0, footAngle = 0.0;
+    float strideScale = mix(1.0, 1.28, runBlend);
     if (t < 0.62) {
       // Linear reverse travel exactly cancels forward root travel in stance.
-      stepZ = ${ACTOR_STRIDE_METRES.toFixed(3)} * (0.31 - t);
+      stepZ = ${ACTOR_STRIDE_METRES.toFixed(3)} * strideScale * (0.31 - t);
     } else {
       float u = (t - 0.62) / 0.38;
-      stepZ = mix(-0.3255, 0.3255, u * u * (3.0 - 2.0 * u));
-      lift = 0.105 * sin(u * 3.14159265359);
-      footAngle = -0.20 * sin(u * 3.14159265359);
+      stepZ = mix(-0.3255, 0.3255, u * u * (3.0 - 2.0 * u)) * strideScale;
+      lift = mix(0.105, 0.165, runBlend) * sin(u * 3.14159265359);
+      footAngle = mix(-0.20, -0.32, runBlend) * sin(u * 3.14159265359);
     }
     float x = right ? 0.095 : -0.095;
     vec3 hip = vec3(x, ${HIP.toFixed(3)} + bodyY, 0.0);
@@ -299,10 +308,11 @@ void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
     bool right = aPart > 9.5;
     float section = aPart - (right ? 10.0 : 7.0);
     float armPhase = phase + (right ? 3.14159265359 : 0.0);
-    float upperAngle = amplitude * 0.30 * cos(armPhase);
-    float lowerAngle = upperAngle - amplitude * (0.10 + 0.07 * sin(armPhase));
+    float upperAngle = amplitude * mix(0.30, 0.56, runBlend) * cos(armPhase) - 0.10 * runBlend;
+    float lowerAngle = upperAngle - amplitude * (mix(0.10, 0.48, runBlend) + mix(0.07, 0.15, runBlend) * sin(armPhase));
+    float leanShiftZ = 0.14 * runBlend * (${SHOULDER.toFixed(3)} - ${HIP.toFixed(3)});
     float x = right ? 0.258 : -0.258;
-    vec3 shoulder = vec3(x, ${SHOULDER.toFixed(3)} + bodyY, 0.0);
+    vec3 shoulder = vec3(x, ${SHOULDER.toFixed(3)} + bodyY, leanShiftZ);
     vec3 elbow = shoulder + actorRx(upperAngle) * vec3(0.0, -${(SHOULDER - ELBOW).toFixed(3)}, 0.0);
     mat3 rotation = actorRx(section < 0.5 ? upperAngle : lowerAngle);
     posedP = section < 0.5
@@ -337,7 +347,7 @@ function patchActorMaterial(material: THREE.Material, lit: boolean): void {
           #endif`);
     }
   };
-  material.customProgramCacheKey = () => `og-actor-joints-v3-${lit ? 'lit' : 'depth'}`;
+  material.customProgramCacheKey = () => `og-actor-joints-v4-${lit ? 'lit' : 'depth'}`;
 }
 
 export function createActorMaterial(): THREE.MeshStandardMaterial {

@@ -91,5 +91,7 @@ export {
   issueStreetOrder,
   leaveVehicle,
   returnToBase,
+  setRunMode,
+  type StreetOrderOptions,
   type StreetOrderType,
 } from './api/streetOrdersApi';

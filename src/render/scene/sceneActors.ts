@@ -29,7 +29,7 @@ import {
 } from '../characterPresentation';
 import type { CharacterWardrobe } from '../characterWardrobe';
 import { heldCorpseAction, streetCorpseStage } from '../corpsePresentation';
-import { dailyMotion, deliveryDriver, loadingShuttle } from '../dailyMotion';
+import { dailyMotion, deliveryDriver, isRunningFootMotion, loadingShuttle } from '../dailyMotion';
 import { CHARACTER_SCALE } from '../detailedCharacters';
 import { EmergencyHoses } from '../emergencyHoses';
 import { LIGHT_DETAILED_STREET_CHARACTERS, type GraphicsQuality } from '../graphicsQuality';
@@ -290,6 +290,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     const vehicle = vehicleForPerson(w, p);
     const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
     const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
+    const running = walking && !shuttle && (!!burn?.fleeing || isRunningFootMotion(w, p));
     const cue = host.characterActions.presentation(p.id);
     const response = p.emergencyResponse;
     const incidentAction: CharacterAction | undefined = burn
@@ -307,7 +308,14 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
             : liveCharacterAction(cue, host.actionsEnabled);
     const action = ownCorpse ? heldCorpseAction(p, incidentAction) : incidentAction;
     let facing = shuttle ? shuttle.facing : preview.moving ? preview.facing : driving ? roadHeading(w, pos) : r01(p.id, 3) * Math.PI * 2;
-    const motion = host.actorMotion.sample(p.id, pos.x, pos.y, !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : preview.moving), facing);
+    const motion = host.actorMotion.sample(
+      p.id,
+      pos.x,
+      pos.y,
+      !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : preview.moving),
+      facing,
+      running,
+    );
     if (!shuttle && (!driving || preview.moving || p.dest)) facing = motion.facing;
     if (burn) facing = burn.facing;
     else if (shock) {
@@ -381,7 +389,15 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         },
       );
       if (!detailed)
-        host.actors.push(p, host.dummy.matrix, host.colorScratch, motion.phase, walking ? 1 : 0, action, host.wardrobeFor(p));
+        host.actors.push(
+          p,
+          host.dummy.matrix,
+          host.colorScratch,
+          motion.phase,
+          walking ? (running ? 1.65 : 1) : 0,
+          action,
+          host.wardrobeFor(p),
+        );
       if (burn && escape!.fatal) host.burningPeople?.push(
         pos.x,
         surface,

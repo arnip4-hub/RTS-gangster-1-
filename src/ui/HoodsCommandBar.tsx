@@ -21,10 +21,15 @@ function personDuty(p: Person): string {
   if (p.status !== 'active') return p.status === 'beaten' ? 'Recovering' : p.status;
   if (p.tramTrip?.phase === 'riding') return 'Riding tram';
   if (p.tramTrip?.phase === 'waiting') return 'Waiting for tram';
-  if (p.streetOrder) return p.streetOrder.type === 'enterBuilding' && p.buildingId != null ? 'Inside building' : ORDER_NAMES[p.streetOrder.type];
+  const running = !p.inVehicle && !!(p.runMode || p.streetOrder?.running || p.sprintLeg);
+  if (p.streetOrder) {
+    if (p.streetOrder.type === 'enterBuilding' && p.buildingId != null) return 'Inside building';
+    if (p.streetOrder.type === 'goTo' && running) return 'Running';
+    return ORDER_NAMES[p.streetOrder.type];
+  }
   if (p.orderId != null) return 'On assignment';
-  if (p.dest) return 'Travelling';
-  return 'Available';
+  if (p.dest) return running ? 'Running' : 'Travelling';
+  return p.runMode ? 'Available (Run)' : 'Available';
 }
 
 function isFighter(p: Person): boolean {
@@ -61,6 +66,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     .filter((p): p is Person => !!p && p.gangId === gang.id && p.status !== 'dead');
   const movable = ownSelected.filter(p => p.status === 'active');
   const fighters = movable.filter(isFighter);
+  const runningActive = movable.some(p => !!(p.runMode || p.streetOrder?.running || p.sprintLeg));
   const streetOrders = ownSelected.filter(p => !!p.streetOrder);
   const activePick = useGame(s => s.pickMode);
   const loadout = allocateWeapons(w, allIds.map(id => w.people[id]).filter((p): p is Person => !!p));
@@ -158,6 +164,18 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             <button onClick={() => { game().selectPeople([]); setAnchor(null); }} disabled={!selectedIds.length}>None</button>
           </div>
           <div className="hood-bar-orders" role="group" aria-label="Live orders">
+            {ownSelected.length > 0 && (
+              <button
+                type="button"
+                className={`hood-action hood-action-stance${runningActive ? ' is-running' : ''}`}
+                disabled={!movable.length}
+                aria-pressed={runningActive}
+                onClick={() => game().toggleSelectedRunMode()}
+                title="Toggle Walk / Run stance on foot [R] · Shift+Right-Click or Double-Right-Click on the street to sprint"
+              >
+                {runningActive ? 'Run [R]' : 'Walk / Run [R]'}
+              </button>
+            )}
             {([
               ['kill','Attack'],['guard','Guard'],['patrol','Patrol'],['goTo','Go To'],['enterBuilding','Enter Building'],['assault','Assault'],['tail','Tail'],
             ] as [LiveCommand,string][]).map(([kind,label]) =>

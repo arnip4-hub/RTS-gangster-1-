@@ -21,20 +21,33 @@ const CORNER_STAGGER = 3.5;
 // tick. It is kept on the person (and who has one, on the world), so a game
 // saved before that tick charges the same after loading.
 
+let liveMovementDepth = 0;
+
+export function isApplyingLiveMovement(): boolean {
+  return liveMovementDepth > 0;
+}
+
 export function applyLiveMovement<T>(w: WorldState, fraction: number, command: () => T): T {
   if (w.phase !== 'week' || fraction <= 0) return command();
   const before = peopleList(w).map(person => ({
     person, x: person.pos.x, y: person.pos.y, path: person.path, dest: person.dest,
     inVehicle: person.inVehicle, halted: person.halted,
+    speed: transportSpeed(person, w),
     ridingTram: person.tramTrip?.phase === 'riding' || person.tram?.phase === 'riding',
     visible: previewPosition(person, fraction, { x: 0, y: 0 }, w),
   }));
-  const result = command();
+  liveMovementDepth++;
+  let result: T;
+  try {
+    result = command();
+  } finally {
+    liveMovementDepth--;
+  }
   for (const old of before) {
     const p = old.person;
     if (w.people[p.id] !== p || (p.status !== 'active' && p.status !== 'beaten')) continue;
     if (p.pos.x !== old.x || p.pos.y !== old.y) { delete p.commandFraction; earlySteps.delete(p); continue; }
-    if (p.path === old.path && p.dest === old.dest && p.inVehicle === old.inVehicle && p.halted === old.halted) continue;
+    if (p.path === old.path && p.dest === old.dest && p.inVehicle === old.inVehicle && p.halted === old.halted && transportSpeed(p, w) === old.speed) continue;
     // A car is drawn along the minute it has already driven, behind where it
     // is: it takes the new route from where it really is, at once, with no
     // part-minute owing (taking it back to the drawn place cost it a minute).
@@ -331,6 +344,7 @@ function stepRoute(p: Person, minutes: number, traffic?: TrafficContext, world?:
     if (!p.path.length) {
       p.pos.x = p.dest.x;
       p.pos.y = p.dest.y;
+      delete p.sprintLeg;
       clearDestination(p);
       return true;
     }
@@ -361,6 +375,7 @@ function stepRoute(p: Person, minutes: number, traffic?: TrafficContext, world?:
       budget -= d;
       if (p.inVehicle) { noteDrive(p, p.pos, true); if (car) noteDrive(car, p.pos, true); }
       if (!p.path.length) {
+        delete p.sprintLeg;
         clearDestination(p);
         return true;
       }

@@ -2462,6 +2462,32 @@
             ]
           }
         },
+        "runMode": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "sprintLeg": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
         "inVehicle": {
           "optional": false,
           "shape": {
@@ -4037,6 +4063,19 @@
           }
         },
         "patrolReturning": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "running": {
           "optional": true,
           "shape": {
             "union": [

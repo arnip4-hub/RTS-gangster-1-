@@ -1,7 +1,7 @@
 import { addMessage } from '../events';
 import { nearestOffice, releaseGuardPost } from '../execution';
 import { recoverExportGoods } from '../exportGoods';
-import { clearDestination, setDestination } from '../movement';
+import { clearDestination, applyLiveMovement, isApplyingLiveMovement, setDestination } from '../movement';
 import { cancelSpecialistVisits } from '../specialistJobs';
 import { leaveStreetBuilding } from '../streetBuilding';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
@@ -14,6 +14,10 @@ import { fail, ok, validPoint, type ApiResult } from './types';
 
 export type StreetOrderType = 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding';
 
+export interface StreetOrderOptions {
+  running?: boolean;
+}
+
 export function issueStreetOrder(
   w: WorldState,
   gangId: ID,
@@ -21,8 +25,12 @@ export function issueStreetOrder(
   type: StreetOrderType,
   targetPersonId: ID | null,
   pos: Vec2 | null,
-  buildingId?: ID | null,
+  buildingIdOrOpts?: ID | null | StreetOrderOptions,
+  opts?: StreetOrderOptions,
 ): ApiResult {
+  const resolvedOpts =
+    typeof buildingIdOrOpts === 'object' && buildingIdOrOpts !== null ? buildingIdOrOpts : opts;
+  const buildingId = typeof buildingIdOrOpts === 'number' ? buildingIdOrOpts : null;
   if (!w.gangs[gangId] || personIds.some((id) => !w.people[id] || w.people[id].gangId !== gangId || w.people[id].status !== 'active')) {
     return fail('Choose available people from your gang.');
   }
@@ -46,6 +54,7 @@ export function issueStreetOrder(
   for (const a of actors) {
     leaveStreetBuilding(w, a);
     a.buildingId = null;
+    delete a.sprintLeg;
     const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
     if (car && (!a.inVehicle || car.occupantIds.some(id => !personIds.includes(id)))) alight(w, a);
     else if (car) car.returning = false;
@@ -60,10 +69,12 @@ export function issueStreetOrder(
       }
       a.orderId = null;
     }
+    const orderRunning = resolvedOpts?.running !== undefined ? resolvedOpts.running : !!a.runMode;
     a.streetOrder = {
       type, targetPersonId, pos: pos ? { ...pos } : null,
       buildingId: building?.id ?? null,
       ...(type === 'patrol' ? { patrolOrigin: { ...a.pos }, patrolReturning: false } : {}),
+      ...(orderRunning && !a.inVehicle ? { running: true } : {}),
     };
     clearDestination(a);
     if (['goTo', 'guard', 'patrol', 'enterBuilding'].includes(type) && pos) setDestination(w, a, pos);
@@ -73,7 +84,8 @@ export function issueStreetOrder(
     for (const a of actors) prepareStreetPursuit(w, a, target, streetOrderRange(a, loadout));
   }
   const subject = actors.length === 1 ? actors[0].name : `${actors.length} of your people`;
-  const message = type === 'goTo' ? `${subject}: moving to the selected location.` :
+  const paceVerb = resolvedOpts?.running || actors.every((a) => !!a.runMode) ? 'running' : 'moving';
+  const message = type === 'goTo' ? `${subject}: ${paceVerb} to the selected location.` :
     type === 'guard' ? `${subject}: guarding the selected position.` :
     type === 'patrol' ? `${subject}: patrolling between the starting point and the selected position.` :
     type === 'enterBuilding' ? `${subject}: heading inside ${buildingName(w, building!.id)}.` :
@@ -82,7 +94,50 @@ export function issueStreetOrder(
   return ok(message);
 }
 
-export function returnToBase(w: WorldState, gangId: ID, personId: ID): ApiResult {
+export function setRunMode(
+  w: WorldState,
+  gangId: ID,
+  personIds: ID[],
+  running?: boolean,
+  subMinute = 0,
+): ApiResult {
+  if (!w.gangs[gangId]) return fail('No such gang.');
+  const actors = [...new Set(personIds)]
+    .map((id) => w.people[id])
+    .filter((p): p is NonNullable<typeof p> => !!p && p.gangId === gangId && p.status === 'active');
+  if (!actors.length) return fail('Choose available people from your gang.');
+
+  const apply = (): ApiResult => {
+    const nextRunning = running ?? !actors.every((a) => !!(a.runMode || a.streetOrder?.running || a.sprintLeg));
+    for (const a of actors) {
+      if (nextRunning) {
+        a.runMode = true;
+        if (a.streetOrder && !a.inVehicle) a.streetOrder.running = true;
+      } else {
+        delete a.runMode;
+        delete a.sprintLeg;
+        if (a.streetOrder?.running) delete a.streetOrder.running;
+      }
+      // Refresh on-foot tram/route choice when called outside `applyLiveMovement`;
+      // when `applyLiveMovement` wraps this command, it re-routes from `old.visible`.
+      if (subMinute <= 0 && !isApplyingLiveMovement() && !a.inVehicle && (a.dest || (a.tramTrip && a.tramTrip.phase !== 'riding'))) {
+        const target = a.tramTrip ? { ...a.tramTrip.finalDest } : { ...a.dest! };
+        setDestination(w, a, target);
+      }
+    }
+    const subject = actors.length === 1 ? actors[0].name : `${actors.length} selected`;
+    return ok(`${subject}: ${nextRunning ? 'Run' : 'Walk'} mode.`);
+  };
+
+  return subMinute > 0 ? applyLiveMovement(w, subMinute, apply) : apply();
+}
+
+export function returnToBase(
+  w: WorldState,
+  gangId: ID,
+  personId: ID,
+  opts?: StreetOrderOptions,
+): ApiResult {
   const p = w.people[personId];
   if (!p || p.gangId !== gangId) return fail('Not one of yours.');
   if (p.status !== 'active') return fail(`${p.name} is in no position to move.`);
@@ -98,12 +153,14 @@ export function returnToBase(w: WorldState, gangId: ID, personId: ID): ApiResult
   delete p.resumeOrderId;
   leaveStreetBuilding(w, p);
   p.streetOrder = null;
+  if (opts?.running) p.sprintLeg = true;
+  else if (opts?.running === false) delete p.sprintLeg;
   const office = nearestOffice(w, gangId, p.pos);
   if (!office) return fail('You have no office to return to.');
   const car = p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
   if (car && car.occupantIds.some(id => id !== p.id && (w.people[id]?.orderId != null || w.people[id]?.streetOrder != null))) alight(w, p);
   sendHome(w, p);
-  return ok(`${p.name} is heading back to base.`);
+  return ok(`${p.name} is ${opts?.running || p.runMode ? 'running' : 'heading'} back to base.`);
 }
 
 export function leaveVehicle(w: WorldState, gangId: ID, personId: ID): ApiResult {
@@ -121,6 +178,7 @@ export function clearStreetOrder(w: WorldState, personIds: ID[]): ApiResult {
     if (!p?.streetOrder) continue;
     leaveStreetBuilding(w, p);
     if (p.tramTrip) cancelTramTrip(w, p);
+    delete p.sprintLeg;
     p.streetOrder = null;
     clearDestination(p);
     const car = p.inVehicle && p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;

@@ -16,6 +16,77 @@ export interface MapClickOptions {
   add?: boolean;
   /** The click came from the City Plan rather than the 3D city. */
   fromPlan?: boolean;
+  /** Sprint on foot when issuing a direct move/guard/patrol street order. */
+  running?: boolean;
+}
+
+export const DOUBLE_RIGHT_CLICK_MS = 320;
+export const DOUBLE_RIGHT_CLICK_METRES = 8;
+
+let lastStreetRightClick: { at: number; point: { x: number; y: number } } | null = null;
+
+export function resetStreetRightClickState(): void {
+  lastStreetRightClick = null;
+}
+
+export function isDoubleRightClick(
+  prev: { at: number; point: { x: number; y: number } } | null,
+  now: number,
+  point: { x: number; y: number },
+): boolean {
+  if (!prev) return false;
+  if (now - prev.at < 0 || now - prev.at > DOUBLE_RIGHT_CLICK_MS) return false;
+  return Math.hypot(point.x - prev.point.x, point.y - prev.point.y) <= DOUBLE_RIGHT_CLICK_METRES;
+}
+
+/**
+ * Direct right-click move command on the 3D street during live RTS play:
+ * - Single normal Right-Click issues `goTo` preserving each unit's current `Walk`/`Run` toggle state.
+ * - Shift + Right-Click or Double-Right-Click (within ~320ms near the same ground point)
+ *   issues `goTo` with `running: true` immediately.
+ */
+export function handleStreetRightClick(
+  hit: PickResult,
+  opts: { shiftKey?: boolean; now?: number } = {},
+): boolean {
+  const state = useGame.getState();
+  const s = state.sim;
+  if (!s || s.world.phase !== 'week' || state.pickMode) return false;
+  const onMap = hit.blockId != null || hit.buildingId != null;
+  if (!onMap) return false;
+  const w = s.world;
+  const gang = s.playerGang;
+  const rawIds = state.selectedPersonIds.length
+    ? state.selectedPersonIds
+    : state.selectedPersonId != null
+      ? [state.selectedPersonId]
+      : [];
+  const activeIds = [...new Set(rawIds)].filter(
+    (id) => w.people[id]?.gangId === gang.id && w.people[id]?.status === 'active',
+  );
+  if (!activeIds.length) return false;
+
+  const now = opts.now ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const doubleRightClick = isDoubleRightClick(lastStreetRightClick, now, hit.point);
+  const sprint = !!opts.shiftKey || doubleRightClick;
+  lastStreetRightClick = doubleRightClick
+    ? null
+    : { at: now, point: { x: hit.point.x, y: hit.point.y } };
+
+  const res = act((sim) =>
+    issueStreetOrder(
+      sim.world,
+      sim.playerGang.id,
+      activeIds,
+      'goTo',
+      null,
+      hit.point,
+      null,
+      sprint ? { running: true } : undefined,
+    ),
+  );
+  if (res && !res.ok) state.notify(res);
+  return !!res?.ok;
 }
 
 /**
@@ -129,7 +200,19 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
         state.notify('Click somewhere in the city.');
         return;
       }
-      res = act((sim) => issueStreetOrder(sim.world, sim.playerGang.id, mode.personIds, mode.orderType, null, hit.point));
+      const sprint = !!(opts.running ?? opts.site);
+      res = act((sim) =>
+        issueStreetOrder(
+          sim.world,
+          sim.playerGang.id,
+          mode.personIds,
+          mode.orderType,
+          null,
+          hit.point,
+          null,
+          sprint ? { running: true } : undefined,
+        ),
+      );
     } else if (hit.personId != null) {
       res = act((sim) => issueStreetOrder(sim.world, sim.playerGang.id, mode.personIds, mode.orderType, hit.personId, null));
     } else {

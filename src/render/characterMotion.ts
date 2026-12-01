@@ -58,7 +58,10 @@ export function characterClips(model:THREE.Object3D,walk?:THREE.AnimationClip,st
       if(name.endsWith('Shoot'))tracks=tracks.filter(upperBody);
       clips.set(name as MotionName,new THREE.AnimationClip(name,source.duration,tracks));
     }
-    if(walk)clips.set('fleeBurning',burningRunClip(walk));
+    if(walk){
+      clips.set('run',streetRunClip(walk));
+      clips.set('fleeBurning',burningRunClip(walk));
+    }
     return clips;
   };
   for(const [name,source] of Object.entries(weapons?.clips??{})){
@@ -154,7 +157,7 @@ export class CharacterMotion {
     this.fadeFrom=this.pose.map(p=>({position:p.position.clone(),quaternion:p.quaternion.clone()}));
     mixer.stopAllAction();
     for(const [name,clip] of [['walk',walk],...clips] as [string,THREE.AnimationClip][]){
-      const variants=name==='walk'||name==='idle'?[
+      const variants=name==='walk'||name==='run'||name==='idle'?[
         new THREE.AnimationClip(name+'Upper',clip.duration,clip.tracks.filter(upperBody)),
         new THREE.AnimationClip(name+'Lower',clip.duration,clip.tracks.filter(t=>!upperBody(t)))]:[clip];
       for(const variant of variants){const action=mixer.clipAction(variant);action.play();action.paused=true;this.actions.set(variant.name,action);}
@@ -216,7 +219,7 @@ export class CharacterMotion {
       event?.kind==='death'?THREE.MathUtils.smoothstep(event.time,0,.15):
       event&&clipName?actionEnvelope(event.time,event.kind==='throw'?throwData.duration:event.kind==='hit'?hitDuration(event.weapon):PUNCH_DURATION,event.kind==='throw'?.2:.12,event.kind==='throw'?.35:.22):0;
     const rifleBlend=clipName==='rifleHolster'?THREE.MathUtils.smoothstep(event?.time??0,0,.18):1;
-    const gaitName=frame.gait&&this.actions.has(frame.gait)?frame.gait:null;
+    const gaitName=frame.gait&&(this.actions.has(frame.gait)||this.actions.has(frame.gait+'Lower'))?frame.gait:null;
     const gestureName=frame.gesture&&this.actions.has(frame.gesture)?frame.gesture:null;
     // (Built without an intermediate array: this runs for every body every frame.)
     const signature=`${clipName??''}|${gun?readyName:''}|${gaitName??''}|${gestureName??''}`;
@@ -226,14 +229,20 @@ export class CharacterMotion {
       this.shown.forEach((p,i)=>{this.fadeFrom[i].position.copy(p.position);this.fadeFrom[i].quaternion.copy(p.quaternion);});this.fadeTime=0;
     }
     this.signature=signature;
+    const activeLocomotion=gaitName??'walk';
     // forEach rather than for..of over entries: no [name, action] pair per
     // clip per body per frame (about 35 clips a body).
     this.actions.forEach((action,name)=>{
       const duration=action.getClip().duration;
       action.enabled=true;
       const baseWeight=gun&&name.endsWith('Lower')?1:event?.kind==='shoot'?0:1-eventWeight;
-      if(name.startsWith('walk')||name===gaitName){action.time=((phase/(Math.PI*2))%1+1)%1*duration;
-        action.weight=this.walkWeight*baseWeight*(name===gaitName||!gaitName?1:0);}
+      if(name.startsWith('walk')||name.startsWith('run')||name===gaitName){
+        action.time=((phase/(Math.PI*2))%1+1)%1*duration;
+        const matchesLocomotion=activeLocomotion==='walk'||activeLocomotion==='run'
+          ? name.startsWith(activeLocomotion)
+          : name===activeLocomotion;
+        action.weight=this.walkWeight*baseWeight*(matchesLocomotion?1:0);
+      }
       else if(name.startsWith('idle')||name===gestureName){action.time=(frame?.clock??0)%duration;
         action.weight=(1-this.walkWeight)*baseWeight*(name===gestureName||!gestureName?1:0);}
       else{
@@ -297,6 +306,35 @@ export class CharacterMotion {
         new THREE.Vector3(top.x+sign*height*(.30+.1*wave),top.y+height*.12,top.z+height*.38));
     }
   }
+}
+
+/** Athletic street sprint derived from each rig's own calibrated walk cycle:
+ * deeper leg & arm swing, ~0.14 rad forward torso lean, and flexed elbows. */
+export function streetRunClip(walk:THREE.AnimationClip):THREE.AnimationClip{
+  const spineLean=new THREE.Quaternion().setFromEuler(new THREE.Euler(.14,0,0));
+  const headCounter=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.07,0,0));
+  const leftElbowBend=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,.32));
+  const rightElbowBend=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,-.32));
+  const tracks=walk.tracks.map(track=>{
+    const copy=track.clone();
+    if(copy.name.endsWith('.quaternion')){
+      const mean=new THREE.Quaternion(),q=new THREE.Quaternion(),sample=new THREE.Quaternion();
+      for(let i=0;i<copy.values.length;i+=4){q.fromArray(copy.values,i);if(!i)mean.copy(q);else mean.slerp(q,4/(i+4));}
+      for(let i=0;i<copy.values.length;i+=4){
+        sample.fromArray(copy.values,i);
+        q.copy(sample);
+        if(/^(Left|Right)(UpLeg|Leg)\./.test(copy.name))q.copy(mean).slerp(sample,1.38);
+        else if(/^(Left|Right)Arm\./.test(copy.name))q.copy(mean).slerp(sample,1.45);
+        else if(copy.name==='LeftForeArm.quaternion')q.copy(mean).slerp(sample,1.3).multiply(leftElbowBend);
+        else if(copy.name==='RightForeArm.quaternion')q.copy(mean).slerp(sample,1.3).multiply(rightElbowBend);
+        else if(copy.name==='Spine.quaternion')q.multiply(spineLean);
+        else if(copy.name==='Head.quaternion')q.multiply(headCounter);
+        q.normalize().toArray(copy.values,i);
+      }
+    }
+    return copy;
+  });
+  return new THREE.AnimationClip('run',walk.duration,tracks);
 }
 
 /** A faster, deeper stride with a forward lean. Upper limbs are aimed in rig

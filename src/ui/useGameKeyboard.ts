@@ -42,7 +42,7 @@ export function useGameKeyboard() {
       const target = e.target instanceof Element ? e.target : null;
       if (useGame.getState().businessOverviewOpen && e.key === 'Escape') { e.preventDefault(); closeLiveBook(); useGame.getState().setPlanningView('city'); return; }
       if (target?.closest('button, [role=tab]') && (e.key === ' ' || e.key === 'Enter')) return;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'))
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || (target as HTMLElement).isContentEditable))
         return;
       const s = useGame.getState();
       if (s.savingToQuit || s.savingSnapshot) { e.preventDefault(); return; }
@@ -125,6 +125,11 @@ export function useGameKeyboard() {
         }
       }
       if (!planning) {
+        if (!s.organizerOpen && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
+          e.preventDefault();
+          if (!e.repeat) s.toggleSelectedRunMode();
+          return;
+        }
         // W/A/S/D follows the city on screen; arrows are included for players
         // who prefer them. These are camera controls, never orders.
         if (!e.ctrlKey && !e.altKey && panMapWithKeys(e.key, s.weekPlanOpen ? blueprintApi.ref : cameraApi.ref, s.weekPlanOpen ? 'plan' : 'city')) {

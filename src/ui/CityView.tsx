@@ -15,7 +15,7 @@ export const taggedViewApi = {
 
 import { useGame } from '../app/store';
 import { carsAt } from '../sim/traffic';
-import { handleMapBox, handleMapHit } from './mapClick';
+import { handleMapBox, handleMapHit, handleStreetRightClick } from './mapClick';
 import { ORDERS } from '../sim/constants';
 import { activeBlocks } from '../sim/cityLayout';
 import { orderPeopleBySite, selectableOrderSite, selectedOrderSites } from '../app/orderSelection';
@@ -417,7 +417,14 @@ export function CityView() {
     if (dragging.current) {
       dragging.current = false;
       const state = useGame.getState();
-      if (e.button === 2 && !dragMoved.current && state.pickMode?.kind === 'streetOrder') state.setPickMode(null);
+      if (e.button === 2 && !dragMoved.current) {
+        if (state.pickMode?.kind === 'streetOrder') {
+          state.setPickMode(null);
+        } else if (readyForInput.current && rendererRef.current && canvasRef.current && state.sim?.world.phase === 'week') {
+          const hit = rendererRef.current.pick(e.clientX, e.clientY, canvasRef.current.getBoundingClientRect());
+          handleStreetRightClick(hit, { shiftKey: e.shiftKey, now: performance.now() });
+        }
+      }
       try {
         (e.target as HTMLElement).releasePointerCapture(e.pointerId);
       } catch {

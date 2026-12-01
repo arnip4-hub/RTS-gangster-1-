@@ -3,6 +3,7 @@ import { campaignMinute } from './calendar';
 import { peopleList } from './entityLists';
 import { walkRoute, clearDestination } from './movement';
 import { cityTramLines, tramRoute, tramsAt, TRAM_SPEED, TRAM_TRACK, type TramLine } from './trams';
+import { transportSpeed } from './transport';
 import type { Person, TramTrip, Vec2, WorldState } from './types';
 import { dist } from './world';
 
@@ -100,8 +101,9 @@ export function arriveAtTramPlatformIfClose(w: WorldState, p: Person): boolean {
 /** Plan only trips that save meaningful time after access, waiting and the final walk. */
 export function planTramTrip(w: WorldState, p: Person, to: Vec2): TramTrip | undefined {
   if (!canUseTramCommute(w, p) || dist(p.pos, to) < MIN_WALK) return;
-  const speed = TRAM_SPEED * movementScale(true), walking = WALK_SPEED * movementScale(true);
-  const walkTime = dist(p.pos, to) / walking;
+  const speed = TRAM_SPEED * movementScale(true);
+  const footSpeed = Math.max(WALK_SPEED * movementScale(true), transportSpeed(p, w));
+  const walkTime = dist(p.pos, to) / footSpeed;
   const active = tramsAt(w, w.minute);
   let best: {trip: TramTrip; time: number} | undefined;
   cityTramLines(w).forEach((line, li) => {
@@ -114,7 +116,7 @@ export function planTramTrip(w: WorldState, p: Person, to: Vec2): TramTrip | und
       const boardPos = platform(board, outbound), alightPos = platform(drop, outbound);
       const boardLoop = loopPosition(route.length, board.along, outbound);
       const dropLoop = loopPosition(route.length, drop.along, outbound);
-      const access = dist(p.pos, boardPos) / walking;
+      const access = dist(p.pos, boardPos) / footSpeed;
       let wait = Infinity;
       for (const tram of active) if (tram.line === li && tram.outbound === outbound) {
         const until = forward(tram.loop, boardLoop, route.loop) / speed;
@@ -124,7 +126,7 @@ export function planTramTrip(w: WorldState, p: Person, to: Vec2): TramTrip | und
       if (wait > MAX_WAIT) continue;
       // Stops between the two points also cost time in compact cities.
       const dwell = line.stops.length ? Math.abs(drop.along - board.along) / route.length * line.stops.length * 6 : 0;
-      const time = access + wait + Math.abs(drop.along - board.along) / speed + dwell + dist(alightPos, to) / walking;
+      const time = access + wait + Math.abs(drop.along - board.along) / speed + dwell + dist(alightPos, to) / footSpeed;
       if (time >= walkTime * .82 || time >= (best?.time ?? Infinity)) continue;
       best = { time, trip: { line: li, boardLoop, dropLoop, outbound, boardPos, alightPos,
         finalDest: { ...to }, phase: 'approaching', since: campaignMinute(w) } };
