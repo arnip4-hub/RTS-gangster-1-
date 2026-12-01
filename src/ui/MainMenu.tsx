@@ -281,7 +281,7 @@ export function MainMenu() {
             <h4>RTS Gangster 1</h4>
             <p>Continuous 7-day × 24-hour real-time strategy gameplay, direct street launch, L-shaped HUD, Business Overview, live investigations and courts, tram commuting, Run Mode, and procedural 1920s street audio.</p>
             <h4>Music and city ambience</h4>
-            <p>RTS Gangster 1 uses the supplied score Sideline Hush and two Muted Trumpet Phrases pieces, plus Cobblestone City Life and two 1935 Sidewalk Ambience recordings. The audio was provided for this project by solpallagolturinn.</p>
+            <p>RTS Gangster 1 features six noir jazz score recordings — Sideline Hush, two Muted Trumpet Phrases pieces, Cobblestone City Life, and two 1935 Sidewalk pieces — provided for this project by solpallagolturinn, paired with procedural 1920s city ambience.</p>
             <h4>Type and tools</h4>
             <p>Barlow, Barlow Condensed, Special Elite and Cinzel from Google Fonts (Open Font License) · Three.js · React · Vite · Zustand · Electron · Vitest.</p>
             <p className="muted">New Temperance is fictional. Any resemblance to a Chicago of the 1920s is entirely the point.</p>

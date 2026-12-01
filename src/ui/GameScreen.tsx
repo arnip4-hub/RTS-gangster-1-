@@ -32,13 +32,13 @@ export function GameScreen() {
   useGame((s) => s.version);
   const attract = useGame((s) => s.attract);
 
+  const phase = useGame((s) => s.sim?.world.phase);
   useEffect(() => {
-    audio.startMusic();
+    audio.startMusic(phase === 'planning' ? 'planning' : 'week');
     preloadLoadingArt();
     return () => audio.stopMusic();
   }, []);
-  // The score follows the phase: the speakeasy band to plan by, tension through the week.
-  const phase = useGame((s) => s.sim?.world.phase);
+  // The score follows the phase: live RTS street play rotates through the noir jazz playlist.
   useEffect(() => { if (phase === 'week') audio.music('week'); else if (phase === 'planning') audio.music('planning'); }, [phase]);
 
   useGameKeyboard();

@@ -2,9 +2,9 @@
  * District- and time-of-day-aware city ambience beds on `ambienceBus`, plus
  * procedural fire roar/crackle fallback when `bed-fire.mp3` is absent.
  *
- * Purely presentational: never mutates WorldState or simulation RNG, reuses
- * the shared noise AudioBuffer, and keeps all required `bed-street*.mp3`
- * loops intact for daytime urban bustle.
+ * Purely presentational and strictly non-musical: never mutates WorldState or
+ * simulation RNG, reuses the shared noise AudioBuffer, and never plays score
+ * or jazz recordings on the ambience channel.
  */
 
 export interface DistrictAmbienceWeights {
@@ -37,24 +37,16 @@ export const DEFAULT_AMBIENCE_WEIGHTS: DistrictAmbienceWeights = {
   indoorsDuck: false,
 };
 
-const CITY_AMBIENCE_FILES = [
-  'bed-street.mp3',
-  'bed-street-sidewalk.mp3',
-  'bed-street-sidewalk-alt.mp3',
-];
-
-interface RecordedTrafficLoop {
-  gain: GainNode;
-  filter: BiquadFilterNode;
-  src: MediaElementAudioSourceNode;
-  element: HTMLAudioElement;
-  playing: boolean;
-}
-
 interface SynthAmbienceRig {
   urbanAirSrc: AudioBufferSourceNode;
   urbanAirFilter: BiquadFilterNode;
   urbanAirGain: GainNode;
+
+  streetBustleSrc: AudioBufferSourceNode;
+  streetBustleFilter: BiquadFilterNode;
+  streetBustleLfo: OscillatorNode;
+  streetBustleLfoDepth: GainNode;
+  streetBustleGain: GainNode;
 
   waterSrc: AudioBufferSourceNode;
   waterFilter: BiquadFilterNode;
@@ -76,10 +68,7 @@ interface SynthAmbienceRig {
 
 export class CityAmbienceController {
   private ctx: AudioContext | null = null;
-  private recorded: RecordedTrafficLoop | null = null;
   private synth: SynthAmbienceRig | null = null;
-  private trafficRetryAt = 0;
-  private trafficFile = Math.floor(Math.random() * CITY_AMBIENCE_FILES.length);
 
   private clock = 0;
   private nextFoghornAt = 12 + Math.random() * 20;
@@ -93,18 +82,38 @@ export class CityAmbienceController {
     const now = ctx.currentTime;
     const dur = Math.max(0.2, noise.duration);
 
-    // 1. Gentle brown/lowpass city air fallback when MP3 is still decoding or muted at night.
+    // 1a. Warm low-end city air / distant avenue rumble.
     const urbanAirSrc = ctx.createBufferSource();
     urbanAirSrc.buffer = noise;
     urbanAirSrc.loop = true;
     const urbanAirFilter = ctx.createBiquadFilter();
     urbanAirFilter.type = 'lowpass';
-    urbanAirFilter.frequency.setValueAtTime(210, now);
+    urbanAirFilter.frequency.setValueAtTime(220, now);
     urbanAirFilter.Q.value = 0.7;
     const urbanAirGain = ctx.createGain();
     urbanAirGain.gain.setValueAtTime(0, now);
     urbanAirSrc.connect(urbanAirFilter).connect(urbanAirGain).connect(out);
     urbanAirSrc.start(now, 0.05 % dur);
+
+    // 1b. Daytime cobblestone & open-avenue street wash (slowly breathing mid-band air, zero musical pitch).
+    const streetBustleSrc = ctx.createBufferSource();
+    streetBustleSrc.buffer = noise;
+    streetBustleSrc.loop = true;
+    const streetBustleFilter = ctx.createBiquadFilter();
+    streetBustleFilter.type = 'bandpass';
+    streetBustleFilter.frequency.setValueAtTime(520, now);
+    streetBustleFilter.Q.value = 0.9;
+    const streetBustleLfo = ctx.createOscillator();
+    streetBustleLfo.type = 'sine';
+    streetBustleLfo.frequency.setValueAtTime(0.09, now);
+    const streetBustleLfoDepth = ctx.createGain();
+    streetBustleLfoDepth.gain.value = 130;
+    const streetBustleGain = ctx.createGain();
+    streetBustleGain.gain.setValueAtTime(0, now);
+    streetBustleLfo.connect(streetBustleLfoDepth).connect(streetBustleFilter.frequency);
+    streetBustleSrc.connect(streetBustleFilter).connect(streetBustleGain).connect(out);
+    streetBustleLfo.start(now);
+    streetBustleSrc.start(now, 0.27 % dur);
 
     // 2. Harbor / river water lapping against timber piers.
     const waterSrc = ctx.createBufferSource();
@@ -171,6 +180,11 @@ export class CityAmbienceController {
       urbanAirSrc,
       urbanAirFilter,
       urbanAirGain,
+      streetBustleSrc,
+      streetBustleFilter,
+      streetBustleLfo,
+      streetBustleLfoDepth,
+      streetBustleGain,
       waterSrc,
       waterFilter,
       waterLfo,
@@ -187,48 +201,6 @@ export class CityAmbienceController {
       breezeGain,
     };
     return this.synth;
-  }
-
-  private ensureRecordedTraffic(ctx: AudioContext, out: GainNode, needed: boolean): void {
-    if (this.recorded || !needed || Date.now() < this.trafficRetryAt) return;
-    if (typeof Audio === 'undefined' || typeof ctx.createMediaElementSource !== 'function') return;
-
-    const file = CITY_AMBIENCE_FILES[this.trafficFile];
-    const element = new Audio(`${import.meta.env.BASE_URL}audio/${file}`);
-    element.loop = true;
-    element.preload = 'auto';
-    const src = ctx.createMediaElementSource(element);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 1200;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    src.connect(filter).connect(gain).connect(out);
-
-    const stream: RecordedTrafficLoop = { gain, filter, src, element, playing: false };
-    this.recorded = stream;
-
-    const retry = () => {
-      if (this.recorded !== stream) return;
-      this.recorded = null;
-      element.onerror = null;
-      this.stopRecorded(stream);
-      filter.disconnect();
-      gain.disconnect();
-      this.trafficFile = (this.trafficFile + 1) % CITY_AMBIENCE_FILES.length;
-      this.trafficRetryAt = Date.now() + 5000;
-      console.warn(`Street recording unavailable: ${file}`);
-    };
-    element.onerror = retry;
-    void element.play().then(
-      () => { if (this.recorded === stream) stream.playing = true; },
-      retry,
-    );
-  }
-
-  private stopRecorded(rec: RecordedTrafficLoop): void {
-    try { rec.element.pause(); rec.element.removeAttribute('src'); } catch { /* ignore */ }
-    try { rec.src.disconnect(); } catch { /* ignore */ }
   }
 
   update(
@@ -248,20 +220,14 @@ export class CityAmbienceController {
     const dayScale = 0.16 + 0.84 * weights.dayActivity;
     const nightFactor = Math.max(0, 1 - weights.dayActivity);
 
-    // Urban recorded bed + procedural low city air fallback.
-    const urbanBed = baseLevel * weights.urban * dayScale * duck;
-    this.ensureRecordedTraffic(ctx, out, urbanBed > 0.01);
-    if (this.recorded) {
-      const nightCutoffCap = 520 + weights.dayActivity * 8400;
-      const desiredCutoff = Math.min(nightCutoffCap, 580 + urbanBed * 8800) * (weights.indoorsDuck ? 0.42 : 1);
-      this.recorded.gain.gain.setTargetAtTime(urbanBed * 0.5, now, 0.6);
-      this.recorded.filter.frequency.setTargetAtTime(Math.max(320, desiredCutoff), now, 0.6);
-    }
-
-    const fallbackFactor = this.recorded?.playing ? 0.22 : 1.0;
-    const urbanAirTarget = baseLevel * (0.025 + 0.055 * weights.urban * dayScale) * duck * fallbackFactor;
-    s.urbanAirFilter.frequency.setTargetAtTime(weights.indoorsDuck ? 150 : 185 + 95 * weights.dayActivity, now, 0.5);
+    // Non-musical urban city air + daytime open-street wash.
+    const urbanAirTarget = baseLevel * (0.03 + 0.065 * weights.urban * dayScale) * duck;
+    s.urbanAirFilter.frequency.setTargetAtTime(weights.indoorsDuck ? 150 : 190 + 105 * weights.dayActivity, now, 0.5);
     s.urbanAirGain.gain.setTargetAtTime(urbanAirTarget, now, 0.5);
+
+    const bustleTarget = baseLevel * weights.urban * weights.dayActivity * 0.045 * duck;
+    s.streetBustleFilter.frequency.setTargetAtTime(weights.indoorsDuck ? 340 : 460 + 180 * weights.dayActivity, now, 0.6);
+    s.streetBustleGain.gain.setTargetAtTime(bustleTarget, now, 0.6);
 
     // Harbor & river water lapping.
     const waterfront = Math.max(weights.harbor, weights.water * 0.85);
@@ -305,15 +271,11 @@ export class CityAmbienceController {
   }
 
   dispose(): void {
-    if (this.recorded) {
-      this.stopRecorded(this.recorded);
-      try { this.recorded.filter.disconnect(); } catch { /* ignore */ }
-      try { this.recorded.gain.disconnect(); } catch { /* ignore */ }
-      this.recorded = null;
-    }
     if (this.synth) {
       const s = this.synth;
       try { s.urbanAirSrc.stop(); } catch { /* ignore */ }
+      try { s.streetBustleSrc.stop(); } catch { /* ignore */ }
+      try { s.streetBustleLfo.stop(); } catch { /* ignore */ }
       try { s.waterSrc.stop(); } catch { /* ignore */ }
       try { s.waterLfo.stop(); } catch { /* ignore */ }
       try { s.boilerOscA.stop(); } catch { /* ignore */ }
@@ -321,12 +283,12 @@ export class CityAmbienceController {
       try { s.breezeSrc.stop(); } catch { /* ignore */ }
       try { s.breezeLfo.stop(); } catch { /* ignore */ }
       try { s.urbanAirGain.disconnect(); } catch { /* ignore */ }
+      try { s.streetBustleGain.disconnect(); } catch { /* ignore */ }
       try { s.waterGain.disconnect(); } catch { /* ignore */ }
       try { s.boilerGain.disconnect(); } catch { /* ignore */ }
       try { s.breezeGain.disconnect(); } catch { /* ignore */ }
       this.synth = null;
     }
-    this.trafficRetryAt = 0;
     this.ctx = null;
   }
 }

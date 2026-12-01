@@ -5,9 +5,13 @@
  */
 import { loadSamples, playSample, sample, type SampleName } from './samples';
 
-/** Which piece of score is wanted: the menu's ballad, planning's speakeasy band, or the week's tension. */
+/** Which piece of score is wanted: the menu's ballad, planning's speakeasy band, or the live RTS jazz rotation. */
 export type MusicTrack = 'menu' | 'planning' | 'week';
-const TRACKS: Record<MusicTrack, SampleName> = { menu: 'music-menu', planning: 'music-planning', week: 'music-week' };
+const PLAYLISTS: Record<MusicTrack, readonly SampleName[]> = {
+  menu: ['music-menu'],
+  planning: ['music-planning', 'bed-street-sidewalk', 'bed-street-sidewalk-alt'],
+  week: ['music-week', 'bed-street', 'music-planning', 'bed-street-sidewalk', 'bed-street-sidewalk-alt'],
+};
 const CROSSFADE = 1.6;
 const PREFS_KEY = 'og.audio';
 
@@ -35,7 +39,8 @@ class AudioEngine {
   private ambienceGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private track: MusicTrack | null = null;
-  private playing: { track: MusicTrack; src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private playlistIndices: Record<MusicTrack, number> = { menu: 0, planning: 0, week: 0 };
+  private playing: { track: MusicTrack; sampleName: SampleName; src: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   private prefs = readPrefs();
   musicVolume = this.prefs.music;
@@ -126,8 +131,9 @@ class AudioEngine {
   }
 
   /**
-   * Play a piece of the score, crossfading from whatever is playing. The
-   * recorded track loops; no synthetic score plays while it loads.
+   * Play the score for `track`, crossfading from whatever is playing. Single-piece
+   * menus loop seamlessly; multi-track gameplay playlists advance through each
+   * decoded noir jazz recording in turn. No synthetic score plays while loading.
    */
   music(track: MusicTrack): void {
     this.ensure();
@@ -135,21 +141,55 @@ class AudioEngine {
     if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
     if (!(track === 'menu' ? this.prefs.menuMusic : this.prefs.gameMusic)) { this.silenceMusic(); return; }
     if (this.playing?.track === track) return;
-    const buf = sample(TRACKS[track]);
-    if (!buf) { this.fadeOutRecorded(); return; }
+    this.playFromPlaylist(track, this.playlistIndices[track]);
+  }
+
+  private playFromPlaylist(track: MusicTrack, preferredIndex: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const list = PLAYLISTS[track];
+    let chosenName: SampleName | null = null;
+    let chosenIdx = 0;
+    for (let offset = 0; offset < list.length; offset++) {
+      const idx = (preferredIndex + offset) % list.length;
+      if (sample(list[idx])) {
+        chosenName = list[idx];
+        chosenIdx = idx;
+        break;
+      }
+    }
+    if (!chosenName) {
+      this.fadeOutRecorded();
+      return;
+    }
+    const buf = sample(chosenName)!;
+    this.playlistIndices[track] = chosenIdx;
     this.fadeOutRecorded();
     const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const singleTrack = list.length === 1;
+    src.loop = singleTrack;
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(1, now + CROSSFADE);
     src.connect(gain).connect(this.musicGain);
+    const active = { track, sampleName: chosenName, src, gain };
+    if (!singleTrack) {
+      src.onended = () => {
+        if (this.playing !== active) return;
+        this.playing = null;
+        try { src.disconnect(); gain.disconnect(); } catch { /* ignore */ }
+        if (this.track !== track) return;
+        if (!(track === 'menu' ? this.prefs.menuMusic : this.prefs.gameMusic)) return;
+        this.playFromPlaylist(track, (chosenIdx + 1) % list.length);
+      };
+    }
     src.start(now);
-    this.playing = { track, src, gain };
+    this.playing = active;
   }
 
-  /** The score for a game screen: the planning band, which music() may change with the phase. */
-  startMusic(track: MusicTrack = 'planning'): void { this.music(track); }
+  /** Start the score for a game screen (defaults to the live RTS `'week'` rotation). */
+  startMusic(track: MusicTrack = 'week'): void { this.music(track); }
 
   stopMusic(): void {
     this.fadeOutRecorded();

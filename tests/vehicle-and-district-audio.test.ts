@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { defaultGameOptions } from '../src/app/newGame';
+import { CityAmbienceController, DEFAULT_AMBIENCE_WEIGHTS } from '../src/audio/cityAmbience';
 import { streetSound } from '../src/audio/streetSound';
 import { VehicleAudioPool } from '../src/audio/vehicleAudio';
 import { CityAudio, computeCameraAmbienceWeights } from '../src/render/cityAudio';
@@ -219,5 +220,22 @@ describe('district and time-of-day ambience weights', () => {
     }
     expect(dayIndustrial.indoorsDuck).toBe(true);
     expect(dayDowntown.indoorsDuck).toBe(false);
+  });
+
+  it('keeps CityAmbienceController strictly non-musical without streaming bed-street MP3s on ambienceBus', () => {
+    vi.stubGlobal('Audio', class {
+      constructor() {
+        throw new Error('CityAmbienceController must never stream recorded jazz MP3s onto ambienceBus');
+      }
+    });
+    const { ctx, stoppedNodes } = createFakeAudioContext();
+    const out = ctx.createGain();
+    const sharedNoise = ctx.createBuffer(1, 44100, 44100);
+    const ctrl = new CityAmbienceController();
+
+    ctrl.update(ctx, out, sharedNoise, 0.9, { ...DEFAULT_AMBIENCE_WEIGHTS, dayActivity: 1, urban: 1 }, 0.05, true, false);
+    ctrl.update(ctx, out, sharedNoise, 0.9, { ...DEFAULT_AMBIENCE_WEIGHTS, dayActivity: 0.1, urban: 0.8 }, 0.05, true, false);
+    ctrl.dispose();
+    expect(stoppedNodes.length).toBeGreaterThan(0);
   });
 });

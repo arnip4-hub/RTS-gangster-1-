@@ -8,10 +8,15 @@ import { audio } from './audio';
 export type SampleName =
   | 'shot-pistol' | 'shot-shotgun' | 'shot-rifle' | 'shot-tommy' | 'shot-twin' | 'explosion' | 'punch' | 'fall'
   | 'camera-flash' | 'siren' | 'car-speed' | 'car-door' | 'bed-fire' | 'ui-click' | 'ui-page' | 'ui-cash'
-  | 'music-planning' | 'music-week' | 'music-menu';
+  | 'music-planning' | 'music-week' | 'music-menu'
+  | 'bed-street' | 'bed-street-sidewalk' | 'bed-street-sidewalk-alt';
 
-const ALL: SampleName[] = ['music-menu', 'music-planning', 'music-week', 'ui-click', 'ui-page', 'ui-cash', 'shot-pistol', 'shot-shotgun', 'shot-rifle', 'shot-tommy', 'shot-twin',
-  'explosion', 'punch', 'fall', 'camera-flash', 'siren', 'car-speed', 'car-door', 'bed-fire'];
+const ALL: SampleName[] = [
+  'music-menu', 'music-planning', 'music-week',
+  'ui-click', 'ui-page', 'ui-cash', 'shot-pistol', 'shot-shotgun', 'shot-rifle', 'shot-tommy', 'shot-twin',
+  'explosion', 'punch', 'fall', 'camera-flash', 'siren', 'car-speed', 'car-door', 'bed-fire',
+  'bed-street', 'bed-street-sidewalk', 'bed-street-sidewalk-alt',
+];
 
 const buffers = new Map<SampleName, AudioBuffer>();
 let loading: Promise<void> | null = null;
