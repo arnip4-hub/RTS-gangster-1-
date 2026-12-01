@@ -2,35 +2,52 @@ import { audio } from './audio';
 
 /**
  * Recorded sounds and music in
- * public/audio. They load in the background after the first gesture; until a
- * sound has loaded, or if it fails to, callers fall back to the synthesised
- * version, so the game never waits on audio.
+ * public/audio. Music takes priority and failed recordings may be retried.
+ * The game never waits on audio.
  */
 export type SampleName =
   | 'shot-pistol' | 'shot-shotgun' | 'shot-rifle' | 'shot-tommy' | 'shot-twin' | 'explosion' | 'punch' | 'fall'
   | 'camera-flash' | 'horn' | 'siren' | 'car-speed' | 'car-door' | 'bed-fire' | 'ui-click' | 'ui-page' | 'ui-cash'
   | 'music-planning' | 'music-week' | 'music-menu';
 
-const ALL: SampleName[] = ['ui-click', 'ui-page', 'ui-cash', 'shot-pistol', 'shot-shotgun', 'shot-rifle', 'shot-tommy', 'shot-twin',
-  'explosion', 'punch', 'fall', 'camera-flash', 'horn', 'siren', 'car-speed', 'car-door', 'bed-fire', 'music-menu', 'music-planning', 'music-week'];
+const ALL: SampleName[] = ['music-menu', 'music-planning', 'music-week', 'ui-click', 'ui-page', 'ui-cash', 'shot-pistol', 'shot-shotgun', 'shot-rifle', 'shot-tommy', 'shot-twin',
+  'explosion', 'punch', 'fall', 'camera-flash', 'horn', 'siren', 'car-speed', 'car-door', 'bed-fire'];
 
 const buffers = new Map<SampleName, AudioBuffer>();
 let loading: Promise<void> | null = null;
+let retryAfter = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+const RETRY_MS = 5000;
 
-/** Fetch and decode every sample once, short sounds first; `loaded` hears of each. */
+/** Prioritize the score, skip decoded recordings, and retry failed files. */
 export function loadSamples(loaded?: (name: SampleName) => void): Promise<void> {
   const bus = audio.bus();
   if (!bus || loading) return loading ?? Promise.resolve();
+  if (buffers.size === ALL.length || Date.now() < retryAfter) return Promise.resolve();
   loading = (async () => {
     for (const name of ALL) {
+      if (buffers.has(name)) continue;
       try {
-        const res = await fetch(`${import.meta.env.BASE_URL}audio/${name}.mp3`);
-        if (!res.ok) continue;
+        const res = await fetch(`${import.meta.env.BASE_URL}audio/${name}.mp3`, { signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         buffers.set(name, await bus.ctx.decodeAudioData(await res.arrayBuffer()));
-        loaded?.(name);
-      } catch { /* the synthesised sound stands in */ }
+      } catch (error) {
+        console.warn(`Audio recording unavailable: ${name}`, error);
+        continue;
+      }
+      loaded?.(name);
     }
-  })();
+  })().finally(() => {
+    loading = null;
+    if (buffers.size === ALL.length) return;
+    retryAfter = Date.now() + RETRY_MS;
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      retryAfter = 0;
+      void loadSamples(loaded);
+    }, RETRY_MS);
+  });
   return loading;
 }
 

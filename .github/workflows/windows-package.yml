@@ -67,8 +67,14 @@ jobs:
             throw "Release version mismatch: package=$packageVersion lock=$($lock['version'])"
           }
 
+      - name: Verify recorded audio and removal of legacy music
+        run: npx vitest run tests/audio-prefs.test.ts tests/audio-recordings.test.ts tests/audio-loading.test.ts tests/city-audio.test.ts
+
       - name: Build Windows installer and portable app
         run: npm run package:win -- --publish never
+
+      - name: Verify packaged audio assets
+        run: node scripts/verify-packaged-audio.mjs
 
       - name: Verify both Windows packages and record checksums
         shell: pwsh
