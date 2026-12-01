@@ -8,10 +8,10 @@ import {buildingDoor} from '../src/sim/world';
 import {tickAmbient} from '../src/sim/systems/ambient';
 import {policeResponseWeapon} from '../src/render/characterPresentation';
 import {presentationEvents} from '../src/sim/presentationEvents';
-import {MINUTES_PER_SECOND} from '../src/sim/constants';
+import {RTS_MINUTES_PER_SECOND} from '../src/sim/constants';
 
 /** On-screen seconds in simulated minutes, as the emergency choreography is timed. */
-const secs=(s:number)=>s*MINUTES_PER_SECOND;
+const secs=(s:number)=>s*RTS_MINUTES_PER_SECOND;
 
 function fixture(){
  const sim=new Sim({...defaultGameOptions(),seed:404,citySize:10});sim.launchWeek();

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueOrder } from '../src/sim/api';
 import { buildingMapIntel, knownBlockOwners, personMapPosition } from '../src/sim/mapIntel';
-import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { allBuildings, buildingsOfBlock, territoryBlocks } from '../src/sim/world';
 
 function fixture(seed = 404, citySize = 10) {
@@ -102,7 +103,7 @@ describe('gang knowledge on the map', () => {
     expect(buildingMapIntel(front, viewer).ownerGangId).toBeNull();
     sim.launchWeek();
     // Exercise travel and order execution in real ticks (the traffic moves with the clock).
-    for (let i = 0; i < 100 && (front.knowledge[viewer] ?? 0) < 3; i++) sim.advance(10 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 100 && (front.knowledge[viewer] ?? 0) < 3; i++) sim.advance(10 / RTS_MINUTES_PER_SECOND, 1);
     expect(front.knowledge[viewer]).toBe(3);
     expect(buildingMapIntel(front, viewer).ownerGangId).toBe(rival.id);
   });

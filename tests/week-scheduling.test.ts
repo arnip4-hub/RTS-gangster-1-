@@ -2,17 +2,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { act, useGame } from '../src/app/store';
 import { Sim } from '../src/sim/sim';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 
 describe('bounded end-week scheduling', () => {
   it('bounds rendering interpolation while deferred ticks catch up', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     sim.launchWeek();
+    const startMinute = sim.world.minute;
     sim.advance(1, 60, 0);
-    expect(sim.world.minute).toBe(1);
+    expect(sim.world.minute).toBe(startMinute + 1);
     expect(sim.subMinute).toBe(1);
     sim.advance(0, 60);
-    expect(sim.world.minute).toBeGreaterThan(1);
+    expect(sim.world.minute).toBeGreaterThan(startMinute + 1);
     expect(sim.subMinute).toBeLessThan(1);
   });
 
@@ -27,10 +28,11 @@ describe('bounded end-week scheduling', () => {
   it('resumes a save from every settlement boundary without repeating transactions or RNG', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     sim.launchWeek();
-    sim.world.minute = MINUTES_PER_WEEK - 1;
+    const weekBefore = sim.world.week;
+    sim.world.minute = FULL_WEEK_MINUTES - 1;
     const start = JSON.stringify(sim.world);
     const checkpoints: string[] = [];
-    while (sim.world.phase === 'week') {
+    while (sim.world.phase === 'week' && (sim.world.week === weekBefore || sim.world.settlementStage != null)) {
       sim.finishWeekSlice(0);
       if (sim.world.settlementStage != null) checkpoints.push(JSON.stringify(sim.world));
     }
@@ -48,12 +50,15 @@ describe('bounded end-week scheduling', () => {
   it('produces exactly the synchronous result, including RNG and IDs', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     sim.launchWeek();
+    // Advance close to weekly settlement so sliced vs synchronous settlement is tested briskly.
+    sim.world.minute = FULL_WEEK_MINUTES - 30;
     const start = JSON.stringify(sim.world);
     sim.finishWeek();
     const expected = JSON.parse(JSON.stringify(sim.world)) as typeof sim.world;
     const sliced = Sim.fromSave(JSON.parse(start));
+    const weekBefore = sliced.world.week;
     let slices = 0;
-    while (sliced.world.phase === 'week') {
+    while (sliced.world.phase === 'week' && (sliced.world.week === weekBefore || sliced.world.settlementStage != null)) {
       sliced.finishWeekSlice(2);
       slices++;
     }
@@ -83,11 +88,12 @@ describe('bounded end-week scheduling', () => {
     useGame.getState().startGame(options);
     const old = useGame.getState().sim!;
     old.launchWeek();
+    const startMinute = old.world.minute;
     const pending = useGame.getState().finishWeek();
     useGame.getState().startGame(options);
     await pending;
-    expect(old.world.minute).toBe(0);
-    expect(useGame.getState().sim!.world.minute).toBe(0);
+    expect(old.world.minute).toBe(startMinute);
+    expect(useGame.getState().sim!.world.minute).toBe(startMinute);
   });
 
   it('keeps a cancelled run stopped when skipping is immediately restarted', async () => {

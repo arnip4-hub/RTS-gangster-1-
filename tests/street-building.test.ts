@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
-import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { issueOrder, issueStreetOrder, clearStreetOrder, returnToBase, buyWeapon, buyVehicle, moveToPool } from '../src/sim/api';
 import { buildingDoor } from '../src/sim/world';
 import { tickStreetOrders } from '../src/sim/systems/street';
@@ -26,10 +28,10 @@ describe('enter and stay in gang premises', () => {
   it('stays inside over full simulation ticks, including after save/load', () => {
     const s = fixture(); enter(s); tickStreetOrders(s.w, s.sim.rng, 1);
     expect(s.p.buildingId).toBe(s.site.id);
-    for (let i = 0; i < 5; i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 5; i++) s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(s.p.buildingId).toBe(s.site.id); expect(s.p.dest).toBeNull();
     const restored = Sim.fromSave(JSON.parse(JSON.stringify(s.w)));
-    for (let i = 0; i < 5; i++) restored.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 5; i++) restored.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     const visitor = restored.world.people[s.p.id];
     expect(visitor.buildingId).toBe(s.site.id);
     expect(visitor.streetOrder?.type).toBe('enterBuilding');
@@ -111,6 +113,7 @@ describe('enter and stay in gang premises', () => {
 
   it('keeps a visitor indoors across weekly settlement and allows recall afterwards', () => {
     const s = fixture(); enter(s); tickStreetOrders(s.w, s.sim.rng, 1);
+    s.w.minute = FULL_WEEK_MINUTES - 2;
     s.sim.finishWeek(); s.sim.launchWeek();
     expect(s.p.buildingId).toBe(s.site.id);
     expect(s.p.streetOrder?.type).toBe('enterBuilding');

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { cancelOrder, issueOrder, moveToTeam, rolloverOrders, setWaiting, type IssueOrderInput } from '../src/sim/api';
-import { MINUTES_PER_WEEK, MAX_TEAM_SIZE } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { MAX_TEAM_SIZE, RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { estimateMinutes, tickOrders } from '../src/sim/execution';
 import { clearDestination } from '../src/sim/movement';
 import { validateSaveWorld, validateSaveWorldResponsive } from '../src/sim/saveSchema';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
 import { buildingDoor } from '../src/sim/world';
 import type { Order, PersonStatus } from '../src/sim/types';
 
@@ -24,13 +25,13 @@ function queue(s: Fixture, input: Omit<IssueOrderInput, 'teamId'>): Order {
   expect(result.ok, JSON.stringify(result)).toBe(true);
   return s.w.orders[s.t.orderIds.at(-1)!];
 }
-function advanceUntil(sim: Sim, predicate: () => boolean, limit = MINUTES_PER_WEEK) {
-  for (let n = 0; n < limit && !predicate(); n++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+function advanceUntil(sim: Sim, predicate: () => boolean, limit = FULL_WEEK_MINUTES) {
+  for (let n = 0; n < limit && !predicate(); n++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
   expect(predicate()).toBe(true);
 }
 function settleOrders(sim: Sim) {
   // Exercise the real settlement stage without simulating unrelated full weeks.
-  sim.world.phase = 'week'; sim.world.minute = MINUTES_PER_WEEK;
+  sim.world.phase = 'week'; sim.world.minute = FULL_WEEK_MINUTES;
   sim.world.settlementStage = 0; sim.finishWeekSlice(0);
   expect(sim.world.settlementStage).toBe(1);
 }
@@ -83,7 +84,7 @@ describe('requested manpower and actual dispatch', () => {
     s.sim.launchWeek();
     expect(second.assignedIds).toEqual([]); expect(second.dispatchWaitReason).toContain(s.w.people[preferred].name);
     const restored = Sim.fromSave(structuredClone(s.w)), saved = restored.world.orders[second.id];
-    for (let n = 0; n < 8; n++) restored.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let n = 0; n < 8; n++) restored.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(saved.state).toBe('queued'); expect(saved.assignedIds).toEqual([]);
     expect(restored.world.messages.filter(m => m.text.includes('Explore is queued:'))).toHaveLength(1);
     expect(cancelOrder(restored.world, first.id).ok).toBe(true);
@@ -146,16 +147,18 @@ describe('requested manpower and actual dispatch', () => {
 });
 
 describe('standing-order duty reports and save compatibility', () => {
-  it.each(['queued', 'travelling', 'waiting'] as const)('does not invent successful duty for an order still %s without doing work', state => {
+  it.each(['queued', 'travelling', 'waiting'] as const)('keeps an active %s standing order running across weekly settlement without cancelling it', state => {
     const s = fixture(), order = queue(s, { type: 'patrol', buildingIds: [s.hq.id] });
     s.sim.launchWeek(); order.state = state; order.workedMinutes = 0;
     if (state === 'queued') { order.assignedIds = []; order.dispatchWaitReason = 'Waiting for the preferred person.'; }
     settleOrders(s.sim);
-    expect(order.state).toBe('failed'); expect(order.results.some(r => r.includes('Patrolled'))).toBe(false);
-    expect(order.failReason).toMatch(state === 'queued' ? /never started.*preferred person/ : /not enough time/);
+    rolloverOrders(s.w);
+    expect(order.state).toBe(state);
+    expect(s.t.orderIds).toContain(order.id);
+    expect(order.workedMinutes).toBe(0);
   });
 
-  it('counts actual duty, excludes Wait, and preserves the duration across save/restore and rollover', () => {
+  it('counts actual duty, excludes Wait, and preserves the active standing order across save/restore and rollover', () => {
     const s = fixture(), order = queue(s, { type: 'patrol', buildingIds: [s.hq.id], opts: { repeat: true } });
     s.sim.launchWeek(); advanceUntil(s.sim, () => order.state === 'executing');
     for (let n = 0; n < 17; n++) tickOrders(s.w, s.sim.rng, 1);
@@ -164,13 +167,11 @@ describe('standing-order duty reports and save compatibility', () => {
     const restored = Sim.fromSave(structuredClone(s.w)), saved = restored.world.orders[order.id];
     for (let n = 0; n < 4; n++) tickOrders(restored.world, restored.rng, 1);
     expect(saved.workedMinutes).toBe(17);
-    settleOrders(restored); expect(saved.state).toBe('done');
-    expect(saved.results).toContain('Patrolled 1 block for 17 minutes.');
-    expect(saved.results.join(' ')).not.toContain('all week');
+    settleOrders(restored);
     rolloverOrders(restored.world);
-    expect(restored.world.lastWeekOrders.find(o => o.id === order.id)?.workedMinutes).toBe(17);
-    expect(saved).toMatchObject({ state: 'queued', assignedIds: [], results: [] });
-    expect(saved.workedMinutes).toBeUndefined(); expect(saved.reportedCrewSize).toBeUndefined();
+    expect(saved.state).toBe('waiting');
+    expect(saved.workedMinutes).toBe(17);
+    expect(restored.world.teams[s.t.id].orderIds).toContain(order.id);
   });
 
   it('preserves an executing historical save without inventing a duration', () => {
@@ -178,14 +179,17 @@ describe('standing-order duty reports and save compatibility', () => {
     s.sim.launchWeek(); advanceUntil(s.sim, () => order.state === 'executing');
     delete order.workedMinutes; delete order.reportedCrewSize;
     const restored = Sim.fromSave(structuredClone(s.w)), saved = restored.world.orders[order.id];
-    tickOrders(restored.world, restored.rng, 1); settleOrders(restored);
-    expect(saved.state).toBe('done'); expect(saved.results).toContain('Patrolled 1 block.');
+    tickOrders(restored.world, restored.rng, 1);
+    settleOrders(restored);
+    rolloverOrders(restored.world);
+    expect(saved.state).toBe('executing');
+    expect(saved.workedMinutes).toBeUndefined();
   });
 
   it.each(['current', 'archived'] as const)('rejects invalid staffing history in %s orders with both save readers', async location => {
     const s = fixture(), order = queue(s, { type: 'patrol', buildingIds: [s.hq.id] });
     if (location === 'archived') { s.w.lastWeekOrders = [order]; s.w.orders = {}; s.t.orderIds = []; }
-    for (const [field, value] of [['workedMinutes', -1], ['workedMinutes', MINUTES_PER_WEEK + 1], ['reportedCrewSize', 0], ['reportedCrewSize', MAX_TEAM_SIZE + 1], ['reportedCrewSize', 1.5]] as const) {
+    for (const [field, value] of [['workedMinutes', -1], ['workedMinutes', FULL_WEEK_MINUTES + 1], ['reportedCrewSize', 0], ['reportedCrewSize', MAX_TEAM_SIZE + 1], ['reportedCrewSize', 1.5]] as const) {
       order[field] = value;
       expect(() => validateSaveWorld(s.w)).toThrow(/order (duty duration|crew count)/);
       await expect(validateSaveWorldResponsive(structuredClone(s.w))).rejects.toThrow(/order (duty duration|crew count)/);

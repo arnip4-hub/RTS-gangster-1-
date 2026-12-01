@@ -385,6 +385,11 @@ export class Sim {
   finishWeek(): void {
     const w = this.world;
     if (w.phase !== 'week') return;
+    if (w.settlementStage != null) {
+      this.tickOnce();
+      w.rngState = this.rng.state;
+      return;
+    }
     const week = w.week;
     let guard = 0;
     while (w.phase === 'week' && (w.week === week || w.settlementStage != null) && guard++ < weekDuration(w) + 30) this.tickOnce();
@@ -395,6 +400,11 @@ export class Sim {
   finishWeekSlice(budgetMs = 8): void {
     const deadline = performance.now() + budgetMs;
     if (this.world.phase !== 'week') return;
+    if (this.world.settlementStage != null) {
+      this.tickOnce(true);
+      this.world.rngState = this.rng.state;
+      return;
+    }
     const week = this.world.week;
     do {
       this.tickOnce(true);

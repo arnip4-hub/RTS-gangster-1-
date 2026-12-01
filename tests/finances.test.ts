@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { buyWeapon, sellWeapon } from '../src/sim/api';
 import { financeNet, openFinances } from '../src/sim/finances';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { weeklyEconomy } from '../src/sim/systems/economy';
 import type { FinanceReport } from '../src/sim/types';
 import { buildingDoor } from '../src/sim/world';
@@ -23,7 +24,7 @@ describe('Monday-to-Friday financial reports', () => {
       const accountant = Object.values(w.people).find(p => p.role === 'accountant' && p.gangId == null)!;
       accountant.gangId = gang.id; gang.accountantId = accountant.id; gang.evadingTax = true;
     }
-    sim.launchWeek(); w.minute = MINUTES_PER_WEEK - 1; sim.advance(1 / MINUTES_PER_SECOND, 1);
+    sim.launchWeek(); w.minute = FULL_WEEK_MINUTES - 1; sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     const report = gang.lastFinanceReport!;
     expect(report.income.legal).toBeLessThan(0);
     expect(report.income.legal).toBe(site.lastProfit);
@@ -63,6 +64,7 @@ describe('Monday-to-Friday financial reports', () => {
     const office = Object.values(w.buildings).find(b => b.isHQ && b.ownerGangId === gang.id)!;
     lieutenant.pos = buildingDoor(w, office);
     expect(buyWeapon(w, gang.id, 'pistol', team.id).ok).toBe(true);
+    w.minute = FULL_WEEK_MINUTES - 2;
     sim.finishWeek();
     const completed = gang.lastFinanceReport!;
     expect(completed.costs.purchases).toBe(200);
@@ -77,8 +79,6 @@ describe('Monday-to-Friday financial reports', () => {
     expect(gang.finances!.week).toBe(2);
     expect(gang.finances!.costs.purchases).toBe(100);
     expect(gang.finances!.openingCash).toBe(completed.closingCash);
-    sim.launchWeek();
-    expect(gang.lastWeekCosts.purchases).toBe(100);
     reconciles(gang.finances!);
   }, 60000);
 

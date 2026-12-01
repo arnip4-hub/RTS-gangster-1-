@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueOrder, issueStreetOrder } from '../src/sim/api';
 import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES, campaignMinute, weekDuration } from '../src/sim/calendar';
-import { CELL, MINUTES_PER_SECOND, RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { CELL, MINUTES_PER_SECOND, RTS_MINUTES_PER_SECOND, WALK_SPEED } from '../src/sim/constants';
 import { clearDestination, personSpeed, setDestination } from '../src/sim/movement';
 import { Sim } from '../src/sim/sim';
+import { runningCivilian } from '../src/sim/transport';
 import { dailyBusinessIncome, weeklyEconomy } from '../src/sim/systems/economy';
 import { fitsWeek } from '../src/sim/execution';
 import { defaultOptions } from '../src/sim/api';
@@ -42,19 +43,19 @@ describe('continuous RTS calendar', () => {
     rts.launchWeek();
     const classic = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     classic.launchWeek();
-    const walker = Object.values(rts.world.people).find(p => p.role === 'citizen')!;
-    const oldWalker = Object.values(classic.world.people).find(p => p.role === 'citizen')!;
+    const walker = Object.values(rts.world.people).find(p => p.role === 'citizen' && !runningCivilian(p))!;
     expect(FULL_DAY_MINUTES / RTS_MINUTES_PER_SECOND / 60).toBe(24);
     expect(personSpeed(walker, rts.world) * RTS_MINUTES_PER_SECOND)
-      .toBeCloseTo(personSpeed(oldWalker, classic.world) * MINUTES_PER_SECOND);
+      .toBeCloseTo(WALK_SPEED * MINUTES_PER_SECOND);
+    expect(personSpeed(walker, rts.world)).toBeGreaterThan(WALK_SPEED);
     const start = rts.world.minute;
     rts.advance(.5, 1);
     expect(rts.world.minute).toBe(start);
     expect(rts.subMinute).toBeCloseTo(.5);
     rts.advance(.5, 1);
     expect(rts.world.minute).toBe(start + 1);
-    classic.advance(1 / MINUTES_PER_SECOND, 1);
-    expect(classic.world.minute).toBe(1);
+    classic.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    expect(classic.world.minute).toBe(start + 1);
   });
 
   it('plays full days including Saturday, Sunday and midnight', () => {

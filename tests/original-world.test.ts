@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newCampaignOptions } from '../src/app/newGame';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { createWorld } from '../src/sim/citygen';
 import { blockRect, streetEdgeOpen, streetGraph } from '../src/sim/cityLayout';
 import { carsAt } from '../src/sim/traffic';
@@ -208,11 +209,14 @@ describe('original 40 × 32 world from the ported generator', () => {
   it('plays a week in the generated original city and restores it', () => {
     const sim = new Sim({ ...newCampaignOptions(), seed: 404 });
     sim.launchWeek();
+    for (let i = 0; i < 30; i++) sim.advance(1, 1);
+    sim.world.minute = FULL_WEEK_MINUTES - 5;
     sim.finishWeek();
     const restored = Sim.fromSave(JSON.parse(JSON.stringify(sim.world)));
     expect(restored.world.blocks.filter(b => b.layout!.use === 'water').length).toBe(sim.world.blocks.filter(b => b.layout!.use === 'water').length);
-    restored.launchWeek();
+    for (let i = 0; i < 15; i++) restored.advance(1, 1);
+    restored.world.minute = FULL_WEEK_MINUTES - 5;
     restored.finishWeek();
     expect(restored.world.week).toBe(sim.world.week + 1);
-  }, 900000);
+  }, 120000);
 });

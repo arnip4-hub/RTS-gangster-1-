@@ -260,14 +260,15 @@ describe('continuous RTS law pipeline integration', () => {
     expect(Object.values(s.w.cases)).toHaveLength(0);
   });
 
-  it('retains classic unreported heat instead of silently changing the historical mode', () => {
+  it('never invents automatic wanted heat for an unwitnessed street crime even when continuousTime: false was passed', () => {
     const s = fixture(false);
     for (const p of Object.values(s.w.people)) if (p.id !== s.suspect.id) p.pos = { x: -9999, y: -9999 };
     s.suspect.wanted = 0;
     const crime = recordCrime(s.w, s.sim.rng, { gangId: s.gang.id, perpetratorId: s.suspect.id,
       type: 'streetKill', severity: 10, pos: s.suspect.pos });
+    expect(s.w.options.continuousTime).toBe(true);
     expect(crime.reported).toBe(false);
-    expect(s.suspect.wanted).toBe(4);
-    expect(crime.police).toBeUndefined();
+    expect(s.suspect.wanted).toBe(0);
+    expect(crime.police?.statements).toEqual([]);
   });
 });

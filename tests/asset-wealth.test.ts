@@ -165,7 +165,7 @@ describe('objectives and saved financial history', () => {
     expect(setGoStraight(s.w, s.gang.id, true).ok).toBe(true);
     for (const b of Object.values(s.w.buildings)) if (b.ownerGangId === s.gang.id && b.typeId !== 'office') b.ownerGangId = null;
     resolve(s);
-    expect(s.w.phase).toBe('planning'); expect(s.w.outcome).toBeNull();
+    expect(s.w.phase).toBe('week'); expect(s.w.outcome).toBeNull();
     expect(s.gang.goingStraight).toBe(true);
     expect(canGoStraight(s.w, s.gang.id).can).toBe(false);
   });
