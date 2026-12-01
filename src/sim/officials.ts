@@ -6,7 +6,6 @@ import { activeBlocks, blockPavement } from './cityLayout';
 import { createPerson } from './citygen';
 import { addMessage, addNews } from './events';
 import { payCash } from './finances';
-import { clearDestination } from './movement';
 import type { Rng } from './rng';
 import type { ID, Person, WorldState } from './types';
 import { campaignMinute } from './calendar';
@@ -46,20 +45,7 @@ export function completeOfficialBribe(w: WorldState, gangId: ID, p: Person, pric
     if (c.gangId !== gangId || !['awaiting', 'onTrial'].includes(c.status)) continue;
     if (c.judgeId === p.id) {
       c.judgeBribed = true;
-      if (w.options.continuousTime) {
-        if (gang.isPlayer) addMessage(w, 'police', `Judge ${p.name} took the bribe; the case is compromised but the hearing continues.`);
-      } else {
-        c.status = 'dismissed';
-        const defendant = w.people[c.defendantId];
-        if (defendant && ['arrested', 'onTrial'].includes(defendant.status)) {
-          defendant.status = 'active'; defendant.jailWeeks = 0;
-          delete defendant.custody;
-          defendant.wanted = Math.max(0, defendant.wanted - 30);
-          clearDestination(defendant);
-        }
-        if (gang.isPlayer) w.weekLog.push(`The case against ${defendant?.name ?? 'your hood'} was dismissed after the judge's visit.`);
-        if (gang.isPlayer) addMessage(w, 'police', `${defendant?.name ?? 'Your hood'} walked free — case dismissed.`);
-      }
+      if (gang.isPlayer) addMessage(w, 'police', `Judge ${p.name} took the bribe; the case is compromised but the hearing continues.`);
     }
     if (c.daId === p.id) {
       if (!c.knowsWitnesses) c.knowsWitnesses = true;
@@ -71,7 +57,7 @@ export function completeOfficialBribe(w: WorldState, gangId: ID, p: Person, pric
     if (!file || file.prosecutorId !== p.id || p.role !== 'da' || file.prosecutorDecision === 'charge') continue;
     file.statusNote = 'The prosecutor is sitting on this case.';
   }
-  if (w.options.continuousTime) refreshPoliceWanted(w);
+  refreshPoliceWanted(w);
   return { ok: true, message: `${p.name} took the money.` };
 }
 

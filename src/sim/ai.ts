@@ -1,6 +1,6 @@
 import { originalWeeklyStance, rollOriginalProfile, stanceOfHostility, startingHostility } from './aiStance';
 import { cityBlockAt } from './cityLayout';
-import { campaignMinute, weekDuration } from './calendar';
+import { campaignMinute } from './calendar';
 import {
   buyVehicle,
   buyWeapon,
@@ -29,7 +29,7 @@ import {
 } from './api';
 import { CELL, MAX_TEAMS, MAX_TEAM_SIZE, ORDERS, WEAPONS } from './constants';
 import { BUILDING_BY_ID, ILLEGAL_TYPES, coverQuality } from './data/buildings';
-import { isValidAreaTarget, nearestOffice } from './execution';
+import { nearestOffice } from './execution';
 import { centreLotNeedsFront, purchasablePremisesType } from './premises';
 import { buildingMapIntel } from './mapIntel';
 import type { Rng } from './rng';
@@ -44,20 +44,13 @@ import {
   gangMembers,
   ownedBuildings,
   powerRating,
-  protectedBuildings,
   teamsOf,
-  territoryBlocks,
   territoryCount,
 } from './world';
 import { peopleList } from './entityLists';
 import { quitGangPayroll } from './payrollMark';
 
 /** Blocks within `radius` of anywhere the gang already has a presence. */
-/** How long a crew's orders run end to end: what the planner fills the week by. */
-function clockTime(w: WorldState, team: Team): number {
-  return team.orderIds.reduce((sum, id) => sum + (w.orders[id]?.estimatedMinutes ?? 0), 0);
-}
-
 function homeBlocks(w: WorldState, gang: Gang, radius: number): Block[] {
   const seeds = new Set<number>();
   for (const b of allBuildings(w)) {
@@ -171,7 +164,7 @@ type LiveJob = {
 /** One scored job for each genuinely idle crew. The planner sees its own
  * assets, mapped fronts and reported attacks, never the player's live orders. */
 export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): void {
-  if (!w.options.continuousTime || w.phase !== 'week' || w.settlementStage != null || (gang.isPlayer && !autopilot) || gang.eliminated) return;
+  if (w.phase !== 'week' || w.settlementStage != null || (gang.isPlayer && !autopilot) || gang.eliminated) return;
   const law = observedLaw(w, gang);
   const goal = liveGoal(w, gang, law);
   const teams = teamsOf(w, gang).filter(team => idleCrew(w, team));
@@ -291,10 +284,10 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): voi
   }
 }
 
-/** A whole planning phase for one computer-controlled gang; `autopilot` plans
- * the player's gang too, for the menu's attract mode. Continuous city time
- * keeps weekly management but delegates crew jobs to planIdleCrews. */
-export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false, weeklyCrewOrders = true): void {
+/** Periodic gang-level administration for one computer-controlled gang
+ * (`autopilot` includes the demo player gang in Attract Mode). Live crew orders
+ * are dispatched continuously by `planIdleCrews`. */
+export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false): void {
   if (gang.eliminated || (gang.isPlayer && !autopilot)) return;
   const boss = w.people[gang.bossId];
   if (!boss || boss.status === 'dead') return;
@@ -313,175 +306,8 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false,
   });
   if (!teams.length) return;
 
-  if (!weeklyCrewOrders) {
-    const free = teams.find(team => idleCrew(w, team));
-    manageProperty(w, rng, gang, free ? [free.id] : []);
-    return;
-  }
-
-  const near = homeBlocks(w, gang, 3);
-  const nearIds = new Set(near.map((b) => b.id));
-
-  // Everything the gang could reasonably work on this week.
-  const protectedSites = protectedBuildings(w, gang.id).filter((b) => b.state === 'trading');
-  const extortable = near
-    .flatMap((blk) => buildingsOfBlock(w, blk))
-    .filter(b => b.state === 'trading' && isValidAreaTarget(w, gang.id, 'extort', b));
-  // Work a block at a time. A racket spread thinly over twenty streets controls
-  // none of them; finishing one block at a time is what turns payers into turf.
-  rng.shuffle(extortable);
-  const holdings = new Map<ID, number>();
-  for (const b of allBuildings(w)) {
-    if (b.ownerGangId === gang.id || b.protection?.gangId === gang.id) {
-      holdings.set(b.blockId, (holdings.get(b.blockId) ?? 0) + 1);
-    }
-  }
-  const office = nearestOffice(w, gang.id, w.blocks[0].center);
-  const home = office ? w.lots[office.lotId].center : w.blocks[0].center;
-  extortable.sort((a, b) => {
-    const ha = holdings.get(a.blockId) ?? 0;
-    const hb = holdings.get(b.blockId) ?? 0;
-    if (ha !== hb) return hb - ha;
-    if (a.blockId !== b.blockId) {
-      return dist(w.blocks[a.blockId].center, home) - dist(w.blocks[b.blockId].center, home);
-    }
-    return 0;
-  });
-
-  const recruitSites = near
-    .flatMap((blk) => buildingsOfBlock(w, blk))
-    .filter((b) => BUILDING_BY_ID[b.typeId]?.recruit === 'hood');
-
-  // Shops refusing to pay, shared out between the crews (one crew to a shop).
-  const refusing = protectedBuildings(w, gang.id).filter((b) => b.protection?.refusing);
-
-  teams.forEach((team, idx) => {
-    let guard = 0;
-    const canDoMore = () => clockTime(w, team) < weekDuration(w) * 0.9 && guard++ < 8;
-
-    // 1. Always collect what is owed.
-    if (protectedSites.length && canDoMore()) {
-      const share = protectedSites.slice(idx * 40, idx * 40 + 40);
-      if (share.length) {
-        issueOrder(w, gang.id, {
-          teamId: team.id,
-          type: 'collectProtection',
-          buildingIds: share.map((b) => b.id),
-          opts: { manpower: Math.min(3, team.memberIds.length || 1), repeat: false },
-        });
-      }
-    }
-
-    // 2. Expand the racket.
-    if (extortable.length && canDoMore()) {
-      const take = extortable.splice(0, 10);
-      if (take.length) {
-        issueOrder(w, gang.id, {
-          teamId: team.id,
-          type: 'extort',
-          buildingIds: take.map((b) => b.id),
-          opts: { manpower: Math.min(2, Math.max(1, team.memberIds.length)) },
-        });
-      }
-    }
-
-    // 3. Bring refusers back into line (each shop to one crew).
-    if (refusing.length && canDoMore()) {
-      issueOrder(w, gang.id, {
-        teamId: team.id,
-        type: 'intimidate',
-        buildingIds: refusing.splice(0, 6).map((b) => b.id),
-        opts: { manpower: 2 },
-      });
-    }
-
-    // 4. Keep the ranks filled.
-    if (recruitSites.length && gangManpower(w, gang) < 18 && canDoMore() && rng.chance(0.7)) {
-      issueOrder(w, gang.id, {
-        teamId: team.id,
-        type: 'recruit',
-        buildingIds: rng.shuffle([...recruitSites]).slice(0, 2).map((b) => b.id),
-        opts: { manpower: 1 },
-      });
-    }
-
-    // 5. Learn the ground.
-    if (canDoMore() && rng.chance(0.45)) {
-      const unexplored = near.filter((blk) =>
-        buildingsOfBlock(w, blk).some((b) => (b.knowledge[gang.id] ?? 0) < 3 && b.cls !== 'empty'),
-      );
-      if (unexplored.length) {
-        const blk = rng.pick(unexplored);
-        issueOrder(w, gang.id, {
-          teamId: team.id,
-          type: 'explore',
-          blockIds: [blk.id],
-          opts: { manpower: 1 },
-        });
-      }
-    }
-
-    // 6. Gang Warfare permits deliberate plots. Aggression affects encounters
-    // on the street, but does not order hits on a rival (manual p.50).
-    const hostileTo = Object.values(w.gangs).filter(
-      (g) => g.id !== gang.id && !g.eliminated && gang.offered[g.id] === 'war',
-    );
-    if (hostileTo.length && canDoMore() && rng.chance(aggression(gang))) {
-      const enemy = rng.pick(hostileTo);
-      const targets = allBuildings(w).filter(
-        (b) =>
-          b.ownerGangId === enemy.id &&
-          buildingMapIntel(b, gang.id).ownerGangId === enemy.id &&
-          b.state === 'trading' &&
-          !b.isHQ,
-      );
-      const enemyHoods = peopleList(w).filter(
-        (p) => p.gangId === enemy.id && p.status === 'active' && gang.knownPeople.includes(p.id),
-      );
-
-      if (targets.length && rng.chance(0.6)) {
-        const t = rng.pick(targets);
-        const kind = rng.weighted([
-          { item: 'smashUp' as const, weight: 3 },
-          { item: 'torch' as const, weight: 2 },
-          { item: 'raid' as const, weight: 3 },
-          { item: 'bomb' as const, weight: (team.weapons.explosives ?? 0) > 0 ? 2 : 0 },
-        ]);
-        issueOrder(w, gang.id, {
-          teamId: team.id,
-          type: kind,
-          buildingIds: [t.id],
-          opts: { manpower: 2, isPublic: rng.chance(0.4) },
-        });
-      } else if (enemyHoods.length) {
-        const victim = rng.pick(enemyHoods);
-        issueOrder(w, gang.id, {
-          teamId: team.id,
-          type: rng.chance(0.5) ? 'kill' : 'kidnap',
-          personId: victim.id,
-          opts: { manpower: 2 },
-        });
-      }
-    }
-
-    // 7. Spend what is left holding the streets.
-    if (clockTime(w, team) < weekDuration(w) * 0.45) {
-      const mine = territoryBlocks(w, gang.id);
-      if (mine.length) {
-        const patrolBlocks = rng.shuffle([...mine]).slice(0, 6).map((b) => b.id);
-        issueOrder(w, gang.id, {
-          teamId: team.id,
-          type: 'patrol',
-          blockIds: patrolBlocks,
-          opts: { manpower: 1, repeat: false },
-        });
-      }
-    }
-
-    void nearIds;
-  });
-
-  manageProperty(w, rng, gang, teams.map((t) => t.id));
+  const free = teams.find(team => idleCrew(w, team));
+  manageProperty(w, rng, gang, free ? [free.id] : []);
 }
 
 /**
@@ -873,11 +699,9 @@ function manageProperty(w: WorldState, rng: Rng, gang: Gang, teamIds: ID[]): voi
   for (const blk of near) {
     for (const b of buildingsOfBlock(w, blk)) {
       if (b.state === 'destroyed') continue;
-      if (w.options.continuousTime) {
-        // A live rival must scout a front before assuming it is on the market.
-        const intel = buildingMapIntel(b, gang.id);
-        if ((b.knowledge[gang.id] ?? 0) < 2 || intel.ownerGangId != null || intel.protectionGangId != null) continue;
-      } else if (b.ownerGangId != null) continue;
+      // A live rival must scout a front before assuming it is on the market.
+      const intel = buildingMapIntel(b, gang.id);
+      if ((b.knowledge[gang.id] ?? 0) < 2 || intel.ownerGangId != null || intel.protectionGangId != null) continue;
       if (!purchasablePremisesType(b)) continue;
       // The middle of a block is only sold to the owner of one of its fronts.
       if (centreLotNeedsFront(w, gang.id, b)) continue;

@@ -1839,7 +1839,7 @@ function resolveTarget(
       // 5 or 11) turns the Kill into an Assault (order 0x18), whose close
       // combat never kills; only a shopkeeper is executed in his premises
       // (0x4E0220) whatever the weapon.
-      const beating = !!w.cityLayout?.original && !w.options.continuousTime && !armed && victim.role !== 'owner';
+      const beating = false;
       recordCrime(w, rng, {
         gangId: gang.id,
         perpetratorId: lead.id,
@@ -1955,15 +1955,13 @@ export function killPerson(w: WorldState, p: Person, reason: string, causeGangId
   const diedOnStreet = (p.status === 'active' || p.status === 'beaten') && p.buildingId == null && !p.captivity;
   if(!p.burningEscape?.fatal)presentDeath(w,p);
   p.status = 'dead';
-  if (w.options.continuousTime) {
-    const gangId = causeGangId ?? p.capturedBy ?? p.burningEscape?.gangId;
-    for (const relative of peopleList(w)) {
-      if (relative.status === 'dead' || relative.id === p.id ||
-          relative.familyOfId !== p.id && p.familyOfId !== relative.id) continue;
-      rememberPersonalEvent(w, relative, { kind: 'familyKilled', personId: p.id,
-        ...(gangId == null ? {} : { gangId }), intensity: 100 });
-      if (gangId != null) shiftAttitude(relative, gangId, 90, 30);
-    }
+  const gangId = causeGangId ?? p.capturedBy ?? p.burningEscape?.gangId;
+  for (const relative of peopleList(w)) {
+    if (relative.status === 'dead' || relative.id === p.id ||
+        relative.familyOfId !== p.id && p.familyOfId !== relative.id) continue;
+    rememberPersonalEvent(w, relative, { kind: 'familyKilled', personId: p.id,
+      ...(gangId == null ? {} : { gangId }), intensity: 100 });
+    if (gangId != null) shiftAttitude(relative, gangId, 90, 30);
   }
   delete p.policeTask;
   delete p.custody;
@@ -1973,11 +1971,9 @@ export function killPerson(w: WorldState, p: Person, reason: string, causeGangId
   p.orderId = null;
   p.streetOrder = null;
   p.diedWeek = w.week;
-  if (w.options.continuousTime) {
-    p.diedAt=campaignMinute(w);
-    // Custody and indoor deaths do not leave a body on the public street.
-    p.bodyRecovery = diedOnStreet ? {} : null;
-  }
+  p.diedAt = campaignMinute(w);
+  // Custody and indoor deaths do not leave a body on the public street.
+  p.bodyRecovery = diedOnStreet ? {} : null;
   // A member's death leaves the rest of the gang more afraid of it (0x48D0B0).
   if (p.gangId != null && w.gangs[p.gangId]) {
     for (const q of peopleList(w))

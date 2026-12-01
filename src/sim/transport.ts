@@ -39,7 +39,7 @@ function closingOnHisMan(p: Person, w?: WorldState): boolean {
     ORDERS[order.type].target === 'person';
 }
 export function transportSpeed(p: Person, w?: WorldState): number {
-  const pace = movementScale(!!w?.options.continuousTime);
+  const pace = movementScale();
   // Someone sent after a person on foot hurries, or an ambling target would
   // keep the same lead for ever at the original's walking pace.
   if (!p.inVehicle) return (p.streetOrder?.type === 'assault' || p.streetOrder?.type === 'kill' || runningCivilian(p) || closingOnHisMan(p, w) ? WALK_SPEED * PURSUIT_PACE : WALK_SPEED) * pace;
@@ -367,5 +367,5 @@ export function plannedTravelSpeed(w:WorldState,team:Team,people:Person[],type:O
   const plan=transportPlan(w,team,people,type);
   const speeds=plan.cars.map(c=>DRIVE_SPEED*VEHICLES[c.kind].speed*(.75+Math.max(...c.riders.map(p=>p.skills.driving))*.1));
   if(plan.walkers.length||!speeds.length)speeds.push(WALK_SPEED);
-  return Math.min(...speeds) * movementScale(!!w.options.continuousTime);
+  return Math.min(...speeds) * movementScale();
 }

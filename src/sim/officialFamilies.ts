@@ -7,7 +7,6 @@ import type { Rng } from './rng';
 /** Public household records give officials one adult civilian relative each.
  * Running this on load also upgrades earlier RTS saves without extra RNG draws. */
 export function ensureOfficialFamilies(w: WorldState): void {
-  if (!w.options.continuousTime) return;
   const officials = [w.mayorId, w.policeChiefId, w.fbiHeadId, ...w.judgeIds, ...w.daIds]
     .map(id => w.people[id]).filter((p): p is Person => !!p);
   const citizens = peopleList(w).filter(p => p.role === 'citizen' && p.gangId == null);
@@ -33,7 +32,7 @@ export function ensureOfficialFamilies(w: WorldState): void {
 /** A refused protection demand brings one adult member of the owner's
  * household into the city. Reuse a resident when possible; saves keep the tie. */
 export function ensureOwnerRelative(w: WorldState, rng: Rng, owner: Person): Person | null {
-  if (!w.options.continuousTime || owner.role!=='owner' || owner.status!=='active') return null;
+  if (owner.role !== 'owner' || owner.status !== 'active') return null;
   const existing=peopleList(w).find(p=>p.familyOfId===owner.id && p.role==='citizen');
   if (existing) return existing;
   const candidate=peopleList(w).filter(p=>p.role==='citizen' && p.status==='active' && p.familyOfId==null)
@@ -49,7 +48,6 @@ export function ensureOwnerRelative(w: WorldState, rng: Rng, owner: Person): Per
 
 /** Upgrade an earlier RTS save that already contains owner refusals. */
 export function ensureRefusingOwnerFamilies(w: WorldState, rng: Rng): void {
-  if (!w.options.continuousTime) return;
   for (const site of buildingList(w)) {
     if (!site.extortRefusedBy?.length && site.protection?.refusing!==true) continue;
     const owner=site.ownerPersonId==null?undefined:w.people[site.ownerPersonId];

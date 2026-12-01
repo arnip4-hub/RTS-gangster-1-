@@ -1,10 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
 import { applyScenario, SCENARIOS } from '../src/app/scenarios';
 import { useGame } from '../src/app/store';
 import { applyTutorial, captureTutorialProgress, TUTORIALS } from '../src/app/tutorials';
 import { hireRecruit, issueOrder } from '../src/sim/api';
-import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES, weekDuration } from '../src/sim/calendar';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../src/sim/constants';
 import { isValidAreaTarget } from '../src/sim/execution';
 import { validateSaveWorld } from '../src/sim/saveSchema';
@@ -17,8 +19,20 @@ afterEach(() => {
   useGame.setState({ screen: 'menu', sim: null, attract: false });
 });
 
+function walkTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkTsFiles(full));
+    else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(full);
+  }
+  return out;
+}
+
 describe('RTS architecture invariants', () => {
-  it('enforces continuousTime: true across New Game, every Scenario, every Tutorial, and Attract Mode', () => {
+  it('enforces continuousTime: true and 10,080 min/week across defaultGameOptions, New Game, Scenarios, Tutorials, and Attract Mode', () => {
+    expect(defaultGameOptions().continuousTime).toBe(true);
+    expect(weekDuration(new Sim(defaultGameOptions()).world)).toBe(10080);
     expect(newCampaignOptions().continuousTime).toBe(true);
 
     for (const scenario of SCENARIOS) {
@@ -38,22 +52,45 @@ describe('RTS architecture invariants', () => {
     expect(attractSim.world.phase).toBe('week');
   });
 
+  it('keeps zero options.continuousTime branches in src/sim/ outside legacy save migration', () => {
+    const simRoot = path.resolve(process.cwd(), 'src/sim');
+    const violations: string[] = [];
+    for (const file of walkTsFiles(simRoot)) {
+      const rel = path.relative(simRoot, file).replace(/\\/g, '/');
+      if (rel === 'types.ts') continue;
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const stripped = line.replace(/\/\/.*$/, '');
+        if (!stripped.includes('options.continuousTime')) return;
+        // Allowed exclusively in Sim.restoreValidated / migrateLegacyClassicSave in src/sim/sim.ts
+        if (rel === 'sim.ts' && (stripped.includes('migrateLegacyClassicSave') || stripped.includes('state.options.continuousTime'))) return;
+        violations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+      });
+    }
+    expect(violations).toEqual([]);
+  });
+
   it('migrates a legacy classic save (continuousTime: false) and legacy auditTargets cleanly on Sim.fromSave', () => {
-    const legacy = new Sim({ ...defaultGameOptions(), continuousTime: false, seed: 404, citySize: 10, startMoney: 100_000 });
-    const w = legacy.world, gang = legacy.playerGang;
+    const base = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10, startMoney: 100_000 });
+    const w = base.world, gang = base.playerGang;
     const accountant = Object.values(w.people).find(p => p.role === 'accountant' && p.gangId == null)!;
     expect(hireRecruit(w, gang.id, accountant.id, 'pool').ok).toBe(true);
 
-    legacy.launchWeek();
-    // Day 2 (Tuesday), 2 hours into the classic 8am–4pm working day -> Tuesday 10:00 (minute 2040).
-    w.minute = MINUTES_PER_DAY + 120;
+    base.launchWeek();
+    // Construct an authentic pre-consolidation classic snapshot: Day 2 (Tuesday), 2 hours into 8am–4pm -> Tuesday 10:00 (minute 2040).
+    const snapshot = JSON.parse(JSON.stringify(w));
+    snapshot.options.continuousTime = false;
+    snapshot.minute = MINUTES_PER_DAY + 120;
     const ltId = w.teams[gang.teamIds[0]].lieutenantId;
-    w.auditTargets[gang.id] = ltId;
+    snapshot.auditTargets[gang.id] = ltId;
 
     const illegal = allBuildings(w).find(b => b.ownerGangId === gang.id && !b.isHQ)!;
-    illegal.discovered = true;
+    snapshot.buildings[illegal.id].discovered = true;
+    const agentId = w.fbiIds[0];
+    snapshot.people[agentId].fbiAssignment = {
+      buildingId: illegal.id, kind: 'search', assignedWeek: w.week, phase: 'working', searchPoint: 0, workLeft: 5,
+    };
 
-    const snapshot = JSON.parse(JSON.stringify(w));
     expect(snapshot.options.continuousTime).toBe(false);
 
     const restored = Sim.fromSave(snapshot);
@@ -61,6 +98,7 @@ describe('RTS architecture invariants', () => {
     expect(restored.world.minute).toBe(FULL_DAY_MINUTES + DAY_START_HOUR * 60 + 120);
     expect(restored.world.minute).toBeLessThan(FULL_WEEK_MINUTES);
     expect(restored.world.auditTargets).toEqual({});
+    expect(restored.world.people[agentId].fbiAssignment).toBeUndefined();
     expect(reservedAudit(restored.world, gang.id)?.targetPersonId).toBe(ltId);
     expect(() => validateSaveWorld(JSON.parse(JSON.stringify(restored.world)))).not.toThrow();
   });

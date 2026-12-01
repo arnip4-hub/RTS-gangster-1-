@@ -45,7 +45,7 @@ export function carryBuildingEmergencies(w: WorldState, oldWeek: number, minutes
 /** Called before damage releases managers and destroys resident associations. */
 export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fire'|'explosion',delay=0,
   culprit?:Person,forceFatal?:boolean):Person[]{
-  const rate=minuteRate(!!w.options.continuousTime);
+  const rate = minuteRate();
   const secs=(seconds:number)=>seconds*rate;
   // Those actually inside: a reporter on the newspaper's books but out on the
   // street across town is not caught in its fire.
@@ -64,7 +64,7 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
     else end.x=Math.max(r.x+1.5,Math.min(r.x+r.w-1.5,end.x));
     const door={x:pavement.x-nx*1.6,y:pavement.y-ny*1.6};
     p.burningEscape={week:w.week,buildingId:b.id,startMinute:startMinute+secs(.3)*i,
-      ...(w.options.continuousTime?{minutesPerSecond:rate}:{}),
+      minutesPerSecond: rate,
       fatal:forceFatal??rng.chance(kind==='fire'?.25:.5),door,pavement:{...pavement},end,
       gangId:culprit?.gangId??null,perpetratorId:culprit?.id??null};
     p.pos={...door};p.inVehicle=false;p.orderId=null;p.streetOrder=null;clearDestination(p);
@@ -139,7 +139,7 @@ export function settleBurningEscapes(w:WorldState,rng:Rng):void{
 }
 
 export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):void{
-  const secs=(seconds:number)=>seconds*minuteRate(!!w.options.continuousTime);
+  const secs = (seconds: number) => seconds * minuteRate();
   const traffic=trafficContext(w);
   for(const p of Object.values(w.people)){
     const shock=p.shockReaction;
@@ -176,7 +176,7 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
       } else {
         if(response.vehicle)p.inVehicle=false;
         response.stage='working';response.arrivedMinute=w.minute;if(response.kind==='reporter')presentPhoto(w,p);
-        if (w.options.continuousTime && response.kind === 'police' && response.crimeId != null)
+        if (response.kind === 'police' && response.crimeId != null)
           recordPoliceObservation(w,response.crimeId,p.id);
         if (response.rescueCaptiveId != null) policeRescueArrival(w,rng,response.rescueCaptiveId);
       }

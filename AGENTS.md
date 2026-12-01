@@ -2,22 +2,21 @@
 
 ## Single Game Identity
 
-- This project is a **pure real-time strategy (RTS) crime syndicate game** running on a continuous **7-day × 24-hour live clock** (`continuousTime: true`, `FULL_DAY_MINUTES = 1440`, `FULL_WEEK_MINUTES = 10080`).
-- Every playable entry point — **New Game** (`newCampaignOptions()`), **Scenarios** (`applyScenario()`), **Tutorials** (`applyTutorial()`), **Attract Mode** (`startAttract()`), and **loaded saves** — runs with `continuousTime: true`.
-- **Never** introduce new turn-based / 5-day `planning`-phase gameplay mechanics or new `!w.options.continuousTime` feature branches.
-- `defaultGameOptions()` (`src/app/newGame.ts`) remains a compact square-grid baseline fixture for deterministic simulation unit tests; do not repurpose it for playable entry points.
+- This project is a **pure real-time strategy (RTS) crime syndicate game** running exclusively on a continuous **7-day × 24-hour live clock** (`continuousTime: true`, `FULL_DAY_MINUTES = 1440`, `FULL_WEEK_MINUTES = 10080`, `RTS_MINUTES_PER_SECOND = 1`).
+- Every entry point and default option — `defaultGameOptions()`, `newCampaignOptions()`, `applyScenario()`, `applyTutorial()`, `startAttract()`, `createWorld()`, and loaded saves — runs with `continuousTime: true`.
+- Legacy 5-day turn-based clock/law/FBI/week-reset branches have been **removed**. **Never** reintroduce `!w.options.continuousTime` simulation branches, Friday 17:00 order cancellations, or automatic returns to `phase = 'planning'` at weekly settlement.
 
 ## Active Systems Map
 
 - **Police & Courts:**
-  - Active live systems live in `src/sim/policeCases.ts`, `src/sim/caseEvidence.ts`, and `src/sim/rtsCourts.ts`.
-  - Do **not** add features to legacy weekly/turn-based `investigateCrimes`, `openCases`, or `progressCases` paths in `src/sim/systems/law.ts`.
+  - Active live systems live in `src/sim/policeCases.ts`, `src/sim/caseEvidence.ts`, and `src/sim/rtsCourts.ts`, driven by `tickLaw()` and `weeklyLaw()` in `src/sim/systems/law.ts`.
+  - Classic weekly arrest/trial loops (`investigateCrimes`, `openCases`, `progressCases`) have been removed; never reintroduce turn-based arrest or court loops.
 - **FBI:**
-  - Active live Bureau investigations, inquiries, warrants, and raids live in `src/sim/fbiRts.ts`.
-  - Do **not** add features to legacy search/raid loops in `src/sim/systems/fbi.ts`.
+  - Active live Bureau investigations, surveillance, warrants, and searches live in `src/sim/fbiRts.ts`, called via `dispatchFbi`, `tickFbi`, and `weeklyFbi` in `src/sim/systems/fbi.ts`.
+  - Classic `fbiAssignment` search/raid state machines and desk-warrant passes have been removed; never reintroduce them.
 - **Rival AI & Autopilot:**
-  - `planIdleCrews()` in `src/sim/ai.ts` drives live continuous crew dispatch (`autopilot = true` includes the demo gang in Attract Mode).
-  - `planGang(..., weeklyCrewOrders = false)` in `src/sim/ai.ts` handles periodic gang administration at weekly settlement boundaries (cashflow, building repairs, hiring/promotions, diplomacy, specialists, prisoners, equipment, and property purchases) — keep this administrative pass intact.
+  - `planIdleCrews(w, gang, autopilot)` in `src/sim/ai.ts` is the sole crew-order dispatcher (`autopilot = true` includes the demo gang in Attract Mode).
+  - `planGang(w, rng, gang, autopilot)` in `src/sim/ai.ts` handles periodic gang-level administration only (cashflow, building repairs, hiring/promotions, diplomacy, specialists, prisoners, equipment, and property purchases/setups) — keep this administrative pass intact without batch crew-order queues.
 - **Specialist Audits:**
   - Accountant inspections are live multi-stop street tours in `src/sim/specialistJobs.ts` (`queueAuditTour`, `completeAudit`, `w.auditRecords`, `w.auditTakings`).
   - **Never** reintroduce whole-week accountant locks (`w.auditTargets` / `settleAudits`).
@@ -27,13 +26,14 @@
 
 ## Save Compatibility Rule
 
-- Legacy fields or classic snapshots (`continuousTime: false`, `auditTargets`, legacy court/police/FBI markers) must be normalized and migrated **once on load** inside `Sim.restoreValidated()` (`src/sim/sim.ts`), never maintained as parallel live gameplay loops.
+- Legacy fields or classic snapshots (`continuousTime: false`, `auditTargets`, `fbiAssignment`, `fbiRaidWeek`, legacy court/police markers) must be normalized and migrated **once on load** inside `Sim.restoreValidated()` (`src/sim/sim.ts`), never maintained as parallel live gameplay loops.
 - Whenever `WorldState` or its nested persisted types in `src/sim/types.ts` change, regenerate `src/sim/world-schema.json` with `node scripts/build-save-schema.mjs`.
 
 ## Verification Requirement
 
-Every change must pass all three checks with zero errors:
+Every change must pass schema validation, typechecking, targeted simulation/architecture tests, and production build with zero errors:
 
 1. `npm run schema:check`
-2. `npm test`
-3. `npm run build`
+2. `npx tsc --noEmit`
+3. Targeted Vitest suites (or `npm test` when running full CI)
+4. `npm run build`

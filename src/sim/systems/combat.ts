@@ -5,8 +5,8 @@ import { clearDestination } from '../movement';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
 import { addMessage, appendGunfightWitnesses, recordCrime } from '../events';
 import { completeAmbush, killPerson } from '../execution';
-import { dismount, stepOut } from '../transport';
-import { onRoad, pavementBeside } from '../vehicleNavigation';
+import { stepOut } from '../transport';
+import { pavementBeside } from '../vehicleNavigation';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { fireRate, originalFireRoll } from '../fireRoll';
 import { presentAttack } from '../presentationEvents';
@@ -15,8 +15,6 @@ import type { CrimeRecord, ID, Person, WorldState } from '../types';
 import { dist2 } from '../world';
 import { blockClaimants } from '../territory';
 import { peopleList } from '../entityLists';
-import { streetArrest } from './fbi';
-import { onGangPayroll } from '../payrollMark';
 import { tryCaseArrest } from '../policeCases';
 
 /** Optional snapshot for isolated combat fixtures. The game reads live claims
@@ -150,7 +148,6 @@ export const SHOOTOUT_HOMICIDE = 'Shootout and homicide';
 
 function recentGunfight(w: WorldState, shooterId: ID, pos: { x: number; y: number },
   victimId?: ID): CrimeRecord | undefined {
-  if (!w.options.continuousTime) return undefined;
   const now = campaignMinute(w);
   for (let i = w.crimes.length - 1; i >= 0; i--) {
     const c = w.crimes[i];
@@ -297,32 +294,7 @@ export function tickCombat(
       if ((a.role === 'police' || a.role === 'fbi') && b.gangId != null) {
         // An RTS arrest needs an identified case and actual contact. General
         // heat, hostile opinion and FBI rank are not arrest authority.
-        if (w.options.continuousTime) { tryCaseArrest(w, rng, a, b); continue; }
-        const gang = w.gangs[b.gangId];
-        if (!gang) continue;
-        if (onGangPayroll(a, gang.id) || a.bribedBy === gang.id) continue;
-        const opinion = a.opinion[gang.id] ?? 0;
-        const d2 = dist2(a.pos, b.pos);
-        if (d2 > 26 * 26) continue;
-        const heat = b.wanted + (a.role === 'fbi' ? 25 : 0) - opinion * 0.5;
-        if (heat > 45 && rng.chance(0.004 * minutes * (heat / 100))) {
-          // Original city: the officer takes him through the arrest contest (0x49A530).
-          if (w.cityLayout?.original) { streetArrest(w, rng, a, b); continue; }
-          if (b.vehicleKey) { dismount(w, b); if (onRoad(w, b.pos)) b.pos = pavementBeside(w, b.pos); }
-          b.status = 'arrested';
-          b.dest = null;
-          b.path = [];
-          b.orderId = null;
-          if (gang.isPlayer) {
-            addMessage(
-              w,
-              'police',
-              `${b.name} has been arrested by ${a.role === 'fbi' ? 'the FBI' : 'the police'}.`,
-              b.pos,
-              b.id,
-            );
-          }
-        }
+        tryCaseArrest(w, rng, a, b);
         continue;
       }
 

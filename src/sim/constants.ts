@@ -25,11 +25,10 @@ export const LANE_OFFSET = 1.95;
 export const MINUTES_PER_SECOND = 10 / 3;
 /** RTS normal speed: one game minute per real second, a 24-minute full day. */
 export const RTS_MINUTES_PER_SECOND = 1;
-export const minuteRate = (continuous: boolean): number =>
-  continuous ? RTS_MINUTES_PER_SECOND : MINUTES_PER_SECOND;
-/** Keep people and cars at their familiar on-screen pace as the RTS clock slows. */
-export const movementScale = (continuous: boolean): number =>
-  MINUTES_PER_SECOND / minuteRate(continuous);
+export const minuteRate = (_continuous = true): number => RTS_MINUTES_PER_SECOND;
+/** Keep people and cars at their familiar on-screen pace on the RTS clock. */
+export const movementScale = (_continuous = true): number =>
+  MINUTES_PER_SECOND / RTS_MINUTES_PER_SECOND;
 
 /**
  * Movement, metres per simulated minute. Walkers keep the original's on-screen

@@ -246,7 +246,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
   const commuteLines = cityTramLines(w);
   for (const p of peopleList(w)) if (p.tramTrip) {
     const trip = p.tramTrip, line = commuteLines[trip.line];
-    if (!w.options.continuousTime || !line || !Number.isInteger(trip.line) || p.inVehicle || p.tram ||
+    if (!line || !Number.isInteger(trip.line) || p.inVehicle || p.tram ||
         trip.boardLoop < 0 || trip.boardLoop >= tramRoute(line).loop ||
         trip.dropLoop < 0 || trip.dropLoop >= tramRoute(line).loop ||
         trip.since < 0 || trip.since > (w.week + 1) * weekDuration(w) ||
@@ -346,7 +346,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     if (p.retainerShort != null && (typeof p.retainerShort !== 'boolean' || p.role !== 'police' || p.employedBy == null))
       throw Error('Save has an invalid retainer flag.');
     const e=p.burningEscape,r=p.emergencyResponse,s=p.shockReaction;
-    const earliest = (week: number) => w.options.continuousTime && week === w.week ? -weekDuration(w) : 0;
+    const earliest = (week: number) => week === w.week ? -weekDuration(w) : 0;
     if(e&&(!Number.isInteger(e.week)||e.week<1||e.week>w.week||!w.buildings[e.buildingId]||e.startMinute<earliest(e.week)))throw Error('Save has an invalid burning escape.');
     if(r&&(!Number.isInteger(r.week)||r.week<1||r.week>w.week||r.buildingId!=null&&!w.buildings[r.buildingId]||r.startMinute<earliest(r.week)||r.untilMinute<=r.startMinute||r.homeBuildingId!=null&&!w.buildings[r.homeBuildingId]||r.crimeId!=null&&!w.crimes.some(c=>c.id===r.crimeId)))throw Error('Save has an invalid emergency response.');
     if(s&&(!Number.isInteger(s.week)||s.week<1||s.week>w.week||!w.people[s.victimId]||s.startMinute<earliest(s.week)||s.untilMinute<=s.startMinute))throw Error('Save has an invalid shock reaction.');

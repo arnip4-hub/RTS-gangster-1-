@@ -1,8 +1,7 @@
-import {carryBuildingEmergencies, settleBurningEscapes, tickBuildingEmergencies} from './systems/buildingEmergency';
+import { carryBuildingEmergencies, tickBuildingEmergencies } from './systems/buildingEmergency';
 import { tickBodyRecovery } from './bodyRecovery';
 import { driveFrom, earlySteps, finishMovementTick, repairVehicleRoutes } from './movement';
-import { reconcileTransport, resetWeekTransport, restoreLegacyTransport } from './transport';
-import { recoverExportGoods } from './exportGoods';
+import { reconcileTransport, restoreLegacyTransport } from './transport';
 import { beginSpecialistJobs, settleSpecialistJobs, tickSpecialistJobs } from './specialistJobs';
 import {finishBuildingRepairs} from './buildingDamage';
 import { finishTradingRestarts } from './businessState';
@@ -17,8 +16,8 @@ import { closeFinances, currentFinances, openFinances } from './finances';
 import { finalScore, recordScorePeaks, scoreMeasures } from './scoring';
 import { observeTargetRace, tieRank } from './targetRace';
 import { weeklyTaxes } from './systems/taxes';
-import { buildingValue, releaseGangHoldings, standingBlocks } from './execution';
-import { DAY_START_HOUR, MINUTES_PER_DAY, minuteRate, ORDERS } from './constants';
+import { buildingValue, releaseGangHoldings } from './execution';
+import { DAY_START_HOUR, MINUTES_PER_DAY, RTS_MINUTES_PER_SECOND } from './constants';
 import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES, weekDuration } from './calendar';
 import { addMessage, addNews } from './events';
 import { beginWeekOrders, disbandTeam, promoteToLieutenant, replaceLieutenant, tickOrders } from './execution';
@@ -36,7 +35,7 @@ import { tickGoods } from './goodsDelivery';
 import { dispatchFbi, normalizeFbiInvestigations, tickFbi, weeklyFbi } from './systems/fbi';
 import { tickLaw, weeklyLaw } from './systems/law';
 import { tickPrison } from './prison';
-import { dailyNews, weeklyNews } from './systems/news';
+import { dailyNews } from './systems/news';
 import { territoryGoodwill, weeklyOpinion } from './systems/opinion';
 import { weeklyPolitics } from './systems/politics';
 import { replenishRecruitPool } from './recruitPool';
@@ -51,7 +50,7 @@ import type { GameOptions, Gang, ID, WorldState } from './types';
 
 /** Ambient walking slices per minute (ambientSlices). */
 const AMBIENT_SLICES = 6;
-import { gangAssets, gangWealth, gangLoyalty, gangManpower, money, ownedBuildings, placeName, powerRating, teamsOf, territoryCount } from './world';
+import { gangAssets, gangWealth, gangLoyalty, gangManpower, money, ownedBuildings, powerRating, teamsOf, territoryCount } from './world';
 import { peopleList, buildingList } from './entityLists';
 
 /** The clock lives with the other units; see constants.ts. */
@@ -72,6 +71,16 @@ function migrateLegacyClassicSave(state: WorldState): void {
   for (const crime of state.crimes) {
     if (crime.reportedAt != null && crime.reportedAt > now) crime.reportedAt = now;
   }
+  for (const p of Object.values(state.people)) {
+    if (p.fbiAssignment) {
+      delete p.fbiAssignment;
+      if (!p.policeTask && !p.streetOrder && p.orderId == null && !p.emergencyResponse) {
+        p.dest = null;
+        p.path = [];
+      }
+    }
+  }
+  for (const g of Object.values(state.gangs)) delete g.fbiRaidWeek;
   beginSpecialistJobs(state);
   state.auditTargets = {};
   normalizeRtsCourts(state);
@@ -140,14 +149,13 @@ export class Sim {
     repairVehicleRoutes(state);
     restoreLegacyTransport(state);
     reconcileTransport(state);
-    if (state.options.continuousTime === false) {
+    if (!state.options.continuousTime) {
       migrateLegacyClassicSave(state);
     } else {
       if (Object.keys(state.auditTargets).length > 0) {
         beginSpecialistJobs(state);
         state.auditTargets = {};
       }
-      normalizeFbiInvestigations(state);
       normalizeRtsCourts(state);
       normalizeRtsPolice(state);
     }
@@ -177,12 +185,12 @@ export class Sim {
     if (this.resolveImmediateOutcome()) return;
     recordScorePeaks(w);
     w.phase = 'week';
-    w.minute = w.options.continuousTime ? 8 * 60 : 0;
-    if (w.options.continuousTime && w.lastNewspaperMinute==null) {
-      w.lastNewspaperMinute=campaignMinute(w,6*60);
-      w.news.push({week:w.week,eventAt:w.lastNewspaperMinute,editionAt:w.lastNewspaperMinute,
-        section:'front',headline:'WELCOME TO NEW TEMPERANCE',
-        body:'A new day begins in New Temperance as businesses open and the city takes to the streets.',gangId:null});
+    w.minute = 8 * 60;
+    if (w.lastNewspaperMinute == null) {
+      w.lastNewspaperMinute = campaignMinute(w, 6 * 60);
+      w.news.push({ week: w.week, eventAt: w.lastNewspaperMinute, editionAt: w.lastNewspaperMinute,
+        section: 'front', headline: 'WELCOME TO NEW TEMPERANCE',
+        body: 'A new day begins in New Temperance as businesses open and the city takes to the streets.', gangId: null });
     }
     w.messages = [];
     w.weekLog = [];
@@ -198,10 +206,8 @@ export class Sim {
     beginSpecialistJobs(w);
     repairVehicleRoutes(w);
     for (const b of buildingList(w)) b.guardIds = b.guardIds.filter((id) => id === -1);
-    dispatchFbi(w,this.rng);
-    if (w.options.continuousTime) {
-      for (const gang of Object.values(w.gangs)) planIdleCrews(w, gang, this.autopilot);
-    }
+    dispatchFbi(w, this.rng);
+    for (const gang of Object.values(w.gangs)) planIdleCrews(w, gang, this.autopilot);
   }
 
   /** Advance the working week. `seconds` is real elapsed time; speed multiplies it. */
@@ -253,7 +259,7 @@ export class Sim {
       return;
     }
 
-    this.accumulator += seconds * minuteRate(!!w.options.continuousTime) * speed;
+    this.accumulator += seconds * RTS_MINUTES_PER_SECOND * speed;
     // A millionth of a minute's tolerance keeps whole minutes whole when the
     // elapsed seconds and clock rate are not exact in binary.
     let steps = Math.floor(this.accumulator + 1e-6);
@@ -335,7 +341,7 @@ export class Sim {
     w.ambientSlicesDone = 0;
     // Long RTS journeys can use the live tram service. The separate exact
     // original walk-order rule remains behind its historical flag.
-    if (w.options.continuousTime) tickTramCommutes(w);
+    tickTramCommutes(w);
     if (TRAM_RIDING) tickTramRiding(w);
     const loadout = allocateWeapons(w);
     const peaceFireExclusions = capturePeaceFireExclusions(w, loadout);
@@ -344,10 +350,8 @@ export class Sim {
     tickGoods(w, 1);
     tickOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
-    if (w.options.continuousTime) {
-      for (const gang of Object.values(w.gangs))
-        if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot);
-    }
+    for (const gang of Object.values(w.gangs))
+      if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot);
     tickStreetOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
     tickBuildingEmergencies(w, this.rng, 1);
@@ -413,9 +417,7 @@ export class Sim {
     w.settlementStage = stage + 1;
     switch (stage) {
       case 0:
-        if (!w.options.continuousTime) this.failUnfinishedOrders();
         settleSpecialistJobs(w);
-        if (!w.options.continuousTime) settleBurningEscapes(w, this.rng);
         break;
       case 1: weeklyEconomy(w, this.rng); break;
       case 2: weeklyTaxes(w, this.rng); break;
@@ -425,7 +427,7 @@ export class Sim {
       case 6: weeklyOpinion(w, this.rng); break;
       case 7: territoryGoodwill(w); break;
       case 8: weeklyPolitics(w, this.rng); break;
-      case 9: if (!w.options.continuousTime) weeklyNews(w, this.rng); break;
+      case 9: break; // Editions publish daily at 06:00 via dailyNews.
       case 10: this.updateDiplomacyKnowledge(); break;
       case 11: this.rebuildCommand(); break;
       case 12: this.recordHistory(); break;
@@ -444,11 +446,10 @@ export class Sim {
         }
         break;
       }
-      case 16:
-        if (!w.options.continuousTime) resetWeekTransport(w);
+      case 16: {
         const oldWeek = w.week;
         w.week++;
-        if (w.options.continuousTime) carryBuildingEmergencies(w, oldWeek, weekDuration(w));
+        carryBuildingEmergencies(w, oldWeek, weekDuration(w));
         finishBuildingRepairs(w);
         finishTradingRestarts(w);
         replenishRecruitPool(w, this.rng);
@@ -457,32 +458,25 @@ export class Sim {
         w.minute = 0;
         for (const gang of Object.values(w.gangs)) openFinances(w, gang);
         rolloverOrders(w);
-        if (w.options.continuousTime) {
-          for (const job of Object.values(w.specialistJobs ?? {}))
-            if (job.type === 'investigateCrime' && ['queued', 'travelling', 'working'].includes(job.state)) {
-              job.week = w.week;
-            }
-          for (const job of Object.values(w.specialistJobs ?? {}))
-            if (job.week === w.week - 1 && job.type !== 'investigateCrime' && ['queued', 'travelling', 'working'].includes(job.state)) job.week = w.week;
-          // The weekly newspaper has already copied the finished log.
-          w.weekLog = [];
-          w.messages = [];
-          beginSpecialistJobs(w);
-        }
+        for (const job of Object.values(w.specialistJobs ?? {}))
+          if (job.type === 'investigateCrime' && ['queued', 'travelling', 'working'].includes(job.state)) {
+            job.week = w.week;
+          }
+        for (const job of Object.values(w.specialistJobs ?? {}))
+          if (job.week === w.week - 1 && job.type !== 'investigateCrime' && ['queued', 'travelling', 'working'].includes(job.state)) job.week = w.week;
+        w.weekLog = [];
+        w.messages = [];
+        beginSpecialistJobs(w);
         break;
+      }
       default: {
         const gang = Object.values(w.gangs)[stage - 17];
         if (gang) {
-          if ((!gang.isPlayer || this.autopilot) && !gang.eliminated) planGang(w, this.rng, gang, this.autopilot, !w.options.continuousTime);
+          if ((!gang.isPlayer || this.autopilot) && !gang.eliminated) planGang(w, this.rng, gang, this.autopilot);
         } else {
           w.minute = 0;
-          if (w.options.continuousTime) {
-            dispatchFbi(w, this.rng);
-            addMessage(w, 'waiting', `Week ${w.week} begins. The city's people and their orders remain in motion.`);
-          } else {
-            w.phase = 'planning';
-            this.accumulator = 0;
-          }
+          dispatchFbi(w, this.rng);
+          addMessage(w, 'waiting', `Week ${w.week} begins. The city's people and their orders remain in motion.`);
           delete w.settlementStage;
         }
       }
@@ -490,58 +484,6 @@ export class Sim {
     recordScorePeaks(w);
     observeTargetRace(w, undefined, 'boundary');
     this.resolveImmediateOutcome();
-  }
-
-  private failUnfinishedOrders(): void {
-    const w = this.world;
-    for (const order of Object.values(w.orders)) {
-      if (order.state === 'done' || order.state === 'failed' || order.state === 'cancelled') continue;
-      recoverExportGoods(w, order, !order.assignedIds.some(id => w.people[id]?.status === 'active'));
-      const neverStarted = order.state === 'queued';
-      const standingDuty = order.workedMinutes != null ? order.workedMinutes > 0 : order.state === 'executing';
-      if (ORDERS[order.type].wholeWeek && !neverStarted && standingDuty) {
-        order.state = 'done';
-        // Report actual performed duty, never a fictional full week. Historical
-        // saves lack a duration, so preserve their activity without inventing it.
-          const blocks = standingBlocks(w, order).length || 1;
-          const where =
-            order.type === 'guardBusiness' && order.targetBuildingIds[0] != null
-              ? placeName(w, w.buildings[order.targetBuildingIds[0]])
-              : `${blocks} block${blocks === 1 ? '' : 's'}`;
-          const duration = order.workedMinutes == null ? '' : ` for ${Math.round(order.workedMinutes)} minutes`;
-          order.results.push(
-            order.type === 'guardBusiness'
-              ? `Stood guard at ${where}${duration}.`
-              : order.type === 'patrol'
-                ? `Patrolled ${where}${duration}.`
-                : order.type === 'ambush'
-                  ? `Lay in wait over ${where}${duration}.`
-                  : `Held position${duration}.`,
-          );
-      } else if (order.completedTargets > 0) {
-        order.state = 'done';
-        order.failReason = 'Ran out of week before finishing every target.';
-      } else {
-        order.state = 'failed';
-        order.failReason = order.failReason ?? (neverStarted
-          ? `The order never started: the crew was still busy with earlier orders when the week ended. ${order.dispatchWaitReason ?? ''}`.trim()
-          : 'There was not enough time in the week to perform the order.');
-      }
-      delete order.dispatchWaitReason;
-      for (const id of order.assignedIds) {
-        const p = w.people[id];
-        if (p?.orderId === order.id) p.orderId = null;
-      }
-    }
-    for (const p of peopleList(w)) {
-      // Visitors stay put across weekly settlement until recalled or given a
-      // replacement command. Keep the command so they can still leave the door.
-      if (p.streetOrder?.type !== 'enterBuilding' || p.buildingId == null) p.streetOrder = null;
-      if (p.status === 'beaten') p.status = 'active';
-      delete p.beatenUntil;
-      delete p.resumeOrderId;
-      if (p.status !== 'dead') p.hp = Math.min(100, p.hp + 35);
-    }
   }
 
   private updateDiplomacyKnowledge(): void {
@@ -868,7 +810,7 @@ export class Sim {
   private planAi(): void {
     for (const gang of Object.values(this.world.gangs)) {
       if (gang.isPlayer || gang.eliminated) continue;
-      planGang(this.world, this.rng, gang, false, !this.world.options.continuousTime);
+      planGang(this.world, this.rng, gang, false);
     }
   }
 }

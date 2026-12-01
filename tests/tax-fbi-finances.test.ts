@@ -6,7 +6,7 @@ import { weekDuration } from '../src/sim/calendar';
 import { openFinances, payCash, receiveCash } from '../src/sim/finances';
 import { Sim } from '../src/sim/sim';
 import { weeklyFbi } from '../src/sim/systems/fbi';
-import { weeklyLaw } from '../src/sim/systems/law';
+import { tickLaw, weeklyLaw } from '../src/sim/systems/law';
 import { accountantSkillByte, exposeTaxRecords, originalLevy, weeklyTaxes } from '../src/sim/systems/taxes';
 import { buildingValue } from '../src/sim/execution';
 import { payOfficialRetainers, weeklyEconomy } from '../src/sim/systems/economy';
@@ -27,7 +27,7 @@ function fixture(accountant = false) {
 }
 function settle(sim: Sim) {
   sim.launchWeek(); sim.world.minute = weekDuration(sim.world) - 1;
-  sim.advance(1 / minuteRate(!!sim.world.options.continuousTime), 1);
+  sim.advance(1 / minuteRate(), 1);
 }
 function previousLegal(s: ReturnType<typeof fixture>, legal: number) {
   s.w.week = 2; s.g.finances!.week = 2;
@@ -91,8 +91,8 @@ describe('profit, evasion and the Bureau ledger', () => {
   it('a dismissed accountant keeps evidence and exposes it only once if arrested', () => {
     const s = fixture(true); s.g.uncoveredTax = 5000; settle(s.sim);
     expect(sackPerson(s.w, s.g.id, s.acct.id).ok).toBe(true);
-    s.acct.status = 'arrested';
     const sim = Sim.fromSave(structuredClone(s.w)), before = sim.playerGang.evidence;
+    sim.world.people[s.acct.id].status = 'arrested';
     vi.spyOn(sim.rng, 'chance').mockReturnValue(false);
     weeklyLaw(sim.world, sim.rng);
     expect(sim.playerGang.evidence).toBeGreaterThan(before);
@@ -177,13 +177,21 @@ describe('profit, evasion and the Bureau ledger', () => {
     next.status = 'arrested'; expect(exposeTaxRecords(s.w)).toHaveLength(1);
   });
 
-  it('uses a new accountant arrest to open a tax case against the boss in the same settlement', () => {
+  it('uses a new accountant arrest to open an identified federal tax file and charge the boss in custody', () => {
     const s = fixture(true); s.g.uncoveredTax = 5000;
-    s.w.crimes.push({id: s.w.sequences.crime++, week:s.w.week, gangId:s.g.id, perpetratorId:s.acct.id,
-      kind:'raid', buildingId:null, victimId:null, witnesses:[], reported:true, arrestRisk:1});
-    vi.spyOn(s.sim.rng, 'chance').mockReturnValue(true);
+    s.sim.launchWeek();
+    s.acct.status = 'arrested';
     weeklyLaw(s.w, s.sim.rng);
-    expect(s.w.crimes.filter(c => c.kind === 'taxEvasion')).toHaveLength(1);
+    weeklyFbi(s.w, s.sim.rng);
+    const crime = s.w.crimes.find(c => c.kind === 'taxEvasion');
+    expect(crime).toBeDefined();
+    expect(crime?.police?.agency).toBe('fbi');
+    expect(crime?.police?.suspectId).toBe(s.g.bossId);
+    expect(crime?.police?.evidence.some(e => e.kind === 'financial' && e.personId === s.g.bossId)).toBe(true);
+    const boss = s.w.people[s.g.bossId], agent = s.w.people[s.w.fbiIds[0]];
+    boss.status = 'arrested';
+    boss.custody = { crimeId: crime!.id, officerId: agent.id, arrestedAt: 0, reviewAt: 0, releaseAt: 1440 };
+    tickLaw(s.w, s.sim.rng);
     expect(Object.values(s.w.cases).some(c => c.defendantId === s.g.bossId && c.crime === 'tax evasion')).toBe(true);
   });
 

@@ -63,7 +63,7 @@ function nearest(stopsOnLine: Stop[], point: Vec2): Stop[] {
 
 /** Plan only trips that save meaningful time after access, waiting and the final walk. */
 export function planTramTrip(w: WorldState, p: Person, to: Vec2): TramTrip | undefined {
-  if (!w.options.continuousTime || !w.cityLayout || p.inVehicle || p.buildingId != null ||
+  if (!w.cityLayout || p.inVehicle || p.buildingId != null ||
       p.orderId != null || p.streetOrder && p.streetOrder.type !== 'goTo' ||
       (p.role === 'lawyer' || p.role === 'accountant') && p.streetOrder?.type !== 'goTo' ||
       p.emergencyResponse || p.fbiAssignment || p.tram ||

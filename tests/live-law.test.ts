@@ -56,17 +56,4 @@ describe('live police investigations', () => {
     expect(Object.keys(w.cases).length).toBe(caseCount);
     expect(crime.investigatedAt).toBe(601);
   });
-
-  it('leaves the classic weekly investigation cadence alone', () => {
-    const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
-    sim.launchWeek();
-    const w = sim.world;
-    w.crimes.push({ id: w.sequences.crime++, week: w.week, gangId: sim.playerGang.id,
-      perpetratorId: sim.playerGang.bossId, kind: 'raid', buildingId: null, victimId: null,
-      witnesses: [], arrestRisk: 1, reported: true });
-    w.minute = 60;
-    tickLaw(w, new Rng(1));
-    expect(w.people[sim.playerGang.bossId].status).toBe('active');
-    expect(w.crimes.at(-1)?.investigatedAt).toBeUndefined();
-  });
 });

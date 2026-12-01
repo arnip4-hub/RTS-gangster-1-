@@ -1,12 +1,15 @@
 import {describe,it,expect} from 'vitest';
 import {defaultGameOptions} from '../src/app/newGame';
-import {Sim,MINUTES_PER_SECOND} from '../src/sim/sim';
-import {MINUTES_PER_WEEK} from '../src/sim/constants';
+import {Sim} from '../src/sim/sim';
+import {minuteRate} from '../src/sim/constants';
+import {campaignMinute, weekDuration} from '../src/sim/calendar';
 import {quoteBuildingSale,setTrading,shutdownBuilding,sellBuilding} from '../src/sim/api';
 import {financeNet,openFinances,receiveCash} from '../src/sim/finances';
 import {weeklyEconomy} from '../src/sim/systems/economy';
 import {buildingValue} from '../src/sim/execution';
-import {raidSite} from '../src/sim/systems/fbi';
+import {addCaseEvidence, ensurePoliceFile} from '../src/sim/caseEvidence';
+import {raidRtsSite} from '../src/sim/fbiRts';
+import {buildingDoor} from '../src/sim/world';
 
 function fixture() {
   const sim=new Sim({...defaultGameOptions(),seed:404,citySize:10,startMoney:100_000});
@@ -21,7 +24,7 @@ function fixture() {
   const manager=w.people[b.managerId!];manager.pay=200;manager.payDemand=200;
   return {sim,w,g,b,manager};
 }
-function settle(sim:Sim) {sim.launchWeek();sim.world.minute=MINUTES_PER_WEEK-1;sim.advance(1/MINUTES_PER_SECOND,1);}
+function settle(sim:Sim) {sim.launchWeek();sim.world.minute=weekDuration(sim.world)-1;sim.advance(1/minuteRate(),1);}
 
 describe('business costs and confirmed offers',()=>{
   it('charges the ceased cafe its site cost and manager wage, with no income or goods sales',()=>{
@@ -86,7 +89,17 @@ describe('business costs and confirmed offers',()=>{
     expect(sellBuilding(s.w,s.g.id,s.b.id,expected).ok).toBe(true);expect(s.g.cash).toBe(cash+expected);
   });
   it('retains carrying costs after a federal closure until the operation is shut down',()=>{
-    const s=fixture();raidSite(s.w,s.sim.rng,s.b);weeklyEconomy(s.w,s.sim.rng);
+    const s=fixture();s.b.stock.stolen=10;
+    const agent=s.w.people[s.w.fbiIds[0]],door=buildingDoor(s.w,s.b),now=campaignMinute(s.w);
+    agent.status='active';agent.buildingId=null;agent.pos={...door};agent.streetOrder=null;
+    const crime={id:s.w.sequences.crime++,week:s.w.week,gangId:s.g.id,perpetratorId:s.g.bossId,kind:'illegalBusiness' as const,
+      buildingId:s.b.id,victimId:null,witnesses:[],arrestRisk:0,reported:true,reportedAt:now,leadOnly:true};
+    s.w.crimes.push(crime);
+    const file=ensurePoliceFile(s.w,crime,door,'fbi');
+    addCaseEvidence(s.w,crime,{kind:'surveillance',strength:70,collectedAt:now,buildingId:s.b.id,note:'Observed contraband'});
+    file.raidDueAt=now;
+    expect(raidRtsSite(s.w,s.sim.rng,s.b,agent)).toBe(true);
+    weeklyEconomy(s.w,s.sim.rng);
     expect(s.g.finances!.closedSiteUpkeep).toBe(31);expect(s.g.lastWeekIncome.legal).toBe(0);
   });
   it('retains the cost breakdown in saves, accepts older reports, and rejects impossible breakdowns',()=>{

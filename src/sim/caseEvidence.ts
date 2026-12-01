@@ -136,7 +136,6 @@ export function caseHasWarrant(w: WorldState, crime: CrimeRecord, personId?: ID)
 /** The UI's wanted score is now a projection of issued, identified warrants.
  * An unreported event never marks a man, or the rest of his crew, as wanted. */
 export function refreshPoliceWanted(w: WorldState): void {
-  if (!w.options.continuousTime) return;
   const scores = new Map<ID, number>(), federal = new Set<ID>();
   for (const c of w.crimes) {
     if (!caseHasWarrant(w, c)) continue;

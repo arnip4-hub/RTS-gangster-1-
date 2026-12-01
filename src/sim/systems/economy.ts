@@ -19,8 +19,7 @@ import { FULL_DAY_MINUTES, weekDuration } from '../calendar';
 /** Bank a conservative share of each day's takings; Sunday's remainder is
  * closed in the ordinary weekly ledger. This keeps the longer RTS week funded. */
 export function dailyBusinessIncome(w: WorldState, rng: Rng): void {
-  if (!w.options.continuousTime || w.minute <= 0 || w.minute >= weekDuration(w) ||
-      w.minute % FULL_DAY_MINUTES !== 0) return;
+  if (w.minute <= 0 || w.minute >= weekDuration(w) || w.minute % FULL_DAY_MINUTES !== 0) return;
   for (const b of allBuildings(w)) {
     if (b.ownerGangId == null || b.state !== 'trading') continue;
     const gang = w.gangs[b.ownerGangId];

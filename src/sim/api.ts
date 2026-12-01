@@ -524,7 +524,7 @@ export function rolloverOrders(w: WorldState): void {
       const order = w.orders[oid];
       if (!order) continue;
       const def = ORDERS[order.type];
-      if (w.options.continuousTime && ['queued', 'travelling', 'executing', 'waiting'].includes(order.state)) {
+      if (['queued', 'travelling', 'executing', 'waiting'].includes(order.state)) {
         team.timeUsed += weekCharge(w, team, order);
         keep.push(oid);
         continue;
@@ -1080,7 +1080,6 @@ export const COURT_APPEAL_COST = 1250;
  * after a day, with the outcome determined by the saved case record. */
 export function fileCourtAppeal(w: WorldState, gangId: ID, caseId: ID): ApiResult {
   const gang = w.gangs[gangId], court: CourtCase | undefined = w.cases[caseId];
-  if (!w.options.continuousTime) return fail('Appeals are available in continuous RTS games.');
   if (!gang || !court || court.gangId !== gangId) return fail('That court file is not yours.');
   if (court.status !== 'convicted') return fail('Only a conviction can be appealed.');
   if ((court.appealCount ?? 0) >= 1) return fail('This conviction has already had its one appeal.');

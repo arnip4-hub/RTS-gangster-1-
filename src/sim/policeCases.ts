@@ -58,7 +58,6 @@ function terminal(w: WorldState, crime: CrimeRecord): boolean {
 /** Loaded old reports retain their known scene and any established court
  * identity. They do not invent a new identification from simulation truth. */
 export function normalizeRtsPolice(w: WorldState): void {
-  if (!w.options.continuousTime) return;
   const now = campaignMinute(w);
   for (const crime of w.crimes) {
     if (!crime.reported || crime.charge || crime.police) continue;
@@ -105,7 +104,7 @@ function directObservation(w: WorldState, crime: CrimeRecord, officer: Person, s
 /** A warrant or an officer's own recent observation supplies grounds; actual
  * approach supplies custody. Each person is considered separately. */
 export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect: Person, crimeId?: ID): boolean {
-  if (!w.options.continuousTime || officer.status !== 'active' || !['police', 'fbi'].includes(officer.role) ||
+  if (officer.status !== 'active' || !['police', 'fbi'].includes(officer.role) ||
       officer.role === 'police' && !policeOnDuty(w, officer) || suspect.status !== 'active' ||
       suspect.id === officer.id || dist(officer.pos, suspect.pos) > ARREST_DISTANCE ||
       !canObservePerson(w, officer, suspect, ARREST_DISTANCE)) return false;
@@ -151,7 +150,6 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
 /** Actual scene work collects incident evidence and interviews reachable
  * witnesses. A body or an examined room alone never identifies its killer. */
 export function recordPoliceObservation(w: WorldState, crimeId: ID, officerId: ID): void {
-  if (!w.options.continuousTime) return;
   const c = fileCrime(w, crimeId), p = w.people[officerId];
   if (!c?.reported || !p || p.status !== 'active' || !['police', 'fbi'].includes(p.role)) return;
   const f = ensurePoliceFile(w, c);
@@ -394,7 +392,7 @@ function assignTask(w: WorldState, c: CrimeRecord, active: Person[]): boolean {
 /** One bounded file review at a time; actual journeys continue minute by
  * minute. Old and cold files survive week boundaries and can receive leads. */
 export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
-  if (!w.options.continuousTime || w.phase !== 'week' || minutes <= 0) return;
+  if (w.phase !== 'week' || minutes <= 0) return;
   const now = campaignMinute(w);
   stepTasks(w, rng, minutes);
   // Saved games, interrupted officers and cancelled assignments must not

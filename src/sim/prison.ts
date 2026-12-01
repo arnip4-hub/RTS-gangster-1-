@@ -97,7 +97,7 @@ function filePrisonKilling(w: WorldState, rng: Rng, attacker: Person, victim: Pe
 }
 
 export function tickPrison(w: WorldState, rng: Rng): void {
-  if (!w.options.continuousTime || w.phase !== 'week' || w.minute % FULL_DAY_MINUTES !== 360) return;
+  if (w.phase !== 'week' || w.minute % FULL_DAY_MINUTES !== 360) return;
   const now = campaignMinute(w);
   const inmates = Object.values(w.people).filter(p => p.status === 'jailed' && p.gangId != null);
   for (const inmate of inmates) {

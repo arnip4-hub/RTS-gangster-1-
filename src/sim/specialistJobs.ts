@@ -123,7 +123,7 @@ export function queueCrimeInquiry(w: WorldState, gangId: ID, crimeId: ID): ApiRe
     return { ok: false, error: 'Choose a reported crime against your gang.' };
   const actor = availableLawyerForJob(w, gang);
   if (!actor) return { ok: false, error: 'You need an available lawyer.' };
-  if (crime.investigatorKnown && (!w.options.continuousTime || crime.police?.disclosureKnown))
+  if (crime.investigatorKnown && crime.police?.disclosureKnown)
     return { ok: true, message: 'Your lawyer already obtained this case file.' };
   if (Object.values(w.specialistJobs ?? {}).some(j => j.gangId === gangId && j.crimeId === crimeId && specialistJobActive(j)))
     return { ok: true, message: 'Your lawyer is already reviewing that file.' };
@@ -408,11 +408,6 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
   }
 }
 
-export function settleSpecialistJobs(w: WorldState): void {
-  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j)) {
-    // In continuous RTS, unfinished inspections and visits continue into the next week.
-    if (w.options.continuousTime) continue;
-    if (j.type === 'employPolice' && j.completed > 0) finish(w, j, 'done', `${j.completed} officers employed before the end of the week.`);
-    else finish(w, j, 'failed', 'The visit was not completed before the end of the week.');
-  }
+export function settleSpecialistJobs(_w: WorldState): void {
+  // Unfinished RTS inspections and visits continue seamlessly across week boundaries.
 }

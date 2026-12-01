@@ -22,7 +22,6 @@ const openStatus = (c: CourtCase) => c.status === 'awaiting' || c.status === 'on
 
 /** A legacy hearing keeps an explicit future deadline and its existing file. */
 export function normalizeRtsCourts(w: WorldState): void {
-  if (!w.options.continuousTime) return;
   const now = campaignMinute(w);
   for (const c of Object.values(w.cases)) {
     if (!openStatus(c)) { c.reviewAt ??= now + 2 * FULL_DAY_MINUTES; continue; }
@@ -35,7 +34,6 @@ export function normalizeRtsCourts(w: WorldState): void {
 /** Disclosed account books are an actual evidentiary lead, not a fresh murder
  * or a gang-wide courtroom bonus. Their source remains the accountant's file. */
 export function recordTaxDisclosures(w: WorldState, crimes: CrimeRecord[]): void {
-  if (!w.options.continuousTime) return;
   const now = campaignMinute(w);
   const desk = Object.values(w.buildings).find(b => b.typeId === 'courthouse');
   const pos = desk ? w.lots[desk.lotId].center : { x: 0, y: 0 };
@@ -362,7 +360,7 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
 /** New arrests are processed without waiting for another crime report. Only
  * active hearings need scheduled work; custody deadlines are checked each minute. */
 export function tickRtsCourts(w: WorldState, rng: Rng): void {
-  if (!w.options.continuousTime || w.phase !== 'week') return;
+  if (w.phase !== 'week') return;
   if (w.minute % 60 === 0 || !w.judgeIds.some(id => availableOfficial(w, id, 'judge')) ||
     !w.daIds.some(id => availableOfficial(w, id, 'da'))) ensureCourtOfficials(w, rng);
   normalizeRtsCourts(w);

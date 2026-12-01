@@ -11,11 +11,13 @@ import {
   setRunForOffice,
 } from '../src/sim/api';
 import { killPerson } from '../src/sim/execution';
+import { campaignMinute } from '../src/sim/calendar';
+import { addCaseEvidence, ensurePoliceFile } from '../src/sim/caseEvidence';
+import { raidRtsSite } from '../src/sim/fbiRts';
 import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
-import { raidSite } from '../src/sim/systems/fbi';
 import { campaignWeeklyCost } from '../src/sim/systems/politics';
 import type { Building } from '../src/sim/types';
-import { allBuildings, gangManpower, protectedBuildings } from '../src/sim/world';
+import { allBuildings, buildingDoor, gangManpower, protectedBuildings } from '../src/sim/world';
 
 function newSim(seed = 4711) {
   return new Sim({ ...defaultGameOptions(), seed, citySize: 10, startMoney: 60_000, startHoods: 4 });
@@ -161,7 +163,16 @@ describe('regressions', () => {
     hood.teamId = null;
     w.teams[gang.teamIds[0]].memberIds = w.teams[gang.teamIds[0]].memberIds.filter((id) => id !== hood.id);
 
-    raidSite(w, sim.rng, site);
+    const agent = w.people[w.fbiIds[0]], door = buildingDoor(w, site), now = campaignMinute(w);
+    agent.status = 'active'; agent.buildingId = null; agent.pos = { ...door }; agent.streetOrder = null;
+    const crime = { id: w.sequences.crime++, week: w.week, gangId: gang.id, perpetratorId: hood.id,
+      kind: 'illegalBusiness' as const, buildingId: site.id, victimId: null, witnesses: [], arrestRisk: 0,
+      reported: true, reportedAt: now, leadOnly: true };
+    w.crimes.push(crime);
+    const file = ensurePoliceFile(w, crime, door, 'fbi');
+    addCaseEvidence(w, crime, { kind: 'surveillance', strength: 70, collectedAt: now, buildingId: site.id, note: 'Observed illicit trade' });
+    file.raidDueAt = now;
+    expect(raidRtsSite(w, sim.rng, site, agent)).toBe(true);
 
     expect(hood.status).toBe('arrested');
     expect(gang.poolIds).toContain(hood.id);

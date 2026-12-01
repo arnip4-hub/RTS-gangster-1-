@@ -440,7 +440,7 @@ export function carsAt(w: WorldState, time: number): Car[] {
   const g = streetGraph(w);
   // The clock runs on from week to week: a car's drive does not restart.
   const weekStart = campaignMinute(w, 0);
-  const ambientSpeed = AMBIENT_SPEED * movementScale(!!w.options.continuousTime);
+  const ambientSpeed = AMBIENT_SPEED * movementScale();
   const minute = Math.floor(time);
   const cars: Car[] = [];
   for (let k = 0; k < specs.length; k++) {

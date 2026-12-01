@@ -79,7 +79,7 @@ function informantLeads(w: WorldState): void {
 
 /** Federal interest follows information actually reported or disclosed. */
 export function dispatchRtsFbi(w: WorldState): void {
-  if (!w.options.continuousTime || w.phase !== 'week') return;
+  if (w.phase !== 'week') return;
   importLegacyLeads(w);
   if (!isWeekend(w)) informantLeads(w);
   for (const crime of w.crimes) {
@@ -215,7 +215,7 @@ export function serveRtsSiteWarrants(w: WorldState, rng: Rng, site: Building, ag
 }
 
 export function tickRtsFbi(w: WorldState, rng: Rng, minutes: number): void {
-  if (!w.options.continuousTime || w.phase !== 'week' || minutes <= 0) return;
+  if (w.phase !== 'week' || minutes <= 0) return;
   if (w.minute % 30 === 0) dispatchRtsFbi(w);
   for (const id of w.fbiIds) {
     const agent = w.people[id];
@@ -232,11 +232,16 @@ export function tickRtsFbi(w: WorldState, rng: Rng, minutes: number): void {
 export function weeklyRtsFbi(w: WorldState): void {
   dispatchRtsFbi(w);
   for (const gang of Object.values(w.gangs)) {
+    if (gang.eliminated) continue;
     const legal = Math.max(0, gang.lastWeekIncome.legal), accountant = availableSpecialist(w, gang, 'accountant');
     const cover = accountant ? legal * (.5 + accountant.skills.intelligence * .22) + accountant.skills.intelligence * 400 : legal * .2;
-    gang.riskyMoney = Math.max(0, (currentFinances(w, gang).riskyIncome ?? 0) - cover);
+    const uncovered = Math.max(0, (currentFinances(w, gang).riskyIncome ?? 0) - cover);
+    gang.riskyMoney = uncovered;
     const known = w.crimes.filter(c => c.gangId === gang.id && c.reported && c.police?.agency === 'fbi' && OPEN.has(c.police.stage));
-    gang.suspicion = Math.min(100, known.reduce((n, c) => n + caseEvidenceStrength(w, c) * .25, 0));
+    const knownFloor = Math.min(100, known.reduce((n, c) => n + caseEvidenceStrength(w, c) * .25, 0));
+    const delta = uncovered / 900 + gang.uncoveredTax / 1400;
+    if (delta > 0) gang.suspicion = Math.min(100, Math.max(gang.suspicion, knownFloor) + delta);
+    else gang.suspicion = Math.max(knownFloor, gang.suspicion - 1.6);
   }
   refreshPoliceWanted(w);
 }

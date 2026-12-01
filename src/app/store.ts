@@ -410,7 +410,7 @@ export const useGame = create<GameState>((set, get) => ({
     const sim = get().sim;
     if (!get().attract || !sim || sim.world.phase !== 'planning' || get().streetLoading) return;
     sim.autopilot = true;
-    planGang(sim.world, sim.rng, sim.playerGang, true, !sim.world.options.continuousTime);
+    planGang(sim.world, sim.rng, sim.playerGang, true);
     set({ streetLoading: true });
     sim.launchWeek();
     if ((sim.world.phase as Sim['world']['phase']) !== 'week') { get().endAttract(); return; }

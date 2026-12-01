@@ -20,7 +20,7 @@ function routeLength(points: Vec2[]): number {
 /** Police must actually be present before a street victim is covered. The
  *  coroner then drives from the police station along the normal road network. */
 export function tickBodyRecovery(w: WorldState): void {
-  if (!w.options.continuousTime || w.phase !== 'week') return;
+  if (w.phase !== 'week') return;
   const now = campaignMinute(w);
   const officers = w.policeIds.map(id => w.people[id]).filter((p): p is Person =>
     !!p && p.status === 'active' && p.role === 'police' && !p.inVehicle);

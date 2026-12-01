@@ -17,7 +17,7 @@ export function weeklyNews(w: WorldState, _rng: Rng): void {
 
 /** RTS: print one edition at 6 a.m. from events since the previous issue. */
 export function dailyNews(w: WorldState, _rng: Rng): void {
-  if (!w.options.continuousTime || w.phase!=='week' || w.minute%FULL_DAY_MINUTES!==360) return;
+  if (w.phase !== 'week' || w.minute % FULL_DAY_MINUTES !== 360) return;
   const now=campaignMinute(w);
   if (w.lastNewspaperMinute===now) return;
   writeNews(w,w.lastNewspaperMinute ?? now-FULL_DAY_MINUTES);

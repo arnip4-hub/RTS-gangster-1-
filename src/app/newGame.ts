@@ -7,6 +7,7 @@ import { tutorialById } from './tutorials';
 export function defaultGameOptions(): GameOptions {
   return {
     seed: Math.floor(Math.random() * 0xffffffff) >>> 0,
+    continuousTime: true,
     playerName: 'Johnny Moretti',
     playerFemale: false,
     playerPortrait: 0,

@@ -1,4 +1,4 @@
-import { DRIVE_SPEED, MINUTES_PER_WEEK, movementScale, VEHICLES } from './constants';
+import { DRIVE_SPEED, movementScale, VEHICLES } from './constants';
 import { FULL_DAY_MINUTES } from './calendar';
 import { BUILDING_BY_ID } from './data/buildings';
 import { changeFreightStock, freightStock, goodsRetailer, goodsRoom, isStorageSite, legalStock } from './goodsStorage';
@@ -31,8 +31,7 @@ const owns = (b: Building | undefined, gangId: number): b is Building => !!b && 
 function produce(w: WorldState, b: Building): void {
   const t = BUILDING_BY_ID[b.typeId];
   if (!t?.produces || b.state !== 'trading' || b.ownerGangId == null) return;
-  const dayLength = w.options.continuousTime ? FULL_DAY_MINUTES : MINUTES_PER_WEEK / 5;
-  const day = Math.floor(Math.max(0, w.minute - 1) / dayLength);
+  const day = Math.floor(Math.max(0, w.minute - 1) / FULL_DAY_MINUTES);
   if (day >= 5) return; // production rests on Saturday and Sunday
   if (b.goodsProduction?.week === w.week && b.goodsProduction.day >= day) return;
   const mgr = b.managerId == null ? null : w.people[b.managerId];
@@ -47,8 +46,7 @@ function produce(w: WorldState, b: Building): void {
 function produceLegal(w: WorldState, b: Building): void {
   const kind = b.typeId === 'slaughterhouse' ? 'meat' : b.typeId === 'iceHouse' ? 'ice' : null;
   if (!kind || b.state !== 'trading' || b.ownerGangId == null) return;
-  const dayLength = w.options.continuousTime ? FULL_DAY_MINUTES : MINUTES_PER_WEEK / 5;
-  const day = Math.floor(Math.max(0, w.minute - 1) / dayLength);
+  const day = Math.floor(Math.max(0, w.minute - 1) / FULL_DAY_MINUTES);
   if (day >= 5 || b.legalProduction?.week === w.week && b.legalProduction.day >= day) return;
   changeFreightStock(b, kind, Math.min(80, Math.max(0, 300 - legalStock(b, kind))));
   b.legalProduction = { week: w.week, day };
@@ -93,8 +91,8 @@ function schedule(w: WorldState, source: Building): void {
   const slot = Array.from({ length: fleet }, (_, i) => i).find(i => !w.goodsDeliveries?.[slotKey(source.id, i)]);
   if (slot == null) return;
   const policy = source.freightPolicy ?? 'fast';
-  const hour = w.options.continuousTime ? w.minute % FULL_DAY_MINUTES / 60 : 12;
-  if (policy === 'quiet' && w.options.continuousTime && hour >= 6 && hour < 19) return;
+  const hour = (w.minute % FULL_DAY_MINUTES) / 60;
+  if (policy === 'quiet' && hour >= 6 && hour < 19) return;
   for (const kind of KINDS) {
     if (freightStock(source, kind) <= 0) continue;
     const pos = roadPosition(w,buildingDoor(w,source));
@@ -120,7 +118,7 @@ function schedule(w: WorldState, source: Building): void {
   }
 }
 function step(w: WorldState, d: GoodsDelivery, minutes: number): boolean {
-  let budget = DELIVERY_SPEED * movementScale(!!w.options.continuousTime) * minutes;
+  let budget = DELIVERY_SPEED * movementScale() * minutes;
   d.halted = false;
   const traffic = trafficContext(w);
   noteDrive(d, d.pos);

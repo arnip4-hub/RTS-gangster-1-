@@ -1,8 +1,7 @@
-import { fearOf, hostilityOf, NO_ORIGINAL_CHANNEL, opinionSet } from './attitudes';
+import { NO_ORIGINAL_CHANNEL, opinionSet } from './attitudes';
 import { INCIDENT_HOSTILITY, provoke } from './aiStance';
 import { cityBlockAt } from './cityLayout';
 import { campaignMinute } from './calendar';
-import { ORIGINAL_CELL_METRES, skillByte } from './fireRoll';
 import { ORDERS } from './constants';
 import { BUILDING_BY_ID } from './data/buildings';
 import { closestNewspaper, publishingNewspapers } from './newspaper';
@@ -20,7 +19,6 @@ import type {
 } from './types';
 import { buildingDoor, dist2, placeName } from './world';
 import { peopleList } from './entityLists';
-import { onGangPayroll } from './payrollMark';
 import { clearDestination, setDestination } from './movement';
 import { parkingSpot } from './vehicleNavigation';
 import { minuteRate } from './constants';
@@ -52,8 +50,7 @@ export function addMessage(
 }
 
 export function addNews(w: WorldState, item: Omit<NewsItem, 'week'>): void {
-  w.news.push({ ...item, week: w.week,
-    ...(w.options.continuousTime ? {eventAt:campaignMinute(w)} : {}) });
+  w.news.push({ ...item, week: w.week, eventAt: campaignMinute(w) });
   if (w.news.length > 600) w.news.splice(0, w.news.length - 600);
 }
 
@@ -111,15 +108,11 @@ export interface CrimeParams {
 
 
 /** How much one citizen's word is worth against an owner's or an officer's. */
-const PASSER_BY_WEIGHT = 0.15;
-/** Crime rows 18/19/24/27 against a business owner file nothing (0x4DB750). */
-const OWNER_SILENT = new Set<CrimeParams['type']>(['extort', 'intimidate', 'assault', 'smashUp']);
-
 /** Keep police calls rare enough to read as a response, not a second crowd of
  * people wandering the map. One available officer is sent for each reported
  * witnessed crime; everyone else remains at home/on call. */
 function dispatchWitnessedCrime(w: WorldState, crime: CrimeRecord, pos: Vec2): Person | undefined {
-  if (w.phase !== 'week' || !w.options.continuousTime || !crime.reported || !crime.witnesses.length) return undefined;
+  if (w.phase !== 'week' || !crime.reported || !crime.witnesses.length) return undefined;
   const officer = w.policeIds.map(id => w.people[id]).filter((p): p is Person => !!p &&
     p.status === 'active' && p.role === 'police' && policeOnDuty(w, p) && !p.emergencyResponse &&
     !p.streetOrder && p.orderId == null && !p.inVehicle && !p.policeTask)
@@ -142,7 +135,7 @@ function dispatchWitnessedCrime(w: WorldState, crime: CrimeRecord, pos: Vec2): P
   setDestination(w, officer, target);
   officer.emergencyResponse = {
     week: w.week, buildingId: crime.buildingId, crimeId: crime.id,
-    startMinute: w.minute, untilMinute: w.minute + 90 * minuteRate(!!w.options.continuousTime),
+    startMinute: w.minute, untilMinute: w.minute + 90 * minuteRate(),
     kind: 'police', stage: 'approaching', target, lookAt: { ...pos },
     home: homePos, ...(homeBuildingId == null ? {} : { homeBuildingId }), vehicle: true,
   };
@@ -158,111 +151,7 @@ export function recordCrime(w: WorldState, rng: Rng, params: CrimeParams): Crime
     params.severity ??
     (params.type in ORDERS ? ORDERS[params.type as OrderType].severity : 8);
 
-  if (w.options.continuousTime) return recordRtsCrime(w, rng, params, severity);
-
-  const perp = w.people[params.perpetratorId];
-  const stealth = perp ? perp.skills.stealth : 2.5;
-  const original = !!w.cityLayout?.original;
-  const victim = params.victimId != null ? w.people[params.victimId] : null;
-  // fileCrime 0x4DB700 step 1: an owner never files extortion, intimidation,
-  // assault or a smash-up against himself.
-  const suppressed = original && victim?.role === 'owner' && OWNER_SILENT.has(params.type);
-  // Original sweep: 5 cells outdoors, 3 indoors; the remake's 46/22 otherwise.
-  const radius = original ? (params.buildingId != null ? 3 : 5) * ORIGINAL_CELL_METRES : params.isPublic ? 46 : 22;
-
-  const seen = suppressed ? [] : witnessesNear(w, params.pos, radius, [params.perpetratorId]);
-  const witnesses: ID[] = [];
-  const civilians: Person[] = [];
-  for (const s of seen) {
-    // fileCrime 0x4DB700: a civilian only comes forward against a gang they
-    // are hostile to beyond their fear (hostility − fear > 64, Constants #127).
-    // Compact cities keep this gate ahead of the remake's notice roll.
-    if (!original && s.role === 'citizen' && hostilityOf(s, params.gangId) - fearOf(s, params.gangId) <= 64) continue;
-    if (original && s.role !== 'police') {
-      // Only civilians witness in the original (owners, clergy and the press
-      // do not); police stay on the remake roll, standing in for the alert.
-      if (s.role === 'citizen' && hostilityOf(s, params.gangId) - fearOf(s, params.gangId) > 64) civilians.push(s);
-      continue;
-    }
-    // An officer the gang has bought sees nothing short of murder.
-    if (s.role === 'police' && (onGangPayroll(s, params.gangId) || s.bribedBy === params.gangId) && severity < 9) continue;
-    // Stealthy hoods are simply not noticed; the police notice most things.
-    const noticeChance =
-      (s.role === 'police' ? 0.85 : 0.3 + severity * 0.045) * (1 - (stealth - 0.5) * 0.12);
-    if (rng.chance(Math.max(0.02, noticeChance))) witnesses.push(s.id);
-  }
-
-  if (original) {
-    // Nearest six, then stealth sheds n·stealth/64 at random, then at most four.
-    civilians.sort((a, b) => dist2(a.pos, params.pos) - dist2(b.pos, params.pos));
-    const found = civilians.slice(0, 6).map(p => p.id);
-    for (let shed = Math.floor(found.length * skillByte(stealth) / 64); shed > 0; shed--) found.splice(rng.int(0, found.length - 1), 1);
-    while (found.length > 4) found.splice(rng.int(0, found.length - 1), 1);
-    witnesses.push(...found);
-  }
-
-  const gang = w.gangs[params.gangId];
-  const employedPoliceNearby = seen.some(
-    (s) => s.role === 'police' && gang && (onGangPayroll(s, gang.id) || s.bribedBy === gang.id),
-  );
-
-  // Passers-by are many and soon forget; it is the people with a stake in
-  // the street — owners, police, the priest, the press — whose word builds
-  // a case. A crowd of citizens counts for a couple of them at most.
-  let weight = 0;
-  let passersBy = 0;
-  for (const id of witnesses) {
-    // The original files every civilian witness to the case (each +25% case
-    // value), so in the original city each one counts in full.
-    if (w.people[id]?.role === 'citizen' && !original) passersBy += PASSER_BY_WEIGHT;
-    else weight += 1;
-  }
-  const crowd = Math.min(2, passersBy);
-  // A crime is reported when someone with a stake saw it, or when enough of
-  // the crowd did for one of them to go to the police.
-  const reported = weight > 0 || passersBy >= 1.5;
-  weight += crowd;
-
-  // A bought officer looks the other way — unless it is murder.
-  let arrestRisk = Math.min(0.92, 0.05 + weight * 0.09 + severity * 0.035);
-  if (employedPoliceNearby && severity < 9) arrestRisk *= 0.25;
-  arrestRisk *= 1 - Math.min(0.5, (stealth - 0.5) * 0.09);
-
-  const crime: CrimeRecord = {
-    id: w.sequences.crime++,
-    week: w.week,
-    ...(w.options.continuousTime ? { reportedAt: campaignMinute(w) } : {}),
-    gangId: params.gangId,
-    perpetratorId: params.perpetratorId,
-    kind: params.type,
-    buildingId: params.buildingId ?? null,
-    victimId: params.victimId ?? null,
-    witnesses,
-    arrestRisk: Math.max(0, arrestRisk),
-    reported,
-  };
-  w.crimes.push(crime);
-  const responder = dispatchWitnessedCrime(w, crime, params.pos);
-  if (reported) crime.investigatorId = responder?.id ??
-    w.policeIds.map(id => w.people[id]).filter((p): p is Person => !!p && p.status === 'active' && p.role === 'police')
-      .sort((a, b) => dist2(a.pos, params.pos) - dist2(b.pos, params.pos) || a.id - b.id)[0]?.id;
-  if (responder) addMessage(w, 'police', `Witnesses reported a ${params.type}; police are responding by car.`, params.pos, responder.id);
-  // The gang wronged takes it badly: the man's own gang, or the gang that
-  // owns or protects the premises.
-  const premises = params.buildingId != null ? w.buildings[params.buildingId] : undefined;
-  const wronged = victim?.gangId ?? premises?.ownerGangId ?? premises?.protection?.gangId;
-  provoke(w, wronged, params.gangId, victim?.status === 'dead' ? INCIDENT_HOSTILITY.kill : CRIME_HOSTILITY[params.type] ?? 0);
-
-  // Heat on the block and on the individual.
-  const blk = blockAtPos(w, params.pos);
-  if (blk != null) {
-    w.blocks[blk].crimeHeat = Math.min(100, w.blocks[blk].crimeHeat + severity * 1.6);
-  }
-  if (suppressed) return crime;
-  if (perp) perp.wanted = Math.min(100, perp.wanted + severity * (crime.reported ? 1.6 : 0.4));
-  if (gang) gang.evidence = Math.min(100, gang.evidence + severity * 0.16 * (crime.reported ? 1 : 0.3));
-
-  return crime;
+  return recordRtsCrime(w, rng, params, severity);
 }
 
 /** Continuous play stores the event separately from what reaches police. A
@@ -308,7 +197,7 @@ export function appendGunfightWitnesses(w: WorldState, rng: Rng, crime: CrimeRec
 /** Saved report deadlines advance on the agreed game clock, across weekends
  * and week boundaries. A captive or arrested witness cannot make a fresh call. */
 export function tickWitnessReports(w: WorldState): void {
-  if (!w.options.continuousTime || w.phase !== 'week') return;
+  if (w.phase !== 'week') return;
   for (const crime of w.crimes) if (crime.police && !crime.charge) publishWitnessReports(w, crime);
 }
 

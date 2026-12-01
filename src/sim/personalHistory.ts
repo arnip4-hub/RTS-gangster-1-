@@ -8,7 +8,7 @@ const MEMORY_DECAY_DAYS = 35;
  * part of the save, so witnesses keep the same experience after loading. */
 export function rememberPersonalEvent(w: WorldState, person: Person | undefined,
   event: Omit<PersonalMemory, 'atMinute'>): void {
-  if (!w.options.continuousTime || !person) return;
+  if (!person) return;
   const now = campaignMinute(w);
   person.personalMemories ??= [];
   const duplicate = person.personalMemories.find(m => m.kind === event.kind && m.personId === event.personId &&

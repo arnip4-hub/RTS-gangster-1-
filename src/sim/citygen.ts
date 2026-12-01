@@ -381,10 +381,11 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
   validateTerritoryTarget(options, blockCount);
   const rng = new Rng(options.seed);
 
+  const rtsOptions: GameOptions = { ...options, continuousTime: true };
   const w: WorldState = {
     schemaVersion: 2,
     sequences: { message: 1, crime: 1, court: 1 },
-    options,
+    options: rtsOptions,
     rngState: rng.state,
     week: 1,
     minute: 0,

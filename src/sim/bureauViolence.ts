@@ -11,7 +11,7 @@ export function respondToBureauViolence(w: WorldState, gangId: ID, victim: Perso
   const gang = w.gangs[gangId];
   if (!gang || (victim.role !== 'fbi' && victim.role !== 'fbiHead')) return false;
   // An unseen attack cannot identify a responsible gang to the Bureau.
-  if (w.options.continuousTime && !w.crimes.some(c => c.reported && c.victimId === victim.id &&
+  if (!w.crimes.some(c => c.reported && c.victimId === victim.id &&
       c.police?.suspectId != null && w.people[c.police.suspectId]?.gangId === gangId &&
       c.police.identityConfidence >= 65)) return false;
   gang.suspicion = Math.min(100, gang.suspicion + 5);

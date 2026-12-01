@@ -233,7 +233,7 @@ export function tramsAt(w: WorldState, time: number): Tram[] {
     r.phase.forEach((phase, index) => {
       const k = out.length, halted = st?.halted[k] ?? false;
       const t = (campaignMinutes(w, halted ? Math.floor(time) : time) - (st?.delay[k] ?? 0)) *
-        movementScale(!!w.options.continuousTime);
+        movementScale();
       const tau = ((phase + t) % r.period + r.period) % r.period;
       const { u, dwelling } = loopAt(r, tau);
       const outbound = u < leg;

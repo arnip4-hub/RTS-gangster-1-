@@ -1,28 +1,27 @@
 import type { WorldState } from './types';
-import { calendarMode } from './calendarModes';
+import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES } from './calendarModes';
 
 export { FULL_DAY_MINUTES, FULL_WEEK_MINUTES } from './calendarModes';
 
-/** RTS uses complete seven-day weeks; old saves retain their five working days. */
-export function dayDuration(continuous = false): number {
-  return calendarMode(continuous).dayMinutes;
+/** Pure RTS uses complete 24-hour days and seven-day weeks (10,080 minutes). */
+export function dayDuration(_continuous = true): number {
+  return FULL_DAY_MINUTES;
 }
 
-export function weekDuration(w: Pick<WorldState, 'options'>): number {
-  return calendarMode(!!w.options.continuousTime).weekMinutes;
+export function weekDuration(_w?: Pick<WorldState, 'options'>): number {
+  return FULL_WEEK_MINUTES;
 }
 
-export function hourOfDay(minute: number, continuous = false): number {
-  const mode = calendarMode(continuous);
-  return ((mode.startHour + (minute % mode.dayMinutes) / 60) % 24);
+export function hourOfDay(minute: number, _continuous = true): number {
+  return ((minute % FULL_DAY_MINUTES) / 60) % 24;
 }
 
 /** Absolute clock used by movement, combat and traffic across a settlement. */
 export function campaignMinute(w: WorldState, minute = w.minute): number {
-  return (w.week - 1) * weekDuration(w) + minute;
+  return (w.week - 1) * FULL_WEEK_MINUTES + minute;
 }
 
-/** Keep the old absolute offset for fields already stamped in classic saves. */
+/** Keep the absolute offset for fields stamped by week index. */
 export function stampedMinute(w: WorldState): number {
-  return w.week * weekDuration(w) + w.minute;
+  return w.week * FULL_WEEK_MINUTES + w.minute;
 }

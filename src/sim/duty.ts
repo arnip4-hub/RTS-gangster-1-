@@ -7,7 +7,6 @@ export function isWeekend(w: WorldState): boolean {
 
 /** One rotating officer in eight remains available for night and weekend calls. */
 export function policeOnDuty(w: WorldState, p: Person): boolean {
-  if (!w.options.continuousTime) return true;
   const day = Math.floor(w.minute / FULL_DAY_MINUTES);
   const hour = (w.minute % FULL_DAY_MINUTES) / 60;
   if (!isWeekend(w) && hour >= 6 && hour < 20) return true;

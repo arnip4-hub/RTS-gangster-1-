@@ -55,8 +55,7 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
   {
     if (p.orderId != null || p.streetOrder != null) return; // already handled by an order system
     if (p.fbiAssignment || p.policeTask) return;
-    const continuous = !!w.options.continuousTime;
-    const night = continuous && isNight(w.minute);
+    const night = isNight(w.minute);
     // Walking to a street tram that stands for him, or aboard (tramRiding.ts).
     if (p.tram) { if (p.tram.phase === 'boarding' && p.dest) stepPerson(p, minutes, traffic); return; }
     if (meeting.has(p.id)) return;
@@ -76,11 +75,11 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
       if (p.tramTrip.phase === 'approaching' && p.dest) stepPerson(p, minutes, traffic);
       return;
     }
-    if (continuous && p.role === 'owner') {
+    if (p.role === 'owner') {
       ownerRoutine(w, p, minutes, traffic);
       return;
     }
-    if (continuous && homeAtNight(w, p, night, minutes, traffic)) return;
+    if (homeAtNight(w, p, night, minutes, traffic)) return;
     if (p.buildingId != null && p.role !== 'police' && p.role !== 'fbi' && p.role !== 'snitch' && p.role !== 'reporter') {
       // Managers stay at their premises; shopkeepers have their own schedule above.
       return;
