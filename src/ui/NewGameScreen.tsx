@@ -192,7 +192,7 @@ export function NewGameScreen() {
           </div>
           <Plaque size="sm" className="desk-plaque" onClick={() => openPage('options')}>Game Options</Plaque>
           {footer(
-            <Plaque size="lg" disabled={options.mode === 'territory' && targetMaximum < 1} onClick={beginGame}>Start Game</Plaque>,
+            <Plaque size="lg" disabled={options.mode === 'territory' && targetMaximum < 1} onClick={beginGame}>Hit the Streets</Plaque>,
             <Plaque size="lg" onClick={() => setScreen('menu')}>Cancel</Plaque>,
           )}
         </>

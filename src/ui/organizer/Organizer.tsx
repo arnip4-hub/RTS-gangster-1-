@@ -58,7 +58,6 @@ export function Organizer() {
   const tab = useGame((s) => s.organizerTab);
   const businessOpen = useGame(s=>s.businessOverviewOpen);
   const setTab = useGame((s) => s.setTab);
-  const launchWeek = useGame((s) => s.launchWeek);
   const collapsed = useGame((s) => s.organizerCollapsed);
   const setCollapsed = useGame((s) => s.setOrganizerCollapsed);
   const pickMode = useGame((s) => s.pickMode);
@@ -269,11 +268,9 @@ export function Organizer() {
                   </span>
                 </div>
                 <div className="brass flat">
-                  {live ? <button className="hit-streets" onClick={closeLiveOrganizer} title="Close the Organizer and return to the city">
+                  <button className="hit-streets" onClick={closeLiveOrganizer} title="Close the Organizer and return to the city">
                     Back to the City
-                  </button> : <button className="hit-streets" onClick={launchWeek} title="Save your orders and start the working week">
-                    Hit the Streets!
-                  </button>}
+                  </button>
                 </div>
               </div>
             </>}

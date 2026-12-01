@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { allocateBlocks, buyVehicle, buyWeapon, cancelOrder, defaultOptions, issueOrder, issueStreetOrder, nearTerritory, replaceOrder, sellVehicle, sellWeapon, transferVehicle, transferWeapon, validBuildingTarget } from '../src/sim/api';
 import type { ApiResult, IssueOrderInput } from '../src/sim/api';
-import { CELL, MINUTES_PER_WEEK, ORDERS } from '../src/sim/constants';
-import { isValidAreaTarget } from '../src/sim/execution';
+import { CELL, ORDERS } from '../src/sim/constants';
+import { isValidAreaTarget, WEEK_BUDGET } from '../src/sim/execution';
 import { Sim } from '../src/sim/sim';
 import type { WorldState } from '../src/sim/types';
 import { allBuildings, CENTRE_LOT } from '../src/sim/world';
@@ -236,7 +236,7 @@ describe('order validation is atomic', () => {
     rejectsWithoutMutation(w, () => issueOrder(w, gang.id, { ...input, opts: { preferredHoodId: rival.lieutenantId } }));
     // The whole week spoken for, including the little latitude a lieutenant allows himself:
     // one man's errand in a crew of nine takes only a ninth of its time, so 100% alone leaves room for it.
-    team.timeUsed = MINUTES_PER_WEEK * 1.02;
+    team.timeUsed = WEEK_BUDGET;
     rejectsWithoutMutation(w, () => issueOrder(w, gang.id, input));
   });
 

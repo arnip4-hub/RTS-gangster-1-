@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+import { cityBlockAt } from '../../sim/cityLayout';
+import { CELL } from '../../sim/constants';
+import type { ID, Person, VehicleId, WorldState } from '../../sim/types';
+import { CHARACTER_SCALE } from '../detailedCharacters';
+import { InstancePool } from '../pool';
+import { previewStreetPosition, type PreviewActorMotion } from '../previewActorMotion';
+import { streetSurfaceHeight } from '../streetSurface';
+import { actorSightlineHits } from '../taggedView';
+import { KERB_H } from '../util';
+import { vehicleForPerson } from '../vehicles';
+import { CAMERA_ELEVATION, MAX_AGENTS, type PickResult } from './sceneTypes';
+
+export interface ScenePickingHost {
+  world: WorldState;
+  scene: THREE.Scene;
+  camera: THREE.OrthographicCamera;
+  ground: THREE.Mesh;
+  raycaster: THREE.Raycaster;
+  pointer: THREE.Vector2;
+  projScratch: THREE.Vector3;
+  streetsOpen: boolean;
+  planningPeople?: Map<ID, { x: number; y: number }>;
+  planningPersonMarks: InstancePool | null;
+  agentMesh: THREE.InstancedMesh;
+  agentIds: ID[];
+  picks: InstancePool;
+  sightProxies?: InstancePool;
+  buildingIds: ID[];
+  selectedPersonId: ID | null;
+  selectedBuildingId: ID | null;
+  hiddenRoofs: boolean;
+  buildingsRemoved: boolean;
+  subMinute: number;
+  taggedPreview: PreviewActorMotion;
+  target: THREE.Vector3;
+  flipped: boolean;
+  buildingSig: number;
+  foregroundCutaways: Set<ID>;
+  cutawayRay: THREE.Raycaster;
+  cutawayPoint: THREE.Vector3;
+  cutawayCamera: THREE.Vector3;
+  cutawayPerson: ID | null;
+  cutawayBuilding: ID | null;
+  cutawayFlipped: boolean;
+  cutawayRevision: number;
+  cutawayRadius: number;
+  mat4: THREE.Matrix4;
+  buildingsDirty: boolean;
+  vehicleProfile(kind: VehicleId): { width: number; height: number; length: number; nose: number; lampY: number };
+  useTaggedBuildings(hidden: boolean): (() => void) | null;
+  clearBuildingViews(): void;
+}
+
+export function projectScenePoint(host: ScenePickingHost, x: number, y: number, rect: DOMRect): { x: number; y: number } {
+  host.projScratch.set(x, KERB_H + 1, y).project(host.camera);
+  return { x: ((host.projScratch.x + 1) / 2) * rect.width, y: ((1 - host.projScratch.y) / 2) * rect.height };
+}
+
+export function pickGroundPoint(host: ScenePickingHost, clientX: number, clientY: number, rect: DOMRect): { x: number; y: number } | null {
+  if (!rect.width || !rect.height) return null;
+  host.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  host.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  host.raycaster.setFromCamera(host.pointer, host.camera);
+  const hit = host.raycaster.intersectObject(host.ground, false)[0];
+  return hit ? { x: hit.point.x, y: hit.point.z } : null;
+}
+
+export function pickScene(host: ScenePickingHost, clientX: number, clientY: number, rect: DOMRect): PickResult {
+  host.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  host.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  host.raycaster.setFromCamera(host.pointer, host.camera);
+
+  const result: PickResult = { buildingId: null, blockId: null, personId: null, point: { x: 0, y: 0 } };
+
+  if (!host.streetsOpen && host.planningPeople?.size) {
+    let nearest = 9;
+    for (const [id, pos] of host.planningPeople) {
+      const projected = new THREE.Vector3(pos.x, KERB_H + 0.35, pos.y).project(host.camera);
+      if (projected.z < -1 || projected.z > 1) continue;
+      const distance = Math.hypot((projected.x - host.pointer.x) * rect.width / 2, (projected.y - host.pointer.y) * rect.height / 2);
+      if (distance < nearest) { nearest = distance; result.personId = id; result.point = { ...pos }; }
+    }
+    if (result.personId != null) return result;
+  }
+
+  if (host.streetsOpen && host.agentMesh.count > 0) {
+    const hits = host.raycaster.intersectObject(host.agentMesh, false);
+    if (hits.length && hits[0].instanceId != null) {
+      result.personId = host.agentIds[hits[0].instanceId] ?? null;
+    }
+  }
+  if (host.picks.mesh.count > 0) {
+    const hits = host.raycaster.intersectObject(host.picks.mesh, false);
+    if (hits.length && hits[0].instanceId != null) {
+      const id = host.buildingIds[hits[0].instanceId];
+      if (id != null) {
+        result.buildingId = id;
+        result.blockId = host.world.buildings[id]?.blockId ?? null;
+        result.point = { x: hits[0].point.x, y: hits[0].point.z };
+      }
+    }
+  }
+  const groundHit = host.raycaster.intersectObject(host.ground, false);
+  if (groundHit.length) {
+    const p = groundHit[0].point;
+    result.point = { x: p.x, y: p.z };
+    if (result.blockId == null) {
+      const gx = Math.floor(p.x / CELL);
+      const gy = Math.floor(p.z / CELL);
+      if (gx >= 0 && gy >= 0 && gx < host.world.gridW && gy < host.world.gridH) {
+        result.blockId = cityBlockAt(host.world, gx, gy)?.id ?? null;
+      }
+    }
+  }
+  return result;
+}
+
+export function setScenePlanningPeople(host: ScenePickingHost, people: Person[], selected: ID | null): void {
+  host.planningPeople = new Map(people.map(p => [p.id, { ...p.pos }]));
+  if (!host.planningPersonMarks && people.length) {
+    const geometry = new THREE.RingGeometry(0.8, 1.8, 24);
+    geometry.rotateX(-Math.PI / 2);
+    host.planningPersonMarks = new InstancePool(
+      geometry,
+      new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, toneMapped: false }),
+      MAX_AGENTS,
+      { color: true },
+    );
+    host.planningPersonMarks.mesh.renderOrder = 12;
+    host.scene.add(host.planningPersonMarks.mesh);
+  }
+  const marks = host.planningPersonMarks;
+  if (!marks) return;
+  marks.reset();
+  const matrix = new THREE.Matrix4(), blue = new THREE.Color(0x387cdf), red = new THREE.Color(0xd63832);
+  for (const p of people) marks.push(matrix.makeTranslation(p.pos.x, KERB_H + 0.35, p.pos.y), p.id === selected ? red : blue);
+  marks.commit();
+}
+
+export function updateSceneForegroundCutaways(host: ScenePickingHost): void {
+  const person = host.selectedPersonId == null ? null : host.world.people[host.selectedPersonId];
+  const next = new Set<ID>();
+  const watching = person != null || host.selectedBuildingId != null;
+  if (host.hiddenRoofs && !host.buildingsRemoved && host.streetsOpen && watching) {
+    const pos = person ? previewStreetPosition(person, host.world, host.subMinute, host.taggedPreview) : null;
+    const profile = person && host.vehicleProfile(vehicleForPerson(host.world, person));
+    const radius = person?.inVehicle && profile ? Math.hypot(profile.length, profile.width) / 2 + 0.2 : 0.35 * CHARACTER_SCALE;
+    const h = person?.inVehicle && profile ? profile.height / 2 : CHARACTER_SCALE;
+    const point = pos ? new THREE.Vector3(pos.x, streetSurfaceHeight(host.world, pos.x, pos.y) + h, pos.y) : host.target;
+    if (
+      host.cutawayRadius === radius &&
+      host.cutawayPerson === (person?.id ?? null) &&
+      host.cutawayBuilding === host.selectedBuildingId &&
+      host.cutawayFlipped === host.flipped &&
+      host.cutawayRevision === host.buildingSig &&
+      host.cutawayPoint.distanceToSquared(point) < 0.25 &&
+      host.cutawayCamera.distanceToSquared(host.target) < 0.25
+    ) return;
+
+    const restore = host.useTaggedBuildings(false);
+    try {
+      const side = host.flipped ? -1 : 1;
+      const direction = new THREE.Vector3(side, Math.SQRT2 * Math.tan(CAMERA_ELEVATION), side).normalize();
+      const sight = (host.sightProxies ?? host.picks).mesh;
+      sight.updateMatrixWorld(true);
+      const focus = new THREE.Vector3(host.target.x, KERB_H + 1, host.target.z);
+      const geometry = sight.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      const localFocus = new THREE.Vector3();
+      for (let i = 0; i < sight.count; i++) {
+        sight.getMatrixAt(i, host.mat4);
+        localFocus.copy(focus).applyMatrix4(host.mat4.invert());
+        if (geometry.boundingBox!.containsPoint(localFocus)) next.add(host.buildingIds[i]);
+      }
+      const hits = actorSightlineHits(host.cutawayRay, focus, direction, 6, sight);
+      if (person) hits.push(...actorSightlineHits(host.cutawayRay, point, direction, radius, sight));
+      for (const hit of hits) {
+        if (hit.instanceId != null) {
+          const id = host.buildingIds[hit.instanceId];
+          if (id != null) next.add(id);
+        }
+      }
+      if (host.selectedBuildingId != null) next.add(host.selectedBuildingId);
+    } finally {
+      restore?.();
+    }
+    host.cutawayPerson = person?.id ?? null;
+    host.cutawayBuilding = host.selectedBuildingId;
+    host.cutawayRadius = radius;
+    host.cutawayPoint.copy(point);
+    host.cutawayCamera.copy(host.target);
+    host.cutawayFlipped = host.flipped;
+    host.cutawayRevision = host.buildingSig;
+  } else {
+    host.cutawayPerson = null;
+    host.cutawayBuilding = null;
+    host.cutawayPoint.set(Infinity, Infinity, Infinity);
+    host.cutawayCamera.set(Infinity, Infinity, Infinity);
+  }
+  if (next.size !== host.foregroundCutaways.size || [...next].some(id => !host.foregroundCutaways.has(id))) {
+    host.foregroundCutaways = next;
+    if (typeof host.clearBuildingViews === 'function') host.clearBuildingViews();
+    host.buildingsDirty = true;
+  }
+}

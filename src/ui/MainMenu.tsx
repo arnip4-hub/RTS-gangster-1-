@@ -233,7 +233,7 @@ export function MainMenu() {
             footer={
               <>
                 <button className="btn" onClick={() => setSheet(null)}>Cancel</button>
-                <button className="btn brass" onClick={() => startGame(applyTutorial(useGame.getState().options, chosen))}>Load Tutorial</button>
+                <button className="btn brass" onClick={() => startGame(applyTutorial(useGame.getState().options, chosen))}>Hit the Streets</button>
               </>
             }
           >

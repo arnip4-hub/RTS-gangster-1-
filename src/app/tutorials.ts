@@ -61,9 +61,9 @@ export const TUTORIALS: Tutorial[] = [
     blurb: 'Where the week is planned: your lieutenants, their orders, and the clock.',
     options: { ...QUIET, seed: 101 },
     steps: [
-      { text: 'Open the Lieutenants page and look at your crew', hint: 'F1, or Book [O] → Lieutenants. The dial beside the lieutenant fills as you give him work.', done: (w) => !!w.tutorialActions?.lieutenantsViewed },
+      { text: 'Open the Lieutenants page and look at your crew', hint: 'Press Book [O] or F1 to open the Organizer on the Lieutenants page. The dial beside the lieutenant fills as you give him work.', done: (w) => !!w.tutorialActions?.lieutenantsViewed },
       { text: 'Give the crew an Extort order on a nearby block', hint: 'Minor Crimes → Extort, then click a block on the plan. Shift-click takes a single site.', done: (w, g) => hasOrder(w, g, ['extort']) },
-      { text: 'Hit the Streets and watch the city run', hint: 'The button at the foot of the journal. Speed the clock with > and slow it with <.', done: (w) => w.phase === 'week' || w.week > 1 },
+      { text: 'Return to the streets and watch your crew set out', hint: 'Click Back to the City or press Esc / [O] to watch the live street view. Speed the clock with > and slow it with <.', done: (w, g) => hasOrder(w, g, ['extort']) && (w.phase === 'week' || w.week > 1) },
       { text: 'Carry out the Extort order on the streets', hint: 'Watch your crew visit the target businesses in real time (use > to speed the clock). Once the order finishes, open Book [O] to check the report.', done: (w, g) => hasExecutedExtort(w, g) || protectedBuildings(w, g).length > startingProtectedCount(w) || w.week > 1 },
       { text: 'Read the results on the Reports panel', hint: 'Open Book [O] → Lieutenants → Reports. Refusers can be intimidated back into line.', done: (w) => !!w.tutorialActions?.reportsViewed },
     ],

@@ -1,0 +1,535 @@
+import * as THREE from 'three';
+import { hearseAt } from '../../sim/bodyRecovery';
+import { BURNING_TIMING, escapeSample } from '../../sim/burningEscape';
+import { campaignMinute } from '../../sim/calendar';
+import { BLOCK_SIZE, GANG_COLORS, MINUTES_PER_SECOND } from '../../sim/constants';
+import { peopleList } from '../../sim/entityLists';
+import { previewGoodsDelivery } from '../../sim/goodsDelivery';
+import { previewVehicle } from '../../sim/movement';
+import { specialistParticipants } from '../../sim/specialistJobs';
+import { atOffice, officeDoors, vehicleDriver } from '../../sim/transport';
+import type { ID, Person, Vec2, VehicleId, WorldState } from '../../sim/types';
+import { roadHeading } from '../../sim/vehicleNavigation';
+import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
+import { BurningPeople } from '../burningPeople';
+import { CharacterActions, liveCharacterAction, type CharacterAction } from '../characterActions';
+import {
+  characterInView,
+  characterNeedsDetail,
+  characterPixelHeight,
+  DETAIL_KEEP_METRES,
+  MAX_DETAILED_STREET_CHARACTERS,
+} from '../characterDetail';
+import {
+  bossInsideOffice,
+  carriesExplosives,
+  characterPriority,
+  streetPersonVisible,
+  workingInside,
+} from '../characterPresentation';
+import type { CharacterWardrobe } from '../characterWardrobe';
+import { heldCorpseAction, streetCorpseStage } from '../corpsePresentation';
+import { dailyMotion, deliveryDriver, loadingShuttle } from '../dailyMotion';
+import { CHARACTER_SCALE } from '../detailedCharacters';
+import { EmergencyHoses } from '../emergencyHoses';
+import { LIGHT_DETAILED_STREET_CHARACTERS, type GraphicsQuality } from '../graphicsQuality';
+import { drawBars, drawHand, markerTexture } from '../markerTextures';
+import { InstancePool } from '../pool';
+import { previewActorMotion, previewStreetPosition, type PreviewActorMotion } from '../previewActorMotion';
+import { SculptReviewLayer } from '../sculptReviewLayer';
+import { streetSurfaceHeight } from '../streetSurface';
+import { TaggedViews } from '../taggedView';
+import { TextureOwner } from '../textureOwnership';
+import { KERB_H, r01, rint } from '../util';
+import { CORONER_VEHICLE_PAINT, vehiclePaintFor } from '../vehicleLivery';
+import { vehicleForPerson } from '../vehicles';
+import { COAT_COLORS, MAX_AGENTS, VEHICLE_GROUND_CLEARANCE, type DriverEntry } from './sceneTypes';
+
+export function buildSceneAgents(scene: THREE.Scene, ownedTextures: TextureOwner): {
+  actors: ActorLayer;
+  agentMesh: THREE.InstancedMesh;
+  footRings: InstancePool;
+  waitMarks: InstancePool;
+  arrestMarks: InstancePool;
+} {
+  const actors = new ActorLayer(scene, MAX_AGENTS);
+  for (const mesh of actors.meshes) mesh.userData.actorRootHeight = KERB_H + 0.008;
+  const mat = new THREE.MeshBasicMaterial({ visible: false });
+  const agentGeo = new THREE.BoxGeometry(0.68, 1.97, 0.66);
+  agentGeo.translate(0, 0.985, 0);
+  const agentMesh = new THREE.InstancedMesh(agentGeo, mat, MAX_AGENTS);
+  agentMesh.name = 'actor-picking-envelopes';
+  agentMesh.userData.pickingOnly = true;
+  agentMesh.frustumCulled = false;
+  agentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  agentMesh.count = 0;
+  scene.add(agentMesh);
+
+  const ringGeo = new THREE.RingGeometry(0.42, 0.51, 24);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false });
+  const footRings = new InstancePool(ringGeo, ringMat, MAX_AGENTS / 4, { color: true, dynamic: true });
+  footRings.mesh.renderOrder = 9;
+  scene.add(footRings.mesh);
+
+  const markGeo = new THREE.PlaneGeometry(1.45, 1.45);
+  const markMat = (draw: (ctx: CanvasRenderingContext2D) => void) =>
+    new THREE.MeshBasicMaterial({ map: ownedTextures.own(markerTexture(draw)), transparent: true, depthTest: false, depthWrite: false });
+  const waitMarks = new InstancePool(markGeo, markMat(drawHand), MAX_AGENTS / 4, { dynamic: true });
+  const arrestMarks = new InstancePool(markGeo, markMat(drawBars), MAX_AGENTS / 8, { dynamic: true });
+  for (const p of [waitMarks, arrestMarks]) {
+    p.mesh.renderOrder = 12;
+    scene.add(p.mesh);
+  }
+  return { actors, agentMesh, footRings, waitMarks, arrestMarks };
+}
+
+export interface SceneActorsHost {
+  world: WorldState;
+  camera: THREE.OrthographicCamera;
+  target: THREE.Vector3;
+  height: number;
+  graphicsQuality: GraphicsQuality;
+  subMinute: number;
+  simClock: number;
+  actionDelta: number;
+  actionsEnabled: boolean;
+  overlayGang: ID | null;
+  selectedPersonId: ID | null;
+  peopleGrid: { key: string; cells: Map<number, Person[]> } | null;
+  agentIds: ID[];
+  burningPeople?: BurningPeople;
+  emergencyHoses?: EmergencyHoses;
+  actors: ActorLayer;
+  actorMotion: ActorMotion;
+  characterActions: CharacterActions;
+  sculptModels: SculptReviewLayer | null;
+  sculptModelsActive: boolean;
+  drivers: DriverEntry[];
+  standingCars: { x: number; y: number }[];
+  pulledIn: Map<string, number>;
+  footRings: InstancePool;
+  waitMarks: InstancePool;
+  arrestMarks: InstancePool;
+  tagged: TaggedViews;
+  corpseFacings: Map<ID, number>;
+  shuttleSeen: Map<number, { x: number; y: number }>;
+  lastDetailedIds: ReadonlySet<number>;
+  characterDetailStats: { bodyPixels: number; inView: number; eligible: number; detailed: number; simplified: number };
+  actorPreview: PreviewActorMotion;
+  taggedPreview: PreviewActorMotion;
+  projScratch: THREE.Vector3;
+  dummy: THREE.Object3D;
+  colorScratch: THREE.Color;
+  tintScratch: THREE.Color;
+  agentMesh: THREE.InstancedMesh;
+  selectionRing: THREE.Mesh;
+  personHalo: THREE.Mesh;
+  groundReach(): number;
+  wardrobeFor(person: Person): CharacterWardrobe | undefined;
+  vehicleProfile(kind: VehicleId): { width: number; height: number; length: number; nose: number; lampY: number };
+  pullIn(key: string, pos: { x: number; y: number }, standing: boolean, advance?: boolean): void;
+}
+
+export function findPeopleNear(
+  host: Pick<SceneActorsHost, 'world' | 'peopleGrid'>,
+  areas: readonly { x: number; z: number; r: number }[],
+  watched: ReadonlySet<ID>,
+): Person[] {
+  const w = host.world;
+  const CELL = BLOCK_SIZE;
+  const key = `${w.week}:${w.minute}:${w.nextId}`;
+  if (host.peopleGrid?.key !== key) {
+    const cells = new Map<number, Person[]>();
+    for (const p of peopleList(w)) {
+      const c = Math.floor(p.pos.x / CELL) * 4096 + Math.floor(p.pos.y / CELL);
+      const list = cells.get(c);
+      if (list) list.push(p); else cells.set(c, [p]);
+    }
+    host.peopleGrid = { key, cells };
+  }
+  const seen = new Set<number>(), out: Person[] = [];
+  for (const a of areas) {
+    const x0 = Math.floor((a.x - a.r) / CELL) - 1, x1 = Math.floor((a.x + a.r) / CELL) + 1;
+    const z0 = Math.floor((a.z - a.r) / CELL) - 1, z1 = Math.floor((a.z + a.r) / CELL) + 1;
+    for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+      const cellKey = gx * 4096 + gz;
+      if (seen.has(cellKey)) continue;
+      seen.add(cellKey);
+      const list = host.peopleGrid.cells.get(cellKey);
+      if (list) for (const p of list) out.push(p);
+    }
+  }
+  for (const id of watched) { const p = w.people[id]; if (p && !out.includes(p)) out.push(p); }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+export function refreshSceneAgents(host: SceneActorsHost): void {
+  const w = host.world;
+  host.agentIds = [];
+  host.burningPeople?.reset();
+  host.emergencyHoses?.reset();
+  host.actors.reset();
+  host.sculptModels?.resetCharacters();
+  host.drivers.length = 0;
+  host.standingCars.length = 0;
+  let i = 0;
+  let haloShown = false;
+  const reach = host.groundReach() + BLOCK_SIZE;
+  const cx = host.target.x;
+  const cz = host.target.z;
+  host.footRings.reset();
+  host.waitMarks.reset();
+  host.arrestMarks.reset();
+
+  const viewer = host.overlayGang != null ? w.gangs[host.overlayGang] : null;
+  const known = new Set<ID>(viewer?.knownPeople ?? []);
+  const viewerHex = viewer ? Number(GANG_COLORS[viewer.color].light.replace('#', '0x')) : 0xffffff;
+
+  const watchedIds = host.tagged.watchedIds();
+  for (const id of host.corpseFacings.keys()) {
+    const person = w.people[id];
+    if (!person || streetCorpseStage(person, w, host.subMinute) !== 'body') host.corpseFacings.delete(id);
+  }
+  const burning = (p: Person) => (p.burningEscape?.week === w.week ? p.burningEscape : undefined);
+  const areas = [{ x: cx, z: cz, r: reach + 20 }];
+  for (const view of host.tagged.views.values()) if (view.visible) areas.push({ x: view.target.x, z: view.target.z, r: 80 + 20 });
+  const near = (p: Person) => watchedIds.has(p.id) ||
+    areas.some(a => Math.max(Math.abs(p.pos.x - a.x), Math.abs(p.pos.y - a.z)) <= a.r);
+
+  const meeting = specialistParticipants(w);
+  const officeDoorsByGang = new Map<ID, Vec2[]>();
+  const doorsOf = (gangId: ID) => {
+    let doors = officeDoorsByGang.get(gangId);
+    if (!doors) officeDoorsByGang.set(gangId, doors = officeDoors(w, gangId));
+    return doors;
+  };
+  const people = findPeopleNear(host, areas, watchedIds).filter(p =>
+    near(p) &&
+    (p.status !== 'arrested' || streetPersonVisible(p, null)) &&
+    (p.status === 'dead'
+      ? streetCorpseStage(p, w, host.subMinute) === 'body'
+      : burning(p)
+        ? escapeSample(burning(p)!, w.minute + host.subMinute).time >= 0
+        : !bossInsideOffice(p) &&
+          !workingInside(w, p) &&
+          !(p.gangId != null && atOffice(w, p, doorsOf(p.gangId))) &&
+          (streetPersonVisible(p, watchedIds.has(p.id) ? p.id : host.selectedPersonId) ||
+            meeting.has(p.id) ||
+            ((host.actionsEnabled && host.characterActions.has(p.id) || host.characterActions.hasDeath(p.id)) &&
+              !p.inVehicle &&
+              p.status !== 'jailed' &&
+              p.status !== 'kidnapped'))),
+  );
+  if (watchedIds.size) people.sort((a, b) => Number(watchedIds.has(b.id)) - Number(watchedIds.has(a.id)));
+  const hdIds = new Set<number>(), visibleIds = new Set<number>();
+  host.camera.updateMatrixWorld(true);
+  const bodyPixels = characterPixelHeight(host.camera, host.height);
+  host.characterDetailStats = { bodyPixels, inView: 0, eligible: 0, detailed: 0, simplified: 0 };
+  if (host.sculptModelsActive) {
+    const lastDetailed = host.lastDetailedIds;
+    const detailDistance = (p: Person) => Math.hypot(p.pos.x - cx, p.pos.y - cz) - (lastDetailed.has(p.id) ? DETAIL_KEEP_METRES : 0);
+    const candidates = people.filter(p => {
+      if (p.inVehicle && !loadingShuttle(w, p, host.simClock)) return false;
+      if (!near(p)) return false;
+      const pos = previewStreetPosition(p, w, host.subMinute, host.taggedPreview);
+      const inTaggedView = host.tagged.contains(pos.x, pos.y);
+      host.projScratch.set(pos.x, streetSurfaceHeight(w, pos.x, pos.y) + 1, pos.y).project(host.camera);
+      const inMainView = characterInView(host.projScratch);
+      if (inMainView) visibleIds.add(p.id);
+      return inTaggedView || (inMainView && characterNeedsDetail(bodyPixels, p.id === host.selectedPersonId || watchedIds.has(p.id)));
+    });
+    candidates.sort((a, b) =>
+      Number(!!burning(b)) - Number(!!burning(a)) ||
+      Number(watchedIds.has(b.id)) - Number(watchedIds.has(a.id)) ||
+      Number(host.characterActions.get(b.id)?.kind === 'throw') - Number(host.characterActions.get(a.id)?.kind === 'throw') ||
+      (host.actionsEnabled ? Number(host.characterActions.has(b.id)) - Number(host.characterActions.has(a.id)) : 0) ||
+      characterPriority(a, host.selectedPersonId, null, viewer?.id ?? null) -
+        characterPriority(b, host.selectedPersonId, null, viewer?.id ?? null) ||
+      detailDistance(a) - detailDistance(b) ||
+      a.id - b.id,
+    );
+    const detailLimit = host.graphicsQuality === 'light' ? LIGHT_DETAILED_STREET_CHARACTERS : MAX_DETAILED_STREET_CHARACTERS;
+    candidates.slice(0, detailLimit).forEach(p => hdIds.add(p.id));
+    host.lastDetailedIds = hdIds;
+    host.characterDetailStats.inView = visibleIds.size;
+    host.characterDetailStats.eligible = candidates.length;
+  }
+
+  const deliveryDrivers = Object.values(w.goodsDeliveries ?? {}).flatMap(d => {
+    const driver = deliveryDriver(w, d, host.simClock);
+    if (!driver || Math.abs(driver.pos.x - cx) > reach || Math.abs(driver.pos.y - cz) > reach) return [];
+    if (host.sculptModelsActive) hdIds.add(driver.id);
+    return [driver];
+  });
+  host.sculptModels?.retainCharacters(hdIds);
+
+  for (const p of people) {
+    if (i >= MAX_AGENTS) break;
+    if (!near(p)) continue;
+    const preview = previewActorMotion(p, host.subMinute, host.actorPreview, w);
+    if (p.emergencyResponse && w.minute + host.subMinute < p.emergencyResponse.startMinute) {
+      preview.x = p.pos.x; preview.y = p.pos.y; preview.moving = false;
+    }
+    const escape = burning(p), burn = escape && escapeSample(escape, w.minute + host.subMinute);
+    const shock = p.shockReaction?.week === w.week ? p.shockReaction : undefined;
+    const shockTime = shock ? (w.minute + host.subMinute - shock.startMinute) / MINUTES_PER_SECOND : -1;
+    const shuttle = loadingShuttle(w, p, host.simClock);
+    if (shuttle) host.shuttleSeen.set(p.id, { ...shuttle.pos });
+    else if (p.status !== 'dead') host.shuttleSeen.delete(p.id);
+    const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
+    const pos = shuttle?.pos ?? (fell ? { ...fell } : previewStreetPosition(p, w, host.subMinute, host.taggedPreview));
+    if (p.inVehicle && !shuttle) {
+      const driver = vehicleDriver(w, p);
+      host.pullIn(p.vehicleKey ?? `p${p.id}`, pos, !driver.dest, driver === p);
+    }
+    const inTaggedView = host.tagged.contains(pos.x, pos.y);
+    if (!inTaggedView && (Math.abs(pos.x - cx) > reach || Math.abs(pos.y - cz) > reach)) continue;
+
+    const driving = p.inVehicle && !shuttle;
+    const vehicle = vehicleForPerson(w, p);
+    const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
+    const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
+    const cue = host.characterActions.presentation(p.id);
+    const response = p.emergencyResponse;
+    const incidentAction: CharacterAction | undefined = burn
+      ? burn.fleeing
+        ? { kind: 'fleeBurning', time: burn.time }
+        : escape!.fatal
+          ? { kind: 'burnDeath', time: burn.deathTime }
+          : undefined
+      : shock && shockTime >= 0
+        ? { kind: 'shock', time: shockTime }
+        : response?.stage === 'working' && response.kind === 'fire'
+          ? { kind: 'firefight', time: (w.minute + host.subMinute - (response.arrivedMinute ?? w.minute)) / MINUTES_PER_SECOND }
+          : response?.stage === 'working' && response.kind === 'reporter'
+            ? { kind: 'photo', time: ((w.minute + host.subMinute - (response.arrivedMinute ?? w.minute)) / MINUTES_PER_SECOND) % 4 }
+            : liveCharacterAction(cue, host.actionsEnabled);
+    const action = ownCorpse ? heldCorpseAction(p, incidentAction) : incidentAction;
+    let facing = shuttle ? shuttle.facing : preview.moving ? preview.facing : driving ? roadHeading(w, pos) : r01(p.id, 3) * Math.PI * 2;
+    const motion = host.actorMotion.sample(p.id, pos.x, pos.y, !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : preview.moving), facing);
+    if (!shuttle && (!driving || preview.moving || p.dest)) facing = motion.facing;
+    if (burn) facing = burn.facing;
+    else if (shock) {
+      const victim = w.people[shock.victimId];
+      const at = victim?.burningEscape ? escapeSample(victim.burningEscape, w.minute + host.subMinute).pos : victim?.pos;
+      if (at) facing = Math.atan2(at.x - pos.x, at.y - pos.y);
+    } else if (response?.stage === 'working') {
+      facing = Math.atan2(response.lookAt.x - pos.x, response.lookAt.y - pos.y);
+    }
+    if (action?.target && !driving) facing = Math.atan2(action.target.x - pos.x, action.target.y - pos.y);
+    if (ownCorpse) {
+      facing = host.corpseFacings.get(p.id) ?? facing;
+      host.corpseFacings.set(p.id, facing);
+    }
+    const surface = driving ? VEHICLE_GROUND_CLEARANCE : streetSurfaceHeight(w, pos.x, pos.y) + 0.008;
+    host.dummy.position.set(pos.x, surface, pos.y);
+    host.dummy.rotation.set(0, facing, 0);
+    if (driving) {
+      const profile = host.vehicleProfile(vehicle);
+      host.dummy.scale.set(profile.width / 0.68, profile.height / 1.97, profile.length / 0.66);
+    } else host.dummy.scale.setScalar(CHARACTER_SCALE);
+    host.dummy.updateMatrix();
+    host.agentMesh.setMatrixAt(i, host.dummy.matrix);
+    if (p.id === host.selectedPersonId) {
+      host.selectionRing.visible = false;
+      (host.personHalo.material as THREE.MeshBasicMaterial).depthTest = driving;
+      host.personHalo.position.set(pos.x, surface + 0.025, pos.y);
+      host.personHalo.rotation.set(0, facing, 0);
+      host.personHalo.scale.set(driving ? 1.7 : CHARACTER_SCALE, 1, driving ? 3.6 : CHARACTER_SCALE);
+      haloShown = true;
+    }
+
+    let hex = COAT_COLORS[rint(p.id, 86, COAT_COLORS.length)];
+    const own = viewer != null && p.gangId === viewer.id;
+    if (p.role === 'police') hex = 0x263e59;
+    else if (p.role === 'fbi') hex = 0x24242c;
+    else if (p.gangId != null) {
+      const gang = w.gangs[p.gangId];
+      if (gang && (own || viewer == null || known.has(p.id))) hex = Number(GANG_COLORS[gang.color].light.replace('#', '0x'));
+    } else if (p.role === 'hood' || p.role === 'lieutenant') hex = 0xf2f2f2;
+    else if (p.role === 'snitch') hex = 0xcfa93f;
+
+    host.colorScratch.setHex(hex);
+    if (p.status === 'beaten') host.colorScratch.multiplyScalar(0.6);
+    if (burn && escape!.fatal) host.colorScratch.multiplyScalar(0.15);
+
+    if (!driving) {
+      const detailed = hdIds.has(p.id) && host.sculptModels?.pushCharacter(
+        p.id,
+        actorStyleFor(p),
+        host.dummy.matrix,
+        motion.phase,
+        walking,
+        {
+          role: p.role,
+          coat: hex,
+          wardrobe: host.wardrobeFor(p),
+          firefighting: action?.kind === 'firefight',
+          charred: burn && escape!.fatal ? Math.min(1, 0.25 + burn.time / (BURNING_TIMING.flee + 2)) : ownCorpse && p.burningEscape?.fatal ? 1 : 0,
+          weapon: ownCorpse || burn || response || action?.kind === 'strike' || action?.kind === 'throw' ? undefined : host.characterActions.heldWeapon(p.id),
+          carriedProp: shuttle?.carrying ? 'crate' : !burn && action?.kind !== 'throw' && carriesExplosives(w, p) ? 'explosives' : undefined,
+          throwable: action?.kind === 'throw' ? action.throwable : undefined,
+        },
+        {
+          clock: host.simClock,
+          delta: host.actionDelta,
+          action,
+          previewActions: host.actionsEnabled || action?.kind === 'shoot',
+          posture: p.closeCombat?.posture,
+          ...(shuttle ? (shuttle.carrying ? { gait: 'carry' as const } : {}) : dailyMotion(w, p)),
+        },
+      );
+      if (!detailed)
+        host.actors.push(p, host.dummy.matrix, host.colorScratch, motion.phase, walking ? 1 : 0, action, host.wardrobeFor(p));
+      if (burn && escape!.fatal) host.burningPeople?.push(
+        pos.x,
+        surface,
+        pos.y,
+        burn.time,
+        burn.deathTime,
+        detailed ? host.sculptModels?.burningAnchors(p.id) : undefined,
+        p.id,
+        burn.fleeing ? { x: Math.sin(burn.facing), z: Math.cos(burn.facing) } : undefined,
+      );
+      if (action?.kind === 'firefight' && response) {
+        const nozzle = host.sculptModels?.fireNozzle(p.id);
+        if (nozzle) host.emergencyHoses?.push(nozzle, response.lookAt, surface, action.time);
+      }
+      if (visibleIds.has(p.id)) host.characterDetailStats[detailed ? 'detailed' : 'simplified']++;
+    } else if (vehicle === 'speedster' && !host.sculptModelsActive) {
+      host.dummy.position.set(pos.x - Math.sin(facing) * 0.72, surface - 0.1, pos.y - Math.cos(facing) * 0.72);
+      host.dummy.scale.setScalar(1);
+      host.dummy.updateMatrix();
+      host.actors.push(p, host.dummy.matrix, host.colorScratch, 0, -1);
+    }
+    host.agentIds.push(p.id);
+
+    if (own) {
+      host.dummy.position.set(pos.x, surface + 0.022, pos.y);
+      host.dummy.rotation.set(0, facing, 0);
+      host.dummy.scale.set(driving ? 1.9 : 1, 1, driving ? 4 : 1);
+      host.dummy.updateMatrix();
+      host.tintScratch.setHex(viewerHex);
+      host.footRings.push(host.dummy.matrix, host.tintScratch);
+    }
+    const waiting = p.orderId != null && w.orders[p.orderId]?.state === 'waiting';
+    if (waiting || p.status === 'arrested') {
+      host.dummy.position.set(pos.x, surface + (driving ? host.vehicleProfile(vehicle).height + 0.9 : 2.75), pos.y);
+      host.dummy.quaternion.copy(host.camera.quaternion);
+      host.dummy.scale.setScalar(1);
+      host.dummy.updateMatrix();
+      (p.status === 'arrested' ? host.arrestMarks : host.waitMarks).push(host.dummy.matrix);
+    }
+    const carPaint = (driving || shuttle) ? vehiclePaintFor(p.vehicleKey ?? `p${p.id}`, p.vehicleKey ? undefined : p.role) : hex;
+    if (driving && (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
+      const carKey = p.vehicleKey ?? `p${p.id}`;
+      const pulled = host.pulledIn.get(carKey) ?? 0;
+      host.drivers.push({
+        x: pos.x,
+        z: pos.y,
+        facing,
+        hex: carPaint,
+        kind: vehicle,
+        role: p.role,
+        moving: pulled === 0,
+        carKey,
+        emergency: !!p.emergencyResponse || !!p.streetOrder,
+        pullingIn: pulled > 0.05 && pulled < 0.95,
+      });
+    } else if (shuttle && p.vehicleKey && w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id) {
+      const car = w.vehicleFleet[p.vehicleKey];
+      const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });
+      host.pullIn(p.vehicleKey, at, true);
+      const parkedKey = p.vehicleKey ?? `p${p.id}`;
+      const parkedPull = host.pulledIn.get(parkedKey) ?? 0;
+      host.drivers.push({
+        x: at.x,
+        z: at.y,
+        facing: roadHeading(w, car.pos),
+        hex: carPaint,
+        kind: car.kind,
+        role: p.role,
+        carKey: parkedKey,
+        pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
+      });
+    }
+    i++;
+  }
+
+  for (const [key, car] of Object.entries(w.vehicleFleet ?? {})) if (!car.occupantIds.length || car.boarding) {
+    const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });
+    host.pullIn(key, at, true);
+    const fleetPull = host.pulledIn.get(key) ?? 0;
+    host.drivers.push({
+      x: at.x,
+      z: at.y,
+      facing: roadHeading(w, car.pos),
+      hex: vehiclePaintFor(key),
+      kind: car.kind,
+      carKey: key,
+      pullingIn: fleetPull > 0.05 && fleetPull < 0.95,
+    });
+  }
+  for (const driver of deliveryDrivers) {
+    const motion = host.actorMotion.sample(driver.id, driver.pos.x, driver.pos.y, driver.walking, driver.facing);
+    host.dummy.position.set(driver.pos.x, streetSurfaceHeight(w, driver.pos.x, driver.pos.y) + 0.008, driver.pos.y);
+    host.dummy.rotation.set(0, driver.facing, 0);
+    host.dummy.scale.setScalar(CHARACTER_SCALE);
+    host.dummy.updateMatrix();
+    host.sculptModels?.pushCharacter(
+      driver.id,
+      'worker',
+      host.dummy.matrix,
+      motion.phase,
+      driver.walking,
+      { role: 'citizen', coat: 0x4e5647, carriedProp: driver.carrying ? 'crate' : undefined },
+      { clock: host.simClock, delta: host.actionDelta, gait: driver.carrying ? 'carry' : undefined },
+    );
+  }
+  for (const delivery of Object.values(w.goodsDeliveries ?? {})) {
+    const pos = previewGoodsDelivery(delivery, host.subMinute);
+    const ahead = previewGoodsDelivery(delivery, host.subMinute + 0.0001), dx = ahead.x - pos.x, dy = ahead.y - pos.y;
+    const deliveryKey = `delivery:${delivery.sourceId}`;
+    host.pullIn(deliveryKey, pos, !delivery.path.length);
+    const deliveryPull = host.pulledIn.get(deliveryKey) ?? 0;
+    host.drivers.push({
+      x: pos.x,
+      z: pos.y,
+      facing: dx * dx + dy * dy > 1e-10 ? Math.atan2(dx, dy) : delivery.heading,
+      hex: vehiclePaintFor(deliveryKey),
+      kind: 'truck',
+      delivery: true,
+      carKey: deliveryKey,
+      pullingIn: deliveryPull > 0.05 && deliveryPull < 0.95,
+    });
+  }
+  const bodyTime = campaignMinute(w, w.minute + host.subMinute);
+  for (const p of Object.values(w.people)) {
+    if (p.status !== 'dead' || !p.bodyRecovery) continue;
+    const hearse = hearseAt(p, bodyTime);
+    if (!hearse || Math.abs(hearse.pos.x - cx) > reach || Math.abs(hearse.pos.y - cz) > reach) continue;
+    host.drivers.push({
+      x: hearse.pos.x,
+      z: hearse.pos.y,
+      facing: hearse.facing,
+      hex: CORONER_VEHICLE_PAINT,
+      kind: 'truck',
+      moving: true,
+      coroner: true,
+      carKey: `hearse:${p.id}`,
+    });
+  }
+  host.burningPeople?.commit();
+  host.emergencyHoses?.commit();
+  host.agentMesh.count = i;
+  host.actors.commit();
+  host.sculptModels?.commitCharacters();
+  host.actorMotion.retain(new Set(host.agentIds));
+  host.personHalo.visible = haloShown;
+  host.footRings.commit();
+  host.waitMarks.commit();
+  host.arrestMarks.commit();
+  host.agentMesh.instanceMatrix.needsUpdate = true;
+  host.agentMesh.boundingSphere = null;
+}

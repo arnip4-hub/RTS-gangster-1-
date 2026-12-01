@@ -23,6 +23,7 @@ it('prioritizes music and retries failed files without reloading successful reco
   const loaded = vi.fn();
   await loadSamples(loaded);
   expect(requested.slice(0, 3)).toEqual(['music-menu.mp3', 'music-planning.mp3', 'music-week.mp3']);
+  expect(requested).not.toContain('horn.mp3');
   expect(sample('music-menu')).toBeNull();
   expect(sample('music-week')).not.toBeNull();
   const previousCount = requested.length;

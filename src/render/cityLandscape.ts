@@ -175,7 +175,7 @@ export class CityLandscape {
         const clearOfRail = (x: number) => railX == null || Math.abs(x - railX) > 6;
         const tramBed = cityTramLines(w).length > 0, bed = tramBed ? 5.6 : 3;
         for (const axis of axes) {
-          const alongX = axis === 'x', length = alongX ? r.w : r.h, across = alongX ? r.h : r.w;
+          const alongX = axis === 'x', length = alongX ? r.w : r.h;
           if (single) {
             const lw = length - 1, ld = AVENUE_MEDIAN - 1.6;
             const lawn = new THREE.PlaneGeometry(alongX ? lw : ld, alongX ? ld : lw).rotateX(-Math.PI / 2);
@@ -208,15 +208,6 @@ export class CityLandscape {
             add(new THREE.CylinderGeometry(.12, .22, height, 6), 4, x, ground + height / 2, z);
             const crown = new THREE.IcosahedronGeometry(2.1, 2); crown.scale(1, 1.25, 1);
             add(crown, 5, x, ground + height + .6, z);
-          }
-          // Dashed lane markings give each carriageway three lanes per direction.
-          const lane = (across / 2 - AVENUE_MEDIAN / 2) / 3;
-          for (const side of [-1, 1]) for (const n of [1, 2]) {
-            const off = side * (AVENUE_MEDIAN / 2 + lane * n);
-            for (let at = -length / 2 + 1.5; at + 3 <= length / 2; at += 6) {
-              const dash = new THREE.PlaneGeometry(alongX ? 3 : .2, alongX ? .2 : 3).rotateX(-Math.PI / 2);
-              add(dash, 14, alongX ? cx + at + 1.5 : cx + off, .035, alongX ? cz + off : cz + at + 1.5);
-            }
           }
         }
         continue;

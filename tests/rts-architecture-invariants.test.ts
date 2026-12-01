@@ -5,6 +5,7 @@ import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
 import { applyScenario, SCENARIOS } from '../src/app/scenarios';
 import { useGame } from '../src/app/store';
 import { applyTutorial, captureTutorialProgress, TUTORIALS } from '../src/app/tutorials';
+import { readVisualStyle } from '../src/render/visualStyle';
 import { hireRecruit, issueOrder } from '../src/sim/api';
 import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES, weekDuration } from '../src/sim/calendar';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../src/sim/constants';
@@ -156,5 +157,55 @@ describe('RTS architecture invariants', () => {
     const liveOrders = Object.values(sim.world.orders).filter(o => o.gangId === sim.playerGang.id);
     expect(liveOrders.length).toBeGreaterThan(0);
     expect(sim.world.phase).toBe('week');
+  });
+
+  it('launches startGame directly into live 3D street play (Hit the Streets) without opening the Book', () => {
+    useGame.getState().startGame(newCampaignOptions());
+    const state = useGame.getState();
+    expect(state.screen).toBe('game');
+    expect(state.sim).not.toBeNull();
+    expect(state.sim!.world.phase).toBe('week');
+    expect(state.organizerOpen).toBe(false);
+    expect(state.businessOverviewOpen).toBe(false);
+    expect(state.weekPlanOpen).toBe(false);
+    expect(state.planningView).toBe('city');
+    expect(state.cameraRequest).not.toBeNull();
+  });
+
+  it('keeps api.ts and execution.ts as thin barrels (< 150 lines) and scene.ts modularized (< 2,000 lines)', () => {
+    const root = process.cwd();
+    const countLines = (relPath: string) =>
+      fs.readFileSync(path.resolve(root, relPath), 'utf8').split(/\r?\n/).length;
+
+    expect(countLines('src/sim/api.ts')).toBeLessThan(150);
+    expect(countLines('src/sim/execution.ts')).toBeLessThan(150);
+    expect(countLines('src/render/scene.ts')).toBeLessThan(2000);
+  });
+
+  it('resolves VisualStyle solely to illustrated3d and keeps zero dead 2D billboard imports in scene modules', () => {
+    expect(readVisualStyle()).toBe('illustrated3d');
+
+    const root = process.cwd();
+    const sceneFiles = [
+      path.resolve(root, 'src/render/scene.ts'),
+      ...walkTsFiles(path.resolve(root, 'src/render/scene')),
+    ];
+    const deadBillboardModules = [
+      'illustratedPeople',
+      'vehicleSpriteLayer',
+      'layeredPilotPeople',
+      'illustratedCharacterRenderer',
+      'illustratedCharacterSpec',
+    ];
+    const violations: string[] = [];
+    for (const file of sceneFiles) {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const dead of deadBillboardModules) {
+        if (text.includes(dead)) {
+          violations.push(`${path.relative(root, file).replace(/\\/g, '/')}: references ${dead}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });

@@ -7,11 +7,11 @@ import { audio } from './audio';
  */
 export type SampleName =
   | 'shot-pistol' | 'shot-shotgun' | 'shot-rifle' | 'shot-tommy' | 'shot-twin' | 'explosion' | 'punch' | 'fall'
-  | 'camera-flash' | 'horn' | 'siren' | 'car-speed' | 'car-door' | 'bed-fire' | 'ui-click' | 'ui-page' | 'ui-cash'
+  | 'camera-flash' | 'siren' | 'car-speed' | 'car-door' | 'bed-fire' | 'ui-click' | 'ui-page' | 'ui-cash'
   | 'music-planning' | 'music-week' | 'music-menu';
 
 const ALL: SampleName[] = ['music-menu', 'music-planning', 'music-week', 'ui-click', 'ui-page', 'ui-cash', 'shot-pistol', 'shot-shotgun', 'shot-rifle', 'shot-tommy', 'shot-twin',
-  'explosion', 'punch', 'fall', 'camera-flash', 'horn', 'siren', 'car-speed', 'car-door', 'bed-fire'];
+  'explosion', 'punch', 'fall', 'camera-flash', 'siren', 'car-speed', 'car-door', 'bed-fire'];
 
 const buffers = new Map<SampleName, AudioBuffer>();
 let loading: Promise<void> | null = null;

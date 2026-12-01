@@ -293,7 +293,7 @@ function freshWorldUi() {
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
     overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false,
-    sheet: null, planningView: 'plan' as const, weekPlanOpen: false, speed: 1, paused: false,
+    sheet: null, planningView: 'city' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false, toast: null, cameraRequest: null,
   };
 }
@@ -331,7 +331,7 @@ export const useGame = create<GameState>((set, get) => ({
   businessOverviewOpen: false,
   organizerCollapsed: false,
   sheet: null,
-  planningView: 'plan',
+  planningView: 'city',
   weekPlanOpen: false,
 
   speed: 1,
@@ -373,11 +373,19 @@ export const useGame = create<GameState>((set, get) => ({
   startGame: (options) => {
     get().cancelLoad();
     const sim = new Sim(options);
+    if (sim.world.phase === 'planning') sim.launchWeek();
+    captureTutorialProgress(sim.world);
     const player = sim.playerGang;
+    const hq = Object.values(sim.world.buildings).find((b) => b.ownerGangId === player.id && b.isHQ);
+    const hqCenter = hq ? sim.world.lots[hq.lotId]?.center : undefined;
     set({
       ...freshWorldUi(),
-      // Every new game opens planning on the crew page; later weeks open with news.
       organizerTab: 'lieutenants',
+      organizerOpen: false,
+      businessOverviewOpen: false,
+      weekPlanOpen: false,
+      planningView: 'city',
+      cameraRequest: hqCenter ? { x: hqCenter.x, y: hqCenter.y } : null,
       sim,
       options,
       screen: sim.world.phase === 'gameOver' ? 'gameOver' : 'game',
@@ -452,12 +460,18 @@ export const useGame = create<GameState>((set, get) => ({
       const sim = await Sim.fromSaveResponsive(snapshot, request.signal);
       // A newer load, new game or navigation must win over this request.
       if (activeLoad !== request || request.signal.aborted || get().worldSession !== worldSession) return false;
+      if (sim.world.phase === 'planning') sim.launchWeek();
+      captureTutorialProgress(sim.world);
       const player = sim.playerGang;
       set({
         ...freshWorldUi(),
+        organizerOpen: false,
+        businessOverviewOpen: false,
+        weekPlanOpen: false,
+        planningView: 'city',
         sim,
-        options: snapshot.options,
-        screen: snapshot.phase === 'gameOver' ? 'gameOver' : 'game',
+        options: sim.world.options,
+        screen: sim.world.phase === 'gameOver' ? 'gameOver' : 'game',
         version: get().version + 1,
         worldSession: get().worldSession + 1,
         selectedTeamId: player.teamIds[0] ?? null,
