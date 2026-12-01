@@ -138,7 +138,7 @@ export function MainMenu() {
     <div className="scene scene-casino">
       <div className="scene-light" aria-hidden="true" />
       <h1 className="scene-title">
-        <span className="rts-wordmark">RTS gangster <small>beta</small></span>
+        <span className="rts-wordmark">RTS Gangster 1</span>
       </h1>
 
       <nav className="plaque-stack" aria-label="Main menu">
@@ -265,7 +265,7 @@ export function MainMenu() {
         />
       )}
       {sheet === 'credits' && (
-        <Modal title="Credits" kicker="RTS gangster beta" onClose={() => setSheet(null)} width={640}>
+        <Modal title="Credits" kicker="RTS Gangster 1" onClose={() => setSheet(null)} width={640}>
           <div className="credits">
             <h4>The original</h4>
             <p>
@@ -278,10 +278,10 @@ export function MainMenu() {
               The independent remake by daleeb provides the base simulation, renderer, interface,
               original remake artwork, models, music and sound. This fork uses it under the MIT license.
             </p>
-            <h4>This RTS fork</h4>
-            <p>Live crew movement, an Organizer available during the working week, map navigation and the ongoing RTS conversion.</p>
+            <h4>RTS Gangster 1</h4>
+            <p>Continuous 7-day × 24-hour real-time strategy gameplay, direct street launch, L-shaped HUD, Business Overview, live investigations and courts, tram commuting, Run Mode, and procedural 1920s street audio.</p>
             <h4>Music and city ambience</h4>
-            <p>The RTS beta uses the supplied score Sideline Hush and two Muted Trumpet Phrases pieces, plus Cobblestone City Life and two 1935 Sidewalk Ambience recordings. The audio was provided for this project by solpallagolturinn.</p>
+            <p>RTS Gangster 1 uses the supplied score Sideline Hush and two Muted Trumpet Phrases pieces, plus Cobblestone City Life and two 1935 Sidewalk Ambience recordings. The audio was provided for this project by solpallagolturinn.</p>
             <h4>Type and tools</h4>
             <p>Barlow, Barlow Condensed, Special Elite and Cinzel from Google Fonts (Open Font License) · Three.js · React · Vite · Zustand · Electron · Vitest.</p>
             <p className="muted">New Temperance is fictional. Any resemblance to a Chicago of the 1920s is entirely the point.</p>

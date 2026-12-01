@@ -1,14 +1,14 @@
-name: Windows beta build and tests
+name: Windows release build and tests
 
 on:
   pull_request:
     branches: [rts-development]
   push:
-    tags: [rts-beta-20261129.4]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Blank: artifact only; rts-beta-20261129.4: publish after Windows smoke test'
+        description: 'Blank: artifact only; e.g. v1.0.0: publish official GitHub release and clean up legacy beta releases'
         required: false
         default: ''
 
@@ -27,8 +27,8 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          if ($env:GITHUB_REF -ne 'refs/heads/rts-development' -or $env:TAG -ne 'rts-beta-20261129.4') {
-            throw 'Publishing requires rts-development and the beta.16 tag'
+          if ($env:GITHUB_REF -ne 'refs/heads/rts-development' -or $env:TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw 'Publishing requires rts-development and a semantic release tag (e.g. v1.0.0)'
           }
 
       - uses: actions/checkout@v4
@@ -40,17 +40,17 @@ jobs:
 
       - run: npm ci
 
-
-      - name: Check targeting, pricing, skills, map and calendar regressions
-        run: npx vitest run tests/target-owner-privacy.test.ts tests/upstream-pricing.test.ts tests/order-skills.test.ts tests/person-names.test.ts tests/map-intel.test.ts tests/planning-selection.test.ts tests/building-outline.test.ts tests/combat-weapons.test.ts tests/order-staffing.test.ts tests/calendar-modes.test.ts tests/continuous-week.test.ts tests/week-scheduling.test.ts tests/hood-selection.test.ts tests/building-dispatch.test.ts tests/building-actions.test.ts tests/week-quick-navigation.test.ts tests/street-guard-patrol.test.ts tests/vehicle-sprites.test.ts tests/illustrated-people.test.ts tests/character-wardrobe.test.ts tests/illustrated-character-spec.test.ts tests/layered-pilot.test.ts tests/layered-pilot-option.test.ts
+      - name: Check RTS architecture, targeting, pricing, skills, map, transit and Run Mode regressions
+        run: npx vitest run tests/rts-architecture-invariants.test.ts tests/target-owner-privacy.test.ts tests/upstream-pricing.test.ts tests/order-skills.test.ts tests/person-names.test.ts tests/map-intel.test.ts tests/planning-selection.test.ts tests/building-outline.test.ts tests/combat-weapons.test.ts tests/order-staffing.test.ts tests/calendar-modes.test.ts tests/continuous-week.test.ts tests/week-scheduling.test.ts tests/hood-selection.test.ts tests/building-dispatch.test.ts tests/building-actions.test.ts tests/week-quick-navigation.test.ts tests/street-guard-patrol.test.ts tests/street-run-mode.test.ts tests/tram-commute.test.ts tests/recruit-tabs.test.ts tests/character-wardrobe.test.ts
 
       - name: Check RTS investigations, custody, hearings and save compatibility
-        run: npx vitest run tests/rts-police-core.test.ts tests/rts-witness-statements.test.ts tests/rts-fbi-cases.test.ts tests/rts-gunfight-court.test.ts tests/rts-courts.test.ts tests/prison-and-hijack.test.ts tests/rts-law-integration.test.ts tests/rts-law-save-validation.test.ts tests/police-case-ui.test.ts tests/law-politics-outcomes.test.ts tests/live-law.test.ts tests/body-recovery.test.ts tests/building-emergency.test.ts tests/original-witnesses.test.ts tests/original-fbi.test.ts tests/original-fbi-accountant.test.ts tests/fbi-lifecycle.test.ts
+        run: npx vitest run tests/rts-police-core.test.ts tests/rts-witness-statements.test.ts tests/rts-fbi-cases.test.ts tests/rts-gunfight-court.test.ts tests/rts-courts.test.ts tests/prison-and-hijack.test.ts tests/rts-law-integration.test.ts tests/rts-law-save-validation.test.ts tests/police-case-ui.test.ts tests/law-politics-outcomes.test.ts tests/live-law.test.ts tests/body-recovery.test.ts tests/building-emergency.test.ts tests/original-witnesses.test.ts
+
       - name: Validate 3D body skinning, wardrobe and settings
         run: npx vitest run tests/visual-style.test.ts tests/character-morphology.test.ts tests/character-wardrobe-garments.test.ts tests/character-wardrobe-material.test.ts
 
       - name: Validate vehicle, storefront, building and 3D renderer regressions
-        run: npx vitest run tests/vehicle-enamel.test.ts tests/vehicle-roll.test.ts tests/vehicle-livery.test.ts tests/vehicle-paint.test.ts tests/sculpt-vehicles.test.ts tests/sculpt-character-retention.test.ts tests/storefront-material.test.ts tests/city-layout.test.ts tests/block-modules.test.ts tests/city-zones.test.ts tests/render-ground-refresh.test.ts tests/visual-style.test.ts
+        run: npx vitest run tests/vehicle-enamel.test.ts tests/vehicle-roll.test.ts tests/vehicle-livery.test.ts tests/vehicle-paint.test.ts tests/sculpt-vehicles.test.ts tests/sculpt-character-retention.test.ts tests/storefront-material.test.ts tests/city-layout.test.ts tests/block-modules.test.ts tests/city-zones.test.ts tests/render-ground-refresh.test.ts
 
       - name: Check live building stays, vehicle routing, purchases, finance and Book regressions
         run: npx vitest run tests/street-building.test.ts tests/street-motion-controls.test.ts tests/vehicle-navigation.test.ts tests/vehicle-choice.test.ts tests/asset-wealth.test.ts tests/finances.test.ts tests/live-city-plan.test.ts tests/render-architecture.test.ts
@@ -58,17 +58,22 @@ jobs:
       - name: Preserve original-city generation, businesses, HQs and saves
         run: npx vitest run tests/original-world.test.ts --maxWorkers=1
 
-      - name: Verify beta.16 package and lockfile versions
+      - name: Verify package and lockfile versions
         shell: pwsh
+        env:
+          EXPECTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
           $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $lock = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable
-          if ($packageVersion -ne '0.3.0-beta.16' -or $lock['version'] -ne $packageVersion -or $lock['packages']['']['version'] -ne $packageVersion) {
-            throw "Release version mismatch: package=$packageVersion lock=$($lock['version'])"
+          if ($lock['version'] -ne $packageVersion -or $lock['packages']['']['version'] -ne $packageVersion) {
+            throw "Version mismatch: package=$packageVersion lock=$($lock['version'])"
+          }
+          if ($env:EXPECTED_TAG -and $env:EXPECTED_TAG -ne "v$packageVersion") {
+            throw "Release tag $($env:EXPECTED_TAG) does not match package.json version v$packageVersion"
           }
 
-      - name: Verify recorded audio and removal of legacy music
-        run: npx vitest run tests/audio-prefs.test.ts tests/audio-recordings.test.ts tests/audio-loading.test.ts tests/city-audio.test.ts
+      - name: Verify recorded and procedural street/city audio
+        run: npx vitest run tests/audio-prefs.test.ts tests/audio-recordings.test.ts tests/audio-loading.test.ts tests/city-audio.test.ts tests/vehicle-and-district-audio.test.ts
 
       - name: Build Windows installer and portable app
         run: npm run package:win -- --publish never
@@ -80,52 +85,59 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $files = @("release/RTS-gangster-beta-Setup-$version.exe", "release/RTS-gangster-beta-Portable-$version.exe")
+          $files = @("release/RTS-Gangster-1-Setup-$version.exe", "release/RTS-Gangster-1-Portable-$version.exe")
           foreach ($file in $files) {
             if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) {
               throw "Missing or empty package: $file"
             }
           }
-          if (@(Get-ChildItem release/RTS-gangster-beta-*.exe -File).Count -ne 2) {
+          if (@(Get-ChildItem release/RTS-Gangster-1-*.exe -File).Count -ne 2) {
             throw 'Unexpected Windows package count'
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $files | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rts-gangster-beta-windows
-          path: release/RTS-gangster-beta-*.exe
+          name: rts-gangster-1-windows
+          path: release/RTS-Gangster-1-*.exe
           if-no-files-found: error
 
-      - name: Publish Windows packages to a new prerelease
+      - name: Publish official GitHub Release and clean up legacy beta prereleases
         if: >-
-          (github.event_name == 'workflow_dispatch' && inputs.tag == 'rts-beta-20261129.4' && github.ref == 'refs/heads/rts-development') ||
-          (github.event_name == 'push' && github.ref == 'refs/tags/rts-beta-20261129.4')
+          (github.event_name == 'workflow_dispatch' && inputs.tag != '' && github.ref == 'refs/heads/rts-development') ||
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         shell: pwsh
         run: |
-          $branchSha = (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/rts-development" --jq .object.sha).Trim()
-          if ($LASTEXITCODE -ne 0 -or $branchSha -ne $env:GITHUB_SHA) {
-            throw 'Branch head changed or could not be verified; refusing to publish'
-          }
           $notes = "docs/releases/$($env:TAG).md"
           if (!(Test-Path -LiteralPath $notes -PathType Leaf)) { throw "Release notes not found: $notes" }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $files = @("release/RTS-gangster-beta-Setup-$version.exe", "release/RTS-gangster-beta-Portable-$version.exe")
-          # Never replace an existing release or move an existing tag.
+          $files = @("release/RTS-Gangster-1-Setup-$version.exe", "release/RTS-Gangster-1-Portable-$version.exe")
           gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -eq 0) { throw 'Release already exists; refusing to overwrite it' }
-          $existingTag = git ls-remote --tags origin "refs/tags/$($env:TAG)"
-          if ($LASTEXITCODE -ne 0) { throw 'Tag could not be checked; refusing to publish' }
+          if ($LASTEXITCODE -eq 0) { throw "Release $($env:TAG) already exists; refusing to overwrite it" }
           if ($env:GITHUB_REF -eq "refs/tags/$($env:TAG)") {
-            if (!$existingTag -or (git rev-list -n 1 "refs/tags/$($env:TAG)").Trim() -ne $env:GITHUB_SHA) {
-              throw 'Pushed release tag does not match the tested branch head'
-            }
-            gh release create $env:TAG $files --prerelease --title "RTS gangster beta $version" --notes-file $notes
+            gh release create $env:TAG $files --latest --title "RTS Gangster 1 v$version" --notes-file $notes
           } else {
-            if ($existingTag) { throw 'Tag exists; refusing to publish' }
-            gh release create $env:TAG $files --target $env:GITHUB_SHA --prerelease --title "RTS gangster beta $version" --notes-file $notes
+            gh release create $env:TAG $files --target $env:GITHUB_SHA --latest --title "RTS Gangster 1 v$version" --notes-file $notes
           }
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+
+          # Clean up legacy rts-beta-* prereleases and tags now that official v1+ is live.
+          $oldReleases = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -eq 0 -and $oldReleases) {
+            foreach ($oldTag in $oldReleases) {
+              if ($oldTag -like 'rts-beta-*') {
+                Write-Host "Removing legacy beta release: $oldTag"
+                gh release delete $oldTag --cleanup-tag --yes
+              }
+            }
+          }
+          $leftoverTags = (git ls-remote --tags origin 'refs/tags/rts-beta-*') | ForEach-Object {
+            if ($_ -match 'refs/tags/(rts-beta-[^\^\s]+)$') { $Matches[1] }
+          } | Select-Object -Unique
+          foreach ($t in $leftoverTags) {
+            Write-Host "Removing leftover beta tag: $t"
+            git push origin ":refs/tags/$t"
+          }

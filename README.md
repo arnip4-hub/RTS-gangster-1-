@@ -1,34 +1,31 @@
-# RTS gangster beta
+# RTS Gangster 1
 
-A standalone real-time strategy adaptation based on the MIT-licensed
+A standalone real-time strategy crime syndicate game based on the MIT-licensed
 [Original Gangster](https://github.com/daleeb/original-gangster-release),
-the independent fan reimagining of *Gangsters: Organized Crime* (1998). The goal is
-to run your gang directly from the live city: move crews, issue street and crew orders
-while time passes, and open the Organizer or Business Overview whenever you need them.
+the independent fan reimagining of *Gangsters: Organized Crime* (1998). Run your
+gang directly from the live 1920s city: move crews, sprint on foot, ride streetcars,
+and issue street and crew orders while time passes, opening the Organizer or
+Business Overview whenever you need them.
 
 The game runs exclusively on a single continuous **7-day × 24-hour RTS simulation**
 across Campaigns, Scenarios, Tutorials, and main-menu Attract Mode; legacy 5-day
-classic saves automatically migrate to RTS state when loaded. This remains a
-**work in progress**: financial reports, wages, and tax filings still close at
-weekly settlement, while investigations, court hearings, specialist tours,
-crews, vehicles, deliveries, and street orders run continuously on live clocks.
+classic saves automatically migrate to RTS state when loaded. Financial reports,
+wages, and tax filings close at weekly Sunday settlement, while investigations,
+court hearings, specialist tours, crews, vehicles, deliveries, and street orders
+run continuously on live clocks.
 
-## Windows download — 0.3.0-beta.16 (updated 29 November 2026)
+## Windows download — v1.0.0
 
-The supported city renderer is now the **single painted 3D 1930s style**.
-The latest Windows packages include the integrated wardrobe, enamel-painted
-period vehicles, revised building masses and storefronts, and the latest
-police, body-handling, and street fixes.
+The city uses a unified **painted 3D 1920s/1930s visual style** with tailored
+character wardrobes, enamel-painted period vehicles, compound building masses
+and storefronts, procedural + recorded 1920s street and nightlife audio, and full
+live RTS crew controls.
 
-- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.4/RTS-gangster-beta-Setup-0.3.0-beta.16.exe)
-- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/rts-beta-20261129.4/RTS-gangster-beta-Portable-0.3.0-beta.16.exe)
-- [Latest beta release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/rts-beta-20261129.4)
+- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0/RTS-Gangster-1-Setup-1.0.0.exe)
+- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0/RTS-Gangster-1-Portable-1.0.0.exe)
+- [v1.0.0 release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.0.0) · [local release notes](docs/releases/v1.0.0.md)
 
-**Beta.16 (29 November 2026):** Version `0.3.0-beta.16` adds clean 1920s street surfaces, compound building silhouettes and derived harbor/heavy-industrial districts, with corrected night-home and regenerated-city coverage. See the [beta.16 release notes](docs/releases/rts-beta-20261129.4.md).
-
-Existing save data remains supported. This is a work-in-progress beta, not a
-final production release. Older 2D experiments are kept in repository history
-and art archives, not as separate supported game modes.
+Existing save data remains supported and automatically migrates to the continuous RTS state on load.
 
 ## GitHub Pages
 
@@ -90,7 +87,9 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   bribe; the leverage is used up when the bribe is paid. On long trips, people
   on foot can walk to a tram stop, ride a scheduled tram, and walk from the
   stop to their destination when that is faster than walking the whole way.
-  This also works for a player crew member given a long **Move** order on foot.
+  This also works for a player crew member given a long **Move** order on foot,
+  and selected crews can toggle **Run Mode (`[R]`)** or use `Shift + Right-Click` /
+  `Double-Right-Click` on the street to sprint at `1.65×` walking pace.
 - **Business Overview, audits, and freight:** **`Businesses [B]`** opens the
   fullscreen **Business Overview** ledger covering owned premises, protection
   rackets, stock levels, and crew Lieutenants in one place, while **Graphs** now

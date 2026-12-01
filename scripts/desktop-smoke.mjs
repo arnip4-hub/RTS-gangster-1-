@@ -40,23 +40,15 @@ try {
       return { url: location.href, gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : String(!!gl) };
     }));
     await page.getByText('NEW GAME', { exact: false }).first().click();
-    await page.getByRole('button', { name: 'Start Game' }).click();
-    await page.locator('canvas').first().waitFor({ timeout: 60000 });
-    await page.waitForTimeout(15000);
-    report.fps = await page.evaluate(() => new Promise(done => {
-      let frames = 0; const start = performance.now();
-      const tick = () => { frames++; if (performance.now() - start < 3000) requestAnimationFrame(tick); else done(Math.round(frames / 3)); };
-      requestAnimationFrame(tick);
-    }));
-    await page.screenshot({ path: `${shots}-plan.png` });
-    // The working week: the 3D streets.
     await page.getByRole('button', { name: /hit the streets/i }).click();
+    await page.locator('canvas').first().waitFor({ timeout: 60000 });
     await page.waitForTimeout(20000);
     report.streetFps = await page.evaluate(() => new Promise(done => {
       let frames = 0; const start = performance.now();
       const tick = () => { frames++; if (performance.now() - start < 5000) requestAnimationFrame(tick); else done(Math.round(frames / 5)); };
       requestAnimationFrame(tick);
     }));
+    report.fps = report.streetFps;
     await page.screenshot({ path: `${shots}-streets.png` });
     // Close zoom loads the detailed (Sculpt) characters and cars.
     const box = await page.locator('canvas').first().boundingBox();

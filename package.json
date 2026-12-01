@@ -1,13 +1,13 @@
 {
   "name": "original-gangster",
   "private": true,
-  "version": "0.3.0-beta.16",
+  "version": "1.0.0",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
   },
   "packageManager": "npm@11.6.2",
-  "description": "Standalone RTS gangster beta based on Original Gangster (MIT)",
+  "description": "Standalone real-time strategy crime syndicate game based on Original Gangster (MIT)",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -64,7 +64,7 @@
   "main": "electron/main.cjs",
   "build": {
     "appId": "com.originalgangster.game",
-    "productName": "RTS gangster beta",
+    "productName": "RTS Gangster 1",
     "directories": {
       "output": "release"
     },
@@ -83,7 +83,7 @@
       "icon": "build/windows/rts-gangster.ico"
     },
     "nsis": {
-      "artifactName": "RTS-gangster-beta-Setup-${version}.${ext}",
+      "artifactName": "RTS-Gangster-1-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "installerIcon": "build/windows/rts-gangster.ico",
@@ -93,7 +93,7 @@
       "uninstallerSidebar": "build/windows/uninstallerSidebar.bmp"
     },
     "portable": {
-      "artifactName": "RTS-gangster-beta-Portable-${version}.${ext}"
+      "artifactName": "RTS-Gangster-1-Portable-${version}.${ext}"
     },
     "mac": {
       "target": [
