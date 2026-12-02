@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Blank: artifact only; e.g. v1.0.0: publish official GitHub release and clean up legacy beta releases'
+        description: 'Blank: artifact only; v1.0.0-beta.1: publish a beta; v1.0.0: publish a stable release'
         required: false
         default: ''
 
@@ -27,8 +27,8 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          if ($env:GITHUB_REF -ne 'refs/heads/rts-development' -or $env:TAG -notmatch '^v\d+\.\d+\.\d+$') {
-            throw 'Publishing requires rts-development and a semantic release tag (e.g. v1.0.0)'
+          if ($env:GITHUB_REF -ne 'refs/heads/rts-development' -or $env:TAG -notmatch '^v\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') {
+            throw 'Publishing requires rts-development and a stable or beta version tag (e.g. v1.0.0-beta.1)'
           }
 
       - uses: actions/checkout@v4
@@ -87,7 +87,7 @@ jobs:
           path: release/RTS-Gangster-1-*.exe
           if-no-files-found: error
 
-      - name: Publish official GitHub Release and clean up legacy beta prereleases
+      - name: Publish GitHub release
         if: >-
           (github.event_name == 'workflow_dispatch' && inputs.tag != '' && github.ref == 'refs/heads/rts-development') ||
           (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
@@ -102,12 +102,19 @@ jobs:
           $files = @("release/RTS-Gangster-1-Setup-$version.exe", "release/RTS-Gangster-1-Portable-$version.exe")
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) { throw "Release $($env:TAG) already exists; refusing to overwrite it" }
+          $isBeta = $env:TAG -match '-beta\.[1-9]\d*$'
+          $releaseFlags = @('--latest')
+          if ($isBeta) {
+            $releaseFlags = @('--prerelease', '--latest=false')
+          }
           if ($env:GITHUB_REF -eq "refs/tags/$($env:TAG)") {
-            gh release create $env:TAG $files --latest --title "RTS Gangster 1 v$version" --notes-file $notes
+            gh release create $env:TAG $files @releaseFlags --title "RTS Gangster 1 v$version" --notes-file $notes
           } else {
-            gh release create $env:TAG $files --target $env:GITHUB_SHA --latest --title "RTS Gangster 1 v$version" --notes-file $notes
+            gh release create $env:TAG $files --target $env:GITHUB_SHA @releaseFlags --title "RTS Gangster 1 v$version" --notes-file $notes
           }
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+
+          if ($isBeta) { exit 0 }
 
           # Clean up legacy rts-beta-* prereleases and tags now that official v1+ is live.
           $oldReleases = gh release list --limit 100 --json tagName --jq '.[].tagName'

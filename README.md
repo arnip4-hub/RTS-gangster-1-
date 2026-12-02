@@ -14,16 +14,18 @@ wages, and tax filings close at weekly Sunday settlement, while investigations,
 court hearings, specialist tours, crews, vehicles, deliveries, and street orders
 run continuously on live clocks.
 
-## Windows download — v1.0.0
+## Windows beta download — v1.0.0-beta.1
+
+This beta includes the audio fix that moves recorded jazz loops from City Ambience into the Music playlist.
 
 The city uses a unified **painted 3D 1920s/1930s visual style** with tailored
 character wardrobes, enamel-painted period vehicles, compound building masses
 and storefronts, procedural + recorded 1920s street and nightlife audio, and full
 live RTS crew controls.
 
-- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0/RTS-Gangster-1-Setup-1.0.0.exe)
-- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0/RTS-Gangster-1-Portable-1.0.0.exe)
-- [v1.0.0 release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.0.0) · [local release notes](docs/releases/v1.0.0.md)
+- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0-beta.1/RTS-Gangster-1-Setup-1.0.0-beta.1.exe)
+- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0-beta.1/RTS-Gangster-1-Portable-1.0.0-beta.1.exe)
+- [v1.0.0-beta.1 release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.0.0-beta.1) · [local release notes](docs/releases/v1.0.0-beta.1.md)
 
 Existing save data remains supported and automatically migrates to the continuous RTS state on load.
 
