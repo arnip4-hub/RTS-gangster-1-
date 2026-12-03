@@ -7497,6 +7497,19 @@
               }
             ]
           }
+        },
+        "buildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },

@@ -6,7 +6,7 @@ import { cancelSpecialistVisits } from '../specialistJobs';
 import { leaveStreetBuilding } from '../streetBuilding';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
 import { cancelTramTrip } from '../tramCommute';
-import { alight, sendHome } from '../transport';
+import { alight, allocateStreetOrderTransport, sendHome } from '../transport';
 import type { ID, Vec2, WorldState } from '../types';
 import { allocateWeapons } from '../weapons';
 import { buildingDoor, buildingName } from '../world';
@@ -56,7 +56,7 @@ export function issueStreetOrder(
     a.buildingId = null;
     delete a.sprintLeg;
     const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
-    if (car && (!a.inVehicle || car.occupantIds.some(id => !personIds.includes(id)))) alight(w, a);
+    if (car && (!a.inVehicle || car.occupantIds.some(id => !personIds.includes(id)) || resolvedOpts?.running)) alight(w, a);
     else if (car) car.returning = false;
     cancelSpecialistVisits(w, a.id);
     if (a.orderId != null) {
@@ -77,7 +77,16 @@ export function issueStreetOrder(
       ...(orderRunning && !a.inVehicle ? { running: true } : {}),
     };
     clearDestination(a);
-    if (['goTo', 'guard', 'patrol', 'enterBuilding'].includes(type) && pos) setDestination(w, a, pos);
+  }
+  const targetPerson = targetPersonId != null ? w.people[targetPersonId] : null;
+  const targetDest = ['goTo', 'guard', 'patrol', 'enterBuilding'].includes(type) ? pos : targetPerson?.pos ?? null;
+  if (targetDest) {
+    allocateStreetOrderTransport(w, gangId, actors, targetDest, !!resolvedOpts?.running);
+    for (const a of actors) {
+      if ((a.inVehicle || a.vehicleKey) && a.streetOrder?.running && !a.runMode) {
+        delete a.streetOrder.running;
+      }
+    }
   }
   if (type === 'tail' || type === 'assault' || type === 'kill') {
     const loadout = allocateWeapons(w), target = w.people[targetPersonId!];

@@ -55,6 +55,24 @@ export function LawyerTab() {
   const officeEntry = officeEntryCheck(w, gang.id);
   const cases = Object.values(w.cases).filter((c) => c.gangId === gang.id);
   const squealers = reportedSquealers(w, gang.id);
+  const planAgainstSite = (type: OrderType, buildingId: number) => {
+    const teamId = gang.teamIds[0];
+    if (teamId == null) return;
+    setTab('lieutenants');
+    beginOrder(type, teamId);
+    updateJobCard({ buildingIds: [buildingId], blockIds: [], requested: { buildingIds: [buildingId], blockIds: [] } });
+    setOrganizerOpen(true);
+  };
+  const viewSiteOnStreet = (buildingId: number) => {
+    const site = w.buildings[buildingId];
+    if (!site) return;
+    const state = useGame.getState();
+    state.setOrganizerOpen(false);
+    state.setWeekPlanOpen(false);
+    state.selectBuilding(buildingId);
+    const lot = w.lots[site.lotId];
+    if (lot) state.requestCamera(lot.center);
+  };
   const planAgainst = (type: OrderType, personId: number) => {
     const teamId = gang.teamIds[0];
     if (teamId == null) return;
@@ -382,7 +400,10 @@ export function LawyerTab() {
         canInquire={!!lawyer} canHit={gang.teamIds.length > 0} investigationStatus={lawyerInquiryStatus}
         onInquiry={crimeId => notify(act(s => queueCrimeInquiry(s.world, gang.id, crimeId)))}
         onBribeOfficer={id => beginSpecialistOrder('bribeOfficials', id)} onPlanHit={id => planAgainst('kill', id)}
-        onBribeCitizen={id => planAgainst('bribe', id)} /> :
+        onBribeCitizen={id => planAgainst('bribe', id)}
+        onPressureCitizen={id => planAgainst('pressureWitness', id)}
+        onIntimidateSite={buildingId => planAgainstSite('intimidate', buildingId)}
+        onViewSite={viewSiteOnStreet} /> :
       <Panel title="Police Investigations">
         {investigations.length === 0 ? <Empty>No open police files against your gang.</Empty> :
           investigations.slice(-12).map(crime => {

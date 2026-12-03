@@ -122,7 +122,18 @@ export function WeekHud() {
     state().setPickMode({kind:'streetOrder',orderType:'goTo',personIds});
     state().notify(`Click where ${name} should go.`);
   };
-  const eventView=(m:typeof message|undefined)=>{if(!m)return;if(m.pos)state().requestCamera(m.pos);if(m.personId!=null)state().selectPerson(m.personId);};
+  const eventView=(m:typeof message|undefined)=>{
+    if(!m)return;
+    const site=m.buildingId!=null?w.buildings[m.buildingId]:undefined;
+    const targetPos=m.pos??(site?w.lots[site.lotId]?.center:null);
+    if(targetPos)state().requestCamera(targetPos);
+    if(site){
+      state().selectBuilding(site.id);
+      if(m.personId!=null&&w.people[m.personId]?.role==='owner')state().tagPerson(m.personId);
+    }else if(m.personId!=null){
+      state().selectPerson(m.personId);
+    }
+  };
   const mapToggle = () => { if (organizerOpen) closeLiveBook(); else zoom(weekPlanOpen ? 'street' : 'plan'); };
   const sidebarFooter = <div className="rts-sidebar-footer">
     <div className="rts-people-strip">          <InterfaceButton label="Tagged Characters" icon="groups/personnel" caption="People" count={roster.count} aria-expanded={rosterOpen} aria-controls="street-roster-window" onClick={()=>setRosterOpen(!rosterOpen)}/>
@@ -248,7 +259,7 @@ export function WeekHud() {
         <span>{messages.length?messageIndex+1:0} / {messages.length}</span>
         <button aria-label="Older message" title="Older message" disabled={!message||messageIndex===messages.length-1} onClick={()=>setMessageId(messages[messageIndex+1].id)}>›</button>
         <button aria-label="Earliest message" title="Earliest message" disabled={!message||messageIndex===messages.length-1} onClick={()=>setMessageId(messages.at(-1)!.id)}>»</button>
-        <button disabled={!message||(!message.pos&&message.personId==null)} onClick={()=>eventView(message)}>View event</button>
+        <button disabled={!message||(!message.pos&&message.personId==null&&message.buildingId==null)} onClick={()=>eventView(message)}>View event</button>
         {messageBox==='police' && <button onClick={()=>{openWeekSection('lawyer');setMessageBox(null);}}>Investigations</button>}
         <button disabled={!message} title="Remove this report from the message box" onClick={()=>{
           if(message){w.messages=w.messages.filter(m=>m.id!==message.id);state().bump();}

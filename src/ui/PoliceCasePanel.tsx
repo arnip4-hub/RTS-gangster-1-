@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { CrimeRecord, ID, Person, WorldState } from '../sim/types';
 import { bribePrice } from '../sim/api';
-import { money } from '../sim/world';
+import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
+import { buildingName, money } from '../sim/world';
 import { Empty, Hint, Modal, Panel, Pill } from './common';
 import { activeWarrants, lawDeadline, OBSERVATION_LABELS, policeCaseView } from './policeCaseView';
 
@@ -16,11 +17,14 @@ interface Props {
   onBribeOfficer: (personId: ID) => void;
   onPlanHit: (personId: ID) => void;
   onBribeCitizen?: (personId: ID) => void;
+  onPressureCitizen?: (personId: ID) => void;
+  onIntimidateSite?: (buildingId: ID) => void;
+  onViewSite?: (buildingId: ID) => void;
 }
 
 /** The lawyer's view of a file, rather than the simulation's incident record. */
 export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
-  investigationStatus, onInquiry, onBribeOfficer, onPlanHit, onBribeCitizen }: Props) {
+  investigationStatus, onInquiry, onBribeOfficer, onPlanHit, onBribeCitizen, onPressureCitizen, onIntimidateSite, onViewSite }: Props) {
   const [openId, setOpenId] = useState<ID | null>(null);
   const [picked, setPicked] = useState<ID | null>(null);
   const open = openId == null ? undefined : crimes.find(c => c.id === openId);
@@ -29,6 +33,12 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
       const view = policeCaseView(w, crime, viewer), file = crime.police;
       const officer = crime.investigatorId == null ? undefined : w.people[crime.investigatorId];
       const status = investigationStatus(crime.id), reviewing = status != null;
+      const site = crime.buildingId != null ? w.buildings?.[crime.buildingId] : undefined;
+      const knownSite = site && buildingMapIntel(site, viewer).siteKnown ? site : undefined;
+      const siteLabel = knownSite
+        ? (w.lots?.[knownSite.lotId] && w.blocks?.[knownSite.blockId] ? buildingName(w, knownSite.id) : knownSite.typeId)
+        : null;
+      const shopkeeper = knownSite ? knownShopkeeper(w, knownSite, viewer) : null;
       return <article key={crime.id} className="police-file police-file-open" aria-label={`Case file ${crime.id}`}
         onClick={() => { setOpenId(crime.id); setPicked(null); }}>
         <div className="row between tiny">
@@ -37,6 +47,36 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
             ? file?.agency === 'fbi' ? 'FBI' : 'Police' : 'Authorities'}</Pill>
         </div>
         <div className="tiny">{view.status}</div>
+        {knownSite && siteLabel && (
+          <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }} onClick={e => e.stopPropagation()}>
+            <span style={{ flex: 1 }}>
+              Site: <b>{siteLabel}</b>{shopkeeper ? <> · Owner: <b>{shopkeeper.name}</b></> : null}
+            </span>
+            {onViewSite && (
+              <button type="button" className="btn sm" onClick={() => onViewSite(knownSite.id)}>
+                View site
+              </button>
+            )}
+            {shopkeeper && onBribeCitizen && (
+              <button type="button" className="btn sm" disabled={!canHit} onClick={() => onBribeCitizen(shopkeeper.id)}>
+                Bribe owner
+              </button>
+            )}
+            {shopkeeper && onIntimidateSite && (
+              (knownSite.protection?.gangId === viewer && knownSite.protection.refusing) ||
+              !!knownSite.extortRefusedBy?.includes(viewer)
+            ) && (
+              <button type="button" className="btn sm" disabled={!canHit} onClick={() => onIntimidateSite(knownSite.id)}>
+                Intimidate
+              </button>
+            )}
+            {shopkeeper && (
+              <button type="button" className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(shopkeeper.id)}>
+                Plan hit
+              </button>
+            )}
+          </div>
+        )}
         {view.reason && <div className="muted tiny">{view.reason}</div>}
         <div className="muted tiny">{view.suspectName ? `Named suspect: ${view.suspectName}`
           : view.disclosed ? 'No offender has been identified.' : 'Suspect details require a file inquiry.'}</div>
@@ -73,13 +113,35 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
           <details className="police-file-details" onClick={e => e.stopPropagation()}>
             <summary className="tiny">Statements ({view.statements.length}) · Evidence ({view.evidence.length})</summary>
             {view.statements.length === 0 && <p className="tiny muted">No statements on file.</p>}
-            {view.statements.map((statement, i) => <div className="police-statement tiny" key={`${statement.witnessId}-${i}`}>
-              <b>{view.disclosed || view.court?.knowsWitnesses ? w.people[statement.witnessId]?.name ?? `Witness ${i + 1}` : `Statement ${i + 1}`}</b>
-              {' · '}{OBSERVATION_LABELS[statement.observation]} · {Math.round(statement.confidence)}% confidence
-              {statement.withdrawn && <span> · withdrawn</span>}
-              {statement.interviewedAt == null && <span> · interview pending</span>}
-              {statement.description && <div className="muted">{statement.description}</div>}
-            </div>)}
+            {view.statements.map((statement, i) => {
+              const witness = w.people[statement.witnessId];
+              const canActOnWitness = (view.disclosed || view.court?.knowsWitnesses) &&
+                witness && witness.status === 'active' && !['police', 'fbi'].includes(witness.role) && !statement.withdrawn;
+              return <div className="police-statement tiny" key={`${statement.witnessId}-${i}`}>
+                <b>{view.disclosed || view.court?.knowsWitnesses ? witness?.name ?? `Witness ${i + 1}` : `Statement ${i + 1}`}</b>
+                {' · '}{OBSERVATION_LABELS[statement.observation]} · {Math.round(statement.confidence)}% confidence
+                {statement.withdrawn && <span> · withdrawn</span>}
+                {statement.interviewedAt == null && <span> · interview pending</span>}
+                {statement.description && <div className="muted">{statement.description}</div>}
+                {canActOnWitness && (
+                  <div className="row wrap" style={{ gap: 4, marginTop: 3 }}>
+                    {onBribeCitizen && (
+                      <button type="button" className="btn sm" disabled={!canHit} onClick={() => onBribeCitizen(witness.id)}>
+                        Bribe
+                      </button>
+                    )}
+                    {onPressureCitizen && (
+                      <button type="button" className="btn sm" disabled={!canHit} onClick={() => onPressureCitizen(witness.id)}>
+                        Pressure
+                      </button>
+                    )}
+                    <button type="button" className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(witness.id)}>
+                      Plan hit
+                    </button>
+                  </div>
+                )}
+              </div>;
+            })}
             {view.evidence.map((evidence, i) => <div className="police-statement tiny" key={`${evidence.kind}-${i}`}>
               <b>{evidence.kind}</b> · {evidence.note}
             </div>)}
@@ -90,16 +152,18 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
     <Hint>Click a file to choose an officer, a prosecutor or a juror. The lawyer buys officials; a crew buys or silences jurors.</Hint>
     {open && <CaseDesk world={w} viewer={viewer} crime={open} canInquire={canInquire} canHit={canHit}
       picked={picked} onPick={setPicked} onClose={() => setOpenId(null)}
-      onInquiry={onInquiry} onBribeOfficer={onBribeOfficer} onPlanHit={onPlanHit} onBribeCitizen={onBribeCitizen} />}
+      onInquiry={onInquiry} onBribeOfficer={onBribeOfficer} onPlanHit={onPlanHit}
+      onBribeCitizen={onBribeCitizen} onPressureCitizen={onPressureCitizen} onViewSite={onViewSite} />}
   </Panel>;
 }
 
 function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick, onClose,
-  onInquiry, onBribeOfficer, onPlanHit, onBribeCitizen }: {
+  onInquiry, onBribeOfficer, onPlanHit, onBribeCitizen, onPressureCitizen, onViewSite }: {
   world: WorldState; viewer: ID; crime: CrimeRecord; canInquire: boolean; canHit: boolean;
   picked: ID | null; onPick: (id: ID) => void; onClose: () => void;
   onInquiry: (crimeId: ID) => void; onBribeOfficer: (personId: ID) => void;
   onPlanHit: (personId: ID) => void; onBribeCitizen?: (personId: ID) => void;
+  onPressureCitizen?: (personId: ID) => void; onViewSite?: (buildingId: ID) => void;
 }) {
   const view = policeCaseView(w, crime, viewer);
   const file = crime.police;
@@ -122,10 +186,23 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
     : chosen.role === 'judge' && court ? 'He will hear this case, and the prosecution will be weakened.'
     : chosen.role === 'police' ? 'A bought lead officer weakens the prosecution.'
     : 'A crew bribe. A bought juror helps the defence.';
+  const site = crime.buildingId != null ? w.buildings?.[crime.buildingId] : undefined;
+  const knownSite = site && buildingMapIntel(site, viewer).siteKnown ? site : undefined;
+  const siteLabel = knownSite
+    ? (w.lots?.[knownSite.lotId] && w.blocks?.[knownSite.blockId] ? buildingName(w, knownSite.id) : knownSite.typeId)
+    : null;
+  const shopkeeper = knownSite ? knownShopkeeper(w, knownSite, viewer) : null;
   return <Modal title={`#${crime.id} · ${view.title}`} kicker="Case desk" onClose={onClose} width={640}
     footer={<button className="btn" onClick={onClose}>Close</button>}>
     <dl className="police-file-facts tiny">
       <dt>Where it stands</dt><dd>{view.status}</dd>
+      {knownSite && siteLabel && <>
+        <dt>Premises</dt>
+        <dd>
+          {siteLabel}{shopkeeper ? ` · Proprietor: ${shopkeeper.name}` : ''}
+          {onViewSite && <> · <button type="button" className="btn sm" onClick={() => { onClose(); onViewSite(knownSite.id); }}>View site</button></>}
+        </dd>
+      </>}
       {view.suspectName && <><dt>Named suspect</dt><dd>{view.suspectName}</dd></>}
       {charging && <><dt>Charging</dt><dd>{charging}</dd></>}
       {court && <><dt>Court</dt><dd>{{ awaiting: 'Awaiting hearing', onTrial: 'Hearing in progress', appealing: 'Appeal pending',
@@ -169,7 +246,10 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
       <div className="row wrap tiny" style={{ gap: 6 }}>
         <b style={{ flex: 1 }}>{chosen.name}{official ? ` · ${money(bribePrice(w, chosen, viewer))}` : ''}</b>
         {official ? <button className="btn sm" disabled={!canInquire} onClick={() => onBribeOfficer(chosen.id)}>Bribe</button>
-          : <button className="btn sm" disabled={!canHit || !onBribeCitizen} onClick={() => onBribeCitizen?.(chosen.id)}>Bribe</button>}
+          : <>
+              <button className="btn sm" disabled={!canHit || !onBribeCitizen} onClick={() => onBribeCitizen?.(chosen.id)}>Bribe</button>
+              {onPressureCitizen && <button className="btn sm" disabled={!canHit} onClick={() => onPressureCitizen(chosen.id)}>Pressure</button>}
+            </>}
         <button className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(chosen.id)}>Plan hit</button>
       </div>
     </div>}

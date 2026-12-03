@@ -131,4 +131,54 @@ describe('RTS police file presentation', () => {
     w.week = 2; w.minute = 60;
     expect(lawDeadline(w, 10140)).toBe('due now');
   });
+
+  it('shows known site and proprietor actions on building cases while respecting owner privacy', () => {
+    const { w, crime, file } = fixture();
+    w.people[7] = { id: 7, name: 'Shop Proprietor', role: 'owner', gangId: null, status: 'active', wanted: 0, employedBy: null, bribedBy: null } as Person;
+    (w as { buildings?: Record<number, unknown> }).buildings = {
+      10: {
+        id: 10,
+        typeId: 'bakery',
+        cls: 'commercial',
+        state: 'trading',
+        ownerGangId: null,
+        ownerPersonId: 7,
+        knowledge: { 1: 1 },
+        protection: { gangId: 1, weekly: 80, base: 80, refusing: true, grievance: 0 },
+      },
+    };
+    crime.kind = 'extort';
+    crime.buildingId = 10;
+
+    const renderRich = () => renderToStaticMarkup(createElement(PoliceCaseFiles, {
+      world: w,
+      viewer: 1,
+      crimes: [crime],
+      canInquire: true,
+      canHit: true,
+      investigationStatus: () => null,
+      onInquiry() {},
+      onBribeOfficer() {},
+      onPlanHit() {},
+      onBribeCitizen() {},
+      onPressureCitizen() {},
+      onIntimidateSite() {},
+      onViewSite() {},
+    }));
+
+    // Knowledge < 2: site shown, proprietor name kept private.
+    expect(renderRich()).toContain('View site');
+    expect(renderRich()).not.toContain('Shop Proprietor');
+
+    // Knowledge >= 2: proprietor and owner actions shown; witness actions appear once disclosed.
+    (w.buildings[10].knowledge as Record<number, number>)[1] = 2;
+    expect(renderRich()).toContain('Shop Proprietor');
+    expect(renderRich()).toContain('Bribe owner');
+    expect(renderRich()).toContain('Intimidate');
+    expect(renderRich()).not.toContain('Pressure');
+
+    file.disclosureKnown = true;
+    expect(renderRich()).toContain('Hidden witness');
+    expect(renderRich()).toContain('Pressure');
+  });
 });

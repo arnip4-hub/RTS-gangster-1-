@@ -9,7 +9,7 @@ import { clearDestination, setDestination, stepPerson } from '../movement';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { trafficContext } from '../traffic';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
-import { alight, sendHome } from '../transport';
+import { alight, sendHome, vehicleOf } from '../transport';
 import { leaveStreetBuilding } from '../streetBuilding';
 import type { Rng } from '../rng';
 import type { Person, WorldState } from '../types';
@@ -55,7 +55,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       // would immediately take the visitor back out again.
       if (p.buildingId === building.id && !p.inVehicle) continue;
       const door = buildingDoor(w, building);
-      if (!p.dest && !p.tramTrip) setDestination(w, p, door);
+      if (!p.dest && !p.tramTrip && !vehicleOf(w, p)?.boarding) setDestination(w, p, door);
       const reachedDoor = stepPerson(p, minutes, trafficContext(w));
       if (p.tramTrip) { arriveAtTramPlatformIfClose(w, p); continue; }
       if (!reachedDoor) continue;
@@ -84,7 +84,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         clearDestination(p);
         continue;
       }
-      if (!p.dest && !p.tramTrip) setDestination(w, p, so.pos);
+      if (!p.dest && !p.tramTrip && !vehicleOf(w, p)?.boarding) setDestination(w, p, so.pos);
       const reached = stepPerson(p, minutes, trafficContext(w));
       if (p.tramTrip) {
         arriveAtTramPlatformIfClose(w, p);
@@ -105,14 +105,40 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         continue;
       }
       if (so.type === 'guard') {
-        if (!p.dest && !p.tramTrip && dist(p.pos, so.pos) > 1) setDestination(w, p, so.pos);
-        if (p.dest) stepPerson(p, minutes, trafficContext(w));
-        if (p.tramTrip) arriveAtTramPlatformIfClose(w, p);
+        const boarding = !!vehicleOf(w, p)?.boarding;
+        if (!p.dest && !p.tramTrip && !boarding && dist(p.pos, so.pos) > 1) setDestination(w, p, so.pos);
+        const reached = p.dest ? stepPerson(p, minutes, trafficContext(w)) : dist(p.pos, so.pos) <= 1;
+        if (p.tramTrip) {
+          arriveAtTramPlatformIfClose(w, p);
+          continue;
+        }
+        if (reached && (p.inVehicle || p.vehicleKey)) {
+          const car = vehicleOf(w, p);
+          const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
+          for (const rider of riders) {
+            if (rider?.streetOrder?.type !== 'guard') continue;
+            alight(w, rider);
+            if (rider.streetOrder.pos && dist(rider.pos, rider.streetOrder.pos) > 1) {
+              setDestination(w, rider, rider.streetOrder.pos);
+            }
+          }
+        }
         continue;
       }
       const targetPos = so.patrolReturning ? so.patrolOrigin! : so.pos;
-      if (!p.dest) setDestination(w, p, targetPos);
+      if (!p.dest && !vehicleOf(w, p)?.boarding) setDestination(w, p, targetPos);
       if (stepPerson(p, minutes, trafficContext(w))) {
+        if (p.inVehicle || p.vehicleKey) {
+          const car = vehicleOf(w, p);
+          const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
+          for (const rider of riders) {
+            if (rider?.streetOrder?.type !== 'patrol') continue;
+            const rTarget = rider.streetOrder.patrolReturning ? rider.streetOrder.patrolOrigin! : rider.streetOrder.pos!;
+            alight(w, rider);
+            setDestination(w, rider, rTarget);
+          }
+          continue;
+        }
         so.patrolReturning = !so.patrolReturning;
         setDestination(w, p, so.patrolReturning ? so.patrolOrigin! : so.pos);
       }

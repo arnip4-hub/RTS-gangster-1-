@@ -24,9 +24,10 @@ export function reportToGang(
   pos: Vec2 | null = null,
   personId: ID | null = null,
   sound?: 'gunshot',
+  buildingId?: ID | null,
 ): void {
   if (!w.gangs[gangId]?.isPlayer) return;
-  addMessage(w, category, text, pos, personId, sound);
+  addMessage(w, category, text, pos, personId, sound, buildingId);
 }
 
 export function orderActors(w: WorldState, order: Order): Person[] {

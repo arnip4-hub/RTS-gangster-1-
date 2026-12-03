@@ -17,7 +17,8 @@ import type {
   Vec2,
   WorldState,
 } from './types';
-import { buildingDoor, dist2, placeName } from './world';
+import { buildingDoor, buildingName, dist2, placeName } from './world';
+import { buildingMapIntel } from './mapIntel';
 import { peopleList } from './entityLists';
 import { clearDestination, setDestination } from './movement';
 import { parkingSpot } from './vehicleNavigation';
@@ -35,6 +36,7 @@ export function addMessage(
   pos: Vec2 | null = null,
   personId: ID | null = null,
   sound?: 'gunshot',
+  buildingId?: ID | null,
 ): void {
   w.messages.push({
     id: w.sequences.message++,
@@ -44,6 +46,7 @@ export function addMessage(
     pos: pos ? { x: pos.x, y: pos.y } : null,
     personId,
     ...(sound ? { sound } : {}),
+    ...(buildingId != null ? { buildingId } : {}),
   });
   // Keep the log bounded; the UI only ever shows the most recent entries.
   if (w.messages.length > 400) w.messages.splice(0, w.messages.length - 400);
@@ -201,6 +204,38 @@ export function tickWitnessReports(w: WorldState): void {
   for (const crime of w.crimes) if (crime.police && !crime.charge) publishWitnessReports(w, crime);
 }
 
+const REPORTED_CRIME_LABELS: Record<string, string> = {
+  extort: 'extortion',
+  intimidate: 'intimidation',
+  smashUp: 'vandalism',
+  torch: 'arson',
+  bomb: 'a bombing',
+  raid: 'a raid',
+  kidnap: 'a kidnapping',
+  hijack: 'a hijacking',
+  kill: 'a killing',
+  streetKill: 'a killing',
+  assault: 'an assault',
+  streetAssault: 'an assault',
+  shootout: 'a shootout',
+  pressureWitness: 'witness tampering',
+};
+
+function formatReportedCrimeSubject(w: WorldState, crime: CrimeRecord): { label: string; siteId: ID | null } {
+  const baseLabel = REPORTED_CRIME_LABELS[crime.kind] ?? `a ${crime.kind}`;
+  if (crime.buildingId == null) return { label: baseLabel, siteId: null };
+  const site = w.buildings[crime.buildingId];
+  if (!site) return { label: baseLabel, siteId: null };
+  const playerGang = Object.values(w.gangs ?? {}).find(g => g.isPlayer);
+  if (!playerGang || !buildingMapIntel(site, playerGang.id).siteKnown) {
+    return { label: baseLabel, siteId: null };
+  }
+  return {
+    label: `${baseLabel} at ${buildingName(w, site.id)}`,
+    siteId: site.id,
+  };
+}
+
 function publishWitnessReports(w: WorldState, crime: CrimeRecord): void {
   const file = crime.police;
   if (!file) return;
@@ -225,7 +260,18 @@ function publishWitnessReports(w: WorldState, crime: CrimeRecord): void {
   });
   const responder = direct ? undefined : dispatchWitnessedCrime(w, crime, file.pos);
   crime.investigatorId ??= direct?.witnessId ?? responder?.id;
-  if (responder) addMessage(w, 'police', `Witnesses reported a ${crime.kind}; police are responding by car.`, file.pos, responder.id);
+  if (responder) {
+    const { label, siteId } = formatReportedCrimeSubject(w, crime);
+    addMessage(
+      w,
+      'police',
+      `Witnesses reported ${label}; police are responding by car.`,
+      file.pos,
+      responder.id,
+      undefined,
+      siteId,
+    );
+  }
 }
 
 /** Index of the block containing a world position, or null if off the grid. */

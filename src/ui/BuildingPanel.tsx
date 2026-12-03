@@ -2,14 +2,19 @@ import { useEffect, useState } from 'react';
 import { ArtImage } from './ArtImage';
 import { BuildingDispatch } from './BuildingDispatch';
 import { BuildingOrders } from './BuildingOrders';
+import { buildingActions } from './buildingActions';
+import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
-import { buyFreightTruck, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setFreightPolicy, setPay, setTrading, shutdownBuilding } from '../sim/api';
+import { buyFreightTruck, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setFreightPolicy, setPay, setTrading, shutdownBuilding } from '../sim/api';
+import { fearOf, hostilityOf } from '../sim/attitudes';
 import { businessCarryingCost } from '../sim/businessState';
 import { goodsDeliverySummary } from '../sim/goodsDelivery';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { premisesAskingPrice } from '../sim/execution';
 import { protectionFee } from '../sim/premises';
-import { buildingMapIntel } from '../sim/mapIntel';
+import { buildingMapIntel, knownShopkeeper, personMapPosition } from '../sim/mapIntel';
+import { personListIds, togglePersonList } from '../sim/personLists';
+import { policeFileDisclosed } from './policeCaseView';
 import {fireDamageStage} from '../sim/buildingDamage';
 import { buildingName, money } from '../sim/world';
 import { thumbUrl } from './art';
@@ -18,6 +23,8 @@ import { Icon, Kicker, Modal, Pill, Rivets, Stamp, Stars } from './common';
 export function BuildingPanel() {
   const sim = useGame((s) => s.sim)!;
   const id = useGame((s) => s.selectedBuildingId);
+  const selectedTeamId = useGame((s) => s.selectedTeamId);
+  const selectedPersonIds = useGame((s) => s.selectedPersonIds);
   const selectBuilding = useGame((s) => s.selectBuilding);
   const notify = useGame((s) => s.notify);
   useGame((s) => s.version);
@@ -41,6 +48,36 @@ export function BuildingPanel() {
   const mine = b.ownerGangId === gang.id;
   const manager = b.managerId != null ? w.people[b.managerId] : null;
   const owner = b.ownerPersonId != null ? w.people[b.ownerPersonId] : null;
+  const shopkeeper = knownShopkeeper(w, b, gang.id);
+  const shopkeeperPos = shopkeeper ? personMapPosition(w, gang.id, shopkeeper) : null;
+  const shopkeeperHostility = shopkeeper ? Math.round(hostilityOf(shopkeeper, gang.id)) : 0;
+  const shopkeeperFear = shopkeeper ? Math.round(fearOf(shopkeeper, gang.id)) : 0;
+  const refusedExtort = !mine && b.ownerGangId == null && !!b.extortRefusedBy?.includes(gang.id);
+  const refusingProtection = !!protection?.refusing || refusedExtort;
+  // Who talked to the police is only known once a police file naming them as a witness is disclosed.
+  const shopkeeperDisclosedWitness = !!shopkeeper && w.crimes.some(
+    (c) =>
+      c.gangId === gang.id &&
+      c.reported &&
+      policeFileDisclosed(w, c, gang.id) &&
+      (c.police?.statements ?? []).some((s) => !s.withdrawn && s.witnessId === shopkeeper.id && s.reportedAt != null),
+  );
+  const watchListed = !!shopkeeper && personListIds(w, gang.id, 'watch').includes(shopkeeper.id);
+  const hitListed = !!shopkeeper && personListIds(w, gang.id, 'hit').includes(shopkeeper.id);
+  const defaultTeamId = selectedTeamId != null && gang.teamIds.includes(selectedTeamId)
+    ? selectedTeamId
+    : gang.teamIds[0] ?? null;
+  const proprietorActions = shopkeeper
+    ? buildingActions(w, gang.id, b.id).filter(
+        (action) => action.personId === shopkeeper.id || action.type === 'intimidate',
+      )
+    : [];
+  const selectedStreetActors = w.phase === 'week'
+    ? [...new Set(selectedPersonIds)].filter((pid) => {
+        const p = w.people[pid];
+        return !!p && p.gangId === gang.id && p.status === 'active' && (p.role === 'hood' || p.role === 'lieutenant');
+      })
+    : [];
   // The seller may remain in the building after a gang buys it. Only the
   // identified current ownership is reported in the public-facing dossier.
   const ownerName = intel.ownerGangId != null
@@ -76,7 +113,7 @@ export function BuildingPanel() {
     <div className="brass info-panel">
       <div className="paper">
         <Rivets />
-        {protection?.refusing && <Stamp kind="refused" />}
+        {refusingProtection && <Stamp kind="refused" />}
         <div className="head">
           <ArtImage className="facade" src={thumbUrl(b.cls, b.state)} alt="" draggable={false} />
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -115,6 +152,98 @@ export function BuildingPanel() {
             {askingPriceVisible && <div className="kv"><span>Asking price</span><b>about {money(premisesAskingPrice(w, b))}</b></div>}
             {!mine && ownerName === 'Not yet identified' && <div className="note">The proprietor has not been identified. Investigate the site to learn more.</div>}
           </section>
+          {shopkeeper && (
+            <section className="building-dossier" aria-label="Proprietor details" style={{ marginTop: 8 }}>
+              <div className="building-section-heading">
+                <b>Proprietor dossier</b>
+                <small>{shopkeeper.buildingId === b.id ? 'At the premises' : shopkeeper.status === 'active' ? 'Out in the city' : shopkeeper.status}</small>
+              </div>
+              <div className="kv"><span>Proprietor</span><b>{shopkeeper.name}</b></div>
+              <div className="kv">
+                <span>Attitude to gang</span>
+                <b>Hostility {shopkeeperHostility} · Fear {shopkeeperFear}</b>
+              </div>
+              {(refusingProtection || shopkeeperDisclosedWitness) && (
+                <div className="row wrap" style={{ gap: 4, margin: '4px 0' }}>
+                  {refusingProtection && <Pill kind="warn">{refusedExtort ? 'Refused protection demand' : 'Refusing protection'}</Pill>}
+                  {shopkeeperDisclosedWitness && <Pill kind="bad">Confirmed police witness</Pill>}
+                </div>
+              )}
+              <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  title={`Open live window and locate ${shopkeeper.name}`}
+                  onClick={() => {
+                    const state = useGame.getState();
+                    state.tagPerson(shopkeeper.id);
+                    if (shopkeeperPos) state.requestCamera(shopkeeperPos);
+                  }}
+                >
+                  Inspect owner
+                </button>
+                <button
+                  type="button"
+                  className={`btn sm${watchListed ? ' on' : ''}`}
+                  aria-pressed={watchListed}
+                  onClick={() => notify(act((s) => togglePersonList(s.world, gang.id, shopkeeper.id, 'watch'))!)}
+                >
+                  {watchListed ? 'Watching' : 'Watch list'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn sm${hitListed ? ' danger' : ''}`}
+                  aria-pressed={hitListed}
+                  onClick={() => notify(act((s) => togglePersonList(s.world, gang.id, shopkeeper.id, 'hit'))!)}
+                >
+                  {hitListed ? 'On Hit list' : 'Hit list'}
+                </button>
+              </div>
+              {proprietorActions.length > 0 && (
+                <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
+                  {proprietorActions.map((action) => (
+                    <button
+                      key={`prop:${action.type}:${action.personId ?? ''}`}
+                      type="button"
+                      className={`btn sm${action.group === 'crime' ? ' danger' : ''}`}
+                      disabled={defaultTeamId == null}
+                      onClick={() => prepareBuildingOrder(b.id, defaultTeamId, action)}
+                    >
+                      <Icon name={`orders/${action.type}`} size={14} /> {action.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {selectedStreetActors.length > 0 && ['active', 'beaten'].includes(shopkeeper.status) && (
+                <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
+                  <span className="tiny muted" style={{ width: '100%' }}>
+                    Selected street hoods ({selectedStreetActors.length}):
+                  </span>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => notify(act((s) => issueStreetOrder(s.world, gang.id, selectedStreetActors, 'tail', shopkeeper.id, null))!)}
+                  >
+                    Tail now
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm danger"
+                    onClick={() => notify(act((s) => issueStreetOrder(s.world, gang.id, selectedStreetActors, 'assault', shopkeeper.id, null))!)}
+                  >
+                    Assault now
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm danger"
+                    onClick={() => notify(act((s) => issueStreetOrder(s.world, gang.id, selectedStreetActors, 'kill', shopkeeper.id, null))!)}
+                  >
+                    Kill now
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
           <BuildingOrders key={id} buildingId={id} />
           {mine && b.fbiClosedWeek!=null && <div className="note">The FBI seized the stock and closed this operation. Shut it down before opening a new business.</div>}
           {mine && b.fbiRaidWeek!=null && <div className="note">The FBI found this operation. A raid is expected from week {b.fbiRaidWeek}; ceasing trade does not erase the discovery.</div>}

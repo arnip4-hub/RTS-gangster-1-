@@ -142,8 +142,9 @@ function reserve(w:WorldState,key:string,v:FleetVehicle,people:Person[],to:Vec2,
   v.occupantIds=people.map(p=>p.id);v.driverId=people.reduce((a,b)=>a.skills.driving>=b.skills.driving?a:b).id;
   v.orderId=orderId;v.destination={...to};v.boarding=true;v.returning=false;
   for(const p of people){p.vehicleKey=key;p.inVehicle=false;setDestination(w,p,v.pos);}
-  // Starting beside the car is an ordinary board, never a teleport across town.
-  for(const p of people)if(dist(p.pos,v.pos)<=8){p.pos={...v.pos};clearDestination(p);}
+  // Planned crew orders (`orderId != null`) board beside the HQ kerb at once;
+  // live street orders (`orderId === null`) walk from the door/pavement to the car.
+  if(orderId!=null)for(const p of people)if(dist(p.pos,v.pos)<=8){p.pos={...v.pos};clearDestination(p);}
   tryBoard(w,v);
 }
 /** The estimator and dispatch use the same free cars, riders and drivers. */
@@ -172,6 +173,121 @@ export function allocateTransport(w:WorldState,team:Team,people:Person[],to:Vec2
   const plan=transportPlan(w,team,drivers,type);
   for(const {key,kind,slot,riders} of plan.cars)reserve(w,key,makeVehicle(w,key,kind,team.gangId,team.id,null,slot,to),riders,to,orderId);
   for(const p of [...plan.walkers,...people.filter(p=>!drivers.includes(p))]){p.inVehicle=false;delete p.vehicleKey;setDestination(w,p,to);}
+}
+
+function fasterViaCar(p: Person, carPos: Vec2, to: Vec2, kind: VehicleId): boolean {
+  if (dist(p.pos, carPos) > DRIVE_MIN_DISTANCE) return false;
+  const walkMinutes = dist(p.pos, to) / WALK_SPEED;
+  const driveSpeed = DRIVE_SPEED * VEHICLES[kind].speed * (0.75 + p.skills.driving * 0.1);
+  const viaCarMinutes = dist(p.pos, carPos) / WALK_SPEED + dist(carPos, to) / driveSpeed;
+  return viaCarMinutes < walkMinutes;
+}
+
+/**
+ * Allocate free crew (`team:`) or HQ reserve (`cache:`) vehicles for live RTS
+ * street orders when travelling further than `DRIVE_MIN_DISTANCE` and not in Run Mode.
+ */
+export function allocateStreetOrderTransport(
+  w: WorldState,
+  gangId: ID,
+  actors: Person[],
+  to: Vec2,
+  explicitRun = false,
+): void {
+  reconcileTransport(w);
+  const gang = w.gangs[gangId];
+  if (!gang) return;
+
+  const alreadySeated: Person[] = [];
+  const specialists: Person[] = [];
+  const candidates: Person[] = [];
+  const walkers: Person[] = [];
+
+  for (const p of actors) {
+    if (p.inVehicle && vehicleOf(w, p)) {
+      alreadySeated.push(p);
+    } else if (p.role === 'accountant' || p.role === 'lawyer') {
+      if (explicitRun || p.runMode) walkers.push(p);
+      else specialists.push(p);
+    } else if (
+      (p.role === 'hood' || p.role === 'lieutenant') &&
+      !explicitRun &&
+      !p.runMode &&
+      dist(p.pos, to) > DRIVE_MIN_DISTANCE
+    ) {
+      candidates.push(p);
+    } else {
+      walkers.push(p);
+    }
+  }
+
+  for (const p of alreadySeated) {
+    setDestination(w, p, to);
+  }
+  for (const p of specialists) {
+    startStaffJourney(w, p, to);
+  }
+
+  // 1. Try each crew's own assigned vehicles first (`team:${teamId}:${kind}:${slot}`).
+  const byTeam = new Map<ID, Person[]>();
+  const unassigned: Person[] = [];
+  for (const p of candidates) {
+    if (p.teamId != null && w.teams[p.teamId]?.gangId === gangId) {
+      let list = byTeam.get(p.teamId);
+      if (!list) { list = []; byTeam.set(p.teamId, list); }
+      list.push(p);
+    } else {
+      unassigned.push(p);
+    }
+  }
+
+  const overflowForCache: Person[] = [];
+  for (const [teamId, members] of byTeam) {
+    const team = w.teams[teamId]!;
+    const remaining = [...members];
+    for (const kind of kinds) {
+      for (let slot = 0; slot < (team.vehicles[kind] ?? 0) && remaining.length > 0; slot++) {
+        const key = `team:${team.id}:${kind}:${slot}`;
+        if (busy(w.vehicleFleet?.[key])) continue;
+        const carPos = w.vehicleFleet?.[key]?.pos ?? parkingSpot(w, base(w, gangId, remaining[0].pos), parkedSpots(w, key));
+        const eligible = remaining.filter((p) => fasterViaCar(p, carPos, to, kind));
+        if (!eligible.length) continue;
+        const riders = eligible.slice(0, VEHICLES[kind].capacity);
+        for (const r of riders) {
+          const idx = remaining.indexOf(r);
+          if (idx >= 0) remaining.splice(idx, 1);
+        }
+        const v = makeVehicle(w, key, kind, gangId, team.id, null, slot, riders[0].pos);
+        reserve(w, key, v, riders, to, null);
+      }
+    }
+    overflowForCache.push(...remaining);
+  }
+
+  // 2. Pool hoods at HQ (and crew hoods whose crew cars are all busy) may take free HQ `cache:` cars.
+  const cacheCandidates = [...unassigned, ...overflowForCache];
+  for (const kind of kinds) {
+    for (let slot = 0; slot < (gang.vehicles[kind] ?? 0) && cacheCandidates.length > 0; slot++) {
+      const key = `cache:${gangId}:${kind}:${slot}`;
+      if (busy(w.vehicleFleet?.[key])) continue;
+      const carPos = w.vehicleFleet?.[key]?.pos ?? parkingSpot(w, base(w, gangId, cacheCandidates[0].pos), parkedSpots(w, key));
+      const eligible = cacheCandidates.filter((p) => fasterViaCar(p, carPos, to, kind));
+      if (!eligible.length) continue;
+      const riders = eligible.slice(0, VEHICLES[kind].capacity);
+      for (const r of riders) {
+        const idx = cacheCandidates.indexOf(r);
+        if (idx >= 0) cacheCandidates.splice(idx, 1);
+      }
+      const v = makeVehicle(w, key, kind, gangId, null, null, slot, riders[0].pos);
+      reserve(w, key, v, riders, to, null);
+    }
+  }
+
+  for (const p of [...walkers, ...cacheCandidates]) {
+    p.inVehicle = false;
+    delete p.vehicleKey;
+    setDestination(w, p, to);
+  }
 }
 export function startStaffJourney(w:WorldState,p:Person,to:Vec2):void {
   const role=p.role==='accountant'?'accountant':'lawyer',kind=w.gangs[p.gangId!]?.staffVehicles?.[role];
@@ -242,7 +358,22 @@ export function sendHome(w:WorldState,p:Person):void {
   if(v&&p.inVehicle){v.returning=true;setDestination(w,vehicleDriver(w,p),parkingSpot(w,destination,parkedSpots(w,p.vehicleKey!)));}
   else if(p.role==='lawyer'||p.role==='accountant'){
     startStaffJourney(w,p,destination);const car=vehicleOf(w,p);if(car)car.returning=true;
-  }else {if(v)dismount(w,p);setDestination(w,p,destination);}
+  }else {
+    if(v)dismount(w,p);
+    // If a hood stepped out of an idle crew/cache car parked right nearby and is far from HQ, drive it back home.
+    if((p.role==='hood'||p.role==='lieutenant')&&!p.runMode&&!p.sprintLeg&&dist(p.pos,destination)>DRIVE_MIN_DISTANCE){
+      const nearbyIdle=Object.entries(w.vehicleFleet??{}).find(([,car])=>
+        car.gangId===p.gangId&&car.staffId==null&&(car.teamId==null||car.teamId===p.teamId)&&
+        !busy(car)&&!car.boarding&&dist(p.pos,car.pos)<=STRANDED_DISTANCE&&fasterViaCar(p,car.pos,destination,car.kind));
+      if(nearbyIdle){
+        const [carKey,car]=nearbyIdle;
+        reserve(w,carKey,car,[p],parkingSpot(w,destination,parkedSpots(w,carKey)),null);
+        car.returning=true;
+        return;
+      }
+    }
+    setDestination(w,p,destination);
+  }
 }
 /** Called after actual movement, also by tests that step the order system. */
 export function afterTransportStep(w:WorldState,p:Person,arrived:boolean):boolean {
@@ -298,7 +429,7 @@ export function reconcileTransport(w:WorldState):void {
     // drives it home, as one does for an abandoned truck.
     // Not at once: the man who left it there may want it again (an hour standing first).
     // (Out of the week it only waits: a load between weeks changed nothing.)
-    else if(v.teamId!=null&&!busy(v)&&!v.boarding&&stranded(w,v)){
+    else if(v.staffId==null&&!busy(v)&&!v.boarding&&stranded(w,v)){
       if(w.phase==='week'){
         const now=absoluteMinute(w);v.idleSince??=now;
         const courier=now-v.idleSince>=STRANDED_MINUTES?freeCourier(w,v):undefined;
@@ -351,7 +482,7 @@ export function resetWeekTransport(w:WorldState):void {
     // Left out on the streets: it is still there next week (fetched, or taken from where it stands).
     // One whose crew was still aboard when the week ran out comes home with them: they start the next
     // week at the office, and a car left across town was passed over, so a repeated order went on foot.
-    else if(v.teamId!=null&&stranded(w,v)&&!v.occupantIds.length){
+    else if(v.staffId==null&&stranded(w,v)&&!v.occupantIds.length){
       v.occupantIds=[];v.driverId=null;v.orderId=null;v.destination=null;v.boarding=false;v.returning=false;
       delete v.boardAfter;delete v.unloading;
     }

@@ -1112,6 +1112,8 @@ export interface SimMessage {
   text: string;
   pos: Vec2 | null;
   personId: ID | null;
+  /** Optional site associated with the report so View event opens its building dossier. */
+  buildingId?: ID | null;
 }
 
 export interface GameOptions {

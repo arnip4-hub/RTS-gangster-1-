@@ -89,7 +89,16 @@ function squealIfAbove200(w: WorldState, gang: Gang, owner: Person, building: Bu
   if (ownerSquealLevel(owner, gang.id, influence) <= 200) return;
   gang.evidence = Math.min(100, gang.evidence + 5);
   recordSqueal(w, gang.id, owner);
-  reportToGang(w, gang.id, 'police', `${owner.name} squealed to the police about your hoods.`, pos, owner.id);
+  reportToGang(
+    w,
+    gang.id,
+    'police',
+    `${owner.name} (${buildingName(w, building.id)}) squealed to the police about your hoods.`,
+    pos,
+    owner.id,
+    undefined,
+    building.id,
+  );
 }
 
 function actorSkill(actors: Person[], skills: (keyof Skills)[]): number {
@@ -649,7 +658,16 @@ function resolveTarget(
         if (payer) ensureOwnerRelative(w, rng, payer);
         refused(`${w.people[building.ownerPersonId ?? -1]?.name ?? 'The owner'} refused to pay.`, building);
         if (!hostile && payer && w.cityLayout?.original) squealIfAbove200(w, gang, payer, building, here);
-        reportToGang(w, gang.id, 'failed', `${placeName(w, building)} refused to pay protection.`, here, lead.id);
+        reportToGang(
+          w,
+          gang.id,
+          'failed',
+          `${payer ? `${payer.name} at ` : ''}${placeName(w, building)} refused to pay protection.`,
+          here,
+          payer?.id ?? lead.id,
+          undefined,
+          building.id,
+        );
         return;
       }
       if (building.protection.collectedWeek === w.week) {
@@ -947,6 +965,16 @@ function resolveTarget(
         if (!building.extortRefusedBy?.includes(gang.id)) (building.extortRefusedBy ??= []).push(gang.id);
         if (owner) ensureOwnerRelative(w, rng, owner);
         refused(`${placeName(w, building)} refused your protection.`, building);
+        reportToGang(
+          w,
+          gang.id,
+          'failed',
+          `${owner ? `${owner.name} at ` : ''}${placeName(w, building)} refused your protection demand.`,
+          here,
+          owner?.id ?? lead.id,
+          undefined,
+          building.id,
+        );
       }
       break;
     }

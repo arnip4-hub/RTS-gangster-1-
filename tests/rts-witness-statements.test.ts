@@ -176,4 +176,36 @@ describe('body discovery supplies a scene without a culprit', () => {
     expect(s.w.crimes.at(-1)).toMatchObject({ leadOnly: true, perpetratorId: 0, gangId: 0, reported: true });
     expect(s.w.crimes.at(-1)?.police?.suspectId).toBeUndefined();
   });
+
+  it('names the known site on police response alerts without revealing whether the owner snitched', () => {
+    const s = scene();
+    const site = Object.values(s.w.buildings).find(b => b.cls === 'commercial' && b.ownerPersonId != null && b.ownerGangId == null)!;
+    const owner = s.w.people[site.ownerPersonId!];
+    owner.name = 'Marco Bellini';
+    owner.status = 'active';
+    owner.buildingId = null;
+    owner.pos = buildingDoor(s.w, site);
+    s.actor.pos = { ...owner.pos };
+    const officer = s.w.people[s.w.policeIds[0]];
+    officer.status = 'active';
+    officer.buildingId = null;
+    officer.pos = { x: owner.pos.x + 250, y: owner.pos.y };
+
+    site.knowledge[s.gang.id] = 3;
+    const knownCrime = recordCrime(s.w, s.sim.rng, {
+      gangId: s.gang.id,
+      perpetratorId: s.actor.id,
+      type: 'extort',
+      pos: owner.pos,
+      buildingId: site.id,
+      victimId: owner.id,
+    });
+    s.w.minute = knownCrime.police!.statements[0].reportedAt!;
+    tickWitnessReports(s.w);
+    const knownMsg = s.w.messages.at(-1)!;
+    expect(knownMsg.text).toContain('Witnesses reported extortion at ');
+    expect(knownMsg.text).not.toContain('Marco Bellini');
+    expect(knownMsg.text).toContain('police are responding by car.');
+    expect(knownMsg.buildingId).toBe(site.id);
+  });
 });

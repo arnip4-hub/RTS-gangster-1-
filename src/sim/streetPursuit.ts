@@ -1,6 +1,6 @@
 import { WALK_SPEED } from './constants';
 import { clearDestination, setDestination } from './movement';
-import { alight } from './transport';
+import { alight, syncVehicle, vehicleDriver, vehicleOf } from './transport';
 import type { Person, Vec2, WorldState } from './types';
 import { roadPosition } from './vehicleNavigation';
 import { attackProfile, UNARMED, type Loadout } from './weapons';
@@ -38,6 +38,18 @@ export function replanPursuit(w: WorldState, p: Person, to: Vec2): void {
 export function prepareStreetPursuit(w: WorldState, p: Person, target: Person, range: number): boolean {
   const order = p.streetOrder!;
   const inReach = dist(p.pos,target.pos) <= range;
+  const car = vehicleOf(w, p);
+  if (car?.boarding) {
+    if (inReach) {
+      alight(w, p);
+      clearDestination(p);
+      return true;
+    }
+    car.destination = { ...target.pos };
+    order.pos = { ...target.pos };
+    if (!p.dest && dist(p.pos, car.pos) > 3) setDestination(w, p, car.pos);
+    return false;
+  }
   // Cars stop on the road. Finish the last leg on foot when the target cannot
   // be reached from there, and never try to punch someone from inside a car.
   if (p.inVehicle && ((inReach && range === UNARMED.range) ||
@@ -49,6 +61,11 @@ export function prepareStreetPursuit(w: WorldState, p: Person, target: Person, r
     clearDestination(p);
   }
   if (inReach) { clearDestination(p); return true; }
+  if (p.inVehicle && car && vehicleDriver(w, p) !== p) {
+    syncVehicle(w, car);
+    order.pos = { ...target.pos };
+    return false;
+  }
 
   if (!p.dest) {
     setDestination(w,p,target.pos);

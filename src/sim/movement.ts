@@ -51,7 +51,7 @@ export function applyLiveMovement<T>(w: WorldState, fraction: number, command: (
     // A car is drawn along the minute it has already driven, behind where it
     // is: it takes the new route from where it really is, at once, with no
     // part-minute owing (taking it back to the drawn place cost it a minute).
-    if (p.inVehicle && old.inVehicle) continue;
+    if (p.inVehicle) continue;
     if (!old.ridingTram) p.pos = old.visible;
     // Drawn from where he stands now, not along the step he had taken early.
     earlySteps.delete(p);
