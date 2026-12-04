@@ -1,12 +1,18 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Person, VehicleId, WorldState } from '../sim/types';
+import type { Person, VehicleId, VehicleTypeId, WorldState } from '../sim/types';
 
 /** Generous selection envelopes, in the same metres as the street layout. Geometry bounds are measured in the review harness. */
 export const VEHICLE_PROFILE: Record<VehicleId, { length: number; width: number; height: number; nose: number; lampY: number }> = {
   coupe: { length: 4.64, width: 1.86, height: 1.92, nose: 2.15, lampY: 0.91 },
   truck: { length: 5.54, width: 1.98, height: 2.43, nose: 2.61, lampY: 1.06 },
   speedster: { length: 4.54, width: 1.84, height: 1.42, nose: 2.10, lampY: 0.84 },
+};
+
+export const VEHICLE_PROFILE_BY_TYPE: Record<VehicleTypeId, { length: number; width: number; height: number; nose: number; lampY: number }> = {
+  ...VEHICLE_PROFILE,
+  hearse: { ...VEHICLE_PROFILE.truck },
+  fireEngine: { length: 6.10, width: 2.02, height: 2.08, nose: 2.86, lampY: 1.04 },
 };
 
 interface Part { geometry: THREE.BufferGeometry; color: number; paint?: boolean }
@@ -176,7 +182,8 @@ export function vehicleLightGeometry(): THREE.BufferGeometry {
 }
 
 /** Prefer the saved vehicle; legacy/review figures keep a deterministic fallback. */
-export function vehicleForPerson(world: WorldState, person: Person): VehicleId {
+export function vehicleForPerson(world: WorldState, person: Person): VehicleTypeId {
+  if (person.emergencyResponse?.vehicleKind) return person.emergencyResponse.vehicleKind;
   if(person.vehicleKey && world.vehicleFleet?.[person.vehicleKey])return world.vehicleFleet[person.vehicleKey].kind;
   if(person.role==='accountant'||person.role==='lawyer'){
     const kind=world.gangs?.[person.gangId!]?.staffVehicles?.[person.role];if(kind)return kind;

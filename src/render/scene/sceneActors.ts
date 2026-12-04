@@ -8,7 +8,7 @@ import { previewGoodsDelivery } from '../../sim/goodsDelivery';
 import { previewVehicle } from '../../sim/movement';
 import { specialistParticipants } from '../../sim/specialistJobs';
 import { atOffice, officeDoors, vehicleDriver } from '../../sim/transport';
-import type { ID, Person, Vec2, VehicleId, WorldState } from '../../sim/types';
+import type { ID, Person, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
 import { roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
 import { BurningPeople } from '../burningPeople';
@@ -41,7 +41,7 @@ import { streetSurfaceHeight } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import { TextureOwner } from '../textureOwnership';
 import { KERB_H, r01, rint } from '../util';
-import { CORONER_VEHICLE_PAINT, vehiclePaintFor } from '../vehicleLivery';
+import { CORONER_VEHICLE_PAINT, FIRE_ENGINE_PAINT, vehiclePaintFor } from '../vehicleLivery';
 import { vehicleForPerson } from '../vehicles';
 import { COAT_COLORS, MAX_AGENTS, VEHICLE_GROUND_CLEARANCE, type DriverEntry } from './sceneTypes';
 
@@ -127,7 +127,7 @@ export interface SceneActorsHost {
   personHalo: THREE.Mesh;
   groundReach(): number;
   wardrobeFor(person: Person): CharacterWardrobe | undefined;
-  vehicleProfile(kind: VehicleId): { width: number; height: number; length: number; nose: number; lampY: number };
+  vehicleProfile(kind: VehicleTypeId): { width: number; height: number; length: number; nose: number; lampY: number };
   pullIn(key: string, pos: { x: number; y: number }, standing: boolean, advance?: boolean): void;
 }
 
@@ -280,8 +280,18 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
     const pos = shuttle?.pos ?? (fell ? { ...fell } : previewStreetPosition(p, w, host.subMinute, host.taggedPreview));
     if (p.inVehicle && !shuttle) {
-      const driver = vehicleDriver(w, p);
-      host.pullIn(p.vehicleKey ?? `p${p.id}`, pos, !driver.dest, driver === p);
+      const fireCoRider =
+        p.emergencyResponse?.vehicleKind === 'fireEngine' &&
+        p.emergencyResponse.leadResponderId != null &&
+        p.emergencyResponse.leadResponderId !== p.id;
+      const driver = fireCoRider
+        ? w.people[p.emergencyResponse!.leadResponderId!] ?? p
+        : vehicleDriver(w, p);
+      const pullKey =
+        p.emergencyResponse?.vehicleKind === 'fireEngine'
+          ? `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`
+          : p.vehicleKey ?? `p${p.id}`;
+      host.pullIn(pullKey, pos, !driver.dest, driver === p);
     }
     const inTaggedView = host.tagged.contains(pos.x, pos.y);
     if (!inTaggedView && (Math.abs(pos.x - cx) > reach || Math.abs(pos.y - cz) > reach)) continue;
@@ -413,6 +423,18 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         if (nozzle) host.emergencyHoses?.push(nozzle, response.lookAt, surface, action.time);
       }
       if (visibleIds.has(p.id)) host.characterDetailStats[detailed ? 'detailed' : 'simplified']++;
+    } else if (vehicle === 'fireEngine') {
+      const isLead = p.emergencyResponse?.leadResponderId == null || p.emergencyResponse.leadResponderId === p.id;
+      const side = isLead ? -0.34 : 0.34;
+      const fwd = 0.22;
+      host.dummy.position.set(
+        pos.x + Math.sin(facing) * fwd + Math.cos(facing) * side,
+        surface + 0.14,
+        pos.y + Math.cos(facing) * fwd - Math.sin(facing) * side,
+      );
+      host.dummy.scale.setScalar(0.95);
+      host.dummy.updateMatrix();
+      host.actors.push(p, host.dummy.matrix, host.colorScratch, 0, -1, undefined, host.wardrobeFor(p));
     } else if (vehicle === 'speedster' && !host.sculptModelsActive) {
       host.dummy.position.set(pos.x - Math.sin(facing) * 0.72, surface - 0.1, pos.y - Math.cos(facing) * 0.72);
       host.dummy.scale.setScalar(1);
@@ -438,7 +460,43 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       (p.status === 'arrested' ? host.arrestMarks : host.waitMarks).push(host.dummy.matrix);
     }
     const carPaint = (driving || shuttle) ? vehiclePaintFor(p.vehicleKey ?? `p${p.id}`, p.vehicleKey ? undefined : p.role) : hex;
-    if (driving && (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
+    if (p.emergencyResponse?.vehicleKind === 'fireEngine') {
+      const isFireLead = p.emergencyResponse.leadResponderId == null || p.emergencyResponse.leadResponderId === p.id;
+      if (isFireLead) {
+        const fireKey = `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`;
+        if (driving) {
+          const pulled = host.pulledIn.get(fireKey) ?? 0;
+          host.drivers.push({
+            x: pos.x,
+            z: pos.y,
+            facing,
+            hex: FIRE_ENGINE_PAINT,
+            kind: 'fireEngine',
+            role: 'firefighter',
+            moving: pulled === 0 && !!p.dest,
+            carKey: fireKey,
+            emergency: p.emergencyResponse.stage === 'approaching',
+            pullingIn: pulled > 0.05 && pulled < 0.95,
+          });
+        } else if (p.emergencyResponse.stage === 'working' && p.emergencyResponse.curbSpot) {
+          const parkedPos = { x: p.emergencyResponse.curbSpot.x, y: p.emergencyResponse.curbSpot.y };
+          host.pullIn(fireKey, parkedPos, true);
+          const parkedPull = host.pulledIn.get(fireKey) ?? 1;
+          host.drivers.push({
+            x: parkedPos.x,
+            z: parkedPos.y,
+            facing: p.emergencyResponse.parkedFacing ?? roadHeading(w, p.emergencyResponse.curbSpot),
+            hex: FIRE_ENGINE_PAINT,
+            kind: 'fireEngine',
+            role: 'firefighter',
+            moving: false,
+            carKey: fireKey,
+            emergency: true,
+            pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
+          });
+        }
+      }
+    } else if (driving && (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
       const carKey = p.vehicleKey ?? `p${p.id}`;
       const pulled = host.pulledIn.get(carKey) ?? 0;
       host.drivers.push({

@@ -3723,6 +3723,59 @@
             ]
           }
         },
+        "vehicleKind": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "hearse"
+              },
+              {
+                "literal": "fireEngine"
+              }
+            ]
+          }
+        },
+        "leadResponderId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "curbSpot": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        },
+        "stationRoad": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        },
+        "parkedFacing": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "homeBuildingId": {
           "optional": true,
           "shape": {

@@ -19,6 +19,9 @@ export const VEHICLE_PAINTS = [
 export const POLICE_VEHICLE_PAINT = 0x26364b;
 export const FEDERAL_VEHICLE_PAINT = 0x23272c;
 export const CORONER_VEHICLE_PAINT = 0x1c1e23;
+export const FIRE_ENGINE_PAINT = 0xa81c1c;
+export const FIRE_ENGINE_TRIM_PAINT = 0xd8ae48;
+export const FIRE_ENGINE_CHARCOAL_PAINT = 0x222428;
 export const TAXI_VEHICLE_PAINT = 0xd69a24;
 export const POLICE_DOOR_PAINT = 0xd8d0bc;
 export const TRUCK_CANVAS_PAINTS = [0x5c6344, 0xa48d6e, 0x6b5344, 0x4e5647] as const;
@@ -40,6 +43,7 @@ export function truckCanvasPaint(identity: string | number): number {
 
 /** A stable car key survives a driver or passenger change and a save reload. */
 export function vehiclePaintFor(identity: string | number, role?: PersonRole): number {
+  if (role === 'firefighter') return FIRE_ENGINE_PAINT;
   if (role === 'police' || role === 'policeChief') return POLICE_VEHICLE_PAINT;
   if (role === 'fbi' || role === 'fbiHead') return FEDERAL_VEHICLE_PAINT;
   return VEHICLE_PAINTS[stableHash(identity) % VEHICLE_PAINTS.length].color;

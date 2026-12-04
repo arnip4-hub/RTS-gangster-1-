@@ -1,4 +1,5 @@
 import { DRIVE_MIN_DISTANCE, DRIVE_SPEED, movementScale, ORDERS, VEHICLES, WALK_SPEED } from './constants';
+import { municipalResponderSpeedMultiplier } from './data/vehicles';
 import { stampedMinute } from './calendar';
 import { hash32 } from './hash';
 import { cargoWarehouse, routeCargoReturn, unloadCargo } from './cargo';
@@ -57,6 +58,10 @@ export function transportSpeed(p: Person, w?: WorldState): number {
   // Someone sent after a person on foot or placed in Run Mode hurries, so an
   // ambling target cannot hold a lead at walking pace.
   if (!p.inVehicle) return (isPersonRunningOnFoot(p, w) ? WALK_SPEED * SPRINT_PACE : WALK_SPEED) * pace;
+  const municipalMult = municipalResponderSpeedMultiplier(p);
+  if (municipalMult != null) {
+    return DRIVE_SPEED * municipalMult * (0.85 + p.skills.driving * 0.1) * pace;
+  }
   const v = vehicleOf(w,p), driver = v?.driverId == null ? p : w?.people[v.driverId] ?? p;
   const kind = v?.kind ?? (p.role === 'accountant' || p.role === 'lawyer' ?
     w?.gangs[p.gangId!]?.staffVehicles?.[p.role] : null);

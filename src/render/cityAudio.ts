@@ -28,6 +28,8 @@ export interface ResponderAudioSource {
   vx?: number;
   vz?: number;
   inVehicle: boolean;
+  /** Optional responder kind; defaults to 'police' when omitted. */
+  kind?: 'police' | 'fbi' | 'fireEngine';
   /** True when an on-foot officer is actively pursuing/searching for a suspect. */
   pursuingFoot?: boolean;
 }
@@ -461,26 +463,28 @@ export class CityAudio {
     }
     streetSound.updateVehicles?.(vehicleVoices, nearestTram, zoom, running, fast);
 
-    // Spatial 1920s mechanical coaster siren & foot-officer brass pursuit whistle.
+    // Spatial 1920s mechanical coaster siren, clanging brass fire bell, & foot-officer brass pursuit whistle.
     if (!running || fast) {
       streetSound.updateSiren?.(null, delta, running, fast);
+      streetSound.updateFireBell?.(null, delta, running, fast);
       return;
     }
 
     const responderList = sceneDetails?.responderList;
     if (responderList) {
-      let bestVehicle: { key: string; gain: number; pan: number; doppler: number } | null = null;
+      let bestSirenVehicle: { key: string; gain: number; pan: number; doppler: number } | null = null;
+      let bestFireBellVehicle: { key: string; gain: number; pan: number; doppler: number } | null = null;
       for (const r of responderList) {
         const { gain, pan } = place(r.x, r.z);
         if (gain < 0.015) continue;
         if (r.inVehicle) {
-          if (!bestVehicle || gain > bestVehicle.gain) {
-            bestVehicle = {
-              key: `resp:${r.id}`,
-              gain,
-              pan,
-              doppler: computeDoppler(r.x, r.z, r.vx ?? 0, r.vz ?? 0, target),
-            };
+          const doppler = computeDoppler(r.x, r.z, r.vx ?? 0, r.vz ?? 0, target);
+          if (r.kind === 'fireEngine') {
+            if (!bestFireBellVehicle || gain > bestFireBellVehicle.gain) {
+              bestFireBellVehicle = { key: `fire:${r.id}`, gain, pan, doppler };
+            }
+          } else if (!bestSirenVehicle || gain > bestSirenVehicle.gain) {
+            bestSirenVehicle = { key: `resp:${r.id}`, gain, pan, doppler };
           }
         } else if (r.pursuingFoot && zoom >= MIN_STREET_AUDIO_ZOOM && gain >= 0.06) {
           const prevWhistle = this.whistledOfficers.get(r.id) ?? -Infinity;
@@ -491,11 +495,14 @@ export class CityAudio {
           }
         }
       }
-      streetSound.updateSiren?.(bestVehicle, delta, running, fast);
+      streetSound.updateSiren?.(bestSirenVehicle, delta, running, fast);
+      streetSound.updateFireBell?.(bestFireBellVehicle, delta, running, fast);
     } else if (responders > 0) {
       streetSound.updateSiren?.({ key: 'responder', gain: 0.6 * near, pan: 0, doppler: 1 }, delta, running, fast);
+      streetSound.updateFireBell?.(null, delta, running, fast);
     } else {
       streetSound.updateSiren?.(null, delta, running, fast);
+      streetSound.updateFireBell?.(null, delta, running, fast);
     }
   }
 }

@@ -13,9 +13,11 @@ import { playSample, sample, type SampleName } from './samples';
 import {
   synthesizeCarSpeed,
   synthesizeCoasterSirenOneShot,
+  synthesizeFireBellClang,
   synthesizePoliceWhistle,
   synthesizeTramBell,
   VehicleAudioPool,
+  type FireBellTargetInput,
   type SirenTargetInput,
   type TramVoiceInput,
   type VehicleVoiceInput,
@@ -246,6 +248,13 @@ export const streetSound = {
     synthesizePoliceWhistle(r, voice(r, 1, pan, 0.42), gain);
   },
 
+  /** Single cast-brass 1920s fire-engine bell clang through street reverb. */
+  fireBell(gain: number, pan: number, doppler = 1): void {
+    const r = ready();
+    if (!r || gain < 0.01) return;
+    synthesizeFireBellClang(r, voice(r, 1, pan, 0.44), gain * 0.42, doppler, true);
+  },
+
   /** Update pooled 1920s vehicle engines (max 4 nearest) and nearby tram rolling rumble. */
   updateVehicles(
     vehicles: readonly VehicleVoiceInput[],
@@ -271,6 +280,18 @@ export const streetSound = {
     vehiclePool.updateSiren(r, target, dt, running, fast);
   },
 
+  /** Update spatially tracked 1920s rapid clanging brass fire-engine bell. */
+  updateFireBell(
+    target: FireBellTargetInput | null,
+    dt: number,
+    running: boolean,
+    fast: boolean,
+  ): void {
+    const r = ready();
+    if (!r) return;
+    vehiclePool.updateFireBell(r, target, dt, running, fast);
+  },
+
   /** Active pooled vehicle engine voice count (0..4). */
   activeVehicleVoices(): number {
     return vehiclePool.activeVehicleCount;
@@ -279,6 +300,11 @@ export const streetSound = {
   /** Current mechanical siren status for diagnostics/tests. */
   sirenStatus(): { active: boolean; gain: number; pan: number } {
     return vehiclePool.sirenState;
+  },
+
+  /** Current clanging brass fire-bell status for diagnostics/tests. */
+  fireBellStatus(): { active: boolean; gain: number; pan: number; strikes: number } {
+    return vehiclePool.fireBellState;
   },
 
   /** Update muffled 1920s nightlife spillover (`speakeasy`, `jazzClub`, `whorehouse`/`brothel`) on `ambienceGain`. */
@@ -327,6 +353,7 @@ export const streetSound = {
     if (traffic <= 0) {
       vehiclePool.updateVehicles(r, [], null, 0, false, fast);
       vehiclePool.updateSiren(r, null, dt, false, fast);
+      vehiclePool.updateFireBell(r, null, dt, false, fast);
       nightlifeController.update(r.ctx, r.ambience, null, dt, false, fast);
     }
 

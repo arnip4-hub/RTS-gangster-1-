@@ -341,9 +341,19 @@ export interface EmergencyResponse {
   week:number; buildingId:ID|null; startMinute:number; untilMinute:number;
   kind:'police'|'fire'|'reporter'; stage:'approaching'|'working'|'returning';
   target:Vec2; lookAt:Vec2; home:Vec2; arrivedMinute?:number;
-  /** A live witness call uses the normal road/traffic movement model. */
+  /** A live witness call or municipal rig uses the normal road/traffic movement model. */
   vehicle?: boolean;
-  /** The officer's home to re-enter after the call, if he was dispatched at night. */
+  /** Municipal responder vehicle kind (e.g. 'fireEngine'). */
+  vehicleKind?: MunicipalVehicleId;
+  /** Lead driver ID when a crew shares one responder rig; co-riders travel with the lead driver. */
+  leadResponderId?: ID;
+  /** Curbside road spot where the responder rig parks outside the incident site. */
+  curbSpot?: Vec2;
+  /** Road spot outside the station bay for outbound launch and return entry. */
+  stationRoad?: Vec2;
+  /** Facing angle (`atan2(dx, dy)`) of the parked rig along the street frontage. */
+  parkedFacing?: number;
+  /** The officer's or firefighter's home/station to re-enter after the call. */
   homeBuildingId?: ID;
   crimeId?: ID;
   rescueCaptiveId?: ID;
@@ -709,6 +719,8 @@ export interface Team {
 
 export type WeaponId = 'pistol' | 'shotgun' | 'rifle' | 'tommy' | 'twinPistols' | 'explosives';
 export type VehicleId = 'coupe' | 'truck' | 'speedster';
+export type MunicipalVehicleId = 'hearse' | 'fireEngine';
+export type VehicleTypeId = VehicleId | MunicipalVehicleId;
 
 /** Lazily materialized from the team's inventory; one entry is one car. */
 export interface GoodsDelivery {

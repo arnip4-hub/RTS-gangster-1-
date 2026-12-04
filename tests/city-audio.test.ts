@@ -4,6 +4,7 @@ import * as THREE from 'three';
 const calls: { kind: string; gain: number; pan: number }[] = [];
 let lastVehicles: { key: string; gain: number; pan: number }[] = [];
 let lastSirenTarget: { key: string; gain: number; pan: number; doppler: number } | null = null;
+let lastFireBellTarget: { key: string; gain: number; pan: number; doppler: number } | null = null;
 let lastNightlife: { buildingId?: number; proximity: number; pan: number; indoorsDuck: boolean } | null = null;
 
 vi.mock('../src/audio/streetSound', () => ({
@@ -17,6 +18,7 @@ vi.mock('../src/audio/streetSound', () => ({
     carSpeed: (gain: number, pan: number) => calls.push({ kind: 'carSpeed', gain, pan }),
     tramBell: (gain: number, pan: number) => calls.push({ kind: 'tramBell', gain, pan }),
     policeWhistle: (gain: number, pan: number) => calls.push({ kind: 'policeWhistle', gain, pan }),
+    fireBell: (gain: number, pan: number) => calls.push({ kind: 'fireBell', gain, pan }),
     siren: (gain: number, pan: number) => calls.push({ kind: 'siren', gain, pan }),
     setBeds: () => {},
     updateVehicles: (vehicles: { key: string; gain: number; pan: number }[]) => {
@@ -24,6 +26,9 @@ vi.mock('../src/audio/streetSound', () => ({
     },
     updateSiren: (target: { key: string; gain: number; pan: number; doppler: number } | null) => {
       lastSirenTarget = target;
+    },
+    updateFireBell: (target: { key: string; gain: number; pan: number; doppler: number } | null) => {
+      lastFireBellTarget = target;
     },
     updateNightlife: (spillover: { buildingId?: number; proximity: number; pan: number; indoorsDuck: boolean } | null) => {
       lastNightlife = spillover;
@@ -33,6 +38,7 @@ vi.mock('../src/audio/streetSound', () => ({
 
 const { CityAudio } = await import('../src/render/cityAudio');
 const { NightlifeSpilloverController } = await import('../src/audio/nightlifeSpillover');
+const { VehicleAudioPool } = await import('../src/audio/vehicleAudio');
 const { presentAttack, presentBuildingEffect } = await import('../src/sim/presentationEvents');
 
 function setup() {
@@ -297,5 +303,79 @@ describe('the city heard from the camera', () => {
 
     ctrl.dispose();
     expect(ctrl.status.active).toBe(false);
+  });
+
+  it('routes outbound fireEngine responders to spatial clanging brass fire-bell audio without traffic horns and silences when parked or fast-forwarding', () => {
+    const { world, camera, target, audio } = setup();
+    calls.length = 0;
+
+    // Outbound fireEngine approaching from the left: activates spatial fire bell, NOT police coaster siren, and fires zero horns.
+    audio.update(world, camera, target, 60, 1, 0.05, true, false, [], 1, {
+      vehicles: [{ key: 'fireEngine:77', kind: 'fireEngine', x: -24, z: 24, vx: 8.2, vz: -8.2, speed: 1.32 }],
+      responderList: [{ id: 77, x: -24, z: 24, vx: 8.2, vz: -8.2, inVehicle: true, kind: 'fireEngine' }],
+    });
+    expect(lastFireBellTarget).not.toBeNull();
+    expect(lastFireBellTarget!.pan).toBeLessThan(0);
+    expect(lastFireBellTarget!.doppler).toBeGreaterThan(1);
+    expect(lastSirenTarget).toBeNull();
+    expect(calls.filter((c) => c.kind === 'horn')).toEqual([]);
+
+    // Parked at the fire scene (`inVehicle: false`) or fast-forwarding -> fire bell silences immediately.
+    audio.update(world, camera, target, 60, 1, 0.05, true, false, [], 0, {
+      responderList: [{ id: 77, x: -24, z: 24, inVehicle: false, kind: 'fireEngine' }],
+    });
+    expect(lastFireBellTarget).toBeNull();
+
+    audio.update(world, camera, target, 60, 1, 0.05, true, true, [], 1, {
+      responderList: [{ id: 77, x: 20, z: -20, inVehicle: true, kind: 'fireEngine' }],
+    });
+    expect(lastFireBellTarget).toBeNull();
+
+    // Verify VehicleAudioPool synthesizes rapid ~4.1 strikes/sec resonant brass bell clangs (780 / 1690 / 2420 Hz) and stops when parked.
+    const oscFreqs: number[] = [];
+    const makeParam = (onSet?: (v: number) => void) => ({
+      value: 0,
+      setValueAtTime: vi.fn((v: number) => onSet?.(v)),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn((v: number) => onSet?.(v)),
+    });
+    const mockRig = {
+      ctx: {
+        currentTime: 5,
+        createGain: () => ({ gain: makeParam(), connect: vi.fn((d: unknown) => d), disconnect: vi.fn() }),
+        createStereoPanner: () => ({ pan: makeParam(), connect: vi.fn((d: unknown) => d), disconnect: vi.fn() }),
+        createBiquadFilter: () => ({ type: 'bandpass', frequency: makeParam(), Q: { value: 1 }, connect: vi.fn((d: unknown) => d), disconnect: vi.fn() }),
+        createBufferSource: () => ({ buffer: null, loop: false, connect: vi.fn((d: unknown) => d), start: vi.fn(), stop: vi.fn() }),
+        createOscillator: () => ({
+          type: 'sine',
+          frequency: makeParam((hz) => oscFreqs.push(Math.round(hz))),
+          connect: vi.fn((d: unknown) => d),
+          start: vi.fn(),
+          stop: vi.fn(),
+        }),
+      } as unknown as AudioContext,
+      dry: {} as GainNode,
+      wet: {} as GainNode,
+      noise: {} as AudioBuffer,
+    };
+
+    const pool = new VehicleAudioPool();
+    for (let step = 0; step < 20; step++) {
+      pool.updateFireBell(mockRig, { key: 'fire:77', gain: 0.85, pan: 0.45, doppler: 1 }, 0.05, true, false);
+    }
+    expect(pool.fireBellState.active).toBe(true);
+    expect(pool.fireBellState.pan).toBeCloseTo(0.45, 5);
+    expect(pool.fireBellState.strikes).toBeGreaterThanOrEqual(4);
+    expect(pool.fireBellState.strikes).toBeLessThanOrEqual(6);
+    expect(oscFreqs).toContain(780);
+    expect(oscFreqs).toContain(1690);
+    expect(oscFreqs).toContain(2420);
+
+    const strikesBeforePark = pool.fireBellState.strikes;
+    pool.updateFireBell(mockRig, null, 0.05, true, false);
+    expect(pool.fireBellState.active).toBe(false);
+    expect(pool.fireBellState.strikes).toBe(strikesBeforePark);
+    pool.dispose();
   });
 });

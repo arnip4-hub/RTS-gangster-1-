@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { VehicleId } from '../sim/types';
+import type { VehicleTypeId } from '../sim/types';
 
 interface PaintSample { r: number; g: number; b: number }
 interface VehicleSize { length: number; width: number; height: number }
@@ -27,12 +27,19 @@ export function vehiclePaintPixels(texture: THREE.Texture | null): Pixels | null
 /** The delivered one-material bodies also contain tyres, windows and trim.
  * Restrict repainting to coachwork, with the source atlas protecting chrome
  * and the sports car's authored red panels. Coordinates are normalized metres. */
-export function vehicleBodyPaintWeight(kind: VehicleId, size: VehicleSize,
+export function vehicleBodyPaintWeight(kind: VehicleTypeId, size: VehicleSize,
   point: THREE.Vector3, normal: THREE.Vector3, materialName: string, sample?: PaintSample): number {
   const name = materialName.toLowerCase();
-  if (/glass|window|clean-roof/.test(name)) return 0;
+  if (/glass|window|clean-roof|brass|ladder|hose/.test(name)) return 0;
   if (/repaired-coachwork/.test(name)) return 1;
   const { length, width, height } = size, { x, y, z } = point;
+  if (kind === 'fireEngine') {
+    // Protect running boards/tyres below belt, upper ladders/brass bell/hoses, and front brass radiator face.
+    if (y < height * 0.24 || y > height * 0.68) return 0;
+    if (x > length * 0.44 && normal.x > 0.55) return 0;
+    if (Math.abs(z) > width * 0.44) return 0;
+    return 1;
+  }
   // The coupe's side panes extend lower than its door-top UV highlights.
   // Keep the narrow cabin above the belt line in its authored dark finish;
   // luminance alone cannot distinguish its near-black glass from body paint.
@@ -70,7 +77,7 @@ export function vehicleBodyPaintWeight(kind: VehicleId, size: VehicleSize,
   return 1;
 }
 
-export function prepareVehicleBodyPaint(geometry: THREE.BufferGeometry, kind: VehicleId,
+export function prepareVehicleBodyPaint(geometry: THREE.BufferGeometry, kind: VehicleTypeId,
   size: VehicleSize, material: THREE.Material | THREE.Material[], pixels: Pixels | null): void {
   const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal'), uv = geometry.getAttribute('uv');
   const source = Array.isArray(material) ? material[0] : material;
@@ -102,7 +109,7 @@ export interface VehiclePaintOptions {
 
 /** Clone ownership stays with the vehicle layer. Instance colours are carried
  * separately from vertex colours so they cannot tint glass, tyres or chrome. */
-export function paintedVehicleMaterial(source: THREE.Material, kind?: VehicleId, size?: VehicleSize,
+export function paintedVehicleMaterial(source: THREE.Material, kind?: VehicleTypeId, size?: VehicleSize,
   options: VehiclePaintOptions = {}): THREE.Material {
   const finish = options.finish ?? 'illustrated';
   // The preparation-only reference is a live Texture. Material.copy normally

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BLOCK_SIZE } from '../../sim/constants';
-import type { Block, ID, PersonRole, VehicleId } from '../../sim/types';
+import type { Block, ID, PersonRole, VehicleTypeId } from '../../sim/types';
 import { InstancePool } from '../pool';
 import { riverCrossing } from '../riverBanks';
 import { PAVE_W, rint } from '../util';
@@ -48,7 +48,7 @@ export interface DriverEntry {
   z: number;
   facing: number;
   hex: number;
-  kind: VehicleId;
+  kind: VehicleTypeId;
   role?: PersonRole;
   delivery?: boolean;
   moving?: boolean;

@@ -3,7 +3,7 @@ import { streetSound } from '../audio/streetSound';
 import { cityStreetInset } from '../sim/cityLayout';
 import { CELL } from '../sim/constants';
 import { MAX_CARS } from '../sim/traffic';
-import type { Building, ID, Person, VehicleId, WorldState } from '../sim/types';
+import type { Building, ID, Person, VehicleTypeId, WorldState } from '../sim/types';
 import { yieldForInput } from '../yieldForInput';
 import { yieldForPaint } from '../yieldForPaint';
 import { ActorLayer, ActorMotion } from './actorLayer';
@@ -85,7 +85,7 @@ import { TaggedView, TaggedViews, type TaggedViewRect } from './taggedView';
 import { TextureOwner } from './textureOwnership';
 import { cityTextures, loadIllustratedCityArt, type CityArt, type CityTextures } from './textures';
 import { KERB_H, paveWidth } from './util';
-import { VEHICLE_PROFILE, vehicleForPerson } from './vehicles';
+import { VEHICLE_PROFILE_BY_TYPE, vehicleForPerson } from './vehicles';
 import { VIEW_ZOOM } from './viewModes';
 import { waitForGpu } from './waitForGpu';
 
@@ -249,6 +249,8 @@ export class CityRenderer implements
   sedans!: InstancePool;
   trucks!: InstancePool;
   hearses!: InstancePool;
+  fireEnginesHigh!: InstancePool;
+  fireEnginesLod!: InstancePool;
   speedsters!: InstancePool;
   headlamps!: InstancePool;
   taillights!: InstancePool;
@@ -597,6 +599,8 @@ export class CityRenderer implements
     this.sedans = built.sedans;
     this.trucks = built.trucks;
     this.hearses = built.hearses;
+    this.fireEnginesHigh = built.fireEnginesHigh;
+    this.fireEnginesLod = built.fireEnginesLod;
     this.speedsters = built.speedsters;
     this.headlamps = built.headlamps;
     this.taillights = built.taillights;
@@ -631,6 +635,8 @@ export class CityRenderer implements
     this.sedans.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     this.trucks.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     this.hearses.mesh.visible = this.streetsOpen;
+    this.fireEnginesHigh.mesh.visible = this.streetsOpen;
+    this.fireEnginesLod.mesh.visible = this.streetsOpen;
     this.speedsters.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     const fittings = this.streetsOpen;
     if (this.taxiSigns) this.taxiSigns.mesh.visible = fittings;
@@ -721,8 +727,11 @@ export class CityRenderer implements
     refreshSceneAgents(this);
   }
 
-  vehicleProfile(kind: VehicleId) {
-    return (this.sculptModelsActive ? SCULPT_VEHICLE_PROFILE : VEHICLE_PROFILE)[kind];
+  vehicleProfile(kind: VehicleTypeId) {
+    if (this.sculptModelsActive && (kind === 'coupe' || kind === 'truck' || kind === 'speedster')) {
+      return SCULPT_VEHICLE_PROFILE[kind];
+    }
+    return VEHICLE_PROFILE_BY_TYPE[kind];
   }
 
   pullIn(key: string, pos: { x: number; y: number }, standing: boolean, advance = true): void {
@@ -1040,6 +1049,9 @@ export class CityRenderer implements
         const p = this.world.people[id];
         if (!p) continue;
         const r = p.emergencyResponse;
+        if (r?.vehicleKind === 'fireEngine' && r.leadResponderId != null && r.leadResponderId !== p.id) {
+          continue;
+        }
         const emergencyApproaching = !!(r && r.week === this.world.week && r.stage === 'approaching' && r.kind !== 'reporter');
         const arrestTask = p.policeTask?.kind === 'arrest' && (p.policeTask.phase === 'travelling' || p.policeTask.phase === 'searching')
           ? p.policeTask
@@ -1047,19 +1059,25 @@ export class CityRenderer implements
         const isResponderRole = p.role === 'police' || p.role === 'policeChief' || p.role === 'fbi';
         if (!emergencyApproaching && !(arrestTask && isResponderRole)) continue;
         const pos = previewStreetPosition(p, this.world, this.subMinute, this.taggedPreview);
-        const inVehicle = !!p.inVehicle || !!(emergencyApproaching && r?.vehicle);
-        const goal = p.dest ?? r?.target ?? arrestTask?.target;
+        const isFireEngine = emergencyApproaching && r?.vehicleKind === 'fireEngine';
+        const inVehicle = isFireEngine || !!p.inVehicle || !!(emergencyApproaching && r?.vehicle);
+        const goal = p.dest ?? r?.curbSpot ?? r?.target ?? arrestTask?.target;
         let vx = 0, vz = 0;
         if (goal) {
           const dx = goal.x - pos.x, dz = goal.y - pos.y, len = Math.hypot(dx, dz);
           if (len > 0.1) {
-            const speed = inVehicle ? 7.5 : 2.1;
+            const speed = isFireEngine ? 8.2 : inVehicle ? 7.5 : 2.1;
             vx = (dx / len) * speed;
             vz = (dz / len) * speed;
           }
         }
+        const kind: ResponderAudioSource['kind'] = isFireEngine
+          ? 'fireEngine'
+          : p.role === 'fbi'
+            ? 'fbi'
+            : 'police';
         const pursuingFoot = !inVehicle && (p.role === 'police' || p.role === 'policeChief') && !!p.dest;
-        responderList.push({ id: p.id, x: pos.x, z: pos.y, vx, vz, inVehicle, pursuingFoot });
+        responderList.push({ id: p.id, x: pos.x, z: pos.y, vx, vz, inVehicle, kind, pursuingFoot });
       }
       this.cityAudio.update(
         this.world,
@@ -1255,6 +1273,8 @@ export class CityRenderer implements
       this.sedans,
       this.trucks,
       this.hearses,
+      this.fireEnginesHigh,
+      this.fireEnginesLod,
       this.speedsters,
       this.headlamps,
       this.taillights,

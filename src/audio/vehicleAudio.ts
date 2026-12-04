@@ -19,7 +19,7 @@ export interface StreetRigEndpoints {
   noise: AudioBuffer;
 }
 
-export type VehicleAudioKind = VehicleId | 'hearse';
+export type VehicleAudioKind = VehicleId | 'hearse' | 'fireEngine';
 
 export interface VehicleVoiceInput {
   key: string;
@@ -40,6 +40,13 @@ export interface TramVoiceInput {
 }
 
 export interface SirenTargetInput {
+  key: string;
+  gain: number;
+  pan: number;
+  doppler: number;
+}
+
+export interface FireBellTargetInput {
   key: string;
   gain: number;
   pan: number;
@@ -158,6 +165,23 @@ const ENGINE_PROFILES: Record<VehicleAudioKind, EngineProfile> = {
     fundLevel: 0.52,
     bodyLevel: 0.34,
   },
+  // 1920s Municipal Pumper-Ladder Fire Engine: big-bore 6-cylinder roar (~23-45 Hz) + pump gear rattle
+  fireEngine: {
+    baseHz: 23,
+    spanHz: 22,
+    fundWave: 'sawtooth',
+    bodyWave: 'triangle',
+    bodyRatio: 1.5,
+    cutoffBase: 175,
+    cutoffSpan: 285,
+    filterQ: 2.1,
+    puffRatio: 0.5,
+    puffAmount: 0.3,
+    rattleFreq: 760,
+    rattleLevel: 0.065,
+    fundLevel: 0.5,
+    bodyLevel: 0.36,
+  },
   // 1920s Speedster: smoother, throatier 6/8-cylinder purr (~38-72 Hz) with warm harmonic drive
   speedster: {
     baseHz: 38,
@@ -189,6 +213,11 @@ export class VehicleAudioPool {
   private activeCount = 0;
   private lastSirenPan = 0;
   private lastSirenGain = 0;
+  private lastFireBellPan = 0;
+  private lastFireBellGain = 0;
+  private fireBellTimer = 0;
+  private fireBellAccent = false;
+  private fireBellStrikes = 0;
 
   /** Number of currently audible pooled vehicle engine voices (0..4). */
   get activeVehicleCount(): number {
@@ -201,6 +230,16 @@ export class VehicleAudioPool {
       active: this.lastSirenGain > 0.005,
       gain: this.lastSirenGain,
       pan: this.lastSirenPan,
+    };
+  }
+
+  /** Latest active fire-engine brass bell state for inspection/tests. */
+  get fireBellState(): { active: boolean; gain: number; pan: number; strikes: number } {
+    return {
+      active: this.lastFireBellGain > 0.005,
+      gain: this.lastFireBellGain,
+      pan: this.lastFireBellPan,
+      strikes: this.fireBellStrikes,
     };
   }
 
@@ -538,6 +577,73 @@ export class VehicleAudioPool {
     this.lastSirenGain = gain;
   }
 
+  /**
+   * Update spatially tracked 1920s rapid clanging brass fire bell (~4.1 strikes/sec
+   * pull-cord cadence) while a `'fireEngine'` is driving outbound. Silences immediately
+   * when parked on scene (`working`), returning, paused, or fast-forwarding.
+   */
+  updateFireBell(
+    rig: StreetRigEndpoints,
+    target: FireBellTargetInput | null,
+    dt: number,
+    running: boolean,
+    fast: boolean,
+  ): void {
+    const step = Math.max(0, Math.min(0.12, dt));
+    if (!target || !running || fast || target.gain < 0.01) {
+      this.lastFireBellGain = 0;
+      this.fireBellTimer = 0;
+      this.fireBellAccent = false;
+      return;
+    }
+
+    const wasActive = this.lastFireBellGain > 0.005;
+    const pan = clampPan(target.pan);
+    const doppler = Math.max(0.88, Math.min(1.14, target.doppler));
+    const gain = Math.min(0.42, target.gain * 0.38);
+    this.lastFireBellPan = pan;
+    this.lastFireBellGain = gain;
+
+    if (!wasActive) {
+      this.fireBellTimer = 0;
+      this.fireBellAccent = true;
+      this.triggerSpatialFireBellClang(rig, gain, pan, doppler, true);
+      return;
+    }
+
+    this.fireBellTimer += step;
+    // Alternating pull-cord / rebound clapper interval: 0.228s + 0.256s -> ~4.13 strikes/sec.
+    const interval = this.fireBellAccent ? 0.228 : 0.256;
+    if (this.fireBellTimer >= interval) {
+      this.fireBellTimer = Math.min(this.fireBellTimer - interval, 0.06);
+      this.fireBellAccent = !this.fireBellAccent;
+      this.triggerSpatialFireBellClang(rig, gain, pan, doppler, this.fireBellAccent);
+    }
+  }
+
+  private triggerSpatialFireBellClang(
+    rig: StreetRigEndpoints,
+    gain: number,
+    pan: number,
+    doppler: number,
+    accent: boolean,
+  ): void {
+    const g = rig.ctx.createGain();
+    g.gain.value = 1;
+    const panner = rig.ctx.createStereoPanner();
+    panner.pan.value = pan;
+    const drySend = rig.ctx.createGain();
+    const wetSend = rig.ctx.createGain();
+    drySend.gain.value = 0.78;
+    wetSend.gain.value = 0.44;
+    g.connect(panner);
+    panner.connect(drySend).connect(rig.dry);
+    panner.connect(wetSend).connect(rig.wet);
+    const noiseOffset = ((this.fireBellStrikes * 0.173) % 0.9);
+    this.fireBellStrikes++;
+    synthesizeFireBellClang(rig, g, gain, doppler, accent, noiseOffset);
+  }
+
   dispose(): void {
     for (const s of this.slots) {
       try { s.fundOsc.stop(); } catch { /* already stopped */ }
@@ -573,6 +679,10 @@ export class VehicleAudioPool {
     }
     this.lastSirenGain = 0;
     this.lastSirenPan = 0;
+    this.lastFireBellGain = 0;
+    this.lastFireBellPan = 0;
+    this.fireBellTimer = 0;
+    this.fireBellAccent = false;
     this.ctx = null;
   }
 }
@@ -789,4 +899,87 @@ export function synthesizeCoasterSirenOneShot(rig: StreetRigEndpoints, dest: Aud
   rotorB.start(now);
   rotorA.stop(now + total + 0.05);
   rotorB.stop(now + total + 0.05);
+}
+
+/**
+ * Heavy 1920s cast-brass fire-engine bell strike: resonant partials around
+ * `780 Hz` / `1690 Hz` / `2420 Hz` (shifted by radial Doppler) plus a crisp
+ * metallic clapper transient routed through street reverb.
+ */
+export function synthesizeFireBellClang(
+  rig: StreetRigEndpoints,
+  dest: AudioNode,
+  gain: number,
+  doppler = 1,
+  accent = true,
+  noiseOffset = 0.1,
+): void {
+  const now = rig.ctx.currentTime;
+  const dur = accent ? 0.36 : 0.31;
+  const pitch = Math.max(0.88, Math.min(1.14, doppler)) * (accent ? 1 : 1.008);
+
+  const fund = rig.ctx.createOscillator();
+  const mid = rig.ctx.createOscillator();
+  const ring = rig.ctx.createOscillator();
+  const fmMod = rig.ctx.createOscillator();
+  const fmDepth = rig.ctx.createGain();
+
+  fund.type = 'sine';
+  mid.type = 'triangle';
+  ring.type = 'sine';
+  fmMod.type = 'sine';
+
+  fund.frequency.setValueAtTime(780 * pitch, now);
+  mid.frequency.setValueAtTime(1690 * pitch, now);
+  ring.frequency.setValueAtTime(2420 * pitch, now);
+  fmMod.frequency.setValueAtTime(1690 * pitch * 1.41, now);
+
+  fmDepth.gain.setValueAtTime(accent ? 290 : 210, now);
+  fmDepth.gain.exponentialRampToValueAtTime(8, now + 0.09);
+
+  const fundGain = rig.ctx.createGain();
+  const midGain = rig.ctx.createGain();
+  const ringGain = rig.ctx.createGain();
+  fundGain.gain.setValueAtTime(0.56, now);
+  midGain.gain.setValueAtTime(0.32, now);
+  midGain.gain.exponentialRampToValueAtTime(0.02, now + dur * 0.72);
+  ringGain.gain.setValueAtTime(0.22, now);
+  ringGain.gain.exponentialRampToValueAtTime(0.004, now + dur * 0.55);
+
+  const env = rig.ctx.createGain();
+  const peak = Math.max(0.012, gain * (accent ? 0.88 : 0.72));
+  env.gain.setValueAtTime(0.0008, now);
+  env.gain.exponentialRampToValueAtTime(peak, now + 0.0045);
+  env.gain.exponentialRampToValueAtTime(0.0006, now + dur);
+
+  fmMod.connect(fmDepth).connect(fund.frequency);
+  fund.connect(fundGain).connect(env);
+  mid.connect(midGain).connect(env);
+  ring.connect(ringGain).connect(env);
+
+  // Crisp metallic iron clapper transient.
+  const clapper = rig.ctx.createBufferSource();
+  clapper.buffer = rig.noise;
+  const clapperFilter = rig.ctx.createBiquadFilter();
+  clapperFilter.type = 'bandpass';
+  clapperFilter.frequency.setValueAtTime(3350 * pitch, now);
+  clapperFilter.Q.value = 4.5;
+  const clapperGain = rig.ctx.createGain();
+  clapperGain.gain.setValueAtTime(Math.max(0.006, peak * 0.42), now);
+  clapperGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.022);
+  clapper.connect(clapperFilter).connect(clapperGain).connect(dest);
+
+  env.connect(dest);
+
+  fmMod.start(now);
+  fund.start(now);
+  mid.start(now);
+  ring.start(now);
+  clapper.start(now, noiseOffset);
+
+  fmMod.stop(now + 0.12);
+  fund.stop(now + dur + 0.02);
+  mid.stop(now + dur + 0.02);
+  ring.stop(now + dur * 0.6 + 0.02);
+  clapper.stop(now + 0.03);
 }

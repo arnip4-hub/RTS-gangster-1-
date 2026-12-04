@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CELL } from '../../sim/constants';
-import type { VehicleId, WorldState } from '../../sim/types';
+import type { VehicleTypeId, WorldState } from '../../sim/types';
 import { CityEffects } from '../cityEffects';
 import type { FurnitureKind } from '../cutawayRooms';
 import { CHARACTER_SCALE } from '../detailedCharacters';
@@ -47,7 +47,7 @@ export interface SceneCameraHost {
   tanks: InstancePool;
   columns: InstancePool;
   cityEffects?: CityEffects;
-  vehicleProfile(kind: VehicleId): { width: number; height: number; length: number; nose: number; lampY: number };
+  vehicleProfile(kind: VehicleTypeId): { width: number; height: number; length: number; nose: number; lampY: number };
   useTaggedBuildings(hidden: boolean): (() => void) | null;
 }
 

@@ -67,8 +67,9 @@ export function streetPersonVisible(person:Person,selected:number|null):boolean 
   if (bossInsideOffice(person)) return false;
   if(person.id===selected || person.dest || person.streetOrder || person.inVehicle) return true;
   if(person.gangId!=null) return person.orderId!=null;
-  // The editor at his desk is inside the newspaper, not standing in it.
+  // The editor at his desk is inside the newspaper, not standing in it; off-duty firemen wait inside the firehouse.
   if(person.role==='reporter'&&person.buildingId!=null) return false;
+  if(person.role==='firefighter'&&person.buildingId!=null&&!person.emergencyResponse) return false;
   // Officials are real pickable people, even when standing outside their offices.
   return PUBLIC_ROLES.has(person.role);
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { cityBlockAt } from '../../sim/cityLayout';
 import { CELL } from '../../sim/constants';
-import type { ID, Person, VehicleId, WorldState } from '../../sim/types';
+import type { ID, Person, VehicleTypeId, WorldState } from '../../sim/types';
 import { CHARACTER_SCALE } from '../detailedCharacters';
 import { InstancePool } from '../pool';
 import { previewStreetPosition, type PreviewActorMotion } from '../previewActorMotion';
@@ -47,7 +47,7 @@ export interface ScenePickingHost {
   cutawayRadius: number;
   mat4: THREE.Matrix4;
   buildingsDirty: boolean;
-  vehicleProfile(kind: VehicleId): { width: number; height: number; length: number; nose: number; lampY: number };
+  vehicleProfile(kind: VehicleTypeId): { width: number; height: number; length: number; nose: number; lampY: number };
   useTaggedBuildings(hidden: boolean): (() => void) | null;
   clearBuildingViews(): void;
 }
