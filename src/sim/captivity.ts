@@ -25,7 +25,7 @@ export function freeCaptive(w: WorldState, p: Person, text?: string): void {
   p.status = 'active'; p.capturedBy = null; p.interrogationValue = 0;
   p.buildingId = null; p.inVehicle = false; p.orderId = null; p.streetOrder = null;
   clearDestination(p); delete p.captivity;
-  if (text) addMessage(w, 'waiting', text, p.pos, p.id);
+  if (text) addMessage(w, 'waiting', text, p.pos, p.id, undefined, office?.id ?? null, 'kidnap');
 }
 
 export function ransomQuote(w: WorldState, p: Person): number {
@@ -134,14 +134,14 @@ export function tickCaptivity(w: WorldState, rng: Rng): void {
         if (official?.role==='fbiHead') w.gangs[p.capturedBy].suspicion=Math.min(100,w.gangs[p.capturedBy].suspicion+8);
       }
       if (w.gangs[p.capturedBy]?.isPlayer || p.gangId!=null && w.gangs[p.gangId]?.isPlayer)
-        addMessage(w,'police',`${p.name} has been reported missing. Investigators are looking for leads.`);
+        addMessage(w,'police',`${p.name} has been reported missing. Investigators are looking for leads.`, buildingDoor(w, office), p.id, undefined, office.id, 'kidnap');
     }
     if (p.gangId!=null && !hold.rivalDiscovered) {
       hold.rivalSearchProgress=(hold.rivalSearchProgress??0)+(hold.reported?10:6);
       if (hold.rivalSearchProgress>=100) {
         hold.rivalDiscovered=true;
         office.knowledge[p.gangId]=Math.max(office.knowledge[p.gangId]??0,3);
-        if (w.gangs[p.gangId]?.isPlayer) addMessage(w,'waiting',`Your people traced ${p.name} to a safe house. A raid can bring them home.`,buildingDoor(w,office),p.id);
+        if (w.gangs[p.gangId]?.isPlayer) addMessage(w,'waiting',`Your people traced ${p.name} to a safe house. A raid can bring them home.`,buildingDoor(w,office),p.id, undefined, office.id, 'kidnap');
       }
     }
     if (!hold.discovered && hold.reported) {
@@ -149,7 +149,7 @@ export function tickCaptivity(w: WorldState, rng: Rng): void {
       if (hold.searchProgress>=100) {
         hold.discovered=true;
         if (w.gangs[p.capturedBy]?.isPlayer || p.gangId!=null && w.gangs[p.gangId]?.isPlayer)
-          addMessage(w,'police',`Investigators found the place where ${p.name} is held.`,buildingDoor(w,office),p.id);
+          addMessage(w,'police',`Investigators found the place where ${p.name} is held.`,buildingDoor(w,office),p.id, undefined, office.id, 'kidnap');
       }
     }
     if (p.gangId!=null && hold.rivalDiscovered && !w.gangs[p.gangId]?.isPlayer && !hold.rescuerId &&

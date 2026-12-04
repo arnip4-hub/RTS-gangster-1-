@@ -1,3 +1,4 @@
+import { notifyAiIncident } from '../ai';
 import { addMessage, recordCrime } from '../events';
 import { respondToBureauViolence } from '../bureauViolence';
 import { keepContactDistance, killPerson, knockDown } from '../execution';
@@ -198,11 +199,21 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       // controls accuracy, not minutes of random inactivity before firing.
       // Guns use the original fire roll (fireRoll.ts), scaled by rate of fire;
       // melee keeps the remake model.
+      const wasTargetUnderFire = (target.underFireUntil ?? 0) > absoluteMinute(w);
       const shot = weapon ? originalFireRoll(rng, p, target, weapon, dist(p.pos, target.pos), fireRate(weapon)) : null;
       if (!weapon) keepContactDistance([p], target);
       const hit = shot ? shot.hit : rng.chance(Math.min(0.9, spec.accuracy * (0.45 + skill * 0.14) * (1 - (target.skills.stealth - 0.5) * 0.07)));
       presentAttack(w, p, target, weapon, hit);
       target.underFireUntil = absoluteMinute(w) + UNDER_FIRE_MINUTES;
+      if (target.gangId != null && target.gangId !== p.gangId) {
+        notifyAiIncident(w, {
+          victimGangId: target.gangId,
+          kind: 'gunfire',
+          pos: target.pos,
+          attackerGangId: p.gangId,
+          attackerPersonId: p.id,
+        }, rng);
+      }
       if (hit) {
         if (shot) { if (shot.kills) target.hp = 0; }
         else target.hp -= spec.damage * rng.range(0.7, 1.25);
@@ -224,11 +235,11 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
             victimId: target.id,
             severity: 10,
           });
-          addMessage(w, 'combat', `${target.name} was ${weapon ? 'shot dead' : 'killed in close combat'} by ${p.name}.`, target.pos, p.id, weapon ? 'gunshot' : undefined);
+          addMessage(w, 'combat', `${target.name} was ${weapon ? 'shot dead' : 'killed in close combat'} by ${p.name}.`, target.pos, p.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
           p.streetOrder = null; standDown(w, p);
-        } else if (w.gangs[p.gangId]?.isPlayer) {
+        } else if (w.gangs[p.gangId]?.isPlayer || (target.gangId != null && w.gangs[target.gangId]?.isPlayer)) {
           addMessage(w, 'combat', weapon ? `${p.name} shot ${target.name}, who is wounded but still standing.`
-            : `${p.name} struck ${target.name} — ${Math.ceil(target.hp)} hp remaining.`, target.pos, p.id, weapon ? 'gunshot' : undefined);
+            : `${p.name} struck ${target.name} — ${Math.ceil(target.hp)} hp remaining.`, target.pos, target.gangId != null && w.gangs[target.gangId]?.isPlayer ? target.id : p.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
         }
       } else {
         recordCrime(w, rng, {
@@ -238,7 +249,11 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
           pos: p.pos,
           severity: 5,
         });
-        if (w.gangs[p.gangId]?.isPlayer) addMessage(w, 'combat', `${p.name} ${weapon ? 'fired at' : 'swung at'} ${target.name} and missed.`, target.pos, p.id, weapon ? 'gunshot' : undefined);
+        if (w.gangs[p.gangId]?.isPlayer) {
+          addMessage(w, 'combat', `${p.name} ${weapon ? 'fired at' : 'swung at'} ${target.name} and missed.`, target.pos, p.id, weapon ? 'gunshot' : undefined);
+        } else if (!wasTargetUnderFire && target.gangId != null && w.gangs[target.gangId]?.isPlayer) {
+          addMessage(w, 'combat', `${target.name} is under attack by ${p.name}!`, target.pos, target.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
+        }
       }
       continue;
     }

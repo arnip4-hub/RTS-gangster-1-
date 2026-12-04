@@ -6,14 +6,14 @@ import { applyLiveMovement } from '../sim/movement';
 import { recordScorePeaks } from '../sim/scoring';
 import { observeTargetRace } from '../sim/targetRace';
 import { FLAT_OUT_BUDGET_MS, SPEED_STAGES, isFlatOut, nearestStage, stageIndex } from './speed';
-import { automaticRoofsPreference } from '../render/viewModes';
+import { VIEW_ZOOM, automaticRoofsPreference } from '../render/viewModes';
 import { create } from 'zustand';
 import { fitAreaToWeek, setRunMode, siteAlreadyOrdered, type ApiResult } from '../sim/api';
 import { ORDERS } from '../sim/constants';
 import { isValidAreaTarget, weekCharge } from '../sim/execution';
 import { Sim } from '../sim/sim';
 import { planGang } from '../sim/ai';
-import type { GameOptions, ID, MessageCategory, OrderOptions, OrderType, SpecialistJob, Vec2 } from '../sim/types';
+import type { GameOptions, ID, MessageCategory, OrderOptions, OrderType, SimMessage, SpecialistJob, Vec2, WorldState } from '../sim/types';
 import { specialistTargetEligible } from '../sim/specialistJobs';
 import type { OverlayKind } from '../render/scene';
 import { defaultGameOptions, newCampaignOptions } from './newGame';
@@ -27,6 +27,58 @@ import { siteBuilding } from '../sim/premises';
 
 /** Close 2D City Plan / 3D building zoom when locating a recruit's venue. */
 export const RECRUIT_VENUE_ZOOM = 6;
+
+/** How long a live HUD alert toast stays visible before fading out (real ms). */
+export const LIVE_ALERT_TTL_MS = 18_000;
+
+/** Window within which repeated `[Space]` presses cycle through recent alerts (real ms). */
+export const LIVE_ALERT_CYCLE_WINDOW_MS = 4_500;
+
+/** Maximum simultaneous live alert cards rendered in the 3D HUD strip. */
+export const LIVE_ALERT_MAX_VISIBLE = 3;
+
+export interface ResolvedAlertTarget {
+  x: number;
+  y: number;
+  buildingId: ID | null;
+  personId: ID | null;
+}
+
+/** Resolve exact world coordinates for a live incident message from pos, building, block, or person. */
+export function resolveAlertTarget(w: WorldState, m: SimMessage): ResolvedAlertTarget | null {
+  const site = m.buildingId != null ? w.buildings[m.buildingId] : null;
+  const blk = m.blockId != null ? w.blocks[m.blockId] : null;
+  const person = m.personId != null ? w.people[m.personId] : null;
+  const pos =
+    m.pos ??
+    (site ? w.lots[site.lotId]?.center : null) ??
+    blk?.center ??
+    (person ? person.pos : null);
+  if (!pos) return null;
+  return {
+    x: pos.x,
+    y: pos.y,
+    buildingId: site ? site.id : null,
+    personId: person ? person.id : null,
+  };
+}
+
+/** True when a message represents a spatial live incident eligible for HUD toast / `[Space]` jump. */
+export function isLiveAlertMessage(w: WorldState, m: SimMessage): boolean {
+  if (!resolveAlertTarget(w, m)) return false;
+  return m.alertKind != null || m.category === 'combat' || m.category === 'police' || m.category === 'failed';
+}
+
+/** Active spatial alerts in reverse-chronological order (newest first), excluding dismissed IDs. */
+export function liveSpatialAlerts(w: WorldState, dismissedIds: readonly ID[] = []): SimMessage[] {
+  const out: SimMessage[] = [];
+  for (let i = w.messages.length - 1; i >= 0; i--) {
+    const m = w.messages[i];
+    if (dismissedIds.includes(m.id)) continue;
+    if (isLiveAlertMessage(w, m)) out.push(m);
+  }
+  return out;
+}
 
 /** Colour washes: the map draws one of these at a time. */
 const HEAT_OVERLAYS: readonly OverlayKind[] = ['landValue', 'crime', 'security', 'hostility', 'events'];
@@ -147,6 +199,10 @@ interface GameState {
   messageBox: MessageCategory | null;
   /** When on, incoming messages no longer slow the clock. */
   messageOverride: boolean;
+  dismissedAlertIds: ID[];
+  readAlertIds: ID[];
+  alertCycleIndex: number;
+  lastAlertJumpMs: number;
   toast: { text: string; bad: boolean; at: number } | null;
   /** Centre the main view here; an optional zoom (e.g. Rooftop for a precise pick). */
   cameraRequest: (Vec2 & { zoom?: number }) | null;
@@ -238,6 +294,9 @@ interface GameState {
 
   notify: (r: ApiResult | string | undefined) => void;
   clearToast: () => void;
+  dismissAlert: (id: ID) => void;
+  focusAlert: (id: ID) => boolean;
+  jumpToLatestAlert: (nowMs?: number) => boolean;
   requestCamera: (p: (Vec2 & { zoom?: number }) | null) => void;
   /** Centre the map on a person, where this gang's map can place him. */
   centreOnPerson: (id: ID) => void;
@@ -302,7 +361,9 @@ function freshWorldUi() {
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
     overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false,
     sheet: null, planningView: 'city' as const, weekPlanOpen: false, speed: 1, paused: false,
-    finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false, toast: null, cameraRequest: null,
+    finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false,
+    dismissedAlertIds: [] as ID[], readAlertIds: [] as ID[], alertCycleIndex: 0, lastAlertJumpMs: 0,
+    toast: null, cameraRequest: null,
   };
 }
 
@@ -355,6 +416,10 @@ export const useGame = create<GameState>((set, get) => ({
   messageBox: null,
   setMessageBox: (messageBox) => set({messageBox}),
   messageOverride: false,
+  dismissedAlertIds: [],
+  readAlertIds: [],
+  alertCycleIndex: 0,
+  lastAlertJumpMs: 0,
   toast: null,
   cameraRequest: null,
   selectedStreetIds: [],
@@ -963,6 +1028,53 @@ export const useGame = create<GameState>((set, get) => ({
     }
   },
   clearToast: () => set({ toast: null }),
+  dismissAlert: (id) => {
+    const { dismissedAlertIds } = get();
+    if (!dismissedAlertIds.includes(id)) {
+      set({ dismissedAlertIds: [...dismissedAlertIds, id] });
+    }
+  },
+  focusAlert: (id) => {
+    const { sim, readAlertIds } = get();
+    if (!sim) return false;
+    const msg = sim.world.messages.find((m) => m.id === id);
+    if (!msg) return false;
+    const target = resolveAlertTarget(sim.world, msg);
+    if (!target) return false;
+    set({
+      organizerOpen: false,
+      businessOverviewOpen: false,
+      weekPlanOpen: false,
+      planningView: 'city',
+      cameraRequest: { x: target.x, y: target.y, zoom: VIEW_ZOOM.street },
+      readAlertIds: readAlertIds.includes(id) ? readAlertIds : [...readAlertIds, id],
+      ...(target.buildingId != null
+        ? { selectedBuildingId: target.buildingId }
+        : target.personId != null
+          ? { selectedPersonId: target.personId }
+          : {}),
+    });
+    return true;
+  },
+  jumpToLatestAlert: (nowMs) => {
+    const { sim, dismissedAlertIds, readAlertIds, alertCycleIndex, lastAlertJumpMs } = get();
+    if (!sim) return false;
+    const alerts = liveSpatialAlerts(sim.world, dismissedAlertIds);
+    if (!alerts.length) return false;
+    const now = nowMs ?? Date.now();
+    const poolSize = Math.min(alerts.length, 8);
+    const cycling = now - lastAlertJumpMs <= LIVE_ALERT_CYCLE_WINDOW_MS;
+    let idx = 0;
+    if (cycling && readAlertIds.includes(alerts[0].id)) {
+      idx = (alertCycleIndex + 1) % poolSize;
+    }
+    const chosen = alerts[idx];
+    const okJump = get().focusAlert(chosen.id);
+    if (okJump) {
+      set({ alertCycleIndex: idx, lastAlertJumpMs: now });
+    }
+    return okJump;
+  },
   requestCamera: (cameraRequest) => set({ cameraRequest }),
   centreOnPerson: (id) => {
     const sim = get().sim, p = sim?.world.people[id];

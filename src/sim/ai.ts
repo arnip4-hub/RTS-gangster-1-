@@ -1,10 +1,12 @@
 import { originalWeeklyStance, rollOriginalProfile, stanceOfHostility, startingHostility } from './aiStance';
 import { cityBlockAt } from './cityLayout';
-import { campaignMinute } from './calendar';
+import { campaignMinute, hourOfDay } from './calendar';
 import {
   buyVehicle,
   buyWeapon,
+  cancelOrder,
   hireRecruit,
+  issueStreetOrder,
   moveToTeam,
   sellBuilding,
   sellVehicle,
@@ -29,15 +31,20 @@ import {
 } from './api';
 import { CELL, MAX_TEAMS, MAX_TEAM_SIZE, ORDERS, WEAPONS } from './constants';
 import { BUILDING_BY_ID, ILLEGAL_TYPES, coverQuality } from './data/buildings';
+import { blockAtPos } from './events';
 import { nearestOffice } from './execution';
+import { isStorageSite } from './goodsStorage';
+import { crewHasFirearm, crewWeaponLoadout } from './orderStaffing';
 import { centreLotNeedsFront, purchasablePremisesType } from './premises';
 import { buildingMapIntel } from './mapIntel';
 import type { Rng } from './rng';
 import { campaignWeeklyCost, canRunForOffice, electionBlocksRequired } from './systems/politics';
 import { originalElectionPoll } from './originalElection';
-import type { Block, Building, Gang, ID, Person, Team, WorldState } from './types';
+import type { Block, Building, Gang, ID, OrderType, Person, Team, Vec2, WorldState } from './types';
+import { roadPosition } from './vehicleNavigation';
 import {
   allBuildings,
+  buildingDoor,
   buildingsOfBlock,
   dist,
   gangManpower,
@@ -84,6 +91,204 @@ function aggression(gang: Gang): number {
 /** Revisit a rival's free crews every half hour of continuous city time. The
  * gang id spreads the work over different minutes instead of one large tick. */
 export const LIVE_AI_INTERVAL = 30;
+
+/** Minimum game minutes between immediate event-driven emergency crew dispatches per AI gang. */
+export const AI_REACTION_COOLDOWN_MINUTES = 18;
+
+export type AiTimePhase = 'day' | 'night' | 'transition';
+
+/** Classify the 24-hour clock into daytime commercial hours (`07:00-19:00`) vs covert nocturnal hours (`20:00-05:00`). */
+export function aiTimePhase(w: WorldState): AiTimePhase {
+  const hour = hourOfDay(w.minute);
+  if (hour >= 7 && hour < 19) return 'day';
+  if (hour >= 20 || hour < 5) return 'night';
+  return 'transition';
+}
+
+/** Score modifier shifting AI crews toward scouting/extortion/business by day and covert heavy attacks after dark. */
+export function aiDayNightOrderBias(type: OrderType, phase: AiTimePhase): number {
+  if (phase === 'day') {
+    switch (type) {
+      case 'explore': return 38;
+      case 'extort': return 36;
+      case 'collectProtection': return 32;
+      case 'recruit': return 30;
+      case 'buyPremises':
+      case 'setUpBusiness': return 28;
+      case 'guardBusiness': return 22;
+      case 'torch':
+      case 'bomb':
+      case 'smashUp':
+      case 'raid':
+      case 'hijack':
+      case 'kidnap':
+      case 'kill': return -58;
+      default: return 0;
+    }
+  }
+  if (phase === 'night') {
+    switch (type) {
+      case 'torch': return 52;
+      case 'bomb': return 56;
+      case 'hijack': return 50;
+      case 'raid': return 46;
+      case 'kill': return 45;
+      case 'smashUp': return 44;
+      case 'kidnap': return 42;
+      case 'explore': return -28;
+      case 'extort':
+      case 'collectProtection': return -42;
+      case 'recruit': return -25;
+      default: return 0;
+    }
+  }
+  return 0;
+}
+
+export interface AiIncidentEvent {
+  victimGangId: ID;
+  kind: 'buildingAttack' | 'hijack' | 'gunfire';
+  pos: Vec2;
+  buildingId?: ID | null;
+  attackerGangId?: ID | null;
+  attackerPersonId?: ID | null;
+}
+
+/**
+ * Immediate event-driven reaction when an AI gang's premises, protected shop,
+ * freight truck, or street crew comes under attack — without waiting for the
+ * 30-minute `LIVE_AI_INTERVAL`. Respects `AI_REACTION_COOLDOWN_MINUTES` and
+ * only preempts idle, waiting, or low-priority `explore`/`patrol` crews.
+ */
+export function notifyAiIncident(w: WorldState, event: AiIncidentEvent, rng?: Rng): boolean {
+  void rng;
+  if (w.phase !== 'week' || w.settlementStage != null) return false;
+  const gang = w.gangs[event.victimGangId];
+  if (!gang || gang.eliminated || gang.isPlayer) return false;
+  const now = campaignMinute(w);
+  if (gang.aiLastReactionAt != null && now - gang.aiLastReactionAt < AI_REACTION_COOLDOWN_MINUTES) {
+    return false;
+  }
+
+  const firearmKinds = ['tommy', 'shotgun', 'rifle', 'twinPistols', 'pistol'] as const;
+  const eligibleTeams: Team[] = [];
+  for (const team of teamsOf(w, gang)) {
+    const lt = w.people[team.lieutenantId];
+    if (!lt || lt.status !== 'active') continue;
+    const rosterIds = [team.lieutenantId, ...team.memberIds];
+    if (rosterIds.some(id => w.people[id]?.streetOrder || w.people[id]?.resumeOrderId != null)) continue;
+    const activeOrders = team.orderIds
+      .map(id => w.orders[id])
+      .filter(o => o && openOrder(o.state));
+    // Never abort active high-value raids, kidnappings, assaults, heists, or deliveries.
+    const preemptible = activeOrders.every(
+      o => o.state === 'waiting' || o.type === 'explore' || o.type === 'patrol',
+    );
+    if (!preemptible) continue;
+
+    let armed = crewHasFirearm(team) || crewWeaponLoadout(w, team).size > 0;
+    if (!armed) {
+      for (const wk of firearmKinds) {
+        if ((gang.weapons[wk] ?? 0) > 0 && transferWeapon(w, gang.id, wk, team.id, true).ok) {
+          armed = true;
+          break;
+        }
+      }
+    }
+    if (!armed) continue;
+    eligibleTeams.push(team);
+  }
+
+  if (!eligibleTeams.length) return false;
+  eligibleTeams.sort(
+    (a, b) =>
+      dist(w.people[a.lieutenantId].pos, event.pos) - dist(w.people[b.lieutenantId].pos, event.pos) ||
+      a.id - b.id,
+  );
+  const chosen = eligibleTeams[0];
+
+  // Cancel any low-priority scout/patrol/waiting orders on the responding crew.
+  for (const oid of [...chosen.orderIds]) {
+    const o = w.orders[oid];
+    if (o && openOrder(o.state)) cancelOrder(w, o.id);
+  }
+  chosen.timeUsed = 0;
+
+  // Equip an available HQ car onto the responding crew when faster than walking.
+  const hasCrewCar = (chosen.vehicles.speedster ?? 0) + (chosen.vehicles.coupe ?? 0) > 0;
+  if (!hasCrewCar && dist(w.people[chosen.lieutenantId].pos, event.pos) > 150) {
+    for (const vk of ['speedster', 'coupe'] as const) {
+      if ((gang.vehicles[vk] ?? 0) > 0 && transferVehicle(w, gang.id, vk, chosen.id, true).ok) {
+        break;
+      }
+    }
+  }
+
+  const activeMemberIds = [chosen.lieutenantId, ...chosen.memberIds].filter((id) => {
+    const p = w.people[id];
+    return !!p && p.status === 'active' && p.gangId === gang.id && p.buildingId == null;
+  });
+  if (!activeMemberIds.length) return false;
+
+  const attacker = event.attackerPersonId != null ? w.people[event.attackerPersonId] : null;
+  const attackerSeen = !!attacker &&
+    attacker.status === 'active' &&
+    attacker.gangId !== gang.id &&
+    (event.kind === 'gunfire' ||
+      gang.knownPeople.includes(attacker.id) ||
+      gangMembers(w, gang).some(m => m.status === 'active' && dist(m.pos, attacker.pos) <= CELL * 1.5));
+
+  const site = event.buildingId != null ? w.buildings[event.buildingId] : null;
+  const targetPos = site ? buildingDoor(w, site) : event.pos;
+
+  let dispatched = false;
+  if (attackerSeen && attacker) {
+    dispatched = issueStreetOrder(w, gang.id, activeMemberIds, 'kill', attacker.id, null).ok;
+  }
+  if (!dispatched && site && site.ownerGangId === gang.id && site.state !== 'destroyed') {
+    const res = issueOrder(w, gang.id, {
+      teamId: chosen.id,
+      type: 'guardBusiness',
+      buildingIds: [site.id],
+      opts: { manpower: Math.min(activeMemberIds.length, ORDERS.guardBusiness.maxManpower), priority: true },
+    });
+    if (res.ok) {
+      w.orders[chosen.orderIds.at(-1)!].aiGuardUntil = now + 180;
+      dispatched = true;
+    }
+  }
+  if (!dispatched) {
+    const blkId = site?.blockId ?? blockAtPos(w, targetPos);
+    if (blkId != null && w.blocks[blkId]) {
+      const res = issueOrder(w, gang.id, {
+        teamId: chosen.id,
+        type: 'patrol',
+        blockIds: [blkId],
+        opts: { manpower: Math.min(activeMemberIds.length, ORDERS.patrol.maxManpower), priority: true },
+      });
+      if (res.ok) {
+        w.orders[chosen.orderIds.at(-1)!].aiGuardUntil = now + 180;
+        dispatched = true;
+      }
+    }
+  }
+  if (!dispatched) {
+    dispatched = issueStreetOrder(w, gang.id, activeMemberIds, 'guard', null, targetPos).ok;
+  }
+  if (!dispatched) return false;
+
+  gang.aiLastReactionAt = now;
+  if (site) {
+    gang.aiGoal = {
+      kind: 'defend',
+      chosenAt: now,
+      until: now + LIVE_GOAL_MINUTES,
+      targetBuildingId: site.id,
+      acted: true,
+    };
+  }
+  return true;
+}
 
 export function liveAiDue(minute: number, gangId: ID): boolean {
   return minute % LIVE_AI_INTERVAL === (gangId * 5) % LIVE_AI_INTERVAL;
@@ -163,10 +368,11 @@ type LiveJob = {
 
 /** One scored job for each genuinely idle crew. The planner sees its own
  * assets, mapped fronts and reported attacks, never the player's live orders. */
-export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): void {
+export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?: Rng): void {
   if (w.phase !== 'week' || w.settlementStage != null || (gang.isPlayer && !autopilot) || gang.eliminated) return;
   const law = observedLaw(w, gang);
   const goal = liveGoal(w, gang, law);
+  const timePhase = aiTimePhase(w);
   const teams = teamsOf(w, gang).filter(team => idleCrew(w, team));
   if (!teams.length) return;
 
@@ -181,6 +387,29 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): voi
     for (const id of order.targetBuildingIds) used.add(id);
     if (order.type === 'explore') for (const id of order.targetBlockIds) explored.add(id);
   }
+
+  // Hostile/rival targets eligible for covert night raids, arson, bombings, hijackings, and hits.
+  const hostileRivals = new Set<ID>(
+    Object.values(w.gangs)
+      .filter((other) => {
+        if (other.id === gang.id || other.eliminated) return false;
+        const stance = gang.offered[other.id] ?? 'peace';
+        if (stance === 'war' || stance === 'aggression' || goal.targetGangId === other.id) return true;
+        if (timePhase === 'night' && gang.personality === 'aggressive' && stance !== 'alliance') return true;
+        if (timePhase === 'night' && gang.personality === 'normal' && stance === 'ceasefire') return true;
+        return false;
+      })
+      .map((other) => other.id),
+  );
+  const hasStorage = allBuildings(w).some(
+    (b) => b.ownerGangId === gang.id && b.state === 'trading' && isStorageSite(b),
+  );
+  const hasOffice = nearestOffice(w, gang.id, w.blocks[0]?.center ?? { x: 0, y: 0 }) != null;
+  const totalExplosives =
+    (gang.weapons.explosives ?? 0) +
+    teamsOf(w, gang).reduce((sum, t) => sum + (t.weapons.explosives ?? 0), 0);
+  const wantsRecruits = gangManpower(w, gang) < gang.teamIds.length * 5 + 2 && gang.cash > 2500;
+
   const jobs: LiveJob[] = [];
   for (const captive of peopleList(w)) {
     if (captive.gangId!==gang.id || captive.status!=='kidnapped' || !captive.captivity?.rivalDiscovered) continue;
@@ -190,6 +419,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): voi
       jobs.push({input:{teamId:-1,type:'raid',buildingIds:[office.id],opts:{manpower:2}},
         siteId:office.id,blockId:office.blockId,base:240});
   }
+
+  let hijackQueued = ordered.has('hijack');
   for (const b of sites) {
     if (b.state !== 'trading') continue;
     if (b.protection?.gangId === gang.id && b.protection.collectedWeek !== w.week &&
@@ -205,10 +436,84 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): voi
       jobs.push({ input: { teamId: -1, type: 'extort', buildingIds: [b.id], opts: { manpower: 1 } },
         siteId: b.id, blockId: b.blockId, base: goal.kind === 'expand' ? 105 : 55 });
 
-    if (goal.kind === 'retaliate' && !goal.acted && goal.targetGangId != null &&
-      intel.ownerGangId === goal.targetGangId && !intel.isHQ && !ordered.get('smashUp')?.has(b.id))
-      jobs.push({ input: { teamId: -1, type: 'smashUp', buildingIds: [b.id], opts: { manpower: 2 } },
-        siteId: b.id, blockId: b.blockId, base: 175 });
+    // Daytime recruitment at known haunts and daytime guarding of profitable unguarded shops.
+    if (wantsRecruits && (b.knowledge[gang.id] ?? 0) >= 2 && BUILDING_BY_ID[b.typeId]?.recruit === 'hood' &&
+      !ordered.get('recruit')?.has(b.id)) {
+      jobs.push({
+        input: { teamId: -1, type: 'recruit', buildingIds: [b.id], opts: { manpower: 1, recruitKind: 'hood' } },
+        siteId: b.id, blockId: b.blockId, base: 72,
+      });
+    }
+    if (timePhase === 'day' && b.ownerGangId === gang.id && b.guardIds.length === 0 &&
+      (BUILDING_BY_ID[b.typeId]?.profit ?? 0) >= 650 && !ordered.get('guardBusiness')?.has(b.id)) {
+      jobs.push({
+        input: { teamId: -1, type: 'guardBusiness', buildingIds: [b.id], opts: { manpower: 1 } },
+        siteId: b.id, blockId: b.blockId, base: 58,
+      });
+    }
+
+    // Rival operations: strongly favoured after dark (`20:00-05:00`) when witness recognition drops.
+    if (intel.ownerGangId != null && hostileRivals.has(intel.ownerGangId) && !intel.isHQ) {
+      const aggBoost = Math.round(aggression(gang) * 18);
+      const retBoost = goal.kind === 'retaliate' && !goal.acted && goal.targetGangId === intel.ownerGangId ? 55 : 0;
+      if (!ordered.get('smashUp')?.has(b.id)) {
+        jobs.push({
+          input: { teamId: -1, type: 'smashUp', buildingIds: [b.id], opts: { manpower: 2 } },
+          siteId: b.id, blockId: b.blockId, base: 98 + aggBoost + retBoost,
+        });
+      }
+      if (!ordered.get('torch')?.has(b.id)) {
+        jobs.push({
+          input: { teamId: -1, type: 'torch', buildingIds: [b.id], opts: { manpower: 2 } },
+          siteId: b.id, blockId: b.blockId, base: 104 + aggBoost + retBoost,
+        });
+      }
+      if (totalExplosives > 0 && !ordered.get('bomb')?.has(b.id)) {
+        jobs.push({
+          input: { teamId: -1, type: 'bomb', buildingIds: [b.id], opts: { manpower: 2 } },
+          siteId: b.id, blockId: b.blockId, base: 112 + aggBoost + retBoost,
+        });
+      }
+      if (!ordered.get('raid')?.has(b.id)) {
+        jobs.push({
+          input: { teamId: -1, type: 'raid', buildingIds: [b.id], opts: { manpower: 2 } },
+          siteId: b.id, blockId: b.blockId, base: 102 + aggBoost + (goal.kind === 'income' ? 14 : 0),
+        });
+      }
+      if (!hijackQueued && hasStorage && isStorageSite(b)) {
+        const ambushPos = roadPosition(w, buildingDoor(w, b));
+        jobs.push({
+          input: { teamId: -1, type: 'hijack', pos: ambushPos, opts: { manpower: 2 } },
+          siteId: b.id, blockId: b.blockId, base: 104 + aggBoost,
+        });
+        hijackQueued = true;
+      }
+    }
+  }
+
+  // Nocturnal targeted hits & kidnappings against known hostile rival members on the street.
+  if (hostileRivals.size > 0) {
+    const knownTargets = gang.knownPeople
+      .map((id) => w.people[id])
+      .filter((p): p is Person =>
+        !!p && p.gangId != null && hostileRivals.has(p.gangId) &&
+        p.status === 'active' && p.role !== 'boss' && p.buildingId == null,
+      )
+      .slice(0, 4);
+    for (const target of knownTargets) {
+      const blkId = blockAtPos(w, target.pos) ?? 0;
+      const aggBoost = Math.round(aggression(gang) * 20);
+      jobs.push({
+        input: { teamId: -1, type: 'kill', personId: target.id, opts: { manpower: 2 } },
+        blockId: blkId, base: 102 + aggBoost,
+      });
+      if (hasOffice) {
+        jobs.push({
+          input: { teamId: -1, type: 'kidnap', personId: target.id, opts: { manpower: 2 } },
+          blockId: blkId, base: 96 + aggBoost,
+        });
+      }
+    }
   }
 
   if (goal.kind === 'defend' && !goal.acted) {
@@ -239,27 +544,37 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): voi
     return Math.abs(owned.gx - block.gx) + Math.abs(owned.gy - block.gy) <= 1;
   }).length]));
   const score = (job: LiveJob, team: Team) => {
-    const block = w.blocks[job.blockId];
+    const block = w.blocks[job.blockId] ?? w.blocks[0];
     const pos = job.siteId == null ? block.center : w.lots[w.buildings[job.siteId].lotId].center;
     const travel = dist(w.people[team.lieutenantId].pos, pos) / CELL;
     const nominalProfit = job.siteId == null ? 0 : BUILDING_BY_ID[w.buildings[job.siteId].typeId]?.profit ?? 0;
-    // The weekly security overlay is historical heat, not a live patrol map.
-    const risk = job.input.type === 'extort' || job.input.type === 'smashUp'
-      ? law.filter(p => dist(p.pos, pos) <= LAW_SIGHT_RADIUS).length * 90 : 0;
-    return job.base + Math.min(12, nominalProfit / 1000) + (nearbyHoldings.get(block.id) ?? 0) * 5 - travel * 7 -
-      ORDERS[job.input.type].minutesPerTarget / 55 - risk;
+    const violent = ['extort', 'smashUp', 'torch', 'bomb', 'raid', 'hijack', 'kidnap', 'kill'].includes(job.input.type);
+    const risk = violent
+      ? law.filter(p => dist(p.pos, pos) <= LAW_SIGHT_RADIUS).length * (timePhase === 'night' ? 55 : 95)
+      : 0;
+    const clockBias = aiDayNightOrderBias(job.input.type, timePhase);
+    const jitter = rng ? rng.range(-2.5, 2.5) : 0;
+    return job.base + clockBias + Math.min(12, nominalProfit / 1000) + (nearbyHoldings.get(block.id) ?? 0) * 5 - travel * 7 -
+      ORDERS[job.input.type].minutesPerTarget / 55 - risk + jitter;
   };
 
   for (const team of teams) {
     // Done jobs remain in the weekly report, but no longer consume a live crew's
     // capacity. issueOrder still validates the next job's actual size.
     team.timeUsed = 0;
+    if (timePhase === 'day' && goal.kind === 'expand' && gang.cash >= 14000 && rng) {
+      manageProperty(w, rng, gang, [team.id]);
+      if (!idleCrew(w, team)) continue;
+    }
     for (let attempt = 0; attempt < 6 && jobs.length; attempt++) {
       let best = -1, bestScore = -Infinity;
       for (let i = 0; i < jobs.length; i++) {
+        const candidateType = jobs[i].input.type;
         if ((jobs[i].input.opts?.manpower ?? 1) > team.memberIds.length + 1) continue;
+        if (candidateType === 'bomb' && (team.weapons.explosives ?? 0) <= 0 && (gang.weapons.explosives ?? 0) <= 0) continue;
+        if (candidateType === 'kill' && !crewHasFirearm(team) && crewWeaponLoadout(w, team).size === 0) continue;
         if (goal.kind === 'layLow') {
-          if (jobs[i].input.type !== 'explore') continue;
+          if (candidateType !== 'explore') continue;
           if (law.some(p => dist(p.pos, w.blocks[jobs[i].blockId].center) <= LAW_SIGHT_RADIUS)) continue;
         }
         const value = score(jobs[i], team);
@@ -275,9 +590,11 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false): voi
         w.orders[team.orderIds.at(-1)!].aiGuardUntil = campaignMinute(w) + LIVE_GOAL_MINUTES;
         goal.acted = true;
       }
-      if (job.input.type === 'smashUp') {
+      if (['smashUp', 'torch', 'bomb'].includes(job.input.type)) {
         goal.acted = true;
-        for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].input.type === 'smashUp') jobs.splice(i, 1);
+        for (let i = jobs.length - 1; i >= 0; i--) {
+          if (['smashUp', 'torch', 'bomb'].includes(jobs[i].input.type)) jobs.splice(i, 1);
+        }
       }
       break;
     }

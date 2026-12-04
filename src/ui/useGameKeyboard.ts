@@ -49,6 +49,21 @@ export function useGameKeyboard() {
       const world = s.sim?.world;
       if (!world) return;
 
+      if (
+        world.phase !== 'planning' &&
+        e.key === ' ' &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !(target && (target.tagName === 'BUTTON' || target.tagName === 'A'))
+      ) {
+        if (s.jumpToLatestAlert()) {
+          cameraApi.ref?.setZoom(VIEW_ZOOM.street);
+          e.preventDefault();
+          return;
+        }
+      }
+
       if (s.businessOverviewOpen) {
         if (e.key === 'F7' || e.key.toLowerCase() === 'b') { e.preventDefault(); closeBusinessOverview(); }
         return;

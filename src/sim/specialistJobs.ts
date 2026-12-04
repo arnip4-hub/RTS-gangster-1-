@@ -146,11 +146,25 @@ function finish(w: WorldState, j: SpecialistJob, state: 'done' | 'failed' | 'can
   j.state = state; j.result = message;
   const gang = w.gangs[j.gangId], actor = w.people[j.actorId];
   const moreStops = j.type === 'audit' && Object.values(w.specialistJobs ?? {}).some(other => other.id !== j.id && other.actorId === j.actorId && other.type === 'audit' && specialistJobActive(other));
+  const auditSubject = j.targetPersonId != null ? w.people[j.targetPersonId] : undefined;
+  const skimDetected = j.type === 'audit' && state === 'done' && message.includes('SKIMMING');
+  const alertPos = skimDetected && auditSubject ? visitDestination(w, j, auditSubject) : actor?.pos ?? null;
   if (actor && gang && actor.gangId === gang.id && !actor.streetOrder && !moreStops) home(w, gang, actor);
   if (j.type === 'audit' && state !== 'done') delete w.auditTargets[j.gangId];
   // The player's report: a rival's lawyer and accountant work in private.
   if (gang?.isPlayer) w.weekLog.push(`${SPECIALIST_JOB_NAMES[j.type]}: ${message}`);
-  if (gang?.isPlayer) addMessage(w, state === 'failed' ? 'failed' : 'waiting', message, actor?.pos, actor?.id);
+  if (gang?.isPlayer) {
+    addMessage(
+      w,
+      state === 'failed' || skimDetected ? 'failed' : 'waiting',
+      message,
+      alertPos,
+      skimDetected ? (j.targetPersonId ?? actor?.id ?? null) : (actor?.id ?? null),
+      undefined,
+      j.auditBuildingId ?? null,
+      skimDetected ? 'skimming' : undefined,
+    );
+  }
 }
 
 export function cancelSpecialistJob(w: WorldState, gangId: ID, jobId: ID): ApiResult {

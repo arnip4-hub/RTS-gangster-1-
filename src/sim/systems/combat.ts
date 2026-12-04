@@ -1,3 +1,4 @@
+import { notifyAiIncident } from '../ai';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { cityBlockAt } from '../cityLayout';
 import { inAmbushArea, isOnStreet, validAmbushTarget } from '../ambush';
@@ -207,8 +208,18 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
     0.9,
     spec.accuracy * (0.45 + skill * 0.14) * (1 - (b.skills.stealth - 0.5) * 0.07),
   ));
+  const wasUnderFire = (b.underFireUntil ?? 0) > absoluteMinute(w);
   presentAttack(w, a, b, weapon, hit);
   b.underFireUntil = absoluteMinute(w) + UNDER_FIRE_MINUTES;
+  if (weapon && b.gangId != null && b.gangId !== a.gangId) {
+    notifyAiIncident(w, {
+      victimGangId: b.gangId,
+      kind: 'gunfire',
+      pos: b.pos,
+      attackerGangId: a.gangId,
+      attackerPersonId: a.id,
+    }, rng);
+  }
   if (hit) {
     if (shot) { if (shot.kills) b.hp = 0; }
     else b.hp -= spec.damage * rng.range(0.7, 1.25);
@@ -221,16 +232,20 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
         pos: b.pos, victimId: b.id, severity: 9,
       });
       if (w.gangs[a.gangId!]?.isPlayer || w.gangs[b.gangId!]?.isPlayer) {
-        addMessage(w, 'combat', `${b.name} was ${weapon ? 'shot dead' : 'killed in close combat'} in the street.`, b.pos, b.id, weapon ? 'gunshot' : undefined);
+        addMessage(w, 'combat', `${b.name} was ${weapon ? 'shot dead' : 'killed in close combat'} in the street.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
       }
     } else {
       if (weapon) fileGunfight(w, rng, a, b.pos, false);
       if (w.gangs[a.gangId!]?.isPlayer || w.gangs[b.gangId!]?.isPlayer)
-        addMessage(w, 'combat', weapon ? `Shots exchanged — ${b.name} is hit.` : `${b.name} was struck in close combat.`, b.pos, b.id, weapon ? 'gunshot' : undefined);
+        addMessage(w, 'combat', weapon ? `Shots exchanged — ${b.name} is hit.` : `${b.name} was struck in close combat.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
     }
   } else {
-    if (weapon) fileGunfight(w, rng, a, a.pos, false);
-    else recordCrime(w, rng, {
+    if (weapon) {
+      fileGunfight(w, rng, a, a.pos, false);
+      if (!wasUnderFire && b.gangId != null && w.gangs[b.gangId]?.isPlayer) {
+        addMessage(w, 'combat', `${b.name} is under gunfire in the street!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+      }
+    } else recordCrime(w, rng, {
       gangId: a.gangId!, perpetratorId: a.id, type: 'assault',
       pos: a.pos, severity: 4,
     });

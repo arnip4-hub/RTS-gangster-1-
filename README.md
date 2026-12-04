@@ -50,6 +50,12 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   automatically surfacing the map when picking order or specialist targets;
   **Rooftop** and **Street** return to the 3D city at that location, and you can
   pan with `W/A/S/D` or the arrow keys or click the minimap to jump across town.
+  High-priority incidents affecting your syndicate surface in a compact **Live
+  Event Alerts** strip on the 3D HUD (up to three self-fading cards with
+  individual dismiss controls): click any alert card or press **`Space`** to
+  jump the 3D street camera straight to gunfights, premise raids, arson or
+  bombings, truck hijackings, police arrests or FBI searches, kidnappings, and
+  skimming audits, pressing **`Space`** again to cycle through recent incidents.
   The painted 1920s/1930s 3D city features compound building silhouettes and
   derived harbor and heavy-industrial districts across all 24 hours of Monday
   through Sunday, with city lighting and street activity shifting at night. Most
@@ -66,11 +72,18 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   shadows, and limiting detailed street characters to eight without changing the
   simulated population) and a **Standard textures** option to reduce graphics
   memory use when the city next loads. Rival gangs check for idle crews every
-  30 game minutes, guided by a six-hour goal toward scouting, income or nearby
-  expansion, while reported attacks or visible damage can prompt a temporary
-  guard, patrol or limited retaliation when the attacker and a rival site are
-  known. Scouting reveals sites before the live planner targets them; there is
-  no separate district ownership system.
+  30 game minutes, guided by a six-hour goal and **day/night tactical shifts**:
+  daytime hours (`07:00–19:00`) favour scouting unknown blocks, extortion,
+  protection collection, recruiting, site guarding, and business expansion, while
+  nighttime hours (`20:00–05:00`) shift crews sharply toward covert arson,
+  bombings, smash-ups, raids, quiet night freight hijackings, kidnappings, and
+  targeted hits where darkness suppresses witness identification. When a rival's
+  owned or protected premises, freight trucks, or street members come under
+  attack, **immediate emergency crew dispatch** sends an available armed crew (by
+  fleet car when faster, subject to a short per-gang reaction cooldown) to
+  defend the site or retaliate against a witnessed attacker without waiting for
+  the next 30-minute pass. Scouting reveals sites before the live planner targets
+  them; there is no separate district ownership system.
 - **Time and city life:** the continuous clock takes 24 real minutes for a full
   day (1,440 game minutes) and 168 real minutes for a full week (10,080 game
   minutes) at normal speed, with speed controls to accelerate play while keeping
@@ -104,13 +117,14 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   Service trucks carry these physical loads to owned butchers, restaurants and
   other eligible shops. Haulage companies and other depots include one service
   truck; you can buy up to four more for $3,000 each, with $150 weekly upkeep
-  per extra truck. Choose **fast**, **cheap** or **quiet** dispatch at a freight
-  business: cheap waits for fuller loads, and quiet schedules night trips. A
+  per extra truck. Freight trucks belong directly to their depot business and
+  route automatically under its **`fast`**, **`cheap`**, or **`quiet`** dispatch
+  policy: cheap waits for fuller loads, and quiet schedules night trips. A
   contraband truck can carry a legitimate load and manifest too, reducing but
   never eliminating the gang's exposure. Existing saves get the included truck
   and empty legal stock. Profitable businesses bank a conservative daily advance
-  at midnight, and the weekly ledger reconciles those advances, wages, upkeep
-  and taxes.
+  at midnight, and Sunday's weekly settlement reconciles those advances, wages,
+  upkeep, and taxes cleanly while live street activity continues uninterrupted.
 - **Kidnapping and rescue:** crews can kidnap ordinary civilians, business
   owners and rival gang members. Each mayor, police chief, FBI chief, judge and
   district attorney has a named adult civilian relative in the city. Relatives
@@ -161,28 +175,22 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   risky crime. The **Squealers** panel shows actual police informants rather
   than everyone hostile to the gang, with actions to add them to the hit list or
   prepare a Kill order.
-- **Prison, witnesses, and hijackings:** convicted gang members are assigned to
-  County Jail or the State Penitentiary. An inmate can ask around for a limited
-  name, buy protection, or arrange an attack on a known rival in the same
-  prison. Each action waits for morning roll call; an attack can fail, extend a
-  sentence and raise police evidence. Rival inmates have the same limited chance
-  to learn names and attack. A crew can **Pressure Witness** after learning a
-  witness's name; refusal strengthens the case and alerts police. **Hijack
-  Truck** holds a roadside point until a rival freight truck passes. A
-  successful crew diverts that actual truck and manifest to storage it owns; a
-  failed attempt is reported to police.
+- **Prison, witnesses, and hijackings:** County Jail, the State Penitentiary,
+  and city courthouses operate as named municipal facilities driving live lawyer
+  visits, scheduled hearings, and morning roll-call inmate actions. Convicted
+  gang members are assigned to County Jail or the State Penitentiary, where an
+  inmate can ask around for a limited name, buy protection, or arrange an attack
+  on a known rival in the same prison. Each action waits for morning roll call;
+  an attack can fail, extend a sentence and raise police evidence. Rival inmates
+  have the same limited chance to learn names and attack. A crew can **Pressure
+  Witness** after learning a witness's name; refusal strengthens the case and
+  alerts police. **Hijack Truck** holds a roadside point until a rival freight
+  truck passes. A successful crew diverts that actual truck and manifest to
+  storage it owns; a failed attempt is reported to police.
 - **Daily paper:** a new edition appears at 6 a.m. each day in the Organizer. It
   carries the previous day's reported crimes, deaths, business moves, politics,
   charity appeals and period stories. Events after printing wait for the next
   morning, including Sunday news across the weekly accounts.
-- **Still to build:** simpler multi-crew group selection and formation moves,
-  clearer live reports, deeper AI day/night tactics and live event responses,
-  and further work on weekly financial, tax, and payroll reconciliation (while
-  lawyer courthouse visits, police payroll tours, and accountant audit tours all
-  run in real-time minutes across week boundaries). Freight trucks are owned by
-  businesses rather than assigned to individual drivers, and there is no manual
-  route editor. Prisons and courthouses are represented through named facilities
-  and scheduled actions rather than walkable interiors.
 
 The [RTS time audit](docs/RTS_TIME_AUDIT.md) records which systems use game
 minutes, daily boundaries and the weekly settlement.

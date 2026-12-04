@@ -351,7 +351,7 @@ export class Sim {
     tickOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
     for (const gang of Object.values(w.gangs))
-      if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot);
+      if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot, this.rng);
     tickStreetOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
     tickBuildingEmergencies(w, this.rng, 1);

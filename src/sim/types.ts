@@ -794,6 +794,8 @@ export interface Gang {
   };
   /** Last attack on our property the planner has considered. */
   aiLastThreatId?: ID;
+  /** Campaign minute of the last immediate emergency crew reaction (`notifyAiIncident`). */
+  aiLastReactionAt?: number;
   cash: number;
   teamIds: ID[];
   poolIds: ID[];
@@ -1103,6 +1105,14 @@ export interface NewsItem {
 
 export type MessageCategory = 'combat' | 'police' | 'failed' | 'waiting';
 
+export type LiveAlertKind =
+  | 'gunfight'
+  | 'buildingAttack'
+  | 'hijack'
+  | 'lawRaid'
+  | 'kidnap'
+  | 'skimming';
+
 export interface SimMessage {
   /** Explicit firearm cue; other combat events must not sound like gunfire. */
   sound?: 'gunshot';
@@ -1114,6 +1124,10 @@ export interface SimMessage {
   personId: ID | null;
   /** Optional site associated with the report so View event opens its building dossier. */
   buildingId?: ID | null;
+  /** Optional block associated with the report when no exact point/building is given. */
+  blockId?: ID | null;
+  /** High-priority live alert kind surfaced in the HUD alert strip and `[Space]` jump queue. */
+  alertKind?: LiveAlertKind;
 }
 
 export interface GameOptions {

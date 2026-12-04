@@ -10,10 +10,12 @@ import type {
   CrimeRecord,
   Building,
   ID,
+  LiveAlertKind,
   MessageCategory,
   NewsItem,
   OrderType,
   Person,
+  SimMessage,
   Vec2,
   WorldState,
 } from './types';
@@ -37,8 +39,10 @@ export function addMessage(
   personId: ID | null = null,
   sound?: 'gunshot',
   buildingId?: ID | null,
-): void {
-  w.messages.push({
+  alertKind?: LiveAlertKind,
+  blockId?: ID | null,
+): SimMessage {
+  const entry: SimMessage = {
     id: w.sequences.message++,
     minute: w.minute,
     category,
@@ -47,9 +51,13 @@ export function addMessage(
     personId,
     ...(sound ? { sound } : {}),
     ...(buildingId != null ? { buildingId } : {}),
-  });
+    ...(blockId != null ? { blockId } : {}),
+    ...(alertKind ? { alertKind } : {}),
+  };
+  w.messages.push(entry);
   // Keep the log bounded; the UI only ever shows the most recent entries.
   if (w.messages.length > 400) w.messages.splice(0, w.messages.length - 400);
+  return entry;
 }
 
 export function addNews(w: WorldState, item: Omit<NewsItem, 'week'>): void {

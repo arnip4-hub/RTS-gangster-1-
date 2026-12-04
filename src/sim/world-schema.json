@@ -4372,6 +4372,16 @@
             ]
           }
         },
+        "aiLastReactionAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "cash": {
           "optional": false,
           "shape": {
@@ -7507,6 +7517,44 @@
               },
               {
                 "type": "number"
+              }
+            ]
+          }
+        },
+        "blockId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "alertKind": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "kidnap"
+              },
+              {
+                "literal": "hijack"
+              },
+              {
+                "literal": "gunfight"
+              },
+              {
+                "literal": "buildingAttack"
+              },
+              {
+                "literal": "lawRaid"
+              },
+              {
+                "literal": "skimming"
               }
             ]
           }

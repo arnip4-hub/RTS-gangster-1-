@@ -1,6 +1,12 @@
 import { MoneyRoll } from './MoneyRoll';
 import { useEffect, useRef, useState } from 'react';
-import { act, useGame } from '../app/store';
+import {
+  LIVE_ALERT_MAX_VISIBLE,
+  LIVE_ALERT_TTL_MS,
+  act,
+  liveSpatialAlerts,
+  useGame,
+} from '../app/store';
 import { streetRoster } from '../app/streetRoster';
 
 /** The HUD redraws five times a second; the roster walks the whole city, so
@@ -16,7 +22,7 @@ import { audio } from '../audio/audio';
 import { ORDERS, WEAPONS } from '../sim/constants';
 import { cargoActivity } from '../sim/cargo';
 import { restingStatus } from '../sim/transport';
-import type { Gang, MessageCategory, Person, WorldState } from '../sim/types';
+import type { Gang, LiveAlertKind, MessageCategory, Person, SimMessage, WorldState } from '../sim/types';
 import type { OverlayKind } from '../render/scene';
 import { allocateWeapons } from '../sim/weapons';
 import { streetLocation } from '../sim/cityLayout';
@@ -63,6 +69,20 @@ function currentOrder(p:Person,w:WorldState) {
   const order=p.orderId==null?null:w.orders[p.orderId];
   return order?.state==='waiting'?'Waiting':cargoActivity(w,p)??(order?ORDERS[order.type].name:restingStatus(w,p));
 }
+const ALERT_LABELS: Record<LiveAlertKind, string> = {
+  gunfight: 'Gunfight',
+  buildingAttack: 'Premise Attacked',
+  hijack: 'Truck Hijack',
+  lawRaid: 'Police / FBI',
+  kidnap: 'Kidnapping',
+  skimming: 'Audit Alert',
+};
+function alertHeading(m: SimMessage): string {
+  if (m.alertKind) return ALERT_LABELS[m.alertKind];
+  if (m.category === 'police') return 'Police Alert';
+  if (m.category === 'combat') return 'Street Incident';
+  return 'Incident';
+}
 export function WeekHud() {
   const sim=useGame(s=>s.sim)!;
   const organizerOpen=useGame(s=>s.organizerOpen);
@@ -72,6 +92,7 @@ export function WeekHud() {
   const weekPlanOpen=useGame(s=>s.weekPlanOpen);
   const filter=useGame(s=>s.messageFilter), override=useGame(s=>s.messageOverride);
   const messageBox=useGame(s=>s.messageBox), taggedIds=useGame(s=>s.taggedPersonIds);
+  const dismissedAlertIds=useGame(s=>s.dismissedAlertIds);
   const autoCut=useGame(s=>s.autoLowerRoofs), overlays=useGame(s=>s.overlays);
   const setMessageBox=useGame(s=>s.setMessageBox);
   useGame(s=>s.version);
@@ -83,8 +104,11 @@ export function WeekHud() {
   // The street under the view, in the original's words (manual p.74).
   const [place,setPlace]=useState('');
   const [flashes,setFlashes]=useState<MessageCategory[]>([]);
+  const [alertNow,setAlertNow]=useState(()=>Date.now());
   // Messages already in a loaded city are not news: no sirens or slow-down for them.
   const lastMessage=useRef(sim.world.messages.at(-1)?.id??0);
+  const hudBootMessageId=useRef(sim.world.messages.at(-1)?.id??0);
+  const alertSeenAt=useRef<Map<number,number>>(new Map());
   const w=sim.world,gang=sim.playerGang,roster=rosterFor(w,gang),loadout=rosterOpen?allocateWeapons(w):null;
   const state=useGame.getState;
   const worldRef=useRef(w);worldRef.current=w;
@@ -106,6 +130,17 @@ export function WeekHud() {
   },[latest,w.messages,override,filter]);
   useEffect(()=>{if(!flashes.length)return;const timer=window.setTimeout(()=>setFlashes([]),5000);return ()=>clearTimeout(timer);},[flashes]);
   useEffect(()=>{setMessageId(null);},[messageBox]);
+  const nowStamp=Date.now();
+  const spatialAlerts=liveSpatialAlerts(w,dismissedAlertIds).filter(m=>m.id>hudBootMessageId.current);
+  for(const m of spatialAlerts){if(!alertSeenAt.current.has(m.id))alertSeenAt.current.set(m.id,nowStamp);}
+  const activeAlerts=spatialAlerts
+    .filter(m=>Math.max(alertNow,nowStamp)-(alertSeenAt.current.get(m.id)??nowStamp)<LIVE_ALERT_TTL_MS)
+    .slice(0,LIVE_ALERT_MAX_VISIBLE);
+  useEffect(()=>{
+    if(!activeAlerts.length)return;
+    const timer=window.setInterval(()=>setAlertNow(Date.now()),1000);
+    return ()=>clearInterval(timer);
+  },[activeAlerts.length]);
   const messages=w.messages.filter(m=>m.category===messageBox).slice().reverse();
   const messageIndex=Math.max(0,messages.findIndex(m=>m.id===messageId));
   const message=messages[messageIndex];
@@ -187,6 +222,27 @@ export function WeekHud() {
       {view==='roof' && <div className="rts-roof-overlays">{OVERLAYS.map(o=><InterfaceButton key={o.id} label={o.label} icon={`overlays/${o.id}`} caption={o.caption} aria-pressed={overlays.includes(o.id)} onClick={()=>state().toggleOverlay(o.id)}/>)}
             <InterfaceButton label="Clear overlays" glyph="∅" caption="Clear" onClick={()=>state().setOverlays([])}/>
 </div>}
+      {!businessOpen && activeAlerts.length>0 && <aside className={`rts-live-alerts${sheet?' sheet-open':''}`} aria-label="Live event alerts">
+        {activeAlerts.map((m,idx)=>{
+          const ageMs=Math.max(alertNow,nowStamp)-(alertSeenAt.current.get(m.id)??nowStamp);
+          const fading=ageMs>=LIVE_ALERT_TTL_MS-3000;
+          return <div key={m.id} role="button" tabIndex={0}
+            className={`rts-alert-toast${fading?' is-fading':''}`}
+            data-kind={m.alertKind??m.category}
+            title="Click to jump camera to incident (Space)"
+            onClick={()=>{if(state().focusAlert(m.id)){setView('street');cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}}
+            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(state().focusAlert(m.id)){setView('street');cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}}}>
+            <div className="rts-alert-toast-head">
+              <span className="rts-alert-kind">{alertHeading(m)}</span>
+              <time>{weekTime24(m.minute,!!w.options.continuousTime)}</time>
+              {idx===0 && <kbd className="rts-alert-space" title="Press Space to jump to latest incident">[Space]</kbd>}
+              <button type="button" className="rts-alert-dismiss" aria-label="Dismiss alert" title="Dismiss alert"
+                onClick={e=>{e.stopPropagation();state().dismissAlert(m.id);}}>×</button>
+            </div>
+            <p className="rts-alert-toast-body">{m.text}</p>
+          </div>;
+        })}
+      </aside>}
       <span className="rts-street-address" title={place}>{place}</span>
     </>}
     {!organizerOpen && <div className="rts-message-ticker" aria-label="Messages">

@@ -131,7 +131,9 @@ export function observeRtsFbiLead(w: WorldState, rng: Rng, agent: Person): void 
   }
   if ((file.siteObservationCount ?? 0) >= 2 && caseEvidenceStrength(w, crime) >= 60 && file.raidDueAt == null) {
     file.raidDueAt = now + 120;
-    if (w.gangs[crime.gangId]?.isPlayer) addMessage(w, 'police', 'The FBI has gathered grounds for a search of the premises.', null);
+    if (w.gangs[crime.gangId]?.isPlayer) {
+      addMessage(w, 'police', 'The FBI has gathered grounds for a search of the premises.', buildingDoor(w, front), null, undefined, front.id, 'lawRaid');
+    }
   }
 }
 
@@ -189,7 +191,7 @@ export function raidRtsSite(w: WorldState, rng: Rng, front: Building, agent?: Pe
   }
   site.managerId = null;
   agent.buildingId = null; agent.pos = entry;
-  if (w.gangs[crime.gangId]?.isPlayer) addMessage(w, 'police', `The FBI searched ${buildingName(w, front.id)} and closed the illicit operation.`, entry, agent.id);
+  if (w.gangs[crime.gangId]?.isPlayer) addMessage(w, 'police', `The FBI searched ${buildingName(w, front.id)} and closed the illicit operation.`, entry, agent.id, undefined, front.id, 'lawRaid');
   addNews(w, { section: 'law', headline: 'FEDERAL AGENTS SEARCH CITY PREMISES',
     body: `Federal agents searched ${buildingName(w, front.id)} and seized illicit stock or operating equipment.`, gangId: crime.gangId });
   refreshPoliceWanted(w);

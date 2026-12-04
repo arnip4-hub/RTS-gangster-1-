@@ -1,3 +1,4 @@
+import { notifyAiIncident } from '../ai';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { validAmbushTarget } from '../ambush';
 import {
@@ -425,18 +426,28 @@ function tickStandingOrder(
       const lead = actors[0], victimGang = w.gangs[delivery.gangId];
       const crime = recordCrime(w, rng, { gangId: order.gangId, perpetratorId: lead.id,
         type: 'hijack', pos: delivery.pos, buildingId: delivery.sourceId, isPublic: true });
+      notifyAiIncident(w, {
+        victimGangId: victimGang.id,
+        kind: 'hijack',
+        pos: delivery.pos,
+        buildingId: delivery.sourceId,
+        attackerGangId: order.gangId,
+        attackerPersonId: lead.id,
+      }, rng);
       const success = roll(rng, actors, ['firearms', 'driving', 'stealth'], .4);
       if (!success) {
         order.results.push(`The driver of ${victimGang.name}'s truck escaped the hijack.`);
         if (!crime.reported) { crime.reported = true; w.gangs[order.gangId].evidence = Math.min(100, w.gangs[order.gangId].evidence + 3); }
+        reportToGang(w, order.gangId, 'failed', `The driver of ${victimGang.name}'s truck escaped your hijack attempt.`, delivery.pos, lead.id, undefined, delivery.sourceId, 'hijack');
+        reportToGang(w, victimGang.id, 'combat', `One of your freight trucks escaped a hijack attempt.`, delivery.pos, null, undefined, delivery.sourceId, 'hijack');
         finishOrder(w, order, 'The hijack failed and the driver reported it.');
         return;
       }
       divertHijackedDelivery(w, delivery, order.gangId, stores[0]);
       order.completedTargets++;
       order.results.push(`Seized ${delivery.amount} cases of ${delivery.kind} from ${victimGang.name}; the truck is bound for ${placeName(w, stores[0])}.`);
-      reportToGang(w, order.gangId, 'combat', `Your crew hijacked ${victimGang.name}'s truck carrying ${delivery.amount} cases of ${delivery.kind}.`, point, lead.id);
-      reportToGang(w, victimGang.id, 'failed', `A freight truck carrying ${delivery.amount} cases of ${delivery.kind} was hijacked.`, point);
+      reportToGang(w, order.gangId, 'combat', `Your crew hijacked ${victimGang.name}'s truck carrying ${delivery.amount} cases of ${delivery.kind}.`, delivery.pos, lead.id, undefined, stores[0].id, 'hijack');
+      reportToGang(w, victimGang.id, 'failed', `A freight truck carrying ${delivery.amount} cases of ${delivery.kind} was hijacked.`, delivery.pos, null, undefined, delivery.sourceId, 'hijack');
       finishOrder(w, order, null);
       break;
     }
@@ -991,6 +1002,7 @@ function resolveTarget(
       const knownCaptive = peopleList(w).find(p => p.gangId === gang.id && p.status === 'kidnapped' &&
         p.captivity?.stage === 'held' && p.captivity.officeId === building.id && (building.knowledge[gang.id] ?? 0) >= 3);
       if (building.state !== 'trading' && !knownCaptive) return finishOrder(w, order, `${placeName(w, building)} is shut; there was nothing worth taking.`);
+      const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
       const t = typeOf(building);
       const blk = w.blocks[building.blockId];
       const guards = standingGuards(w, building);
@@ -1003,7 +1015,20 @@ function resolveTarget(
         pos: here,
         buildingId: building.id,
       });
+      if (defGangId != null && defGangId !== gang.id) {
+        notifyAiIncident(w, {
+          victimGangId: defGangId,
+          kind: 'buildingAttack',
+          pos: here,
+          buildingId: building.id,
+          attackerGangId: gang.id,
+          attackerPersonId: lead.id,
+        }, rng);
+      }
       if (success) {
+        if (defGangId != null && defGangId !== gang.id) {
+          reportToGang(w, defGangId, 'combat', `${placeName(w, building)} was raided by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
+        }
         const captive = knownCaptive;
         if (captive) {
           freeCaptive(w, captive, `${captive.name} was rescued from ${placeName(w, building)}.`);
@@ -1060,7 +1085,7 @@ function resolveTarget(
         if (!gang.prisonerIds.includes(captive.id)) gang.prisonerIds.push(captive.id);
         delete order.kidnapDelivery;
         say(`${captive.name} reached the safe house.`);
-        reportToGang(w, gang.id, 'waiting', `${captive.name} is being held at your office.`, captive.pos, captive.id);
+        reportToGang(w, gang.id, 'waiting', `${captive.name} is being held at your office.`, captive.pos, captive.id, undefined, office.id, 'kidnap');
         break;
       }
       if (!victim) return finishOrder(w, order, 'The target could not be found.');
@@ -1078,6 +1103,15 @@ function resolveTarget(
         victimId: victim.id,
         severity: victim.familyOfId != null ? 9 : undefined,
       });
+      if (victim.gangId != null && victim.gangId !== gang.id) {
+        notifyAiIncident(w, {
+          victimGangId: victim.gangId,
+          kind: 'gunfire',
+          pos: victim.pos,
+          attackerGangId: gang.id,
+          attackerPersonId: lead.id,
+        }, rng);
+      }
       if (success) {
         if (victim.role === 'owner') shiftAttitude(victim, gang.id, -32, 32);
         victim.status = 'kidnapped';
@@ -1099,7 +1133,10 @@ function resolveTarget(
         const pocket = victim.gangId == null ? rng.int(20, 100) : rng.int(120, 900);
         receiveOrderCash(w, gang, order, 'other', pocket);
         say(`Took ${victim.name} — and $${pocket} from his pockets.`);
-        reportToGang(w, gang.id, 'waiting', `${victim.name} is being transported to your office.`, victim.pos, victim.id);
+        reportToGang(w, gang.id, 'waiting', `${victim.name} is being transported to your office.`, victim.pos, victim.id, undefined, office.id, 'kidnap');
+        if (victim.gangId != null && victim.gangId !== gang.id) {
+          reportToGang(w, victim.gangId, 'combat', `${victim.name} was kidnapped by ${gang.name}!`, victim.pos, victim.id, undefined, null, 'kidnap');
+        }
       } else {
         miss(`${victim.name} got away.`);
         if (rng.chance(0.35) && actors.length) {
@@ -1114,6 +1151,7 @@ function resolveTarget(
     case 'smashUp': {
       if (!building) return;
       if (building.state === 'destroyed') return finishOrder(w, order, 'The site is gone.');
+      const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
       const success = rng.chance(orderChance(actors, 'smashUp', loadout, 0.2 + standingGuards(w, building) * 0.15));
       recordCrime(w, rng, {
         gangId: gang.id,
@@ -1123,11 +1161,24 @@ function resolveTarget(
         buildingId: building.id,
         isPublic: order.opts.isPublic,
       });
+      if (defGangId != null && defGangId !== gang.id) {
+        notifyAiIncident(w, {
+          victimGangId: defGangId,
+          kind: 'buildingAttack',
+          pos: here,
+          buildingId: building.id,
+          attackerGangId: gang.id,
+          attackerPersonId: lead.id,
+        }, rng);
+      }
       if (success) {
         damageBuilding(w, building, 0.4);
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.smashUp);
         say(`Wrecked ${placeName(w, building)}.`);
         shiftLocalOpinion(w, here, order.opts.isPublic ? 60 : 30, gang.id, -3);
+        if (defGangId != null && defGangId !== gang.id) {
+          reportToGang(w, defGangId, 'combat', `${placeName(w, building)} was smashed up by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
+        }
       } else {
         miss(`Could not get into ${placeName(w, building)}.`);
       }
@@ -1136,9 +1187,19 @@ function resolveTarget(
 
     case 'assault': {
       if (!victim) return finishOrder(w, order, 'The target could not be found.');
+      const victimGangId = victim.gangId;
       const success = rng.chance(orderChance(actors, 'assault', loadout, 0.18));
       stepOut(w, lead, victim.pos);
       presentAttack(w, lead, victim, undefined, success);
+      if (victimGangId != null && victimGangId !== gang.id) {
+        notifyAiIncident(w, {
+          victimGangId,
+          kind: 'gunfire',
+          pos: victim.pos,
+          attackerGangId: gang.id,
+          attackerPersonId: lead.id,
+        }, rng);
+      }
       if (success) {
         const knives = actorSkill(actors, ['knives']);
         const fatal = rng.chance(Math.max(0, (knives - 2.5) * 0.09));
@@ -1151,9 +1212,12 @@ function resolveTarget(
         });
         if (fatal) {
           killPerson(w, victim, `beaten to death by ${gang.name}`, gang.id);
-          provoke(w, victim.gangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
+          provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
           say(`${victim.name} died from the beating. That is a murder charge.`);
-          reportToGang(w, gang.id, 'combat', `${victim.name} was killed during an assault.`, victim.pos, victim.id);
+          reportToGang(w, gang.id, 'combat', `${victim.name} was killed during an assault.`, victim.pos, victim.id, undefined, null, 'gunfight');
+          if (victimGangId != null && victimGangId !== gang.id) {
+            reportToGang(w, victimGangId, 'combat', `${victim.name} was beaten to death by ${gang.name}!`, victim.pos, victim.id, undefined, null, 'gunfight');
+          }
         } else {
           victim.hp = Math.max(5, victim.hp - 45);
           knockDown(w, victim);
@@ -1166,6 +1230,9 @@ function resolveTarget(
             }
           }
           say(`${victim.name} took a beating.`);
+          if (victimGangId != null && victimGangId !== gang.id) {
+            reportToGang(w, victimGangId, 'combat', `${victim.name} was assaulted by ${gang.name}!`, victim.pos, victim.id, undefined, null, 'gunfight');
+          }
         }
         if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.assault);
         respondToBureauViolence(w, gang.id, victim);
@@ -1178,6 +1245,7 @@ function resolveTarget(
     case 'torch': {
       if (!building) return;
       if (building.state === 'destroyed') return finishOrder(w, order, 'The site is gone.');
+      const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
       stepOut(w, lead, here); presentThrow(w, lead, here, 'molotov');
       const success = rng.chance(orderChance(actors, 'torch', loadout, 0.24 + standingGuards(w, building) * 0.12));
       recordCrime(w, rng, {
@@ -1188,6 +1256,16 @@ function resolveTarget(
         buildingId: building.id,
         isPublic: order.opts.isPublic,
       });
+      if (defGangId != null && defGangId !== gang.id) {
+        notifyAiIncident(w, {
+          victimGangId: defGangId,
+          kind: 'buildingAttack',
+          pos: here,
+          buildingId: building.id,
+          attackerGangId: gang.id,
+          attackerPersonId: lead.id,
+        }, rng);
+      }
       if (success) {
         const before = structuredClone(building);
         startBuildingEmergency(w, rng, building, 'fire', THROW_TIMING.release + THROW_TIMING.flight, lead);
@@ -1196,6 +1274,9 @@ function resolveTarget(
         presentBuildingEffect(w, 'fire', here, building.id, THROW_TIMING.release + THROW_TIMING.flight, before);
         say(`Put ${placeName(w, building)} to the torch.`);
         shiftLocalOpinion(w, here, order.opts.isPublic ? 70 : 36, gang.id, -6);
+        if (defGangId != null && defGangId !== gang.id) {
+          reportToGang(w, defGangId, 'combat', `${placeName(w, building)} was torched by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
+        }
       } else {
         miss(`The fire at ${placeName(w, building)} would not take.`);
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.torchFailed);
@@ -1210,6 +1291,8 @@ function resolveTarget(
         return finishOrder(w, order, 'No explosives were available.');
       if ((team.weapons.explosives ?? 0) > 0) team.weapons.explosives--;
       else gang.weapons.explosives--;
+      const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
+      const siteLabel = placeName(w, building);
       stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
 
       const success = rng.chance(orderChance(actors, 'bomb', loadout, 0.3));
@@ -1227,8 +1310,19 @@ function resolveTarget(
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.bomb);
         destroyBuilding(w, building);
         presentBuildingEffect(w, 'explosion', here, building.id, THROW_TIMING.release + THROW_TIMING.flight, before);
-        say(`${placeName(w, building)} is a pile of rubble.`);
+        say(`${siteLabel} is a pile of rubble.`);
         shiftLocalOpinion(w, here, order.opts.isPublic ? 90 : 50, gang.id, -12);
+        if (defGangId != null && defGangId !== gang.id) {
+          reportToGang(w, defGangId, 'combat', `${siteLabel} was bombed to rubble by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
+          notifyAiIncident(w, {
+            victimGangId: defGangId,
+            kind: 'buildingAttack',
+            pos: here,
+            buildingId: building.id,
+            attackerGangId: gang.id,
+            attackerPersonId: lead.id,
+          }, rng);
+        }
         if (order.opts.isPublic) {
           const blk = w.blocks[building.blockId];
           for (const nb of buildingsOfBlock(w, blk)) {
@@ -1236,6 +1330,16 @@ function resolveTarget(
           }
         }
       } else {
+        if (defGangId != null && defGangId !== gang.id) {
+          notifyAiIncident(w, {
+            victimGangId: defGangId,
+            kind: 'buildingAttack',
+            pos: here,
+            buildingId: building.id,
+            attackerGangId: gang.id,
+            attackerPersonId: lead.id,
+          }, rng);
+        }
         miss('The bomb went off early.');
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.bombFailed);
         presentBuildingEffect(w, 'explosion', lead.pos);
@@ -1243,7 +1347,7 @@ function resolveTarget(
         bomber.hp -= 80;
         if (bomber.hp <= 0) {
           killPerson(w, bomber, 'blown up by his own bomb');
-          reportToGang(w, gang.id, 'combat', `${bomber.name} was killed by his own explosives.`, here, bomber.id);
+          reportToGang(w, gang.id, 'combat', `${bomber.name} was killed by his own explosives.`, here, bomber.id, undefined, building.id, 'buildingAttack');
         }
       }
       break;
@@ -1251,7 +1355,8 @@ function resolveTarget(
 
     case 'kill': {
       if (!victim) return finishOrder(w, order, 'The target could not be found.');
-      const guard = victim.gangId != null ? 0.18 : 0;
+      const victimGangId = victim.gangId;
+      const guard = victimGangId != null ? 0.18 : 0;
       const armed = actors.some(p => loadout.has(p.id));
       const success = rng.chance(orderChance(actors, 'kill', loadout, 0.24 + guard));
       const shooter = actors.find(p => loadout.has(p.id)) ?? lead;
@@ -1265,6 +1370,15 @@ function resolveTarget(
         pos: victim.pos,
         victimId: victim.id,
       });
+      if (victimGangId != null && victimGangId !== gang.id) {
+        notifyAiIncident(w, {
+          victimGangId,
+          kind: 'gunfire',
+          pos: victim.pos,
+          attackerGangId: gang.id,
+          attackerPersonId: shooter.id,
+        }, rng);
+      }
       if (success && beating) {
         victim.hp = Math.max(5, victim.hp - 45);
         knockDown(w, victim);
@@ -1274,12 +1388,18 @@ function resolveTarget(
       } else if (success) {
         if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.kill);
         killPerson(w, victim, `${armed ? 'shot' : 'killed in close combat'} on the orders of ${gang.name}`, gang.id);
-        provoke(w, victim.gangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
+        provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
         say(`${victim.name} is dead.`);
-        reportToGang(w, gang.id, 'combat', `${victim.name} has been killed.`, victim.pos, victim.id, armed ? 'gunshot' : undefined);
+        reportToGang(w, gang.id, 'combat', `${victim.name} has been killed.`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
+        if (victimGangId != null && victimGangId !== gang.id) {
+          reportToGang(w, victimGangId, 'combat', `${victim.name} was gunned down by ${gang.name}!`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
+        }
       } else {
         miss(`${victim.name} survived the attempt.`);
         victim.hp = Math.max(10, victim.hp - 30);
+        if (victimGangId != null && victimGangId !== gang.id) {
+          reportToGang(w, victimGangId, 'combat', `${victim.name} came under fire from ${gang.name}!`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
+        }
       }
       respondToBureauViolence(w, gang.id, victim);
       break;

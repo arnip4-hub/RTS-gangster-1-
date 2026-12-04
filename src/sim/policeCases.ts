@@ -141,7 +141,7 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
   recordPoliceObservation(w, crime.id, officer.id);
   crime.investigatedAt = now;
   if (suspect.gangId != null && w.gangs[suspect.gangId]?.isPlayer)
-    addMessage(w, 'police', `${suspect.name} has been arrested; the prosecutor will review this case.`, suspect.pos, suspect.id);
+    addMessage(w, 'police', `${suspect.name} has been arrested; the prosecutor will review this case.`, suspect.pos, suspect.id, undefined, undefined, 'lawRaid');
   w.weekLog.push(`${suspect.name} was arrested on case ${crime.id}.`);
   refreshPoliceWanted(w);
   return true;

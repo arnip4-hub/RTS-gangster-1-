@@ -13,7 +13,7 @@ import { presentDeath } from '../presentationEvents';
 import { reclaimStaffVehicle } from '../specialists';
 import { onMayorDeath, refreshNominees } from '../systems/politics';
 import { alight, dismount, releaseTransportOrder, sendHome } from '../transport';
-import type { Building, Gang, ID, MessageCategory, Order, Person, Team, Vec2, WorldState } from '../types';
+import type { Building, Gang, ID, LiveAlertKind, MessageCategory, Order, Person, Team, Vec2, WorldState } from '../types';
 import { allBuildings, dist, typeOf } from '../world';
 
 export function reportToGang(
@@ -25,9 +25,11 @@ export function reportToGang(
   personId: ID | null = null,
   sound?: 'gunshot',
   buildingId?: ID | null,
+  alertKind?: LiveAlertKind,
+  blockId?: ID | null,
 ): void {
   if (!w.gangs[gangId]?.isPlayer) return;
-  addMessage(w, category, text, pos, personId, sound, buildingId);
+  addMessage(w, category, text, pos, personId, sound, buildingId, alertKind, blockId);
 }
 
 export function orderActors(w: WorldState, order: Order): Person[] {
