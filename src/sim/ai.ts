@@ -57,6 +57,7 @@ import { quitGangPayroll } from './payrollMark';
 import { actOnAuditFindings, manageAccountantAudits, manageStaffVehicles } from './ai/auditsAndStaff';
 import {
   activeVendettas,
+  evaluateHonestAttribution,
   findEncroachedTurfBlock,
   hasActiveTruce,
   issueTurfUltimatumOffer,
@@ -180,6 +181,7 @@ export interface AiIncidentEvent {
   buildingId?: ID | null;
   attackerGangId?: ID | null;
   attackerPersonId?: ID | null;
+  excludeVictimId?: ID;
 }
 
 /**
@@ -195,6 +197,17 @@ export function notifyAiIncident(w: WorldState, event: AiIncidentEvent, rng?: Rn
   if (!gang || gang.eliminated || gang.isPlayer) return false;
   const now = campaignMinute(w);
   if (gang.aiLastReactionAt != null && now - gang.aiLastReactionAt < AI_REACTION_COOLDOWN_MINUTES) {
+    return false;
+  }
+
+  // Honest attribution check: an unwitnessed street attack far from `gang`'s turf/witnesses
+  // cannot trigger an omniscient counter-dispatch!
+  const rawAttacker = event.attackerPersonId != null ? w.people[event.attackerPersonId] : null;
+  const attr =
+    rawAttacker && rawAttacker.gangId != null && rawAttacker.gangId !== gang.id
+      ? evaluateHonestAttribution(w, gang, rawAttacker.gangId, event.pos, rawAttacker.id, event.excludeVictimId)
+      : { attributed: false as const, knownKillerId: undefined };
+  if (event.kind === 'gunfire' && event.buildingId == null && !attr.attributed) {
     return false;
   }
 
@@ -258,13 +271,19 @@ export function notifyAiIncident(w: WorldState, event: AiIncidentEvent, rng?: Rn
   });
   if (!activeMemberIds.length) return false;
 
-  const attacker = event.attackerPersonId != null ? w.people[event.attackerPersonId] : null;
-  const attackerSeen = !!attacker &&
+  const attacker = attr.knownKillerId != null ? w.people[attr.knownKillerId] : null;
+  const sightRadius = aiTimePhase(w) === 'night' ? 42 : 75;
+  const attackerSeen =
+    !!attacker &&
     attacker.status === 'active' &&
     attacker.gangId !== gang.id &&
-    (event.kind === 'gunfire' ||
-      gang.knownPeople.includes(attacker.id) ||
-      gangMembers(w, gang).some(m => m.status === 'active' && dist(m.pos, attacker.pos) <= CELL * 1.5));
+    gangMembers(w, gang).some(
+      (m) =>
+        m.status === 'active' &&
+        m.id !== event.excludeVictimId &&
+        m.buildingId == null &&
+        dist(m.pos, attacker.pos) <= sightRadius,
+    );
 
   const site = event.buildingId != null ? w.buildings[event.buildingId] : null;
   const targetPos = site ? buildingDoor(w, site) : event.pos;
@@ -761,10 +780,17 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       vendettaMarkedIds.add(quarry.id);
       const blkId = blockAtPos(w, anchorPos) ?? homeOffice?.blockId ?? 0;
       const feudBonus = v.reason === 'killedLieutenant' ? 52 : 34;
+      const needsHunt = mapPos == null && !streetSpotted;
       jobs.push({
-        input: { teamId: -1, type: 'kill', personId: quarry.id, opts: { manpower: Math.min(3, maxCrewSize) } },
+        input: {
+          teamId: -1,
+          type: 'kill',
+          personId: quarry.id,
+          opts: { manpower: Math.min(3, maxCrewSize) },
+          ...(needsHunt ? { forceHunt: true } : {}),
+        },
         blockId: blkId,
-        base: 142 + feudBonus + (mapPos || streetSpotted ? 18 : 0),
+        base: 142 + feudBonus + (needsHunt ? 0 : 18),
       });
     }
 
@@ -872,11 +898,24 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   };
 
   const hasUrgentCrewJob = jobs.some((j) => j.base >= 145);
+  const ownedNonHqCount = productivePremisesCount(w, gang.id);
+  const hasOwnedEmptyCentreLot = ownedBuildings(w, gang.id).some(
+    (b) => b.cls === 'empty' && w.lots[b.lotId]?.index === 4,
+  );
+  const wantPropertyExpansion =
+    goal.kind === 'expand' || ownedNonHqCount < 4 || hasOwnedEmptyCentreLot;
   for (const team of teams) {
     // Done jobs remain in the weekly report, but no longer consume a live crew's
     // capacity. issueOrder still validates the next job's actual size.
     team.timeUsed = 0;
-    if (!hasUrgentCrewJob && timePhase === 'day' && goal.kind === 'expand' && gang.cash >= 6500 && rng) {
+    if (
+      !hasUrgentCrewJob &&
+      goal.kind !== 'layLow' &&
+      (timePhase === 'day' || timePhase === 'transition') &&
+      wantPropertyExpansion &&
+      gang.cash >= 3000 &&
+      rng
+    ) {
       manageProperty(w, rng, gang, [team.id]);
       if (!idleCrew(w, team)) continue;
     }
@@ -933,6 +972,12 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   }
 }
 
+function productivePremisesCount(w: WorldState, gangId: ID): number {
+  return ownedBuildings(w, gangId).filter(
+    (b) => !b.isHQ && b.cls !== 'empty' && b.state !== 'destroyed' && b.fbiClosedWeek == null,
+  ).length;
+}
+
 /** Periodic gang-level administration for one computer-controlled gang
  * (`autopilot` includes the demo player gang in Attract Mode). Live crew orders
  * are dispatched continuously by `planIdleCrews`. */
@@ -944,12 +989,24 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false)
   manageCashflow(w, gang);
   manageRepairs(w, gang);
   actOnAuditFindings(w, gang);
+
+  // Prioritize revenue-generating premises & illegal back-lot setups before
+  // luxury payroll/specialist/vehicle spending drains expansion seed capital.
+  const preStaffTeams = teamsOf(w, gang).filter((t) => {
+    const lt = w.people[t.lieutenantId];
+    return lt && lt.status !== 'dead' && lt.status !== 'jailed' && lt.status !== 'kidnapped';
+  });
+  const preFree = preStaffTeams.find((team) => idleCrew(w, team));
+  if (preFree) {
+    manageProperty(w, rng, gang, [preFree.id]);
+  }
+  manageFreight(w, gang, rng);
+
   manageStaff(w, rng, gang);
   manageDiplomacy(w, rng, gang);
   manageSpecialists(w, rng, gang);
   managePrisoners(w, rng, gang);
   manageEquipment(w, rng, gang);
-  manageFreight(w, gang, rng);
 
   const teams = teamsOf(w, gang).filter((t) => {
     const lt = w.people[t.lieutenantId];
@@ -957,8 +1014,10 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false)
   });
   if (!teams.length) return;
 
-  const free = teams.find(team => idleCrew(w, team));
-  manageProperty(w, rng, gang, free ? [free.id] : []);
+  const free = teams.find((team) => idleCrew(w, team));
+  if (free && !preFree) {
+    manageProperty(w, rng, gang, [free.id]);
+  }
 }
 
 /**
@@ -1026,8 +1085,11 @@ function freeHoodForReassignment(p: Person | undefined): p is Person {
 }
 
 function manageStaff(w: WorldState, rng: Rng, gang: Gang): void {
-  // Hire everyone who has agreed to work, while the money lasts. A gang with
-  // nobody left takes on anyone it can just about afford.
+  // Hire recruits prudently while early revenue premises are still being established,
+  // preventing early payroll bloat from starving property expansion.
+  const premisesCount = productivePremisesCount(w, gang.id);
+  const maxEarlyHoods = premisesCount < 3 && gang.cash < 14000 ? 6 : 11;
+  const expansionSeedReserve = premisesCount < 3 ? 2800 : 0;
   const desperate = gangManpower(w, gang) < 2;
   for (const id of [...gang.recruitIds]) {
     const p = w.people[id];
@@ -1035,7 +1097,8 @@ function manageStaff(w: WorldState, rng: Rng, gang: Gang): void {
       gang.recruitIds = gang.recruitIds.filter((x) => x !== id);
       continue;
     }
-    if (gang.cash < p.payDemand * (desperate ? 1.5 : 4)) break;
+    if (!desperate && gangManpower(w, gang) >= maxEarlyHoods) break;
+    if (gang.cash - expansionSeedReserve < p.payDemand * (desperate ? 1.5 : 4)) break;
     const teams = teamsOf(w, gang)
       .filter((t) => w.people[t.lieutenantId]?.status === 'active' && t.memberIds.length < MAX_TEAM_SIZE - 1)
       .sort((a, b) => a.memberIds.length - b.memberIds.length || a.id - b.id);
@@ -1114,9 +1177,17 @@ function manageStaff(w: WorldState, rng: Rng, gang: Gang): void {
 
 function manageSpecialists(w: WorldState, rng: Rng, gang: Gang): void {
   const doctrine = gangDoctrine(w, gang);
-  const specCashGate = doctrine === 'syndicate' ? 4200 : 5500;
-  const wantAccountant = gang.accountantId == null && gang.cash > specCashGate;
-  const wantLawyer = gang.lawyerId == null && gang.cash > specCashGate;
+  const premisesCount = productivePremisesCount(w, gang.id);
+  const specCount = (gang.accountantId != null ? 1 : 0) + (gang.lawyerId != null ? 1 : 0);
+  const urgentLegalCrisis =
+    Object.values(w.cases).some((c) => c.gangId === gang.id && (c.status === 'awaiting' || c.status === 'onTrial')) ||
+    peopleList(w).some((p) => p.gangId === gang.id && p.status === 'arrested');
+  const firstSpecGate = premisesCount >= 3 ? (doctrine === 'syndicate' ? 4200 : 5500) : 6800;
+  const secondSpecGate = premisesCount >= 3 ? (doctrine === 'syndicate' ? 5800 : 7200) : 11500;
+  const gate = specCount === 0 ? firstSpecGate : secondSpecGate;
+  const wantAccountant = gang.accountantId == null && gang.cash > gate;
+  const wantLawyer =
+    gang.lawyerId == null && (gang.cash > gate || (urgentLegalCrisis && gang.cash > 3600));
 
   if (wantAccountant || wantLawyer) {
     const underLegalHeat =
@@ -1147,8 +1218,8 @@ function manageSpecialists(w: WorldState, rng: Rng, gang: Gang): void {
   manageLegalWarfare(w, rng, gang, true);
   manageAccountantAudits(w, gang);
 
-  // Keep the officials sweet when the heat rises (daily-scaled and gated on free lawyer).
-  if (gang.lawyerId != null && lawyerIdleForVisit(w, gang)) {
+  // Keep the officials sweet when the heat rises (daily-scaled and gated on free lawyer & business base).
+  if (gang.lawyerId != null && lawyerIdleForVisit(w, gang) && (premisesCount >= 3 || gang.cash > 12000)) {
     const mayor = w.people[w.mayorId];
     const chief = w.people[w.policeChiefId];
     for (const official of [chief, mayor]) {
@@ -1281,8 +1352,10 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
   const teams = teamsOf(w, gang);
   if (!teams.length) return;
 
-  // Never spend the wage bill on hardware.
-  const reserve = gangManpower(w, gang) * 220 + 1000;
+  // Never spend the wage bill (or early property seed money) on hardware.
+  const premisesCount = productivePremisesCount(w, gang.id);
+  const expansionSeed = premisesCount < 3 && !atWar && gang.cash < 15000 ? 2400 : 0;
+  const reserve = gangManpower(w, gang) * 220 + 1000 + expansionSeed;
   const spare = Math.max(0, gang.cash - reserve);
   const budget = atWar
     ? spare * (doctrine === 'enforcer' ? 0.58 : 0.5)
@@ -1324,7 +1397,9 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
 
   const cars = total(gang.vehicles) + teams.reduce((s, t) => s + total(t.vehicles), 0);
   const firstCarGate = doctrine === 'enforcer' ? 5800 : 6800;
-  if ((cars < teams.length && gang.cash >= firstCarGate) || (cars < teams.length + 1 && gang.cash >= 11500)) {
+  const maxDesiredCars = premisesCount < 3 && !atWar ? 1 : teams.length;
+  const earlyCarGate = premisesCount < 3 && !atWar ? Math.max(firstCarGate, 7400) : firstCarGate;
+  if ((cars < maxDesiredCars && gang.cash >= earlyCarGate) || (cars < teams.length + 1 && gang.cash >= 13500)) {
     const hasCrewTruck = (gang.vehicles.truck ?? 0) + teams.reduce((s, t) => s + (t.vehicles.truck ?? 0), 0) > 0;
     const carKind =
       doctrine === 'bootlegger' && !hasCrewTruck
@@ -1522,7 +1597,7 @@ export function manageProperty(w: WorldState, rng: Rng, gang: Gang, teamIds: ID[
   void rng;
   if (!teamIds.length) return;
   const teamId = teamIds[0];
-  const wageReserve = gangManpower(w, gang) * 250 + 1800;
+  const wageReserve = Math.min(2800, gangManpower(w, gang) * 150 + 800);
   const chain = analyzeGangSupplyChain(w, gang.id);
 
   // Set up an illegal business on land already owned, scored by supply/demand & doctrine.
@@ -1536,7 +1611,7 @@ export function manageProperty(w: WorldState, rng: Rng, gang: Gang, teamIds: ID[
     );
     if (!blockFronts.length) continue;
     const affordable = ILLEGAL_TYPES.filter(
-      (t) => t.id !== 'office' && t.cost <= gang.cash * 0.65 && gang.cash - t.cost >= wageReserve,
+      (t) => t.id !== 'office' && gang.cash - t.cost >= wageReserve,
     );
     if (!affordable.length) continue;
     let bestCombo: { t: (typeof affordable)[number]; front: Building; score: number } | null = null;
@@ -1559,18 +1634,24 @@ export function manageProperty(w: WorldState, rng: Rng, gang: Gang, teamIds: ID[
   }
 
   // Otherwise buy something worth having once cash covers asking price + payroll reserve.
-  if (gang.cash < 6500) return;
+  if (gang.cash < 3000) return;
   const candidates: Building[] = [];
   for (const blk of w.blocks) {
     if (!nearTerritory(w, gang.id, blk.id, BUY_REACH_BLOCKS)) continue;
     for (const b of buildingsOfBlock(w, blk)) {
       if (b.state === 'destroyed') continue;
-      // A live rival must scout a front before assuming it is on the market.
-      const intel = buildingMapIntel(b, gang.id);
-      if ((b.knowledge[gang.id] ?? 0) < 2 || intel.ownerGangId != null || intel.protectionGangId != null) continue;
       if (!purchasablePremisesType(b)) continue;
       // The middle of a block is only sold to the owner of one of its fronts.
       if (centreLotNeedsFront(w, gang.id, b)) continue;
+      if (b.cls === 'empty') {
+        if (w.lots[b.lotId]?.index !== 4 || b.ownerGangId != null) continue;
+      } else {
+        // A live rival must scout a front before assuming it is on the market;
+        // upgrading one of its own extorted shops into an owned front is allowed.
+        const intel = buildingMapIntel(b, gang.id);
+        if ((b.knowledge[gang.id] ?? 0) < 2 || intel.ownerGangId != null) continue;
+        if (intel.protectionGangId != null && intel.protectionGangId !== gang.id) continue;
+      }
       if (gang.cash - premisesAskingPrice(w, b) < wageReserve) continue;
       candidates.push(b);
     }

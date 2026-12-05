@@ -29,7 +29,8 @@ import {
   type LiveJob,
 } from './doctrines';
 
-const INQUIRY_COOLDOWN_MINUTES = 90;
+const INQUIRY_COOLDOWN_MINUTES = 480;
+const URGENT_INQUIRY_COOLDOWN_MINUTES = 240;
 const FELONY_KINDS = new Set([
   'kill',
   'Shootout and homicide',
@@ -355,7 +356,8 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
         (c.reportedAt == null || c.reportedAt <= now) &&
         !c.charge &&
         c.police?.stage !== 'closed' &&
-        c.police?.stage !== 'charged',
+        c.police?.stage !== 'charged' &&
+        (c.police?.stage !== 'cold' || caseHasWarrant(w, c)),
     )
     .map((crime) => ({
       crime,
@@ -364,13 +366,13 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
     }))
     .sort((a, b) => b.stakes - a.stakes || b.crime.id - a.crime.id);
 
-  const minInquiryStakes = gang.cash < reserve + 1200 ? 64 : 48;
+  const minInquiryStakes = gang.cash < reserve + 1200 ? 64 : 52;
   const topUndisclosed = activeFiles.find((entry) => !entry.disclosed && entry.stakes >= minInquiryStakes);
   if (topUndisclosed) {
+    const requiredCooldown =
+      topUndisclosed.stakes >= 95 ? URGENT_INQUIRY_COOLDOWN_MINUTES : INQUIRY_COOLDOWN_MINUTES;
     const inquiryReady =
-      topUndisclosed.stakes >= 95 ||
-      gang.aiLastInquiryAt == null ||
-      now - gang.aiLastInquiryAt >= INQUIRY_COOLDOWN_MINUTES;
+      gang.aiLastInquiryAt == null || now - gang.aiLastInquiryAt >= requiredCooldown;
     if (inquiryReady && orderCrimeInquiry(w, gang.id, topUndisclosed.crime.id).ok) {
       gang.aiLastInquiryAt = now;
       return true;

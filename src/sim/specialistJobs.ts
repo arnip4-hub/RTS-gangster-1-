@@ -330,6 +330,10 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     // preserve the actual travel/work state until it is complete.
     if ((j.week !== w.week && j.type !== 'investigateCrime') || !specialistJobActive(j)) continue;
     const gang = w.gangs[j.gangId];
+    if (!gang || gang.eliminated) {
+      finish(w, j, 'cancelled', 'The gang no longer exists.');
+      continue;
+    }
     if (j.type === 'investigateCrime') {
       const crime = gang ? w.crimes.find(c => c.id === j.crimeId && c.gangId === gang.id) : undefined;
       const station = allBuildings(w).find(b => b.typeId === 'policeHQ' && b.state !== 'destroyed')

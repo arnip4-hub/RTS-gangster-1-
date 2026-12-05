@@ -340,14 +340,18 @@ export function evaluateHonestAttribution(
   const gangSightRange = isNight ? 42 : 75;
   const faceSightRange = isNight ? 28 : 54;
 
-  // 1. Killer was already an identified member in `victimGang.knownPeople` AND seen by a witness or on gang turf.
-  let nearOwnPremises = false;
+  let nearStaffedOrDaytimePremises = false;
   for (const b of allBuildings(w)) {
     if (b.state === 'destroyed') continue;
     if (b.ownerGangId !== victimGang.id && b.protection?.gangId !== victimGang.id) continue;
     if (dist(buildingDoor(w, b), pos) <= 38 || dist(w.lots[b.lotId].center, pos) <= 38) {
-      nearOwnPremises = true;
-      break;
+      const hasStaffOrGuards =
+        (b.managerId != null && w.people[b.managerId]?.status === 'active') ||
+        b.guardIds.some((id) => id >= 0 && w.people[id]?.status === 'active');
+      if (!isNight || hasStaffOrGuards) {
+        nearStaffedOrDaytimePremises = true;
+        break;
+      }
     }
   }
 
@@ -360,7 +364,7 @@ export function evaluateHonestAttribution(
     if (d < closestAllyDist) closestAllyDist = d;
   }
 
-  const witnessedByGangOrTurf = closestAllyDist <= gangSightRange || nearOwnPremises;
+  const witnessedByGangOrTurf = closestAllyDist <= gangSightRange || nearStaffedOrDaytimePremises;
   if (!witnessedByGangOrTurf) {
     return { attributed: false };
   }
@@ -371,7 +375,7 @@ export function evaluateHonestAttribution(
     w.people[attackerPersonId]?.gangId === attackerGangId &&
     (victimGang.knownPeople.includes(attackerPersonId) ||
       closestAllyDist <= faceSightRange ||
-      (!isNight && nearOwnPremises))
+      (!isNight && nearStaffedOrDaytimePremises))
   ) {
     knownKillerId = attackerPersonId;
     if (!victimGang.knownPeople.includes(attackerPersonId)) {

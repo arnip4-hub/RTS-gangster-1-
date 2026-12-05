@@ -73,10 +73,14 @@ export function DiplomacyTab() {
   const gang = sim.playerGang;
   const nowMin = campaignMinute(w);
   const rivals = Object.values(w.gangs).filter((g) => g.id !== gang.id);
+  const activeSnitchRivals = rivals.filter((r) => !r.eliminated);
+  const activeSnitchTargets = snitchTargets.filter(
+    (id) => id === 0 || (w.gangs[id] && !w.gangs[id].eliminated),
+  );
   const pendingOffers = pendingOffersForGang(w, gang.id);
   const snitches = w.snitchIds.map((id) => w.people[id]).filter(Boolean);
   const usedThisWeek = gang.snitchUsedWeek === w.week;
-  const price = snitchTargets.length ? snitchPrice(w, gang.id, snitchTargets) : 0;
+  const price = activeSnitchTargets.length ? snitchPrice(w, gang.id, activeSnitchTargets) : 0;
 
   const viewed = viewGang != null ? w.gangs[viewGang] : null;
   const knownOfViewed =
@@ -429,18 +433,18 @@ export function DiplomacyTab() {
           they sell names, never places, and never anybody you already know.
         </Hint>
         <div className="row wrap" style={{ gap: 4, marginBottom: 8 }}>
-          {rivals.map((r) => (
+          {activeSnitchRivals.map((r) => (
             <button
               key={r.id}
-              className={`btn sm${snitchTargets.includes(r.id) ? ' on' : ''}`}
-              aria-pressed={snitchTargets.includes(r.id)}
+              className={`btn sm${activeSnitchTargets.includes(r.id) ? ' on' : ''}`}
+              aria-pressed={activeSnitchTargets.includes(r.id)}
               title={`Names of ${r.name} members you have not identified`}
               style={{ borderBottom: `3px solid ${GANG_COLORS[r.color].hex}` }}
               onClick={() =>
                 setSnitchTargets(
-                  snitchTargets.includes(r.id)
-                    ? snitchTargets.filter((x) => x !== r.id)
-                    : [...snitchTargets, r.id],
+                  activeSnitchTargets.includes(r.id)
+                    ? activeSnitchTargets.filter((x) => x !== r.id)
+                    : [...activeSnitchTargets, r.id],
                 )
               }
             >
@@ -448,19 +452,21 @@ export function DiplomacyTab() {
             </button>
           ))}
           <button
-            className={`btn sm${snitchTargets.includes(0) ? ' on' : ''}`}
-            aria-pressed={snitchTargets.includes(0)}
+            className={`btn sm${activeSnitchTargets.includes(0) ? ' on' : ''}`}
+            aria-pressed={activeSnitchTargets.includes(0)}
             title="Names of hoods who work for nobody: the people a Recruit order can bring in"
             onClick={() =>
               setSnitchTargets(
-                snitchTargets.includes(0) ? snitchTargets.filter((x) => x !== 0) : [...snitchTargets, 0],
+                activeSnitchTargets.includes(0)
+                  ? activeSnitchTargets.filter((x) => x !== 0)
+                  : [...activeSnitchTargets, 0],
               )
             }
           >
             Unaffiliated
           </button>
         </div>
-        {snitchTargets.length > 0 ? (
+        {activeSnitchTargets.length > 0 ? (
           <div className="row between tiny" style={{ marginBottom: 6 }}>
             <span className="muted">Asking price{price > gang.cash ? ' — more than you have' : ''}</span>
             <b className="mono">{money(price)}</b>
@@ -473,9 +479,9 @@ export function DiplomacyTab() {
             <span className="tiny">{s.name}</span>
             <button
               className="btn sm"
-              disabled={usedThisWeek || snitchTargets.length === 0}
+              disabled={usedThisWeek || activeSnitchTargets.length === 0}
               onClick={() =>
-                notify(act((sm) => buySnitchInfo(sm.world, sm.rng, gang.id, s.id, snitchTargets))!)
+                notify(act((sm) => buySnitchInfo(sm.world, sm.rng, gang.id, s.id, activeSnitchTargets))!)
               }
             >
               {usedThisWeek ? 'Used this week' : 'Buy'}

@@ -382,6 +382,8 @@ export class VehicleAudioPool {
 
   private ensureSiren(rig: StreetRigEndpoints): CoasterSirenNode {
     if (this.siren && this.ctx === rig.ctx) return this.siren;
+    if (this.ctx && this.ctx !== rig.ctx) this.dispose();
+    this.ctx = rig.ctx;
     const now = rig.ctx.currentTime;
     const rotorA = rig.ctx.createOscillator();
     const rotorB = rig.ctx.createOscillator();

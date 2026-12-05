@@ -130,6 +130,7 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
   }
   alight(w, suspect); clearDestination(suspect);
   alight(w, officer); clearDestination(officer);
+  delete officer.emergencyResponse;
   suspect.status = 'arrested'; suspect.buildingId = null; suspect.orderId = null; suspect.streetOrder = null;
   const now = campaignMinute(w);
   suspect.custody = { crimeId: crime.id, officerId: officer.id, arrestedAt: now, reviewAt: now + 360,
@@ -385,7 +386,10 @@ function assignTask(w: WorldState, c: CrimeRecord, active: Person[]): boolean {
   const urgent = warrant || f.raidDueAt != null && f.raidDueAt <= now;
   const agent = active.filter(p => p.role === (f.agency === 'fbi' ? 'fbi' : 'police') && availableOfficer(w, p, urgent) &&
       !(f.obstructionUntil != null && now >= f.obstructionUntil && f.suspectId != null && onPayroll(p, w.people[f.suspectId])))
-    .sort((a, b) => dist(a.pos, f.pos) - dist(b.pos, f.pos) || a.id - b.id)[0];
+    .sort((a, b) =>
+      (a.id === c.investigatorId ? -1 : 0) - (b.id === c.investigatorId ? -1 : 0) ||
+      dist(a.pos, f.pos) - dist(b.pos, f.pos) ||
+      a.id - b.id)[0];
   if (!agent) return false;
   const s = activeCaseStatements(w, c).find(s => s.interviewedAt == null);
   const witness = s ? w.people[s.witnessId] : null;
@@ -401,7 +405,23 @@ function assignTask(w: WorldState, c: CrimeRecord, active: Person[]): boolean {
     task = { crimeId: c.id, kind: 'surveillance', phase: 'travelling', target: { ...f.pos },
       until: now + 360, workLeft: f.agency === 'fbi' ? 60 : 20 };
   }
-  if (c.investigatorId !== agent.id) { c.investigatorId = agent.id; c.investigatorKnown = false; f.disclosureKnown = false; }
+  const existingLead = c.investigatorId == null ? undefined : w.people[c.investigatorId];
+  const leadExpiredObstruction =
+    existingLead != null &&
+    f.obstructionUntil != null &&
+    now >= f.obstructionUntil &&
+    f.suspectId != null &&
+    onPayroll(existingLead, w.people[f.suspectId]);
+  const shouldReplaceLead =
+    !existingLead ||
+    existingLead.status !== 'active' ||
+    leadExpiredObstruction ||
+    task.kind === 'arrest';
+  if (c.investigatorId !== agent.id && shouldReplaceLead) {
+    c.investigatorId = agent.id;
+    c.investigatorKnown = false;
+    f.disclosureKnown = false;
+  }
   serviceQuality(agent);
   agent.policeTask = task; routeTask(w, agent, task); return true;
 }

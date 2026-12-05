@@ -49,11 +49,19 @@ export function resolveAlertTarget(w: WorldState, m: SimMessage): ResolvedAlertT
   const site = m.buildingId != null ? w.buildings[m.buildingId] : null;
   const blk = m.blockId != null ? w.blocks[m.blockId] : null;
   const person = m.personId != null ? w.people[m.personId] : null;
+  const playerGang = Object.values(w.gangs).find((g) => g.isPlayer);
+  const canUsePersonPos =
+    person != null &&
+    (!person.captivity ||
+      (playerGang != null &&
+        (person.capturedBy === playerGang.id ||
+          !!person.captivity.rivalDiscovered ||
+          (w.buildings[person.captivity.officeId]?.knowledge[playerGang.id] ?? 0) >= 3)));
   const pos =
     m.pos ??
     (site ? w.lots[site.lotId]?.center : null) ??
     blk?.center ??
-    (person ? person.pos : null);
+    (canUsePersonPos ? person.pos : null);
   if (!pos) return null;
   return {
     x: pos.x,

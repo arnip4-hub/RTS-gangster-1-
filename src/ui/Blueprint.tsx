@@ -295,7 +295,9 @@ export function Blueprint() {
       if (areaTeam && areaChoices) for (const id of areaChoices.available) if (!ltBlocks.has(id)) validBlocks.add(id);
       if (policeArea) for (const b of buildingList(w)) { validSites.add(b.id); validBlocks.add(b.blockId); if (ltBlocks.has(b.blockId)) pickedSites.add(b.id); }
       if (staff && !policeArea) for (const [site, person] of specialistPeopleBySite(w, gang.id, staff.type)) {
-        validSites.add(site); validBlocks.add(w.buildings[site].blockId);
+        const sb = w.buildings[site];
+        if (!sb) continue;
+        validSites.add(site); validBlocks.add(sb.blockId);
         if (staff.personId === person) pickedSites.add(site);
       }
       if (jobCard && def && pickMode?.kind === 'order') {
@@ -542,7 +544,9 @@ export function Blueprint() {
     const marker = markerHits.current.find(m => px >= m.x && px <= m.x + m.w && py >= m.y && py <= m.y + m.h);
     if (marker) {
       const b = w.buildings[marker.buildingId];
-      return { ...out, buildingId: b.id, blockId: b.blockId, point: w.lots[b.lotId].center };
+      if (b && w.lots[b.lotId]) {
+        return { ...out, buildingId: b.id, blockId: b.blockId, point: w.lots[b.lotId].center };
+      }
     }
     const f = frame.current;
     let wx = (px - f.ox) / f.scale;

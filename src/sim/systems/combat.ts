@@ -70,7 +70,8 @@ export const absoluteMinute = stampedMinute;
 function gangHostile(w: WorldState, a: Person, b: Person, territory: TerritoryIndex | undefined): boolean {
   if (a.gangId == null || b.gangId == null || a.gangId === b.gangId) return false;
   const ga = w.gangs[a.gangId];
-  if (!ga) return false;
+  const gb = w.gangs[b.gangId];
+  if (!ga || ga.eliminated || !gb || gb.eliminated) return false;
   if (a.orderId != null && w.orders[a.orderId]?.type === 'ambush' && w.orders[a.orderId].state === 'waiting') return false;
   // A hood on a priority job has somewhere to be. He will not start a fight,
   // though he will finish one if somebody shoots at him first (hit or not:

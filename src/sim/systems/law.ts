@@ -37,6 +37,11 @@ export function weeklyLaw(w: WorldState, rng: Rng): void {
   for (const job of Object.values(w.specialistJobs ?? {})) {
     if (specialistJobActive(job) && job.crimeId != null) protectedCrimeIds.add(job.crimeId);
   }
+  for (const p of peopleList(w)) {
+    if (p.policeTask?.crimeId != null) protectedCrimeIds.add(p.policeTask.crimeId);
+    if (p.custody?.crimeId != null) protectedCrimeIds.add(p.custody.crimeId);
+    if (p.emergencyResponse?.crimeId != null) protectedCrimeIds.add(p.emergencyResponse.crimeId);
+  }
   for (const c of w.crimes) {
     if (protectedCrimeIds.has(c.id) || !c.police || c.police.stage === 'closed') continue;
     const severity = ORDERS[c.kind as OrderType]?.severity ?? 8;

@@ -1,4 +1,5 @@
 import { campaignMinute } from './calendar';
+import { freeCaptive } from './captivity';
 import { addCaseEvidence, caseEvidenceStrength, ensurePoliceFile, refreshPoliceWanted, refreshCaseIdentity, caseHasWarrant } from './caseEvidence';
 import { isWeekend } from './duty';
 import { buildingList, peopleList } from './entityLists';
@@ -174,8 +175,16 @@ export function raidRtsSite(w: WorldState, rng: Rng, front: Building, agent?: Pe
   delete file.raidDueAt;
   const site = front.hidesId == null ? front : w.buildings[front.hidesId] ?? front;
   if (site.state === 'destroyed' || site.fbiClosedWeek != null) return false;
-  const contraband = site.stock.liquor + site.stock.stolen + site.stock.counterfeit;
-  if (site.cls !== 'illegal' && contraband <= 0) {
+  const isOfficeOrHq = site.isHQ || (site.typeId === 'office' && site.managerId == null);
+  const heldCaptives = peopleList(w).filter(
+    (p) => p.status === 'kidnapped' && p.captivity?.stage === 'held' && p.captivity.officeId === site.id,
+  );
+  const contraband =
+    site.stock.liquor +
+    site.stock.stolen +
+    site.stock.counterfeit +
+    (site !== front ? front.stock.liquor + front.stock.stolen + front.stock.counterfeit : 0);
+  if ((site.cls !== 'illegal' || isOfficeOrHq) && contraband <= 0 && heldCaptives.length === 0) {
     addCaseEvidence(w, crime, { kind: 'scene', strength: 0, collectedAt: now, buildingId: front.id,
       note: `Search at ${front.id} found no illicit operation` });
     file.stage = 'cold'; file.coldAt = now;
@@ -187,6 +196,40 @@ export function raidRtsSite(w: WorldState, rng: Rng, front: Building, agent?: Pe
   agent.buildingId = site.id;
   agent.pos = { ...w.lots[site.lotId].center };
   clearDestination(agent);
+  for (const captive of heldCaptives) {
+    freeCaptive(
+      w,
+      captive,
+      `Federal agents freed ${captive.name} during a search of ${buildingName(w, front.id)}.`,
+    );
+  }
+  if (isOfficeOrHq) {
+    site.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
+    front.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
+    addCaseEvidence(w, crime, {
+      kind: 'scene',
+      strength: heldCaptives.length > 0 ? 45 : 25,
+      collectedAt: now,
+      buildingId: front.id,
+      note: `Search at ${front.id} seized contraband or freed captives without closing headquarters`,
+    });
+    agent.buildingId = null;
+    agent.pos = entry;
+    if (w.gangs[crime.gangId]?.isPlayer) {
+      addMessage(
+        w,
+        'police',
+        `The FBI searched ${buildingName(w, front.id)} and seized illicit evidence.`,
+        entry,
+        agent.id,
+        undefined,
+        front.id,
+        'lawRaid',
+      );
+    }
+    refreshPoliceWanted(w);
+    return true;
+  }
   const manager = site.managerId == null ? undefined : w.people[site.managerId];
   addCaseEvidence(w, crime, { kind: 'scene', strength: 30, collectedAt: now, buildingId: site.id,
     note: `Search seized illicit stock or operating equipment at ${site.id}` });

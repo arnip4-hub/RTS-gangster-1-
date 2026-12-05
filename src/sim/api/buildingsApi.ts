@@ -2,8 +2,9 @@ import { businessFrontReady, resetBusinessInvestigation } from '../businessState
 import { freeCaptive } from '../captivity';
 import { peopleList } from '../entityLists';
 import { reportBusinessMove } from '../events';
-import { buildingValue, forgetWhatWasThere, stopBusinessGuards } from '../execution';
+import { buildingValue, finishOrder, forgetWhatWasThere, nearestOffice, orderActors, stopBusinessGuards } from '../execution';
 import { payCash, receiveAssetCash } from '../finances';
+import { setDestination } from '../movement';
 import { observeTargetRace } from '../targetRace';
 import { sendHome } from '../transport';
 import type { ID, WorldState } from '../types';
@@ -81,6 +82,20 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   for (const captive of peopleList(w)) {
     if (captive.status === 'kidnapped' && captive.captivity?.stage === 'held' && captive.captivity.officeId === b.id) {
       freeCaptive(w, captive, `${captive.name} escaped when the safe house was closed.`);
+    }
+  }
+  for (const order of Object.values(w.orders)) {
+    if (order.kidnapDelivery?.officeId !== b.id) continue;
+    const captive = w.people[order.kidnapDelivery.victimId];
+    const altOffice = nearestOffice(w, gangId, captive?.pos ?? w.lots[b.lotId].center);
+    if (altOffice && altOffice.id !== b.id) {
+      order.kidnapDelivery.officeId = altOffice.id;
+      if (captive?.captivity) captive.captivity.officeId = altOffice.id;
+      for (const actor of orderActors(w, order)) {
+        setDestination(w, actor, buildingDoor(w, altOffice));
+      }
+    } else {
+      finishOrder(w, order, 'The safe house was shut down before delivery.');
     }
   }
   forgetWhatWasThere(b, gangId);

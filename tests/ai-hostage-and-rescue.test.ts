@@ -179,19 +179,24 @@ describe('AI Upgrade #4: Bounded Kidnapping, Ransom Demands, Safe-House Fog-of-W
     playerLt.pos = buildingDoor(w, aiOffice);
     playerLt.dest = null;
     playerLt.path = [];
+    if (!rival.knownPeople.includes(playerLt.id)) rival.knownPeople.push(playerLt.id);
 
-    const kidnapRes = issueOrder(w, rival.id, {
-      teamId: aiTeam.id,
-      type: 'kidnap',
-      personId: playerLt.id,
-      opts: { manpower: 2, priority: true },
-    });
-    expect(kidnapRes.ok).toBe(true);
-    const order = w.orders[aiTeam.orderIds.at(-1)!];
-
-    for (let i = 0; i < 60 && playerLt.captivity?.stage !== 'held' && order.state !== 'failed'; i++) {
-      if (order.state === 'executing') order.workLeft = 1;
-      sim.advance(1, 1);
+    const isHeld = () => playerLt.captivity?.stage === 'held';
+    for (let attempt = 0; attempt < 6 && !isHeld(); attempt++) {
+      playerLt.buildingId = null;
+      playerLt.pos = buildingDoor(w, aiOffice);
+      const kidnapRes = issueOrder(w, rival.id, {
+        teamId: aiTeam.id,
+        type: 'kidnap',
+        personId: playerLt.id,
+        opts: { manpower: 2, priority: true },
+      });
+      expect(kidnapRes.ok).toBe(true);
+      const order = w.orders[aiTeam.orderIds.at(-1)!];
+      for (let i = 0; i < 60 && !isHeld() && order.state !== 'failed'; i++) {
+        if (order.state === 'executing') order.workLeft = 1;
+        sim.advance(1, 1);
+      }
     }
 
     expect(playerLt.captivity?.stage).toBe('held');

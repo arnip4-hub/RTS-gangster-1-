@@ -297,11 +297,30 @@ export function scorePremisesAcquisitionForGang(
         if (val > bestIllegal) bestIllegal = val;
       }
     }
-    return bestIllegal * 0.65;
+    return bestIllegal * 0.85;
   }
 
   const def = BUILDING_BY_ID[candidate.typeId];
   let base = Math.max(240, def?.profit ?? 0) + (isStorageSite(candidate) ? 340 : 0) + (blk?.landValue ?? 40) * 2.5;
+  if (candidate.protection?.gangId === gang.id) {
+    base = Math.max(180, base - 35);
+  }
+  // Prefer fronts on blocks whose centre lot is still vacant and lacks an unencumbered front from this gang.
+  const blockSites = blk ? buildingsOfBlock(w, blk) : [];
+  const hasVacantCentreLot = blockSites.some(
+    (b) => b.cls === 'empty' && b.ownerGangId == null && w.lots[b.lotId]?.index === 4,
+  );
+  const alreadyHasFreeFrontOnBlock = blockSites.some(
+    (b) =>
+      b.ownerGangId === gang.id &&
+      b.cls !== 'illegal' &&
+      b.cls !== 'empty' &&
+      b.hidesId == null &&
+      b.state === 'trading',
+  );
+  if (hasVacantCentreLot && !alreadyHasFreeFrontOnBlock) {
+    base *= 1.22;
+  }
   let chainMult = 1.0;
 
   // 1. Upstream supply-chain acquisition when downstream consumers are hungry (2.0x–3.0x).

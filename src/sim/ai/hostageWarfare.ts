@@ -631,15 +631,18 @@ export function buildHostageAndKidnapCrewJobs(
           if (b.cls !== 'empty' && b.cls !== 'illegal' && (b.knowledge[gang.id] ?? 0) < 3) {
             unexploredFronts++;
           }
-          // A trading front owned by a suspect whose hidden centre-lot operation hasn't been uncovered yet!
-          if (
-            intel.ownerGangId != null &&
-            suspects.has(intel.ownerGangId) &&
-            b.hidesId != null &&
-            (w.buildings[b.hidesId]?.knowledge[gang.id] ?? 0) < 3
-          ) {
-            unexploredFronts += 2;
-          }
+        }
+        // Check whether the block's centre lot (`index === 4`) has not yet been uncovered (`knowledge < 3`)
+        // WITHOUT peeking at private `b.hidesId`!
+        const centreLotId = blk.lotIds.find((lid) => w.lots[lid]?.index === 4);
+        const centreBuilding =
+          centreLotId != null ? w.buildings[w.lots[centreLotId].buildingId] : undefined;
+        if (
+          suspectPresence > 0 &&
+          centreBuilding &&
+          (centreBuilding.knowledge[gang.id] ?? 0) < 3
+        ) {
+          unexploredFronts += 2;
         }
         return {
           blk,

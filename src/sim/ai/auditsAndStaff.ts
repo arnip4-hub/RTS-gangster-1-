@@ -9,7 +9,7 @@ import {
   sackPerson,
   transferVehicle,
 } from '../api';
-import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES } from '../calendar';
+import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES, stampedMinute } from '../calendar';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { availableSpecialist } from '../specialists';
 import { reservedAudit, specialistJobActive, specialistTargetEligible } from '../specialistJobs';
@@ -25,13 +25,13 @@ function auditStampMinute(rec: AuditRecord): number {
 }
 
 function idleCrewSafe(w: WorldState, team: Team): boolean {
-  const now = campaignMinute(w);
+  const stampedNow = stampedMinute(w);
   const lt = w.people[team.lieutenantId];
-  if (!lt || lt.status !== 'active' || (lt.underFireUntil ?? 0) > now) return false;
+  if (!lt || lt.status !== 'active' || (lt.underFireUntil ?? 0) > stampedNow) return false;
   if (team.orderIds.some((id) => w.orders[id] && openOrderState(w.orders[id].state))) return false;
   return ![team.lieutenantId, ...team.memberIds].some((id) => {
     const p = w.people[id];
-    return !!p && (!!p.streetOrder || p.resumeOrderId != null || (p.underFireUntil ?? 0) > now);
+    return !!p && (!!p.streetOrder || p.resumeOrderId != null || (p.underFireUntil ?? 0) > stampedNow);
   });
 }
 

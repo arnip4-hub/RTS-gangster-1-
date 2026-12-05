@@ -53,6 +53,8 @@ export interface IssueOrderInput {
   opts?: Partial<OrderOptions>;
   /** The queued order this one replaces (Edit Order): its own site is not a duplicate. */
   replacingOrderId?: ID;
+  /** Force an RTS street hunt even if the target's name is in `knownPeople` when current whereabouts are unknown. */
+  forceHunt?: boolean;
 }
 
 /** Orders that cannot be active twice at the same site. A new attempt is
@@ -130,7 +132,7 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
   };
   if (def.target === 'person' && order.targetPersonId != null) {
     const target = w.people[order.targetPersonId];
-    if (target && whereaboutsUnknown(gang, target)) {
+    if (target && (input.forceHunt || whereaboutsUnknown(gang, target))) {
       order.hunting = true;
       order.huntStopIds = huntStops(w, gangId);
     }

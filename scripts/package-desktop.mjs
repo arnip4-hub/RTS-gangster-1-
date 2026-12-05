@@ -7,8 +7,12 @@
 // Usage: node scripts/package-desktop.mjs [electron-builder args, e.g. --win, --linux tar.gz]
 import { spawnSync } from 'node:child_process';
 import { existsSync, openSync, readSync, closeSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { create } from 'tar';
+
+const require = createRequire(import.meta.url);
+const electronBuilderCli = require.resolve('electron-builder/cli.js');
 
 const synced = /onedrive/i.test(process.cwd());
 const out = process.env.OG_RELEASE_DIR
@@ -21,8 +25,8 @@ if (process.platform === 'win32' || process.argv.includes('--win')) {
   const generate = spawnSync(process.execPath, [path.join('scripts', 'build-windows-branding.mjs')], { stdio: 'inherit' });
   if (generate.status !== 0) process.exit(generate.status ?? 1);
 }
-const args = ['electron-builder', ...process.argv.slice(2), `-c.directories.output=${out}`];
-const run = spawnSync('npx', args, { stdio: 'inherit', shell: process.platform === 'win32' });
+const args = [electronBuilderCli, ...process.argv.slice(2), `-c.directories.output=${out}`];
+const run = spawnSync(process.execPath, args, { stdio: 'inherit' });
 if (run.status !== 0) process.exit(run.status ?? 1);
 
 const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'));

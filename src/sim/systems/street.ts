@@ -1,5 +1,5 @@
 import { notifyAiIncident } from '../ai';
-import { breakTruceIfActive } from '../ai/diplomacyWarfare';
+import { breakTruceIfActive, evaluateHonestAttribution } from '../ai/diplomacyWarfare';
 import { isOnStreet } from '../ambush';
 import { addMessage, recordCrime } from '../events';
 import { respondToBureauViolence } from '../bureauViolence';
@@ -241,7 +241,14 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
 
     if (so.type === 'kill' && !weapon) {
       // Close combat: the original's Cart.txt exchange (closeCombat.ts).
-      if (target.gangId != null && target.gangId !== p.gangId) breakTruceIfActive(w, p.gangId, target.gangId);
+      if (
+        target.gangId != null &&
+        target.gangId !== p.gangId &&
+        w.gangs[target.gangId] &&
+        evaluateHonestAttribution(w, w.gangs[target.gangId], p.gangId, target.pos, p.id, target.id).attributed
+      ) {
+        breakTruceIfActive(w, p.gangId, target.gangId);
+      }
       keepContactDistance([p], target);
       const blow = exchange(w, rng, p, target, true, loadout);
       if (blow?.lethal) {
@@ -270,15 +277,19 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       const hit = shot ? shot.hit : rng.chance(Math.min(0.9, spec.accuracy * (0.45 + skill * 0.14) * (1 - (target.skills.stealth - 0.5) * 0.07)));
       presentAttack(w, p, target, weapon, hit);
       target.underFireUntil = absoluteMinute(w) + UNDER_FIRE_MINUTES;
-      if (target.gangId != null && target.gangId !== p.gangId) {
-        breakTruceIfActive(w, p.gangId, target.gangId);
-        notifyAiIncident(w, {
-          victimGangId: target.gangId,
-          kind: 'gunfire',
-          pos: target.pos,
-          attackerGangId: p.gangId,
-          attackerPersonId: p.id,
-        }, rng);
+      if (target.gangId != null && target.gangId !== p.gangId && w.gangs[target.gangId]) {
+        const attr = evaluateHonestAttribution(w, w.gangs[target.gangId], p.gangId, target.pos, p.id, target.id);
+        if (attr.attributed) {
+          breakTruceIfActive(w, p.gangId, target.gangId);
+          notifyAiIncident(w, {
+            victimGangId: target.gangId,
+            kind: 'gunfire',
+            pos: target.pos,
+            attackerGangId: p.gangId,
+            attackerPersonId: attr.knownKillerId ?? null,
+            excludeVictimId: target.id,
+          }, rng);
+        }
       }
       if (hit) {
         if (shot) { if (shot.kills) target.hp = 0; }
@@ -326,7 +337,14 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
 
     if (so.type === 'assault') {
       // The same exchange with bare fists; the beating ends once he is down or spent.
-      if (target.gangId != null && target.gangId !== p.gangId) breakTruceIfActive(w, p.gangId, target.gangId);
+      if (
+        target.gangId != null &&
+        target.gangId !== p.gangId &&
+        w.gangs[target.gangId] &&
+        evaluateHonestAttribution(w, w.gangs[target.gangId], p.gangId, target.pos, p.id, target.id).attributed
+      ) {
+        breakTruceIfActive(w, p.gangId, target.gangId);
+      }
       keepContactDistance([p], target);
       const blow = exchange(w, rng, p, target, false, loadout);
       if (!blow) continue;

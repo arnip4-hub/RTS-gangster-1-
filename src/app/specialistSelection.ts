@@ -5,7 +5,11 @@ import { peopleList, buildingList } from '../sim/entityLists';
 
 export function specialistPeopleBySite(w: WorldState, gangId: ID, type: SpecialistJob['type']): Map<ID, ID> {
   const sites = new Map<ID, ID>();
-  for (const p of peopleList(w)) if (p.buildingId != null && specialistTargetEligible(w, gangId, type, p)) sites.set(p.buildingId, p.id);
+  for (const p of peopleList(w)) {
+    if (p.buildingId != null && w.buildings[p.buildingId] && specialistTargetEligible(w, gangId, type, p)) {
+      sites.set(p.buildingId, p.id);
+    }
+  }
   for (const b of buildingList(w)) for (const id of [b.managerId, b.ownerPersonId]) {
     if (id != null && w.people[id] && specialistTargetEligible(w, gangId, type, w.people[id])) sites.set(b.id, id);
   }

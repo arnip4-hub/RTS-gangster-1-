@@ -166,6 +166,12 @@ function snitchFee(groups: number, unknown: number): number {
   return 400 * groups + Math.min(unknown, SNITCH_MOST_NAMES) * 30;
 }
 
+function normalizeSnitchTargetGroups(w: WorldState, gangId: ID, targetGangIds: ID[]): ID[] {
+  return [...new Set(targetGangIds)].filter(
+    (id) => id === 0 || (id !== gangId && !!w.gangs[id] && !w.gangs[id].eliminated),
+  );
+}
+
 export function buySnitchInfo(
   w: WorldState,
   rng: Rng,
@@ -178,21 +184,24 @@ export function buySnitchInfo(
   if (!gang || !snitch) return fail('No such snitch.');
   if (gang.snitchUsedWeek === w.week) return fail('You have already bought from a snitch this week.');
 
+  const activeGroups = normalizeSnitchTargetGroups(w, gangId, targetGangIds);
+  if (!activeGroups.length) return fail('Choose at least one active gang, or Unaffiliated.');
+
   const candidates: Person[] = [];
   for (const p of peopleList(w)) {
     if (p.status === 'dead') continue;
     if (gang.knownPeople.includes(p.id)) continue;
     if (p.gangId === gangId) continue;
-    const wantsUnaffiliated = targetGangIds.includes(0);
+    const wantsUnaffiliated = activeGroups.includes(0);
     if (p.gangId == null && wantsUnaffiliated && (p.role === 'hood' || p.role === 'lieutenant')) {
       candidates.push(p);
-    } else if (p.gangId != null && targetGangIds.includes(p.gangId)) {
+    } else if (p.gangId != null && activeGroups.includes(p.gangId)) {
       candidates.push(p);
     }
   }
   if (!candidates.length) return fail('He has nothing you do not already know.');
 
-  const price = snitchFee(targetGangIds.length, candidates.length);
+  const price = snitchFee(activeGroups.length, candidates.length);
   if (gang.cash < price) return fail(`He wants ${price.toLocaleString('en-US')} for that.`);
   payCash(w, gang, 'purchases', price);
   gang.snitchUsedWeek = w.week;
@@ -200,7 +209,7 @@ export function buySnitchInfo(
   rng.shuffle(candidates);
   const n = Math.min(candidates.length, rng.int(2, SNITCH_MOST_NAMES));
   const staffIds = new Set<ID>();
-  for (const rivalId of targetGangIds) {
+  for (const rivalId of activeGroups) {
     const rival = w.gangs[rivalId];
     if (rival?.accountantId != null) staffIds.add(rival.accountantId);
     if (rival?.lawyerId != null) staffIds.add(rival.lawyerId);
@@ -217,11 +226,13 @@ export function buySnitchInfo(
 export function snitchPrice(w: WorldState, gangId: ID, targetGangIds: ID[]): number {
   const gang = w.gangs[gangId];
   if (!gang) return 0;
+  const activeGroups = normalizeSnitchTargetGroups(w, gangId, targetGangIds);
+  if (!activeGroups.length) return 0;
   let count = 0;
   for (const p of peopleList(w)) {
     if (p.status === 'dead' || gang.knownPeople.includes(p.id) || p.gangId === gangId) continue;
-    if (p.gangId == null && targetGangIds.includes(0) && (p.role === 'hood' || p.role === 'lieutenant')) count++;
-    else if (p.gangId != null && targetGangIds.includes(p.gangId)) count++;
+    if (p.gangId == null && activeGroups.includes(0) && (p.role === 'hood' || p.role === 'lieutenant')) count++;
+    else if (p.gangId != null && activeGroups.includes(p.gangId)) count++;
   }
-  return snitchFee(targetGangIds.length, count);
+  return snitchFee(activeGroups.length, count);
 }

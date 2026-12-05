@@ -163,8 +163,19 @@ function targetPos(w: WorldState, order: Order): Vec2 | null {
   }
   if (order.raidDelivery) { const warehouse = w.buildings[order.raidDelivery.warehouseId]; return warehouse ? buildingDoor(w, warehouse) : null; }
   if (order.kidnapDelivery) {
-    const office = w.buildings[order.kidnapDelivery.officeId];
-    return office?.ownerGangId === order.gangId && office.state !== 'destroyed' ? buildingDoor(w, office) : null;
+    let office = w.buildings[order.kidnapDelivery.officeId];
+    if (!office || office.ownerGangId !== order.gangId || office.state === 'destroyed' || office.typeId !== 'office') {
+      const captive = w.people[order.kidnapDelivery.victimId];
+      const alt = nearestOffice(w, order.gangId, captive?.pos ?? w.blocks[0]?.center ?? { x: 0, y: 0 });
+      if (alt) {
+        order.kidnapDelivery.officeId = alt.id;
+        if (captive?.captivity) captive.captivity.officeId = alt.id;
+        office = alt;
+      } else {
+        return null;
+      }
+    }
+    return buildingDoor(w, office);
   }
   if (order.hunting) return huntPos(w, order);
   if (def.target === 'person') {
@@ -1085,7 +1096,10 @@ function resolveTarget(
         buildingId: building.id,
       });
       if (defGangId != null && defGangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, defGangId);
+        const defGang = w.gangs[defGangId];
+        if (defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed) {
+          breakTruceIfActive(w, gang.id, defGangId);
+        }
         notifyAiIncident(w, {
           victimGangId: defGangId,
           kind: 'buildingAttack',
@@ -1146,9 +1160,19 @@ function resolveTarget(
     case 'kidnap': {
       if (order.kidnapDelivery) {
         const captive = w.people[order.kidnapDelivery.victimId];
-        const office = w.buildings[order.kidnapDelivery.officeId];
-        if (!captive || !office || office.ownerGangId !== gang.id || office.state === 'destroyed' ||
-          captive.capturedBy !== gang.id || captive.captivity?.stage !== 'transport')
+        let office = w.buildings[order.kidnapDelivery.officeId];
+        if (!office || office.ownerGangId !== gang.id || office.state === 'destroyed' || office.typeId !== 'office') {
+          const alt = nearestOffice(w, gang.id, lead.pos);
+          if (alt && captive?.capturedBy === gang.id && captive.captivity?.stage === 'transport') {
+            order.kidnapDelivery.officeId = alt.id;
+            captive.captivity.officeId = alt.id;
+            order.state = 'travelling';
+            for (const a of actors) setDestination(w, a, buildingDoor(w, alt));
+            return;
+          }
+          return finishOrder(w, order, 'The captive was lost on the journey.');
+        }
+        if (!captive || captive.capturedBy !== gang.id || captive.captivity?.stage !== 'transport')
           return finishOrder(w, order, 'The captive was lost on the journey.');
         captive.captivity.stage = 'held'; captive.pos = { ...w.lots[office.lotId].center };
         captive.buildingId = office.id; captive.inVehicle = false;
@@ -1193,19 +1217,19 @@ function resolveTarget(
         victimId: victim.id,
         severity: victim.familyOfId != null ? 9 : undefined,
       });
-      if (victim.gangId != null && victim.gangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, victim.gangId);
-        notifyAiIncident(w, {
-          victimGangId: victim.gangId,
-          kind: 'gunfire',
-          pos: victim.pos,
-          attackerGangId: gang.id,
-          attackerPersonId: lead.id,
-        }, rng);
-      }
       if (success) {
         const abductionPos = { ...victim.pos };
         const witnessedByVictimGang = recordAttributedKidnapping(w, victim, gang.id, lead.id);
+        if (witnessedByVictimGang && victim.gangId != null && victim.gangId !== gang.id) {
+          notifyAiIncident(w, {
+            victimGangId: victim.gangId,
+            kind: 'gunfire',
+            pos: abductionPos,
+            attackerGangId: gang.id,
+            attackerPersonId: lead.id,
+            excludeVictimId: victim.id,
+          }, rng);
+        }
         if (victim.role === 'owner') shiftAttitude(victim, gang.id, -32, 32);
         victim.status = 'kidnapped';
         victim.capturedBy = gang.id;
@@ -1265,7 +1289,10 @@ function resolveTarget(
         isPublic: order.opts.isPublic,
       });
       if (defGangId != null && defGangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, defGangId);
+        const defGang = w.gangs[defGangId];
+        if (defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed) {
+          breakTruceIfActive(w, gang.id, defGangId);
+        }
         notifyAiIncident(w, {
           victimGangId: defGangId,
           kind: 'buildingAttack',
@@ -1295,15 +1322,19 @@ function resolveTarget(
       const success = rng.chance(orderChance(actors, 'assault', loadout, 0.18));
       stepOut(w, lead, victim.pos);
       presentAttack(w, lead, victim, undefined, success);
-      if (victimGangId != null && victimGangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, victimGangId);
-        notifyAiIncident(w, {
-          victimGangId,
-          kind: 'gunfire',
-          pos: victim.pos,
-          attackerGangId: gang.id,
-          attackerPersonId: lead.id,
-        }, rng);
+      if (victimGangId != null && victimGangId !== gang.id && w.gangs[victimGangId]) {
+        const attr = evaluateHonestAttribution(w, w.gangs[victimGangId], gang.id, victim.pos, lead.id, victim.id);
+        if (attr.attributed) {
+          breakTruceIfActive(w, gang.id, victimGangId);
+          notifyAiIncident(w, {
+            victimGangId,
+            kind: 'gunfire',
+            pos: victim.pos,
+            attackerGangId: gang.id,
+            attackerPersonId: attr.knownKillerId ?? null,
+            excludeVictimId: victim.id,
+          }, rng);
+        }
       }
       if (success) {
         const knives = actorSkill(actors, ['knives']);
@@ -1362,7 +1393,10 @@ function resolveTarget(
         isPublic: order.opts.isPublic,
       });
       if (defGangId != null && defGangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, defGangId);
+        const defGang = w.gangs[defGangId];
+        if (defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed) {
+          breakTruceIfActive(w, gang.id, defGangId);
+        }
         notifyAiIncident(w, {
           victimGangId: defGangId,
           kind: 'buildingAttack',
@@ -1398,8 +1432,10 @@ function resolveTarget(
       if ((team.weapons.explosives ?? 0) > 0) team.weapons.explosives--;
       else gang.weapons.explosives--;
       const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
-      if (defGangId != null && defGangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, defGangId);
+      if (defGangId != null && defGangId !== gang.id && w.gangs[defGangId]) {
+        if (evaluateHonestAttribution(w, w.gangs[defGangId], gang.id, here, lead.id).attributed) {
+          breakTruceIfActive(w, gang.id, defGangId);
+        }
       }
       const siteLabel = placeName(w, building);
       stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
@@ -1479,15 +1515,19 @@ function resolveTarget(
         pos: victim.pos,
         victimId: victim.id,
       });
-      if (victimGangId != null && victimGangId !== gang.id) {
-        breakTruceIfActive(w, gang.id, victimGangId);
-        notifyAiIncident(w, {
-          victimGangId,
-          kind: 'gunfire',
-          pos: victim.pos,
-          attackerGangId: gang.id,
-          attackerPersonId: shooter.id,
-        }, rng);
+      if (victimGangId != null && victimGangId !== gang.id && w.gangs[victimGangId]) {
+        const attr = evaluateHonestAttribution(w, w.gangs[victimGangId], gang.id, victim.pos, shooter.id, victim.id);
+        if (attr.attributed) {
+          breakTruceIfActive(w, gang.id, victimGangId);
+          notifyAiIncident(w, {
+            victimGangId,
+            kind: 'gunfire',
+            pos: victim.pos,
+            attackerGangId: gang.id,
+            attackerPersonId: attr.knownKillerId ?? null,
+            excludeVictimId: victim.id,
+          }, rng);
+        }
       }
       if (success && beating) {
         victim.hp = Math.max(5, victim.hp - 45);
