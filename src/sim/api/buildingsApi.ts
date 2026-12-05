@@ -106,6 +106,13 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   delete b.repairCompleteWeek;
   b.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
   delete b.legalStock; delete b.legalProduction; delete b.freightTrucks; delete b.freightPolicy;
+  const ownerGang = w.gangs[gangId];
+  if (
+    ownerGang?.activeVenture &&
+    (ownerGang.activeVenture.frontBuildingId === b.id || ownerGang.activeVenture.centreBuildingId === b.id)
+  ) {
+    delete ownerGang.activeVenture;
+  }
   return ok('The site has been closed down.');
 }
 
@@ -148,6 +155,12 @@ export function sellBuilding(w: WorldState, gangId: ID, buildingId: ID, accepted
   stopBusinessGuards(w, b, 'The business was sold.');
   receiveAssetCash(w, gang, value, b.acquisitionCost ?? value);
   delete b.acquisitionCost;
+  if (
+    gang.activeVenture &&
+    (gang.activeVenture.frontBuildingId === b.id || gang.activeVenture.centreBuildingId === b.id)
+  ) {
+    delete gang.activeVenture;
+  }
   reportBusinessMove(w, gangId, b, 'sold');
   return ok(`Sold for ${value.toLocaleString('en-US')}.`);
 }

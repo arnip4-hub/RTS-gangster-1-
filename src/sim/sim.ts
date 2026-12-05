@@ -6,8 +6,9 @@ import { beginSpecialistJobs, settleSpecialistJobs, tickSpecialistJobs } from '.
 import {finishBuildingRepairs} from './buildingDamage';
 import { finishTradingRestarts } from './businessState';
 import { validateSaveWorld, validateSaveWorldResponsive } from './saveSchema';
-import { canGoStraight, rolloverOrders } from './api';
+import { canGoStraight, hireRecruit, rolloverOrders } from './api';
 import { liveAiDue, planGang, planIdleCrews } from './ai';
+import { committedOrderCash, evaluateGangFinances, rebalanceSolvency } from './ai/cfo';
 import { pruneDiplomacyState, tickDiplomacyOffers } from './ai/diplomacyWarfare';
 import { ensureGangDoctrines } from './ai/doctrines';
 import { createWorld } from './citygen';
@@ -579,43 +580,18 @@ export class Sim {
       // A crew whose lieutenant is inside needs somebody to take over.
       for (const t of teamsOf(w, gang)) {
         const lt = w.people[t.lieutenantId];
-        const away = !lt || lt.status === 'dead' || lt.status === 'jailed' || lt.status === 'kidnapped';
+        const away = !lt || (lt.status !== 'active' && lt.status !== 'beaten');
         if (away) replaceLieutenant(w, gang, t);
       }
 
       const liveTeams = teamsOf(w, gang).filter((t) => {
         const lt = w.people[t.lieutenantId];
-        return lt && lt.status !== 'dead' && lt.status !== 'jailed' && lt.status !== 'kidnapped';
+        return lt && (lt.status === 'active' || lt.status === 'beaten');
       });
 
-      if (!liveTeams.length) {
-        // Anybody still on the books can step up.
-        const candidates = [
-          ...gang.poolIds.map((id) => w.people[id]),
-          ...ownedBuildings(w, gang.id)
-            .filter((b) => b.managerId != null)
-            .map((b) => w.people[b.managerId!]),
-        ].filter((p) => p && p.status === 'active');
-
-        if (candidates.length) {
-          candidates.sort(
-            (a, b) =>
-              b.skills.organization + b.skills.intelligence - (a.skills.organization + a.skills.intelligence),
-          );
-          const heir = candidates[0];
-          if (heir.buildingId != null) {
-            const site = w.buildings[heir.buildingId];
-            if (site && site.managerId === heir.id) site.managerId = null;
-            heir.buildingId = null;
-          }
-          promoteToLieutenant(w, gang, heir);
-          w.weekLog.push(`${heir.name} took charge of a crew for ${gang.name}.`);
-        }
-      }
-
-      // Word gets around when a boss is hiring.
+      // Word gets around when a boss is hiring (before Lieutenant rebuild so solvent gangs can hire a new LT).
       const men = gangManpower(w, gang);
-      if (men < 2 && gang.cash > 300 && gang.recruitIds.length < 2) {
+      if ((!liveTeams.length || men < 2) && gang.cash > 300 && gang.recruitIds.length < 2) {
         const willing = peopleList(w).filter(
           (p) =>
             p.gangId == null &&
@@ -628,6 +604,66 @@ export class Sim {
         }
         if (willing.length && gang.isPlayer) {
           w.weekLog.push('Word is out that you are hiring. Men have come forward.');
+        }
+      }
+
+      if (!liveTeams.length) {
+        // Never strip the active manager out of a profitable trading business or HQ front
+        // when doing so leaves that business unstaffed; promote from poolIds or hire a recruit instead.
+        const poolCandidates = gang.poolIds
+          .map((id) => w.people[id])
+          .filter((p): p is NonNullable<typeof p> => !!p && p.status === 'active');
+
+        if (poolCandidates.length) {
+          poolCandidates.sort(
+            (a, b) =>
+              b.skills.organization + b.skills.intelligence - (a.skills.organization + a.skills.intelligence),
+          );
+          const heir = poolCandidates[0];
+          promoteToLieutenant(w, gang, heir);
+          w.weekLog.push(`${heir.name} took charge of a crew for ${gang.name}.`);
+        } else if (!gang.isPlayer) {
+          if (gang.cash - committedOrderCash(w, gang) < 400) {
+            rebalanceSolvency(w, gang);
+          }
+          const recruitPool = gang.recruitIds
+            .map((id) => w.people[id])
+            .filter(
+              (p): p is NonNullable<typeof p> =>
+                !!p && p.gangId == null && p.role === 'hood' && p.status === 'active',
+            );
+          recruitPool.sort(
+            (a, b) =>
+              b.skills.organization + b.skills.intelligence - (a.skills.organization + a.skills.intelligence),
+          );
+          for (const rec of recruitPool) {
+            const requiredCash = Math.max(280, rec.payDemand);
+            if (gang.cash - committedOrderCash(w, gang) >= requiredCash && hireRecruit(w, gang.id, rec.id, 'lieutenant').ok) {
+              w.weekLog.push(`${rec.name} took charge of a crew for ${gang.name}.`);
+              break;
+            }
+          }
+        } else {
+          // Player fallback: only pull a manager from a ceased or zero-profit non-HQ premise.
+          const expendableManagers = ownedBuildings(w, gang.id)
+            .filter(
+              (b) =>
+                !b.isHQ &&
+                b.managerId != null &&
+                (b.state !== 'trading' || b.lastProfit <= 0),
+            )
+            .map((b) => w.people[b.managerId!])
+            .filter((p): p is NonNullable<typeof p> => !!p && p.status === 'active');
+          if (expendableManagers.length) {
+            const heir = expendableManagers[0];
+            if (heir.buildingId != null) {
+              const site = w.buildings[heir.buildingId];
+              if (site && site.managerId === heir.id) site.managerId = null;
+              heir.buildingId = null;
+            }
+            promoteToLieutenant(w, gang, heir);
+            w.weekLog.push(`${heir.name} took charge of a crew for ${gang.name}.`);
+          }
         }
       }
     }
@@ -732,6 +768,51 @@ export class Sim {
         gang.eliminated = true;
         releaseGangHoldings(w, gang.id);
         w.weekLog.push(`${gang.name} has collapsed.`);
+        continue;
+      }
+
+      // 2-Sunday insolvency collapse for dead ghost AI syndicates (0 active street crews,
+      // <= 0 net weekly business profit, no non-HQ liquidatable assets, and nobody releasing within 1 week).
+      const fin = evaluateGangFinances(w, gang);
+      const netBusinessProfit = fin.expectedBusinessProfit - fin.fixedWeeklyOverhead;
+      const hasNonHqProperty = ownedBuildings(w, gang.id).some((b) => {
+        if (b.isHQ || b.state === 'destroyed') return false;
+        // The HQ front itself cannot be sold while hiding `isHQ`.
+        if (b.hidesId != null && w.buildings[b.hidesId]?.isHQ) return false;
+        return true;
+      });
+      const sumCache = (rec: Record<string, number>) =>
+        Object.values(rec).reduce((acc, n) => acc + n, 0);
+      const hasHardware =
+        sumCache(gang.weapons) +
+          sumCache(gang.vehicles) +
+          teamsOf(w, gang).reduce((acc, t) => acc + sumCache(t.weapons) + sumCache(t.vehicles), 0) >
+        0;
+      const hasLiquidatableNonHqAssets = hasNonHqProperty || hasHardware || gang.cash >= 600;
+      const releasingSoon = peopleList(w).some(
+        (p) =>
+          p.gangId === gang.id &&
+          ((p.status === 'jailed' && p.jailWeeks <= 1) || p.status === 'arrested'),
+      );
+
+      if (fin.activeCrews === 0 && netBusinessProfit <= 0 && !hasLiquidatableNonHqAssets && !releasingSoon) {
+        const streak = (gang.insolventWeeks ?? 0) + 1;
+        if (streak >= 2) {
+          gang.eliminated = true;
+          releaseGangHoldings(w, gang.id);
+          w.weekLog.push(`${gang.name} has collapsed into insolvency.`);
+          addNews(w, {
+            section: 'front',
+            headline: 'SYNDICATE FOLDS IN INSOLVENCY',
+            frontPagePriority: 2,
+            body: `${gang.name} has shut its doors after weeks without street crews or operating income.`,
+            gangId: gang.id,
+          });
+        } else {
+          gang.insolventWeeks = streak;
+        }
+      } else {
+        gang.insolventWeeks = 0;
       }
     }
   }

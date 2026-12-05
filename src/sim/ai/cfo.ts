@@ -1,0 +1,521 @@
+import {
+  bribePrice,
+  dismissPoliceOfficer,
+  sackPerson,
+  sellBuilding,
+  sellVehicle,
+  sellWeapon,
+  shutdownBuilding,
+} from '../api';
+import { premisesAskingPrice } from '../execution';
+import { businessCarryingCost } from '../businessState';
+import { FULL_DAY_MINUTES } from '../calendar';
+import { ECONOMY_MULT } from '../constants';
+import { BUILDING_BY_ID } from '../data/buildings';
+import { peopleList } from '../entityLists';
+import { currentFinances, skimRate } from '../finances';
+import { goodsRetailer } from '../goodsStorage';
+import { originalSkimFraction } from '../originalWages';
+import { specialistJobActive } from '../specialistJobs';
+import { campaignWeeklyCost } from '../systems/politics';
+import type { Building, Gang, ID, Team, VehicleId, WeaponId, WorldState } from '../types';
+import { allBuildings, gangMembers, ownedBuildings, teamsOf } from '../world';
+
+export const FOOT_CREW_RACKET_CAPACITY = 14;
+export const MOBILE_CREW_RACKET_CAPACITY = 24;
+
+const OPEN_ORDER_STATES = new Set(['queued', 'travelling', 'executing', 'waiting']);
+
+export interface GangFinancialSnapshot {
+  gangId: ID;
+  activeCrews: number;
+  mobileCrews: number;
+  hasMinimumStreetCrew: boolean;
+  hasUrgentLeadershipCase: boolean;
+  collectionCapacity: number;
+  protectedShopCount: number;
+  uncollectedShopCount: number;
+  expectedBusinessProfit: number;
+  expectedProtectionRevenue: number;
+  realisticWeeklyRevenue: number;
+  weeklyWageBill: number;
+  policeRetainerBill: number;
+  freightUpkeep: number;
+  closedSiteUpkeep: number;
+  campaignUpkeep: number;
+  fixedWeeklyOverhead: number;
+  payrollCapLimit: number;
+  estimatedSundayTaxAccruedSoFar: number;
+  projectedFullWeekTax: number;
+  committedCash: number;
+  availableLiquidCash: number;
+  operatingReserve: number;
+  freeCashAboveReserve: number;
+  ventureSavings: number;
+  discretionaryCash: number;
+  ventureReadyCash: number;
+}
+
+export function isCrewOperational(w: WorldState, team: Team): boolean {
+  const lt = w.people[team.lieutenantId];
+  return !!lt && (lt.status === 'active' || lt.status === 'beaten');
+}
+
+export function crewHasVehicle(team: Team): boolean {
+  return (
+    (team.vehicles.coupe ?? 0) +
+      (team.vehicles.speedster ?? 0) +
+      (team.vehicles.truck ?? 0) >
+    0
+  );
+}
+
+/**
+ * Total cash already committed to in-flight orders (`buyPremises`, `setUpBusiness`,
+ * `donate`, `bribe`), active `specialistJobs`, and outgoing `truceOffer` escrows.
+ * Subtracted BEFORE any downstream AI system checks `gang.cash` affordability.
+ */
+export function committedOrderCash(w: WorldState, gang: Gang): number {
+  let committed = 0;
+
+  for (const o of Object.values(w.orders)) {
+    if (o.gangId !== gang.id || o.isStreetOrder || !OPEN_ORDER_STATES.has(o.state)) continue;
+    if (o.type === 'buyPremises') {
+      const siteId = o.targetBuildingIds[0];
+      const site = siteId != null ? w.buildings[siteId] : undefined;
+      if (site && site.ownerGangId == null && site.state !== 'destroyed') {
+        committed += premisesAskingPrice(w, site);
+      }
+    } else if (o.type === 'setUpBusiness') {
+      const def = o.opts.businessTypeId ? BUILDING_BY_ID[o.opts.businessTypeId] : undefined;
+      if (def) committed += def.cost;
+    } else if (o.type === 'donate') {
+      committed += Math.max(0, o.opts.amount ?? 0);
+    } else if (o.type === 'bribe' && o.targetPersonId != null) {
+      const target = w.people[o.targetPersonId];
+      if (target) committed += Math.max(0, bribePrice(w, target, gang.id));
+    }
+  }
+
+  for (const j of Object.values(w.specialistJobs ?? {})) {
+    if (j.gangId !== gang.id || !specialistJobActive(j)) continue;
+    if (j.type === 'bribeOfficials') {
+      if (j.quotedPrice > 0) {
+        committed += j.quotedPrice;
+      } else if (j.targetPersonId != null && w.people[j.targetPersonId]) {
+        committed += Math.max(0, bribePrice(w, w.people[j.targetPersonId], gang.id));
+      }
+    } else if (j.type === 'employPolice') {
+      committed += j.targetPersonId != null ? 220 : Math.max(1, j.blockIds.length) * 300;
+    }
+  }
+
+  for (const offer of w.diplomacyOffers ?? []) {
+    if (offer.status === 'pending' && offer.kind === 'truceOffer' && offer.fromGangId === gang.id) {
+      committed += Math.max(0, offer.cashDemand);
+    }
+  }
+
+  return Math.round(committed);
+}
+
+/**
+ * Deterministic expected weekly net profit of an owned building (no RNG draw).
+ */
+export function estimateOwnedBuildingWeeklyProfit(w: WorldState, gang: Gang, b: Building): number {
+  if (b.isHQ || b.state !== 'trading' || b.fbiClosedWeek != null || b.cls === 'municipal' || b.cls === 'empty') {
+    return 0;
+  }
+  const def = BUILDING_BY_ID[b.typeId];
+  if (!def) return 0;
+
+  const blk = w.blocks[b.blockId];
+  const econ = ECONOMY_MULT[w.options.economy] ?? 1;
+  const location = 0.55 + (blk?.landValue ?? 40) / 110;
+  const slum = 1 - Math.min(0.35, (blk?.squalor ?? 30) / 220);
+
+  let profit = def.profit * econ * location * slum;
+
+  if (def.id === 'speakeasy') {
+    const supply = Math.min(1, b.stock.liquor / 40);
+    profit *= 0.25 + supply * 0.75;
+  } else if (def.id === 'jazzClub') {
+    const supply = Math.min(1, b.stock.liquor / 20);
+    profit *= 0.65 + supply * 0.35;
+  } else if (def.id === 'butchers') {
+    profit *= 0.7 + Math.min(1, (b.legalStock?.meat ?? 0) / 20) * 0.3;
+  } else if (def.id === 'restaurant') {
+    profit *= 0.8 + Math.min(1, (b.legalStock?.meat ?? 0) / 15) * 0.2;
+  }
+
+  if (b.cls !== 'illegal') {
+    if (b.stock.counterfeit > 0 && goodsRetailer(b, 'counterfeit')) {
+      profit += Math.min(b.stock.counterfeit, 2) * 620;
+    }
+    if (b.stock.stolen > 0 && goodsRetailer(b, 'stolen')) {
+      profit += Math.min(b.stock.stolen, 12) * 40;
+    }
+  }
+
+  if (b.managerId != null && w.people[b.managerId]?.status === 'active') {
+    const mgr = w.people[b.managerId];
+    if (profit > 0) {
+      profit *= 0.45 + mgr.skills.business * 0.16 + mgr.skills.organization * 0.05;
+      const skim = w.cityLayout?.original
+        ? originalSkimFraction(mgr, gang.id)
+        : skimRate(mgr.loyalty, mgr.skills.organization);
+      profit *= 1 - skim;
+    }
+  } else if (profit > 0) {
+    // Unmanaged premise: conservative discount so AI prioritizes assigning a manager.
+    profit *= 0.55;
+  }
+
+  return Math.round(profit);
+}
+
+export function racketCollectionCapacity(w: WorldState, gang: Gang): {
+  activeCrews: number;
+  mobileCrews: number;
+  collectionCapacity: number;
+  hasMinimumStreetCrew: boolean;
+} {
+  let activeCrews = 0;
+  let mobileCrews = 0;
+  let collectionCapacity = 0;
+  let hasMinimumStreetCrew = false;
+
+  for (const team of teamsOf(w, gang)) {
+    if (!isCrewOperational(w, team)) continue;
+    activeCrews++;
+    const mobile = crewHasVehicle(team);
+    if (mobile) mobileCrews++;
+    collectionCapacity += mobile ? MOBILE_CREW_RACKET_CAPACITY : FOOT_CREW_RACKET_CAPACITY;
+    const activeHoods = team.memberIds.filter((id) => {
+      const m = w.people[id];
+      return m && (m.status === 'active' || m.status === 'beaten');
+    }).length;
+    if (activeHoods >= 2) hasMinimumStreetCrew = true;
+  }
+
+  return { activeCrews, mobileCrews, collectionCapacity, hasMinimumStreetCrew };
+}
+
+/**
+ * Evaluate the gang's real-time P&L, tax liability, committed order escrow,
+ * 70%/30% venture-vs-discretionary split, and payroll ceiling.
+ */
+export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSnapshot {
+  const { activeCrews, mobileCrews, collectionCapacity, hasMinimumStreetCrew } =
+    racketCollectionCapacity(w, gang);
+
+  const owned = ownedBuildings(w, gang.id);
+  let expectedBusinessProfit = 0;
+  let freightUpkeep = 0;
+  let closedSiteUpkeep = 0;
+
+  for (const b of owned) {
+    if (b.state === 'destroyed') continue;
+    expectedBusinessProfit += estimateOwnedBuildingWeeklyProfit(w, gang, b);
+    freightUpkeep += (b.freightTrucks ?? 0) * 150;
+    if (b.state === 'ceased') {
+      closedSiteUpkeep += businessCarryingCost(b);
+    }
+  }
+
+  let protectedShopCount = 0;
+  let uncollectedShopCount = 0;
+  let totalProtectionWeekly = 0;
+  for (const b of allBuildings(w)) {
+    if (b.state !== 'trading' || b.protection?.gangId !== gang.id || b.protection.refusing) continue;
+    protectedShopCount++;
+    totalProtectionWeekly += b.protection.weekly;
+    if (b.protection.collectedWeek !== w.week) uncollectedShopCount++;
+  }
+  const avgProtectionPayout = protectedShopCount > 0 ? totalProtectionWeekly / protectedShopCount : 0;
+  const collectibleShops = Math.min(protectedShopCount, collectionCapacity);
+  const expectedProtectionRevenue = Math.round(collectibleShops * avgProtectionPayout);
+
+  const realisticWeeklyRevenue = Math.max(0, expectedBusinessProfit + expectedProtectionRevenue);
+
+  let weeklyWageBill = 0;
+  for (const p of gangMembers(w, gang)) {
+    if (p.role === 'boss') continue;
+    weeklyWageBill += p.pay;
+  }
+
+  let policeRetainerBill = 0;
+  for (const id of gang.employedPoliceIds) {
+    const cop = w.people[id];
+    if (cop && cop.status === 'active') policeRetainerBill += cop.weeklyRetainer;
+  }
+
+  const campaignUpkeep = gang.runningForOffice ? campaignWeeklyCost(w, gang.id) : 0;
+  const fixedWeeklyOverhead =
+    weeklyWageBill + policeRetainerBill + freightUpkeep + closedSiteUpkeep + campaignUpkeep;
+
+  const taxRate = w.cityLayout?.original ? 0.2 : 0.24;
+  const report = currentFinances(w, gang);
+  const weekProgress = Math.max(0, Math.min(1, w.minute / 10080));
+  const accruedNetTaxable = Math.max(
+    0,
+    (report.taxableProfit ?? 0) - Math.round(fixedWeeklyOverhead * weekProgress),
+  );
+  const estimatedSundayTaxAccruedSoFar = Math.round(accruedNetTaxable * taxRate);
+  const projectedFullWeekTax = Math.round(
+    Math.max(0, realisticWeeklyRevenue - fixedWeeklyOverhead) * taxRate,
+  );
+
+  const committedCash = committedOrderCash(w, gang);
+  const availableLiquidCash = Math.max(0, gang.cash - committedCash);
+  const operatingReserve = Math.round(1.15 * weeklyWageBill + estimatedSundayTaxAccruedSoFar);
+  const freeCashAboveReserve = Math.max(0, gang.cash - committedCash - operatingReserve);
+
+  const hasTradingIllicit = owned.some(
+    (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
+  );
+  const fallbackSeedTarget = hasTradingIllicit ? 6000 : 8500;
+  let ventureTarget = fallbackSeedTarget;
+  if (gang.activeVenture) {
+    const v = gang.activeVenture;
+    const defCost = v.stage === 'acquireDepot' ? 0 : (BUILDING_BY_ID[v.targetTypeId]?.cost ?? 0);
+    if (v.targetCash > 0) {
+      ventureTarget =
+        v.stage === 'acquireFront'
+          ? v.targetCash + 1400 + defCost
+          : v.stage === 'acquireCentreLot'
+            ? v.targetCash + defCost
+            : v.targetCash;
+    } else {
+      ventureTarget =
+        v.stage === 'acquireFront'
+          ? 1400 + defCost
+          : v.stage === 'acquireCentreLot'
+            ? defCost
+            : 0;
+    }
+  }
+  const ventureSavings =
+    ventureTarget > 0
+      ? Math.min(ventureTarget, Math.round(freeCashAboveReserve * 0.7))
+      : 0;
+  const discretionaryCash = Math.max(0, freeCashAboveReserve - ventureSavings);
+  const ventureReadyCash = freeCashAboveReserve;
+
+  const leadershipIds = new Set<ID>([
+    gang.bossId,
+    ...teamsOf(w, gang).map((t) => t.lieutenantId),
+  ]);
+  const hasUrgentLeadershipCase =
+    Object.values(w.cases).some(
+      (c) =>
+        c.gangId === gang.id &&
+        (c.status === 'awaiting' || c.status === 'onTrial') &&
+        leadershipIds.has(c.defendantId),
+    ) ||
+    peopleList(w).some(
+      (p) =>
+        p.gangId === gang.id &&
+        (p.status === 'arrested' || p.status === 'onTrial') &&
+        leadershipIds.has(p.id),
+    );
+
+  const payrollCapLimit = Math.round(0.55 * Math.max(realisticWeeklyRevenue, 1200));
+
+  return {
+    gangId: gang.id,
+    activeCrews,
+    mobileCrews,
+    hasMinimumStreetCrew,
+    hasUrgentLeadershipCase,
+    collectionCapacity,
+    protectedShopCount,
+    uncollectedShopCount,
+    expectedBusinessProfit,
+    expectedProtectionRevenue,
+    realisticWeeklyRevenue,
+    weeklyWageBill,
+    policeRetainerBill,
+    freightUpkeep,
+    closedSiteUpkeep,
+    campaignUpkeep,
+    fixedWeeklyOverhead,
+    payrollCapLimit,
+    estimatedSundayTaxAccruedSoFar,
+    projectedFullWeekTax,
+    committedCash,
+    availableLiquidCash,
+    operatingReserve,
+    freeCashAboveReserve,
+    ventureSavings,
+    discretionaryCash,
+    ventureReadyCash,
+  };
+}
+
+export function canAffordPayrollExpansion(
+  fin: GangFinancialSnapshot,
+  extraWeeklyCost: number,
+  purpose: 'coreCrew' | 'lawyerCrisis' | 'specialist' | 'hood' | 'policeRetainer',
+): boolean {
+  if (purpose === 'coreCrew' && !fin.hasMinimumStreetCrew) return true;
+  if (purpose === 'lawyerCrisis' && fin.hasUrgentLeadershipCase) return true;
+  return fin.fixedWeeklyOverhead + extraWeeklyCost <= fin.payrollCapLimit;
+}
+
+function countTotalGangVehicles(w: WorldState, gang: Gang): number {
+  const sumCache = (rec: Record<string, number>) =>
+    Object.values(rec).reduce((acc, n) => acc + n, 0);
+  return (
+    sumCache(gang.vehicles) +
+    teamsOf(w, gang).reduce((acc, t) => acc + sumCache(t.vehicles), 0)
+  );
+}
+
+/**
+ * Smart weekend solvency trim replacing the broken 06:00 fire-sale panic:
+ * - NEVER disarms active crews;
+ * - NEVER sells the gang's last operational car while street crews exist;
+ * - NEVER fire-sales buildings mid-week (Mon–Fri) unless `activeCrews === 0` and cash `< $700`;
+ * - On Saturday/Sunday (`day >= 5`) if facing genuine Sunday default, trims surplus
+ *   payroll cops & idle pool hoods first, then spare HQ cache weapons/2nd+ cars,
+ *   and only liquidates a non-HQ secondary property as a last resort.
+ */
+export function rebalanceSolvency(w: WorldState, gang: Gang): void {
+  const day = Math.floor(w.minute / FULL_DAY_MINUTES);
+  let fin = evaluateGangFinances(w, gang);
+
+  const crewlessRebuildNeeded = fin.activeCrews === 0 && fin.availableLiquidCash < 700;
+  const sundayObligation =
+    fin.weeklyWageBill +
+    fin.policeRetainerBill +
+    fin.freightUpkeep +
+    fin.closedSiteUpkeep +
+    fin.estimatedSundayTaxAccruedSoFar;
+  const weekendShortfall = day >= 5 && fin.availableLiquidCash < sundayObligation;
+
+  if (!crewlessRebuildNeeded && !weekendShortfall) return;
+
+  const targetLiquid = crewlessRebuildNeeded ? 900 : sundayObligation;
+  const liquidNow = () => Math.max(0, gang.cash - committedOrderCash(w, gang));
+
+  // 1. Trim non-essential payroll cops first (reduces Sunday upkeep bill immediately).
+  if (gang.employedPoliceIds.length > 0) {
+    for (const copId of [...gang.employedPoliceIds]) {
+      fin = evaluateGangFinances(w, gang);
+      const currentObligation = crewlessRebuildNeeded
+        ? targetLiquid
+        : fin.weeklyWageBill +
+          fin.policeRetainerBill +
+          fin.freightUpkeep +
+          fin.closedSiteUpkeep +
+          fin.estimatedSundayTaxAccruedSoFar;
+      if (liquidNow() >= currentObligation) return;
+      dismissPoliceOfficer(w, gang.id, copId);
+    }
+  }
+
+  // 2. Release surplus unassigned idle `poolIds` hoods (keeping 1 if needed for unstaffed premise or crew rebuild).
+  const unstaffedOwned = ownedBuildings(w, gang.id).filter(
+    (b) => !b.isHQ && b.cls !== 'empty' && b.state === 'trading' && b.fbiClosedWeek == null && b.managerId == null,
+  ).length;
+  const keepPool = fin.activeCrews === 0 ? 2 : Math.min(1, unstaffedOwned);
+  const idlePoolHoods = gang.poolIds
+    .map((id) => w.people[id])
+    .filter(
+      (p) =>
+        p &&
+        p.role === 'hood' &&
+        p.status === 'active' &&
+        p.buildingId == null &&
+        p.orderId == null &&
+        !p.streetOrder &&
+        p.resumeOrderId == null,
+    );
+  while (idlePoolHoods.length > keepPool) {
+    fin = evaluateGangFinances(w, gang);
+    const currentObligation = crewlessRebuildNeeded
+      ? targetLiquid
+      : fin.weeklyWageBill +
+        fin.policeRetainerBill +
+        fin.freightUpkeep +
+        fin.closedSiteUpkeep +
+        fin.estimatedSundayTaxAccruedSoFar;
+    if (liquidNow() >= currentObligation) return;
+    const drop = idlePoolHoods.pop()!;
+    sackPerson(w, gang.id, drop.id);
+  }
+
+  // 3. Sell UNASSIGNED spare HQ cache weapons ONLY (NEVER disarm active street crews!).
+  const weaponOrder: WeaponId[] = ['pistol', 'shotgun', 'rifle', 'tommy', 'twinPistols', 'explosives'];
+  for (const wid of weaponOrder) {
+    while (liquidNow() < targetLiquid && (gang.weapons[wid] ?? 0) > 0) {
+      if (!sellWeapon(w, gang.id, wid).ok) break;
+    }
+  }
+  if (liquidNow() >= targetLiquid) return;
+
+  // 4. Sell UNASSIGNED spare HQ cache vehicles ONLY while preserving at least 1 car per active crew (or >= 1 total car).
+  const minCarsToKeep = fin.activeCrews > 0 ? Math.max(1, Math.min(fin.activeCrews, 1)) : 0;
+  const vehicleOrder: VehicleId[] = ['speedster', 'coupe', 'truck'];
+  for (const vid of vehicleOrder) {
+    while (
+      liquidNow() < targetLiquid &&
+      (gang.vehicles[vid] ?? 0) > 0 &&
+      countTotalGangVehicles(w, gang) > minCarsToKeep
+    ) {
+      if (!sellVehicle(w, gang.id, vid).ok) break;
+    }
+  }
+  if (liquidNow() >= targetLiquid) return;
+
+  // 5. Property liquidation ONLY when crewless & broke (`crewlessRebuildNeeded`), or on Sunday (`day >= 6`)
+  //    facing severe payroll default (`liquidNow() < fin.weeklyWageBill * 0.5`).
+  const severeSundayDefault = day >= 6 && liquidNow() < fin.weeklyWageBill * 0.5;
+  if (!crewlessRebuildNeeded && !severeSundayDefault) return;
+
+  const protectedVentureIds = new Set<ID>();
+  if (!crewlessRebuildNeeded && gang.activeVenture) {
+    if (gang.activeVenture.frontBuildingId != null) protectedVentureIds.add(gang.activeVenture.frontBuildingId);
+    if (gang.activeVenture.centreBuildingId != null) protectedVentureIds.add(gang.activeVenture.centreBuildingId);
+  }
+
+  const sellable = ownedBuildings(w, gang.id)
+    .filter(
+      (b) =>
+        !b.isHQ &&
+        b.hidesId == null &&
+        b.cls !== 'illegal' &&
+        !protectedVentureIds.has(b.id),
+    )
+    .sort((a, b) => estimateOwnedBuildingWeeklyProfit(w, gang, a) - estimateOwnedBuildingWeeklyProfit(w, gang, b));
+
+  for (const b of sellable) {
+    if (liquidNow() >= targetLiquid) return;
+    sellBuilding(w, gang.id, b.id);
+  }
+
+  // If completely crewless and all non-HQ fronts hide a back-lot business, shut down the weakest non-HQ
+  // back-lot operation and sell its front so the gang can hire a street crew instead of staying a ghost.
+  if (crewlessRebuildNeeded && liquidNow() < targetLiquid) {
+    const backLots = ownedBuildings(w, gang.id)
+      .filter((b) => !b.isHQ && b.cls === 'illegal' && b.frontId != null && !w.buildings[b.frontId]?.isHQ)
+      .sort((a, b) => estimateOwnedBuildingWeeklyProfit(w, gang, a) - estimateOwnedBuildingWeeklyProfit(w, gang, b));
+    for (const back of backLots) {
+      if (liquidNow() >= targetLiquid) break;
+      const frontId = back.frontId!;
+      if (shutdownBuilding(w, gang.id, back.id).ok) {
+        sellBuilding(w, gang.id, frontId);
+      }
+    }
+  }
+}
+
+export const SyndicateCFO = {
+  committedOrderCash,
+  estimateOwnedBuildingWeeklyProfit,
+  racketCollectionCapacity,
+  evaluateGangFinances,
+  canAffordPayrollExpansion,
+  rebalanceSolvency,
+};

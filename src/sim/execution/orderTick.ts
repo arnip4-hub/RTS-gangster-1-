@@ -558,6 +558,7 @@ function resolveTarget(
   const signUp = (site: Building) => {
     const base = protectionFee(site);
     site.protection = { gangId: gang.id, weekly: base, base, refusing: false, grievance: 0 };
+    delete site.uncollectedWeeks;
     site.knowledge[gang.id] = Math.max(site.knowledge[gang.id] ?? 0, 2);
     delete site.extortRefusedBy;
     say(`${placeName(w, site)} now pays $${base.toLocaleString('en-US')} a week.`);
@@ -703,6 +704,7 @@ function resolveTarget(
       }
       const take = building.protection.weekly;
       building.protection.collectedWeek = w.week;
+      delete building.uncollectedWeeks;
       receiveOrderCash(w, gang, order, 'protection', take);
       building.protection.grievance = Math.max(0, building.protection.grievance - 0.4);
       say(`Collected $${take.toLocaleString('en-US')} from ${placeName(w, building)}.`);

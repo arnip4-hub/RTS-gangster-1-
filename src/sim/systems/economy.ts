@@ -92,6 +92,31 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     gang.lastWeekCosts = { wages: 0, purchases: gang.lastWeekCosts.purchases, upkeep: 0 };
   }
 
+  // ---------------------------------------------------------- 3-week racket neglect decay
+  for (const b of allBuildings(w)) {
+    if (!b.protection) {
+      if (b.uncollectedWeeks) delete b.uncollectedWeeks;
+      continue;
+    }
+    if (b.ownerGangId === b.protection.gangId) {
+      b.protection = null;
+      delete b.uncollectedWeeks;
+      continue;
+    }
+    if (b.state !== 'trading') continue;
+    if (b.protection.collectedWeek === w.week) {
+      b.uncollectedWeeks = 0;
+    } else {
+      const missed = (b.uncollectedWeeks ?? 0) + 1;
+      if (missed >= 3) {
+        b.protection = null;
+        b.uncollectedWeeks = 0;
+      } else {
+        b.uncollectedWeeks = missed;
+      }
+    }
+  }
+
   // ---------------------------------------------------------- trading
   for (const b of allBuildings(w)) {
     if (b.ownerGangId == null) {

@@ -4,6 +4,7 @@ import { yieldForInput } from '../yieldForInput';
 import { blockRect } from './cityLayout';
 import { cityTramLines, tramCount, tramLineValid, tramRoute } from './trams';
 import { BLOCK_MODULE_BY_ID, moduleFacing, moduleRect, moduleSetback } from './blockModules';
+import { BUILDING_BY_ID } from './data/buildings';
 import { MAX_TEAM_SIZE, VEHICLES } from './constants';
 import { campaignMinute, weekDuration } from './calendar';
 import { onRoad, vehiclePathOnRoad } from './vehicleNavigation';
@@ -306,6 +307,27 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid AI kidnap cooldown.');
     }
     if (
+      g.insolventWeeks != null &&
+      (!Number.isSafeInteger(g.insolventWeeks) || g.insolventWeeks < 0 || g.insolventWeeks > 100)
+    ) {
+      throw Error('Save has an invalid AI insolvency counter.');
+    }
+    const venture = g.activeVenture;
+    if (
+      venture &&
+      (!['acquireFront', 'acquireCentreLot', 'setupIllicit', 'acquireDepot'].includes(venture.stage) ||
+        !BUILDING_BY_ID[venture.targetTypeId] ||
+        (venture.blockId != null && !w.blocks[venture.blockId]) ||
+        (venture.frontBuildingId != null && !w.buildings[venture.frontBuildingId]) ||
+        (venture.centreBuildingId != null && !w.buildings[venture.centreBuildingId]) ||
+        !Number.isFinite(venture.targetCash) ||
+        venture.targetCash < 0 ||
+        !Number.isFinite(venture.startedAt) ||
+        venture.startedAt < 0)
+    ) {
+      throw Error('Save has an invalid gang venture.');
+    }
+    if (
       g.vendettas &&
       g.vendettas.some(
         (v) =>
@@ -352,6 +374,8 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       b.interimIncome != null && (!Number.isSafeInteger(b.interimIncome)||b.interimIncome<0))
       throw Error('Save has invalid freight or daily business receipts.');
     if (!w.lots[b.lotId] || !w.blocks[b.blockId]) throw Error('Save has a building outside the city.');
+    if (b.uncollectedWeeks != null && (!Number.isSafeInteger(b.uncollectedWeeks) || b.uncollectedWeeks < 0 || b.uncollectedWeeks > 100))
+      throw Error('Save has an invalid uncollected protection week count.');
     if (b.acquisitionCost != null && b.acquisitionCost < 0) throw Error('Save has an invalid property cost basis.');
     for (const week of [b.ceasedWeek,b.fbiDiscoveredWeek,b.fbiClosedWeek,b.fbiSearchedWeek,b.launderingWeek]) {
       if (week != null && (!Number.isInteger(week) || week < 1 || week > w.week)) throw Error('Save has an invalid business history week.');

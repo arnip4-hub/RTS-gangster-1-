@@ -1,6 +1,7 @@
 import type { IssueOrderInput } from '../api';
 import type { AiDoctrine, Gang, ID, Person, WorldState } from '../types';
-import { allBuildings, gangManpower } from '../world';
+import { allBuildings } from '../world';
+import { evaluateGangFinances } from './cfo';
 
 export interface LiveJob {
   input: IssueOrderInput;
@@ -118,9 +119,14 @@ export function gangDoctrine(w: WorldState, gang: Gang): AiDoctrine {
 
 export const resolveGangDoctrine = gangDoctrine;
 
-/** Minimum cash cushion kept intact before discretionary legal/specialist spending. */
+/**
+ * Minimum cash cushion kept intact before discretionary legal/specialist/depot spending:
+ * locks `committedOrderCash` + `operatingReserve` + 70% `ventureSavings` so in-flight
+ * property orders and active venture savings are never cannibalized.
+ */
 export function gangOperatingReserve(w: WorldState, gang: Gang): number {
-  return gangManpower(w, gang) * 250 + 1800;
+  const fin = evaluateGangFinances(w, gang);
+  return fin.committedCash + fin.operatingReserve + fin.ventureSavings;
 }
 
 /**

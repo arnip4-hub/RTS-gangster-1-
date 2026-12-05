@@ -24,7 +24,10 @@ export function releaseGangHoldings(w: WorldState, gangId: ID): void {
     }
   }
   for (const b of buildingList(w)) {
-    if (b.protection?.gangId === gangId) b.protection = null;
+    if (b.protection?.gangId === gangId) {
+      b.protection = null;
+      delete b.uncollectedWeeks;
+    }
     if (b.ownerGangId !== gangId) continue;
     stopBusinessGuards(w, b, 'The gang has collapsed.');
     if (b.managerId != null) {
@@ -71,6 +74,8 @@ export function releaseGangHoldings(w: WorldState, gangId: ID): void {
     delete gang.attributedKillWindow;
     delete gang.vendettas;
     delete gang.prisonIntel;
+    delete gang.activeVenture;
+    delete gang.insolventWeeks;
     for (const tid of [...gang.teamIds]) {
       disbandTeam(w, gang, tid, false);
     }

@@ -498,6 +498,8 @@ export interface Building {
   ceasedWeek?: number;
   resumeTradingWeek?: number;
   protection: Protection | null;
+  /** Consecutive Sunday settlements this protection racket went uncollected. */
+  uncollectedWeeks?: number;
   /** For an illegal business: the legal building fronting it. */
   frontId: ID | null;
   /** For a legal building: the illegal business it fronts. */
@@ -815,6 +817,18 @@ export interface DiplomacyOffer {
   status: 'pending' | 'accepted' | 'refused' | 'expired';
 }
 
+export type GangVentureStage = 'acquireFront' | 'acquireCentreLot' | 'setupIllicit' | 'acquireDepot';
+
+export interface GangVenture {
+  targetTypeId: string;
+  stage: GangVentureStage;
+  blockId?: ID;
+  frontBuildingId?: ID;
+  centreBuildingId?: ID;
+  targetCash: number;
+  startedAt: number;
+}
+
 export interface Gang {
   id: ID;
   /** Strategic AI doctrine shaping legal, courtroom, audit, and street tactics. */
@@ -852,6 +866,10 @@ export interface Gang {
   aiLastInquiryAt?: number;
   /** Monotonic `campaignMinute(w)` earliest time before this AI gang may schedule another kidnap order. */
   aiNextKidnapAt?: number;
+  /** Active multi-step empire-building venture managed by VenturePlanner + SyndicateCFO. */
+  activeVenture?: GangVenture;
+  /** Consecutive Sunday settlements with 0 active crews, <= 0 business profit, and no liquidatable non-HQ assets. */
+  insolventWeeks?: number;
   cash: number;
   teamIds: ID[];
   poolIds: ID[];
