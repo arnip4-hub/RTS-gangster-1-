@@ -1,3 +1,11 @@
+import {
+  breakTruceIfActive,
+  issueTurfUltimatumOffer,
+  proposePaidTruceOffer,
+  quoteTruceTerms,
+  respondToDiplomacyOffer,
+  type TruceQuote,
+} from '../ai/diplomacyWarfare';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { freeCaptive } from '../captivity';
 import { BUILDING_BY_ID } from '../data/buildings';
@@ -64,7 +72,7 @@ export function assaultPrisoner(w: WorldState, rng: Rng, gangId: ID, personId: I
   if (p.captivity) p.captivity.searchProgress += 15;
   p.hp -= rng.int(20, 45);
   if (p.hp <= 0) {
-    killPerson(w, p, 'died under interrogation', gang.id);
+    killPerson(w, p, 'died under interrogation', gang.id, gang.bossId);
     gang.prisonerIds = gang.prisonerIds.filter((id) => id !== personId);
     return ok(`${p.name} died under questioning.`);
   }
@@ -80,7 +88,7 @@ export function killPrisoner(w: WorldState, gangId: ID, personId: ID): ApiResult
   if (p.captivity?.stage === 'transport') return fail('The captive has not reached the safe house.');
   gang.evidence = Math.min(100, gang.evidence + (p.familyOfId != null ? 30 : 12));
   const rivalId = p.gangId;
-  killPerson(w, p, `killed in custody by ${gang.name}`, gang.id);
+  killPerson(w, p, `killed in custody by ${gang.name}`, gang.id, gang.bossId);
   gang.prisonerIds = gang.prisonerIds.filter((id) => id !== personId);
   provoke(w, rivalId, gangId, INCIDENT_HOSTILITY.kill);
   return ok(`${p.name} was executed. The risk of discovery has risen.`);
@@ -114,8 +122,35 @@ export function setDiplomacy(
 ): ApiResult {
   const gang = w.gangs[gangId];
   if (!gang || !w.gangs[otherId]) return fail('No such gang.');
+  if (level === 'aggression' || level === 'war') {
+    breakTruceIfActive(w, gangId, otherId);
+  }
   gang.offered[otherId] = level;
   return ok();
+}
+
+export { quoteTruceTerms, type TruceQuote };
+
+export function respondDiplomacyOffer(
+  w: WorldState,
+  gangId: ID,
+  offerId: ID,
+  accept: boolean,
+): ApiResult {
+  return respondToDiplomacyOffer(w, gangId, offerId, accept);
+}
+
+export function proposePaidTruce(w: WorldState, fromGangId: ID, toGangId: ID): ApiResult {
+  return proposePaidTruceOffer(w, fromGangId, toGangId);
+}
+
+export function issueTurfUltimatum(
+  w: WorldState,
+  fromGangId: ID,
+  toGangId: ID,
+  contestedBlockId?: ID,
+): ApiResult {
+  return issueTurfUltimatumOffer(w, fromGangId, toGangId, contestedBlockId);
 }
 
 const SNITCH_MOST_NAMES = 6;

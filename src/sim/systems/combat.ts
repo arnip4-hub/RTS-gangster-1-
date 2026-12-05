@@ -224,7 +224,7 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
     if (shot) { if (shot.kills) b.hp = 0; }
     else b.hp -= spec.damage * rng.range(0.7, 1.25);
     if (b.hp <= 0) {
-      killPerson(w, b, `${weapon ? 'gunned down' : 'killed in close combat'} by ${w.gangs[a.gangId!]?.name ?? 'a rival'}`, a.gangId!);
+      killPerson(w, b, `${weapon ? 'gunned down' : 'killed in close combat'} by ${w.gangs[a.gangId!]?.name ?? 'a rival'}`, a.gangId!, a.id);
       completeAmbush(w, a, b);
       if (weapon) fileGunfight(w, rng, a, b.pos, true, b.id);
       else recordCrime(w, rng, {

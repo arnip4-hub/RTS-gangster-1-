@@ -8,6 +8,7 @@ import { finishTradingRestarts } from './businessState';
 import { validateSaveWorld, validateSaveWorldResponsive } from './saveSchema';
 import { canGoStraight, rolloverOrders } from './api';
 import { liveAiDue, planGang, planIdleCrews } from './ai';
+import { pruneDiplomacyState, tickDiplomacyOffers } from './ai/diplomacyWarfare';
 import { ensureGangDoctrines } from './ai/doctrines';
 import { createWorld } from './citygen';
 import { ensureOfficialFamilies, ensureRefusingOwnerFamilies } from './officialFamilies';
@@ -362,6 +363,7 @@ export class Sim {
     tickWitnessReports(w);
     tickFbi(w, this.rng, 1);
     tickLaw(w, this.rng);
+    tickDiplomacyOffers(w, this.rng);
     tickPrison(w, this.rng);
     tickCaptivity(w, this.rng);
     tickSpecialistJobs(w, 1);
@@ -532,6 +534,7 @@ export class Sim {
 
   private updateDiplomacyKnowledge(): void {
     const w = this.world;
+    pruneDiplomacyState(w);
     for (const gang of Object.values(w.gangs)) {
       for (const other of Object.values(w.gangs)) {
         if (other.id === gang.id) continue;

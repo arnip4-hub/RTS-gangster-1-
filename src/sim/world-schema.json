@@ -177,37 +177,37 @@
         "teams": {
           "optional": false,
           "shape": {
-            "ref": "T81"
+            "ref": "T85"
           }
         },
         "orders": {
           "optional": false,
           "shape": {
-            "ref": "T83"
+            "ref": "T87"
           }
         },
         "lastWeekOrders": {
           "optional": false,
           "shape": {
-            "ref": "T92"
+            "ref": "T96"
           }
         },
         "crimes": {
           "optional": false,
           "shape": {
-            "ref": "T93"
+            "ref": "T97"
           }
         },
         "cases": {
           "optional": false,
           "shape": {
-            "ref": "T103"
+            "ref": "T107"
           }
         },
         "election": {
           "optional": false,
           "shape": {
-            "ref": "T105"
+            "ref": "T109"
           }
         },
         "electionWinnerGangId": {
@@ -226,7 +226,7 @@
         "news": {
           "optional": false,
           "shape": {
-            "ref": "T112"
+            "ref": "T116"
           }
         },
         "lastNewspaperMinute": {
@@ -242,7 +242,7 @@
         "messages": {
           "optional": false,
           "shape": {
-            "ref": "T114"
+            "ref": "T118"
           }
         },
         "traffic": {
@@ -250,7 +250,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T116"
+                "ref": "T120"
               }
             ]
           }
@@ -260,7 +260,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T118"
+                "ref": "T122"
               }
             ]
           }
@@ -365,7 +365,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T119"
+                "ref": "T123"
               }
             ]
           }
@@ -375,7 +375,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T121"
+                "ref": "T125"
               }
             ]
           }
@@ -385,7 +385,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T125"
+                "ref": "T129"
               }
             ]
           }
@@ -395,7 +395,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T127"
+                "ref": "T131"
               }
             ]
           }
@@ -403,7 +403,7 @@
         "auditResults": {
           "optional": false,
           "shape": {
-            "ref": "T129"
+            "ref": "T133"
           }
         },
         "weekLog": {
@@ -417,7 +417,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T131"
+                "ref": "T135"
               }
             ]
           }
@@ -427,7 +427,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T133"
+                "ref": "T137"
               }
             ]
           }
@@ -437,7 +437,17 @@
           "shape": {
             "union": [
               {
-                "ref": "T135"
+                "ref": "T139"
+              }
+            ]
+          }
+        },
+        "diplomacyOffers": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T141"
               }
             ]
           }
@@ -4579,6 +4589,46 @@
             "ref": "T70"
           }
         },
+        "truceUntil": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T36"
+              }
+            ]
+          }
+        },
+        "ultimatumCooldownUntil": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T36"
+              }
+            ]
+          }
+        },
+        "vendettas": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T71"
+              }
+            ]
+          }
+        },
+        "attributedKillWindow": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T73"
+              }
+            ]
+          }
+        },
         "evadingTax": {
           "optional": false,
           "shape": {
@@ -4736,7 +4786,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T71"
+                "ref": "T75"
               }
             ]
           }
@@ -4764,7 +4814,7 @@
         "history": {
           "optional": false,
           "shape": {
-            "ref": "T73"
+            "ref": "T77"
           }
         },
         "scorePeaks": {
@@ -4772,7 +4822,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T75"
+                "ref": "T79"
               }
             ]
           }
@@ -4780,13 +4830,13 @@
         "lastWeekIncome": {
           "optional": false,
           "shape": {
-            "ref": "T76"
+            "ref": "T80"
           }
         },
         "lastWeekCosts": {
           "optional": false,
           "shape": {
-            "ref": "T77"
+            "ref": "T81"
           }
         },
         "finances": {
@@ -4794,7 +4844,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T78"
+                "ref": "T82"
               }
             ]
           }
@@ -4804,7 +4854,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T78"
+                "ref": "T82"
               }
             ]
           }
@@ -5009,12 +5059,100 @@
       }
     },
     "T71": {
-      "object": {},
-      "values": {
+      "array": {
         "ref": "T72"
       }
     },
     "T72": {
+      "object": {
+        "targetGangId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "victimName": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "reason": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "killedLieutenant"
+              },
+              {
+                "literal": "killedMember"
+              },
+              {
+                "literal": "kidnappedMember"
+              },
+              {
+                "literal": "brokenTruce"
+              }
+            ]
+          }
+        },
+        "createdAt": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "expiresAt": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T73": {
+      "object": {},
+      "values": {
+        "ref": "T74"
+      }
+    },
+    "T74": {
+      "object": {
+        "count": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "since": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T75": {
+      "object": {},
+      "values": {
+        "ref": "T76"
+      }
+    },
+    "T76": {
       "object": {
         "prisonId": {
           "optional": false,
@@ -5043,12 +5181,12 @@
         }
       }
     },
-    "T73": {
+    "T77": {
       "array": {
-        "ref": "T74"
+        "ref": "T78"
       }
     },
-    "T74": {
+    "T78": {
       "object": {
         "week": {
           "optional": false,
@@ -5110,7 +5248,7 @@
         }
       }
     },
-    "T75": {
+    "T79": {
       "object": {
         "cash": {
           "optional": false,
@@ -5132,7 +5270,7 @@
         }
       }
     },
-    "T76": {
+    "T80": {
       "object": {
         "legal": {
           "optional": false,
@@ -5160,7 +5298,7 @@
         }
       }
     },
-    "T77": {
+    "T81": {
       "object": {
         "wages": {
           "optional": false,
@@ -5182,7 +5320,7 @@
         }
       }
     },
-    "T78": {
+    "T82": {
       "object": {
         "week": {
           "optional": false,
@@ -5205,13 +5343,13 @@
         "income": {
           "optional": false,
           "shape": {
-            "ref": "T79"
+            "ref": "T83"
           }
         },
         "costs": {
           "optional": false,
           "shape": {
-            "ref": "T80"
+            "ref": "T84"
           }
         },
         "partial": {
@@ -5262,7 +5400,7 @@
         }
       }
     },
-    "T79": {
+    "T83": {
       "object": {
         "legal": {
           "optional": false,
@@ -5290,7 +5428,7 @@
         }
       }
     },
-    "T80": {
+    "T84": {
       "object": {
         "wages": {
           "optional": false,
@@ -5318,13 +5456,13 @@
         }
       }
     },
-    "T81": {
+    "T85": {
       "object": {},
       "values": {
-        "ref": "T82"
+        "ref": "T86"
       }
     },
-    "T82": {
+    "T86": {
       "object": {
         "id": {
           "optional": false,
@@ -5388,13 +5526,13 @@
         }
       }
     },
-    "T83": {
+    "T87": {
       "object": {},
       "values": {
-        "ref": "T84"
+        "ref": "T88"
       }
     },
-    "T84": {
+    "T88": {
       "object": {
         "id": {
           "optional": false,
@@ -5537,7 +5675,7 @@
         "opts": {
           "optional": false,
           "shape": {
-            "ref": "T85"
+            "ref": "T89"
           }
         },
         "assignedIds": {
@@ -5603,7 +5741,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T86"
+                "ref": "T90"
               }
             ]
           }
@@ -5714,7 +5852,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T88"
+                "ref": "T92"
               }
             ]
           }
@@ -5724,7 +5862,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T89"
+                "ref": "T93"
               }
             ]
           }
@@ -5734,7 +5872,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T90"
+                "ref": "T94"
               }
             ]
           }
@@ -5744,7 +5882,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T91"
+                "ref": "T95"
               }
             ]
           }
@@ -5866,7 +6004,7 @@
         }
       }
     },
-    "T85": {
+    "T89": {
       "object": {
         "repeat": {
           "optional": false,
@@ -5969,12 +6107,12 @@
         }
       }
     },
-    "T86": {
+    "T90": {
       "array": {
-        "ref": "T87"
+        "ref": "T91"
       }
     },
-    "T87": {
+    "T91": {
       "object": {
         "line": {
           "optional": false,
@@ -5990,7 +6128,7 @@
         }
       }
     },
-    "T88": {
+    "T92": {
       "object": {
         "warehouseId": {
           "optional": false,
@@ -6028,7 +6166,7 @@
         }
       }
     },
-    "T89": {
+    "T93": {
       "object": {
         "warehouseId": {
           "optional": false,
@@ -6038,7 +6176,7 @@
         }
       }
     },
-    "T90": {
+    "T94": {
       "object": {
         "officeId": {
           "optional": false,
@@ -6054,7 +6192,7 @@
         }
       }
     },
-    "T91": {
+    "T95": {
       "object": {
         "warehouseId": {
           "optional": false,
@@ -6070,17 +6208,17 @@
         }
       }
     },
-    "T92": {
+    "T96": {
       "array": {
-        "ref": "T84"
+        "ref": "T88"
       }
     },
-    "T93": {
+    "T97": {
       "array": {
-        "ref": "T94"
+        "ref": "T98"
       }
     },
-    "T94": {
+    "T98": {
       "object": {
         "id": {
           "optional": false,
@@ -6204,7 +6342,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T95"
+                "ref": "T99"
               }
             ]
           }
@@ -6254,7 +6392,7 @@
         }
       }
     },
-    "T95": {
+    "T99": {
       "object": {
         "agency": {
           "optional": false,
@@ -6315,13 +6453,13 @@
         "statements": {
           "optional": false,
           "shape": {
-            "ref": "T96"
+            "ref": "T100"
           }
         },
         "evidence": {
           "optional": false,
           "shape": {
-            "ref": "T98"
+            "ref": "T102"
           }
         },
         "identityConfidence": {
@@ -6549,7 +6687,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T100"
+                "ref": "T104"
               }
             ]
           }
@@ -6559,7 +6697,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T101"
+                "ref": "T105"
               }
             ]
           }
@@ -6569,7 +6707,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T102"
+                "ref": "T106"
               }
             ]
           }
@@ -6586,12 +6724,12 @@
         }
       }
     },
-    "T96": {
+    "T100": {
       "array": {
-        "ref": "T97"
+        "ref": "T101"
       }
     },
-    "T97": {
+    "T101": {
       "object": {
         "witnessId": {
           "optional": false,
@@ -6714,12 +6852,12 @@
         }
       }
     },
-    "T98": {
+    "T102": {
       "array": {
-        "ref": "T99"
+        "ref": "T103"
       }
     },
-    "T99": {
+    "T103": {
       "object": {
         "kind": {
           "optional": false,
@@ -6825,7 +6963,7 @@
         }
       }
     },
-    "T100": {
+    "T104": {
       "object": {
         "officerId": {
           "optional": false,
@@ -6867,7 +7005,7 @@
         }
       }
     },
-    "T101": {
+    "T105": {
       "object": {
         "sourceId": {
           "optional": false,
@@ -6889,7 +7027,7 @@
         }
       }
     },
-    "T102": {
+    "T106": {
       "object": {
         "interviewerId": {
           "optional": false,
@@ -6927,13 +7065,13 @@
         }
       }
     },
-    "T103": {
+    "T107": {
       "object": {},
       "values": {
-        "ref": "T104"
+        "ref": "T108"
       }
     },
-    "T104": {
+    "T108": {
       "object": {
         "id": {
           "optional": false,
@@ -7189,7 +7327,7 @@
         }
       }
     },
-    "T105": {
+    "T109": {
       "object": {
         "active": {
           "optional": false,
@@ -7206,7 +7344,7 @@
         "candidates": {
           "optional": false,
           "shape": {
-            "ref": "T106"
+            "ref": "T110"
           }
         },
         "lastResultWeek": {
@@ -7220,7 +7358,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T108"
+                "ref": "T112"
               }
             ]
           }
@@ -7243,97 +7381,9 @@
           "shape": {
             "union": [
               {
-                "ref": "T109"
+                "ref": "T113"
               }
             ]
-          }
-        }
-      }
-    },
-    "T106": {
-      "array": {
-        "ref": "T107"
-      }
-    },
-    "T107": {
-      "object": {
-        "id": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "kind": {
-          "optional": false,
-          "shape": {
-            "union": [
-              {
-                "literal": "judge"
-              },
-              {
-                "literal": "mayor"
-              },
-              {
-                "literal": "gang"
-              }
-            ]
-          }
-        },
-        "gangId": {
-          "optional": false,
-          "shape": {
-            "union": [
-              {
-                "literal": null
-              },
-              {
-                "type": "number"
-              }
-            ]
-          }
-        },
-        "votes": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        }
-      }
-    },
-    "T108": {
-      "object": {
-        "personId": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "weeks": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        }
-      }
-    },
-    "T109": {
-      "object": {
-        "week": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "winnerId": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "candidates": {
-          "optional": false,
-          "shape": {
-            "ref": "T110"
           }
         }
       }
@@ -7389,11 +7439,99 @@
       }
     },
     "T112": {
-      "array": {
-        "ref": "T113"
+      "object": {
+        "personId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "weeks": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
       }
     },
     "T113": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "winnerId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "candidates": {
+          "optional": false,
+          "shape": {
+            "ref": "T114"
+          }
+        }
+      }
+    },
+    "T114": {
+      "array": {
+        "ref": "T115"
+      }
+    },
+    "T115": {
+      "object": {
+        "id": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "kind": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "judge"
+              },
+              {
+                "literal": "mayor"
+              },
+              {
+                "literal": "gang"
+              }
+            ]
+          }
+        },
+        "gangId": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "votes": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T116": {
+      "array": {
+        "ref": "T117"
+      }
+    },
+    "T117": {
       "object": {
         "week": {
           "optional": false,
@@ -7547,12 +7685,12 @@
         }
       }
     },
-    "T114": {
+    "T118": {
       "array": {
-        "ref": "T115"
+        "ref": "T119"
       }
     },
-    "T115": {
+    "T119": {
       "object": {
         "sound": {
           "optional": true,
@@ -7674,13 +7812,16 @@
               },
               {
                 "literal": "skimming"
+              },
+              {
+                "literal": "diplomacy"
               }
             ]
           }
         }
       }
     },
-    "T116": {
+    "T120": {
       "object": {
         "delay": {
           "optional": false,
@@ -7691,7 +7832,7 @@
         "halted": {
           "optional": false,
           "shape": {
-            "ref": "T117"
+            "ref": "T121"
           }
         },
         "waited": {
@@ -7702,12 +7843,12 @@
         }
       }
     },
-    "T117": {
+    "T121": {
       "array": {
         "type": "boolean"
       }
     },
-    "T118": {
+    "T122": {
       "object": {
         "delay": {
           "optional": false,
@@ -7718,18 +7859,18 @@
         "halted": {
           "optional": false,
           "shape": {
-            "ref": "T117"
+            "ref": "T121"
           }
         }
       }
     },
-    "T119": {
+    "T123": {
       "object": {},
       "values": {
-        "ref": "T120"
+        "ref": "T124"
       }
     },
-    "T120": {
+    "T124": {
       "object": {
         "id": {
           "optional": false,
@@ -7922,13 +8063,13 @@
         }
       }
     },
-    "T121": {
+    "T125": {
       "object": {},
       "values": {
-        "ref": "T122"
+        "ref": "T126"
       }
     },
-    "T122": {
+    "T126": {
       "object": {
         "kind": {
           "optional": false,
@@ -8062,7 +8203,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T123"
+                "ref": "T127"
               }
             ]
           }
@@ -8072,7 +8213,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T124"
+                "ref": "T128"
               }
             ]
           }
@@ -8089,7 +8230,7 @@
         }
       }
     },
-    "T123": {
+    "T127": {
       "object": {
         "goods": {
           "optional": false,
@@ -8147,7 +8288,7 @@
         }
       }
     },
-    "T124": {
+    "T128": {
       "object": {
         "buildingId": {
           "optional": false,
@@ -8163,13 +8304,13 @@
         }
       }
     },
-    "T125": {
+    "T129": {
       "object": {},
       "values": {
-        "ref": "T126"
+        "ref": "T130"
       }
     },
-    "T126": {
+    "T130": {
       "object": {
         "sourceId": {
           "optional": false,
@@ -8299,69 +8440,6 @@
         }
       }
     },
-    "T127": {
-      "object": {},
-      "values": {
-        "ref": "T128"
-      }
-    },
-    "T128": {
-      "object": {
-        "week": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "gross": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "declared": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        }
-      }
-    },
-    "T129": {
-      "object": {},
-      "values": {
-        "union": [
-          {
-            "literal": null
-          },
-          {
-            "ref": "T130"
-          }
-        ]
-      }
-    },
-    "T130": {
-      "object": {
-        "personId": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "brought": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "declared": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        }
-      }
-    },
     "T131": {
       "object": {},
       "values": {
@@ -8387,8 +8465,37 @@
           "shape": {
             "type": "number"
           }
+        }
+      }
+    },
+    "T133": {
+      "object": {},
+      "values": {
+        "union": [
+          {
+            "literal": null
+          },
+          {
+            "ref": "T134"
+          }
+        ]
+      }
+    },
+    "T134": {
+      "object": {
+        "personId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
         },
-        "targetPersonId": {
+        "brought": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -8396,13 +8503,13 @@
         }
       }
     },
-    "T133": {
+    "T135": {
       "object": {},
       "values": {
-        "ref": "T134"
+        "ref": "T136"
       }
     },
-    "T134": {
+    "T136": {
       "object": {
         "week": {
           "optional": false,
@@ -8430,13 +8537,47 @@
         }
       }
     },
-    "T135": {
+    "T137": {
       "object": {},
       "values": {
-        "ref": "T136"
+        "ref": "T138"
       }
     },
-    "T136": {
+    "T138": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "gross": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T139": {
+      "object": {},
+      "values": {
+        "ref": "T140"
+      }
+    },
+    "T140": {
       "object": {
         "gangId": {
           "optional": false,
@@ -8513,6 +8654,93 @@
           "optional": false,
           "shape": {
             "type": "boolean"
+          }
+        }
+      }
+    },
+    "T141": {
+      "array": {
+        "ref": "T142"
+      }
+    },
+    "T142": {
+      "object": {
+        "id": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "fromGangId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "toGangId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "kind": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "ultimatum"
+              },
+              {
+                "literal": "truceOffer"
+              }
+            ]
+          }
+        },
+        "cashDemand": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "contestedBlockId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "createdAt": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "expiresAt": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "status": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "pending"
+              },
+              {
+                "literal": "accepted"
+              },
+              {
+                "literal": "refused"
+              },
+              {
+                "literal": "expired"
+              }
+            ]
           }
         }
       }

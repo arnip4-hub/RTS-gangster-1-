@@ -35,7 +35,7 @@ import { nearestOffice, premisesAskingPrice } from './execution';
 import { isStorageSite } from './goodsStorage';
 import { crewHasFirearm, crewWeaponLoadout } from './orderStaffing';
 import { centreLotNeedsFront, purchasablePremisesType } from './premises';
-import { buildingMapIntel } from './mapIntel';
+import { buildingMapIntel, personMapPosition } from './mapIntel';
 import type { Rng } from './rng';
 import { campaignWeeklyCost, canRunForOffice, electionBlocksRequired } from './systems/politics';
 import { originalElectionPoll } from './originalElection';
@@ -55,6 +55,14 @@ import {
 import { peopleList } from './entityLists';
 import { quitGangPayroll } from './payrollMark';
 import { actOnAuditFindings, manageAccountantAudits, manageStaffVehicles } from './ai/auditsAndStaff';
+import {
+  activeVendettas,
+  findEncroachedTurfBlock,
+  hasActiveTruce,
+  issueTurfUltimatumOffer,
+  maybeSendAiTruceOffer,
+  pendingOffersBetween,
+} from './ai/diplomacyWarfare';
 import { gangDoctrine, type LiveJob } from './ai/doctrines';
 import { buildLegalCrewJobs, lawyerIdleForVisit, manageLegalWarfare } from './ai/legalWarfare';
 import {
@@ -439,20 +447,55 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   }
 
   const doctrine = gangDoctrine(w, gang);
+  // Check whether any peaceful rival has encroached onto a stronghold block (>= 2 holdings):
+  // issue a 24-hour turf ultimatum rather than silently attacking or ignoring it.
+  if (gang.personality !== 'passive') {
+    for (const other of Object.values(w.gangs)) {
+      if (other.id === gang.id || other.eliminated) continue;
+      if (hasActiveTruce(w, gang.id, other.id)) continue;
+      if (pendingOffersBetween(w, gang.id, other.id).length > 0) continue;
+      const cur = gang.offered[other.id] ?? 'peace';
+      const theirStance = gang.known[other.id] ?? 'peace';
+      if ((cur === 'peace' || cur === 'ceasefire') && theirStance !== 'war' && theirStance !== 'aggression') {
+        const encroached = findEncroachedTurfBlock(w, gang, other.id);
+        if (encroached) {
+          issueTurfUltimatumOffer(w, gang.id, other.id, encroached.blockId);
+        }
+      }
+    }
+  }
+
   // Hostile/rival targets eligible for covert night raids, arson, bombings, hijackings, and hits.
   const hostileRivals = new Set<ID>(
     Object.values(w.gangs)
       .filter((other) => {
         if (other.id === gang.id || other.eliminated) return false;
+        if (hasActiveTruce(w, gang.id, other.id)) return false;
+        if (pendingOffersBetween(w, gang.id, other.id).some((o) => o.kind === 'ultimatum')) return false;
+        if (activeVendettas(w, gang, other.id).length > 0) return true;
         const stance = gang.offered[other.id] ?? 'peace';
         if (stance === 'war' || stance === 'aggression' || goal.targetGangId === other.id) return true;
-        if (timePhase === 'night' && (gang.personality === 'aggressive' || doctrine === 'enforcer') && stance !== 'alliance') return true;
-        if (timePhase === 'night' && gang.personality === 'normal' && stance === 'ceasefire') return true;
+        if (
+          timePhase === 'night' &&
+          (gang.personality === 'aggressive' || doctrine === 'enforcer' || gang.personality === 'normal') &&
+          stance === 'ceasefire'
+        ) {
+          return true;
+        }
         return false;
       })
       .map((other) => other.id),
   );
-  const nightCooldown = doctrine === 'enforcer' ? 360 : gang.personality === 'aggressive' ? 420 : 660;
+  const hasBloodVendetta = [...hostileRivals].some((rid) =>
+    activeVendettas(w, gang, rid).some((v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce'),
+  );
+  const nightCooldown = hasBloodVendetta
+    ? 240
+    : doctrine === 'enforcer'
+      ? 360
+      : gang.personality === 'aggressive'
+        ? 420
+        : 660;
   const nightStrikeReady =
     (goal.kind === 'retaliate' && !goal.acted) ||
     gang.aiLastNightAttackAt == null ||
@@ -591,7 +634,13 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       if (rivalOwner != null) {
         const bottleneck = scoreRivalSabotageTarget(w, gang, b, rivalOwner);
         if (!Number.isFinite(bottleneck)) continue;
-        const aggBoost = Math.round(aggression(gang) * 16) + bottleneck;
+        const grudges = activeVendettas(w, gang, rivalOwner);
+        const vendettaBoost = grudges.some((v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce')
+          ? 44
+          : grudges.length > 0
+            ? 28
+            : 0;
+        const aggBoost = Math.round(aggression(gang) * 16) + bottleneck + vendettaBoost;
         const retBoost = goal.kind === 'retaliate' && !goal.acted && goal.targetGangId === rivalOwner ? 55 : 0;
         if (!ordered.get('smashUp')?.has(b.id)) {
           jobs.push({
@@ -630,7 +679,13 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
           });
         }
       } else if (rivalProtector != null) {
-        const aggBoost = Math.round(aggression(gang) * 16);
+        const grudges = activeVendettas(w, gang, rivalProtector);
+        const vendettaBoost = grudges.some((v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce')
+          ? 38
+          : grudges.length > 0
+            ? 24
+            : 0;
+        const aggBoost = Math.round(aggression(gang) * 16) + vendettaBoost;
         const retBoost = goal.kind === 'retaliate' && !goal.acted && goal.targetGangId === rivalProtector ? 50 : 0;
         if (!ordered.get('smashUp')?.has(b.id)) {
           jobs.push({
@@ -669,17 +724,57 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       }
     }
 
+    // Personal blood-feud hits against specific attributed killers/kidnappers (`Vendetta.targetPersonId`)
+    // when honestly known (`gang.knownPeople`) and locatable via map intel, street sight, or hunt.
+    const ownWatchers = gangMembers(w, gang).filter((m) => m.status === 'active' && m.buildingId == null);
+    const vendettaMarkedIds = new Set<ID>();
+    for (const v of activeVendettas(w, gang)) {
+      if (!hostileRivals.has(v.targetGangId) || v.targetPersonId == null) continue;
+      if (vendettaMarkedIds.has(v.targetPersonId)) continue;
+      const quarry = w.people[v.targetPersonId];
+      if (!quarry || quarry.status !== 'active' || quarry.gangId !== v.targetGangId) continue;
+      if (!gang.knownPeople.includes(quarry.id)) continue;
+      const mapPos = personMapPosition(w, gang.id, quarry);
+      const streetSpotted =
+        quarry.buildingId == null &&
+        ownWatchers.some((m) => dist(m.pos, quarry.pos) <= CELL * 1.5);
+      const anchorPos = mapPos ?? (streetSpotted ? quarry.pos : homeOffice ? w.lots[homeOffice.lotId].center : null);
+      if (!anchorPos) continue;
+      const alreadyHunted = Object.values(w.orders).some(
+        (o) =>
+          o.gangId === gang.id &&
+          !o.isStreetOrder &&
+          openOrder(o.state) &&
+          o.type === 'kill' &&
+          o.targetPersonId === quarry.id,
+      );
+      if (alreadyHunted) continue;
+      vendettaMarkedIds.add(quarry.id);
+      const blkId = blockAtPos(w, anchorPos) ?? homeOffice?.blockId ?? 0;
+      const feudBonus = v.reason === 'killedLieutenant' ? 52 : 34;
+      jobs.push({
+        input: { teamId: -1, type: 'kill', personId: quarry.id, opts: { manpower: Math.min(3, maxCrewSize) } },
+        blockId: blkId,
+        base: 142 + feudBonus + (mapPos || streetSpotted ? 18 : 0),
+      });
+    }
+
     // Nocturnal targeted hits & kidnappings against known hostile rival members on the street.
     const knownTargets = gang.knownPeople
       .map((id) => w.people[id])
       .filter((p): p is Person =>
         !!p && p.gangId != null && hostileRivals.has(p.gangId) &&
-        p.status === 'active' && p.role !== 'boss' && p.buildingId == null,
+        !vendettaMarkedIds.has(p.id) &&
+        p.status === 'active' && p.role !== 'boss' && p.buildingId == null &&
+        (personMapPosition(w, gang.id, p) != null ||
+          ownWatchers.some((m) => dist(m.pos, p.pos) <= CELL * 1.5)),
       )
       .slice(0, 4);
     for (const target of knownTargets) {
-      const blkId = blockAtPos(w, target.pos) ?? 0;
-      const aggBoost = Math.round(aggression(gang) * 20) + (doctrine === 'syndicate' ? 14 : 0);
+      const honestPos = personMapPosition(w, gang.id, target) ?? target.pos;
+      const blkId = blockAtPos(w, honestPos) ?? 0;
+      const vendettaBoost = activeVendettas(w, gang, target.gangId!).length > 0 ? 28 : 0;
+      const aggBoost = Math.round(aggression(gang) * 20) + (doctrine === 'syndicate' ? 14 : 0) + vendettaBoost;
       jobs.push({
         input: { teamId: -1, type: 'kill', personId: target.id, opts: { manpower: 2 } },
         blockId: blkId, base: 102 + aggBoost,
@@ -1306,11 +1401,32 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
   const maxUnprovokedConflicts = gang.personality === 'aggressive' || doctrine === 'enforcer' ? 2 : 1;
 
   for (const other of others) {
+    // Never escalate or break a binding truce in diplomatic administration.
+    if (hasActiveTruce(w, gang.id, other.id)) continue;
+
     const theirPower = powerRating(w, other);
     const ratio = myPower / Math.max(1, theirPower);
     const current = gang.offered[other.id] ?? 'peace';
     const theirs = gang.known[other.id] ?? 'peace';
     const provoked = gang.aiGoal?.targetGangId === other.id;
+    const grudges = activeVendettas(w, gang, other.id);
+
+    // Bleeding / multi-front AI gangs at war can offer a 7-day Paid Truce.
+    if (current === 'war' || current === 'aggression' || theirs === 'war') {
+      if (maybeSendAiTruceOffer(w, rng, gang, other)) continue;
+    }
+
+    // Active blood vendetta overrides peacetime restraint and escalates straight to war.
+    if (grudges.length > 0) {
+      if (current !== 'war') {
+        setDiplomacy(w, gang.id, other.id, 'war');
+        activeConflicts++;
+      }
+      continue;
+    }
+
+    // Hold stance steady while a 24h Ultimatum or Truce Offer is awaiting an answer.
+    if (pendingOffersBetween(w, gang.id, other.id).length > 0) continue;
 
     // Retaliate first: nobody stays at peace with someone shooting at them.
     if (theirs === 'war') {
@@ -1325,6 +1441,14 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
       setDiplomacy(w, gang.id, other.id, reply);
       if (reply === 'aggression') activeConflicts++;
       continue;
+    }
+
+    // Direct block encroachment onto established turf (`>= 2` holdings): issue a 24h Ultimatum first!
+    if ((current === 'peace' || current === 'ceasefire') && gang.personality !== 'passive') {
+      const encroached = findEncroachedTurfBlock(w, gang, other.id);
+      if (encroached && issueTurfUltimatumOffer(w, gang.id, other.id, encroached.blockId).ok) {
+        continue;
+      }
     }
 
     if (ratio < 0.6 && (current === 'war' || current === 'aggression') && rng.chance(0.35)) {
@@ -1357,12 +1481,16 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
 
     if (current === 'peace' && activeConflicts < maxUnprovokedConflicts) {
       if ((overlap > 0 || ratio >= 0.92 || w.week >= 2) && rng.chance(Math.min(0.45, drive))) {
-        const nextStance = overlap >= 2 && gang.personality === 'aggressive' ? 'aggression' : 'ceasefire';
-        setDiplomacy(w, gang.id, other.id, nextStance);
-        if (nextStance === 'aggression') activeConflicts++;
+        if (overlap > 0 && issueTurfUltimatumOffer(w, gang.id, other.id).ok) {
+          continue;
+        }
+        setDiplomacy(w, gang.id, other.id, 'ceasefire');
       }
     } else if (current === 'ceasefire' && activeConflicts < maxUnprovokedConflicts) {
       if (rng.chance(Math.min(0.42, drive))) {
+        if (issueTurfUltimatumOffer(w, gang.id, other.id).ok) {
+          continue;
+        }
         setDiplomacy(w, gang.id, other.id, 'aggression');
         activeConflicts++;
       }

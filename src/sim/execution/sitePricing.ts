@@ -1,3 +1,4 @@
+import { cleanupEliminatedGangDiplomacy } from '../ai/diplomacyWarfare';
 import { buildingList } from '../entityLists';
 import type { Building, ID, WorldState } from '../types';
 import { typeOf } from '../world';
@@ -5,6 +6,7 @@ import { typeOf } from '../world';
 /** A gang that is wiped out holds nothing: its premises are for sale again,
  *  its rackets are free for the taking, and its hidden businesses are shut. */
 export function releaseGangHoldings(w: WorldState, gangId: ID): void {
+  cleanupEliminatedGangDiplomacy(w, gangId);
   for (const b of buildingList(w)) {
     if (b.protection?.gangId === gangId) b.protection = null;
     if (b.ownerGangId !== gangId) continue;

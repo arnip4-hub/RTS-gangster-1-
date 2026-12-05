@@ -81,10 +81,15 @@ export {
   assaultPrisoner,
   buySnitchInfo,
   interrogatePrisoner,
+  issueTurfUltimatum,
   killPrisoner,
+  proposePaidTruce,
+  quoteTruceTerms,
   releasePrisoner,
+  respondDiplomacyOffer,
   setDiplomacy,
   snitchPrice,
+  type TruceQuote,
 } from './api/prisonersDiplomacyApi';
 
 export {

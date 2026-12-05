@@ -65,6 +65,7 @@ export function resolveAlertTarget(w: WorldState, m: SimMessage): ResolvedAlertT
 
 /** True when a message represents a spatial live incident eligible for HUD toast / `[Space]` jump. */
 export function isLiveAlertMessage(w: WorldState, m: SimMessage): boolean {
+  if (m.alertKind === 'diplomacy') return true;
   if (!resolveAlertTarget(w, m)) return false;
   return m.alertKind != null || m.category === 'combat' || m.category === 'police' || m.category === 'failed';
 }
@@ -1040,6 +1041,20 @@ export const useGame = create<GameState>((set, get) => ({
     const msg = sim.world.messages.find((m) => m.id === id);
     if (!msg) return false;
     const target = resolveAlertTarget(sim.world, msg);
+    if (msg.alertKind === 'diplomacy') {
+      set({
+        organizerOpen: true,
+        organizerCollapsed: false,
+        organizerTab: 'diplomacy',
+        businessOverviewOpen: false,
+        weekPlanOpen: false,
+        planningView: 'city',
+        ...(target ? { cameraRequest: { x: target.x, y: target.y, zoom: VIEW_ZOOM.street } } : {}),
+        readAlertIds: pruneAlertIds(readAlertIds, sim.world, id),
+        ...(dismissedAlertIds.length > 200 ? { dismissedAlertIds: pruneAlertIds(dismissedAlertIds, sim.world) } : {}),
+      });
+      return true;
+    }
     if (!target) return false;
     set({
       organizerOpen: false,

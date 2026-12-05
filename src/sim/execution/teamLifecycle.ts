@@ -1,3 +1,4 @@
+import { handleDiplomacyOnPersonDeath } from '../ai/diplomacyWarfare';
 import { MEMBER_DEATH_FEAR, shiftAttitude } from '../attitudes';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { freeCaptive } from '../captivity';
@@ -295,7 +296,13 @@ export function promoteToLieutenant(w: WorldState, gang: Gang, hood: Person): Te
   return team;
 }
 
-export function killPerson(w: WorldState, p: Person, reason: string, causeGangId?: ID): void {
+export function killPerson(
+  w: WorldState,
+  p: Person,
+  reason: string,
+  causeGangId?: ID,
+  killerPersonId?: ID,
+): void {
   const wasInVehicle = p.inVehicle;
   const savedPos = { ...p.pos };
   const savedDest = p.dest ? { ...p.dest } : null;
@@ -303,6 +310,12 @@ export function killPerson(w: WorldState, p: Person, reason: string, causeGangId
   alight(w, p);
   p.inVehicle = false;
   if (p.status === 'dead') return;
+  handleDiplomacyOnPersonDeath(
+    w,
+    p,
+    (causeGangId ?? p.capturedBy ?? p.burningEscape?.gangId) ?? undefined,
+    killerPersonId,
+  );
   if (p.emergencyResponse?.vehicleKind === 'fireEngine' && p.emergencyResponse.leadResponderId === p.id) {
     const mate = peopleList(w).find(
       (q) =>

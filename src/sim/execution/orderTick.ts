@@ -1,4 +1,5 @@
 import { notifyAiIncident } from '../ai';
+import { breakTruceIfActive, hasActiveTruce, recordAttributedKidnapping } from '../ai/diplomacyWarfare';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { validAmbushTarget } from '../ambush';
 import {
@@ -417,6 +418,7 @@ function tickStandingOrder(
       }
       if (actors.every(a => dist(a.pos, point) > 12)) break;
       const delivery = Object.values(w.goodsDeliveries ?? {}).filter(d => d.gangId !== order.gangId &&
+        !hasActiveTruce(w, order.gangId, d.gangId) &&
         !d.returning && d.amount > 0 && dist(d.pos, point) <= 20 && w.gangs[d.gangId] &&
         !w.gangs[d.gangId].eliminated).sort((a, b) => dist(a.pos, point) - dist(b.pos, point))[0];
       if (!delivery) break;
@@ -1053,6 +1055,7 @@ function resolveTarget(
         buildingId: building.id,
       });
       if (defGangId != null && defGangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, defGangId);
         notifyAiIncident(w, {
           victimGangId: defGangId,
           kind: 'buildingAttack',
@@ -1141,6 +1144,7 @@ function resolveTarget(
         severity: victim.familyOfId != null ? 9 : undefined,
       });
       if (victim.gangId != null && victim.gangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, victim.gangId);
         notifyAiIncident(w, {
           victimGangId: victim.gangId,
           kind: 'gunfire',
@@ -1150,6 +1154,7 @@ function resolveTarget(
         }, rng);
       }
       if (success) {
+        recordAttributedKidnapping(w, victim, gang.id, lead.id);
         if (victim.role === 'owner') shiftAttitude(victim, gang.id, -32, 32);
         victim.status = 'kidnapped';
         victim.capturedBy = gang.id;
@@ -1199,6 +1204,7 @@ function resolveTarget(
         isPublic: order.opts.isPublic,
       });
       if (defGangId != null && defGangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, defGangId);
         notifyAiIncident(w, {
           victimGangId: defGangId,
           kind: 'buildingAttack',
@@ -1229,6 +1235,7 @@ function resolveTarget(
       stepOut(w, lead, victim.pos);
       presentAttack(w, lead, victim, undefined, success);
       if (victimGangId != null && victimGangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, victimGangId);
         notifyAiIncident(w, {
           victimGangId,
           kind: 'gunfire',
@@ -1248,7 +1255,7 @@ function resolveTarget(
           victimId: victim.id,
         });
         if (fatal) {
-          killPerson(w, victim, `beaten to death by ${gang.name}`, gang.id);
+          killPerson(w, victim, `beaten to death by ${gang.name}`, gang.id, lead.id);
           provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
           say(`${victim.name} died from the beating. That is a murder charge.`);
           reportToGang(w, gang.id, 'combat', `${victim.name} was killed during an assault.`, victim.pos, victim.id, undefined, null, 'gunfight');
@@ -1294,6 +1301,7 @@ function resolveTarget(
         isPublic: order.opts.isPublic,
       });
       if (defGangId != null && defGangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, defGangId);
         notifyAiIncident(w, {
           victimGangId: defGangId,
           kind: 'buildingAttack',
@@ -1329,6 +1337,9 @@ function resolveTarget(
       if ((team.weapons.explosives ?? 0) > 0) team.weapons.explosives--;
       else gang.weapons.explosives--;
       const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
+      if (defGangId != null && defGangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, defGangId);
+      }
       const siteLabel = placeName(w, building);
       stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
 
@@ -1408,6 +1419,7 @@ function resolveTarget(
         victimId: victim.id,
       });
       if (victimGangId != null && victimGangId !== gang.id) {
+        breakTruceIfActive(w, gang.id, victimGangId);
         notifyAiIncident(w, {
           victimGangId,
           kind: 'gunfire',
@@ -1424,7 +1436,7 @@ function resolveTarget(
         blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.assault);
       } else if (success) {
         if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.kill);
-        killPerson(w, victim, `${armed ? 'shot' : 'killed in close combat'} on the orders of ${gang.name}`, gang.id);
+        killPerson(w, victim, `${armed ? 'shot' : 'killed in close combat'} on the orders of ${gang.name}`, gang.id, shooter.id);
         provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
         say(`${victim.name} is dead.`);
         reportToGang(w, gang.id, 'combat', `${victim.name} has been killed.`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');

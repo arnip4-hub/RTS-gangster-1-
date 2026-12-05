@@ -1,4 +1,5 @@
 import { notifyAiIncident } from '../ai';
+import { breakTruceIfActive } from '../ai/diplomacyWarfare';
 import { isOnStreet } from '../ambush';
 import { addMessage, recordCrime } from '../events';
 import { respondToBureauViolence } from '../bureauViolence';
@@ -240,10 +241,11 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
 
     if (so.type === 'kill' && !weapon) {
       // Close combat: the original's Cart.txt exchange (closeCombat.ts).
+      if (target.gangId != null && target.gangId !== p.gangId) breakTruceIfActive(w, p.gangId, target.gangId);
       keepContactDistance([p], target);
       const blow = exchange(w, rng, p, target, true, loadout);
       if (blow?.lethal) {
-        killPerson(w, target, 'killed in close combat', p.gangId ?? undefined);
+        killPerson(w, target, 'killed in close combat', p.gangId ?? undefined, p.id);
         recordCrime(w, rng, { gangId: p.gangId, perpetratorId: p.id, type: 'streetKill', pos: target.pos, victimId: target.id, severity: 10 });
         addMessage(w, 'combat', `${target.name} was killed in close combat by ${p.name}.`, target.pos, p.id);
         endCloseCombat(p); p.streetOrder = null; standDown(w, p);
@@ -269,6 +271,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       presentAttack(w, p, target, weapon, hit);
       target.underFireUntil = absoluteMinute(w) + UNDER_FIRE_MINUTES;
       if (target.gangId != null && target.gangId !== p.gangId) {
+        breakTruceIfActive(w, p.gangId, target.gangId);
         notifyAiIncident(w, {
           victimGangId: target.gangId,
           kind: 'gunfire',
@@ -282,7 +285,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         else target.hp -= spec.damage * rng.range(0.7, 1.25);
         const lethal = target.hp <= 0;
         if (lethal) {
-          killPerson(w, target, weapon ? 'shot down in the street' : 'killed in close combat', p.gangId ?? undefined);
+          killPerson(w, target, weapon ? 'shot down in the street' : 'killed in close combat', p.gangId ?? undefined, p.id);
         }
         // One response for this actor's attack order, including after a save/load.
         // Misses have no victim attribution; later hits/death do not add it again.
@@ -323,11 +326,12 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
 
     if (so.type === 'assault') {
       // The same exchange with bare fists; the beating ends once he is down or spent.
+      if (target.gangId != null && target.gangId !== p.gangId) breakTruceIfActive(w, p.gangId, target.gangId);
       keepContactDistance([p], target);
       const blow = exchange(w, rng, p, target, false, loadout);
       if (!blow) continue;
       if (blow.lethal) {
-        killPerson(w, target, 'beaten to death', p.gangId ?? undefined);
+        killPerson(w, target, 'beaten to death', p.gangId ?? undefined, p.id);
         recordCrime(w, rng, { gangId: p.gangId, perpetratorId: p.id, type: 'streetKill', pos: target.pos, victimId: target.id, severity: 10 });
         addMessage(w, 'combat', `${target.name} died from a beating by ${p.name}.`, target.pos, p.id);
         endCloseCombat(p); p.streetOrder = null; standDown(w, p);

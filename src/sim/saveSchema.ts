@@ -275,6 +275,63 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     if (g.fbiWeekRise != null && !byte(g.fbiWeekRise)) throw Error('Save has an invalid FBI weekly rise.');
     if (g.fbiRaidWeek != null && (!Number.isInteger(g.fbiRaidWeek) || g.fbiRaidWeek < 1 || g.fbiRaidWeek > w.week + 1))
       throw Error('Save has an invalid FBI raid week.');
+    for (const stampMap of [g.truceUntil, g.ultimatumCooldownUntil]) {
+      if (
+        stampMap &&
+        Object.entries(stampMap).some(
+          ([id, v]) => !w.gangs[Number(id)] || Number(id) === g.id || !Number.isFinite(v) || v < 0,
+        )
+      ) {
+        throw Error('Save has an invalid diplomacy timestamp table.');
+      }
+    }
+    if (
+      g.attributedKillWindow &&
+      Object.entries(g.attributedKillWindow).some(
+        ([id, win]) =>
+          !w.gangs[Number(id)] ||
+          Number(id) === g.id ||
+          !Number.isInteger(win.count) ||
+          win.count < 0 ||
+          !Number.isFinite(win.since) ||
+          win.since < 0,
+      )
+    ) {
+      throw Error('Save has an invalid attributed kill window.');
+    }
+    if (
+      g.vendettas &&
+      g.vendettas.some(
+        (v) =>
+          !w.gangs[v.targetGangId] ||
+          v.targetGangId === g.id ||
+          (v.targetPersonId != null && (!w.people[v.targetPersonId] || w.people[v.targetPersonId].status === 'dead')) ||
+          !Number.isFinite(v.createdAt) ||
+          v.createdAt < 0 ||
+          !Number.isFinite(v.expiresAt) ||
+          v.expiresAt < v.createdAt,
+      )
+    ) {
+      throw Error('Save has an invalid gang vendetta.');
+    }
+  }
+  if (
+    w.diplomacyOffers &&
+    w.diplomacyOffers.some(
+      (o) =>
+        !w.gangs[o.fromGangId] ||
+        !w.gangs[o.toGangId] ||
+        o.fromGangId === o.toGangId ||
+        (o.contestedBlockId != null && !w.blocks[o.contestedBlockId]) ||
+        !Number.isFinite(o.cashDemand) ||
+        o.cashDemand < 0 ||
+        !Number.isFinite(o.createdAt) ||
+        o.createdAt < 0 ||
+        !Number.isFinite(o.expiresAt) ||
+        o.expiresAt < o.createdAt,
+    )
+  ) {
+    throw Error('Save has an invalid diplomacy offer.');
   }
   for (const b of buildingList(w)) {
     const production=b.goodsProduction;

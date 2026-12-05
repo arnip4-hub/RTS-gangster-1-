@@ -1,13 +1,42 @@
 import { useState } from 'react';
 import { act, useGame } from '../../app/store';
 import { selectableOrderPerson } from '../../app/orderSelection';
-import { buySnitchInfo, setDiplomacy, snitchPrice } from '../../sim/api';
+import {
+  buySnitchInfo,
+  proposePaidTruce,
+  quoteTruceTerms,
+  respondDiplomacyOffer,
+  setDiplomacy,
+  snitchPrice,
+} from '../../sim/api';
+import {
+  activeVendettas,
+  describeDiplomacyBlock,
+  hasActiveTruce,
+  pendingOffersForGang,
+  truceRemainingMinutes,
+  vendettaLabel,
+} from '../../sim/ai/diplomacyWarfare';
 import { DOCTRINE_LABELS, DOCTRINE_SUMMARIES, gangDoctrine } from '../../sim/ai/doctrines';
+import { campaignMinute, FULL_DAY_MINUTES } from '../../sim/calendar';
 import { GANG_COLORS } from '../../sim/constants';
 import { DIPLOMACY_ORDER, type DiplomacyLevel, type ID, type OrderType } from '../../sim/types';
 import { gangAssets, gangManpower, money, powerRating, territoryCount } from '../../sim/world';
 import { crestUrl } from '../art';
 import { Empty, Hint, Icon, Panel, Pill } from '../common';
+
+function formatCountdown(minutes: number): string {
+  const clamped = Math.max(1, Math.ceil(minutes));
+  if (clamped >= FULL_DAY_MINUTES) {
+    const days = Math.floor(clamped / FULL_DAY_MINUTES);
+    const hours = Math.floor((clamped % FULL_DAY_MINUTES) / 60);
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  }
+  if (clamped >= 60) {
+    return `${Math.ceil(clamped / 60)}h`;
+  }
+  return `${clamped}m`;
+}
 
 const LEVEL_LABEL: Record<DiplomacyLevel, string> = {
   alliance: 'Alliance',
@@ -39,7 +68,9 @@ export function DiplomacyTab() {
 
   const w = sim.world;
   const gang = sim.playerGang;
+  const nowMin = campaignMinute(w);
   const rivals = Object.values(w.gangs).filter((g) => g.id !== gang.id);
+  const pendingOffers = pendingOffersForGang(w, gang.id);
   const snitches = w.snitchIds.map((id) => w.people[id]).filter(Boolean);
   const usedThisWeek = gang.snitchUsedWeek === w.week;
   const price = snitchTargets.length ? snitchPrice(w, gang.id, snitchTargets) : 0;
@@ -63,11 +94,101 @@ export function DiplomacyTab() {
 
   return (
     <div>
+      {pendingOffers.length > 0 && (
+        <Panel title="Pending Ultimatums & Truce Offers">
+          {pendingOffers.map((offer) => {
+            const sender = w.gangs[offer.fromGangId];
+            if (!sender) return null;
+            const remainingMin = Math.max(0, offer.expiresAt - nowMin);
+            const isUltimatum = offer.kind === 'ultimatum';
+            const canAfford = !isUltimatum || gang.cash >= offer.cashDemand;
+            return (
+              <div
+                key={offer.id}
+                style={{
+                  border: `1px solid ${isUltimatum ? '#9c3a2d' : '#8a7242'}`,
+                  background: isUltimatum ? 'rgba(130, 34, 24, 0.14)' : 'rgba(110, 88, 38, 0.12)',
+                  borderRadius: 4,
+                  padding: '8px 10px',
+                  marginBottom: 8,
+                }}
+              >
+                <div className="row between wrap" style={{ gap: 6, marginBottom: 5 }}>
+                  <div className="row wrap" style={{ gap: 7 }}>
+                    <img className="crest" src={crestUrl(sender.color)} alt="" draggable={false} />
+                    <b>{sender.name}</b>
+                    <Pill kind={isUltimatum ? 'bad' : 'good'}>
+                      {isUltimatum ? '24h Ultimatum' : '7-Day Truce Offer'}
+                    </Pill>
+                  </div>
+                  <span className="tiny mono">
+                    <b>{formatCountdown(remainingMin)} remaining</b>
+                  </span>
+                </div>
+                <div className="tiny" style={{ marginBottom: 7 }}>
+                  {isUltimatum ? (
+                    <>
+                      Pay <b>{money(offer.cashDemand)}</b> tribute
+                      {offer.contestedBlockId != null ? (
+                        <>
+                          {' '}
+                          and pull protection rackets out of{' '}
+                          <b>{describeDiplomacyBlock(w, offer.contestedBlockId)}</b>
+                        </>
+                      ) : null}{' '}
+                      for a 4-day non-aggression truce — or face immediate <b>Gang Warfare</b> when time expires.
+                    </>
+                  ) : (
+                    <>
+                      <b>{sender.name}</b> offers to pay you <b>{money(offer.cashDemand)}</b> in exchange for a
+                      binding <b>7-day non-aggression truce</b>.
+                    </>
+                  )}
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    className="btn sm"
+                    disabled={!canAfford}
+                    title={!canAfford ? `You need ${money(offer.cashDemand)} in cash to accept.` : undefined}
+                    onClick={() =>
+                      notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, true))!)
+                    }
+                  >
+                    {isUltimatum ? `Accept (${money(offer.cashDemand)})` : `Accept (+${money(offer.cashDemand)})`}
+                  </button>
+                  <button
+                    className={`btn sm${isUltimatum ? ' danger' : ''}`}
+                    onClick={() =>
+                      notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, false))!)
+                    }
+                  >
+                    {isUltimatum ? 'Refuse (Go to War)' : 'Refuse'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </Panel>
+      )}
+
       {rivals.map((r) => {
         const mine = gang.offered[r.id] ?? 'peace';
         const theirs = gang.known[r.id] ?? 'peace';
         const agreed = mine === theirs;
         const doctrine = gangDoctrine(w, r);
+        const inTruce = !r.eliminated && hasActiveTruce(w, gang.id, r.id);
+        const truceLeft = inTruce ? truceRemainingMinutes(w, gang.id, r.id) : 0;
+        const rivalGrudges = !r.eliminated ? activeVendettas(w, r, gang.id) : [];
+        const atHostility =
+          !r.eliminated &&
+          !inTruce &&
+          (mine === 'war' ||
+            mine === 'aggression' ||
+            theirs === 'war' ||
+            theirs === 'aggression' ||
+            r.offered[gang.id] === 'war' ||
+            r.offered[gang.id] === 'aggression');
+        const truceQuote = atHostility ? quoteTruceTerms(w, gang.id, r.id) : null;
         return (
           <Panel key={r.id}>
             <div className="row between wrap" style={{ marginBottom: 7, gap: 6 }}>
@@ -77,6 +198,12 @@ export function DiplomacyTab() {
                 <span title={DOCTRINE_SUMMARIES[doctrine]}>
                   <Pill>{DOCTRINE_LABELS[doctrine]}</Pill>
                 </span>
+                {inTruce && <Pill kind="good">Truce · {formatCountdown(truceLeft)} left</Pill>}
+                {rivalGrudges.map((g, gi) => (
+                  <Pill key={`${g.reason}-${gi}`} kind="bad">
+                    {vendettaLabel(w, g)}
+                  </Pill>
+                ))}
                 {r.eliminated && <Pill kind="bad">wiped out</Pill>}
               </div>
               <div className="row" style={{ gap: 6 }}>
@@ -102,7 +229,7 @@ export function DiplomacyTab() {
                     </button>
                   ))}
                 </div>
-                <div className="row between tiny" style={{ marginTop: 5 }}>
+                <div className="row between wrap tiny" style={{ marginTop: 5, gap: 6 }}>
                   <span className="muted">
                     You offer <b>{LEVEL_LABEL[mine]}</b>
                   </span>
@@ -110,7 +237,30 @@ export function DiplomacyTab() {
                     They last offered <b style={{ color: GANG_COLORS[r.color].light }}>{LEVEL_LABEL[theirs]}</b>
                   </span>
                 </div>
-                {!agreed && (
+                {truceQuote && (
+                  <div className="row between wrap" style={{ marginTop: 6, gap: 6 }}>
+                    <span className="muted tiny">{truceQuote.reason}</span>
+                    <button
+                      className="btn sm"
+                      disabled={!truceQuote.accepted || gang.cash < truceQuote.cost}
+                      title={
+                        !truceQuote.accepted
+                          ? truceQuote.reason
+                          : gang.cash < truceQuote.cost
+                            ? `You need ${money(truceQuote.cost)} in cash (${truceQuote.reason})`
+                            : truceQuote.reason
+                      }
+                      onClick={() =>
+                        notify(act((s) => proposePaidTruce(s.world, gang.id, r.id))!)
+                      }
+                    >
+                      {truceQuote.accepted
+                        ? `Buy 7-Day Truce (${money(truceQuote.cost)})`
+                        : 'Buy 7-Day Truce (Refused)'}
+                    </button>
+                  </div>
+                )}
+                {!agreed && !inTruce && (
                   <div className="muted tiny" style={{ marginTop: 3 }}>
                     You are not in agreement. Their view of you always runs a week behind the street.
                   </div>

@@ -785,6 +785,30 @@ export const DIPLOMACY_ORDER: DiplomacyLevel[] = [
 
 export type AiDoctrine = 'syndicate' | 'enforcer' | 'bootlegger';
 
+export type VendettaReason = 'killedLieutenant' | 'killedMember' | 'kidnappedMember' | 'brokenTruce';
+
+export interface Vendetta {
+  targetGangId: ID;
+  targetPersonId?: ID;
+  victimName?: string;
+  reason: VendettaReason;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface DiplomacyOffer {
+  id: ID;
+  fromGangId: ID;
+  toGangId: ID;
+  kind: 'ultimatum' | 'truceOffer';
+  /** Tribute demanded from `toGangId` (ultimatum) or payout offered by `fromGangId` (truceOffer). */
+  cashDemand: number;
+  contestedBlockId?: ID;
+  createdAt: number;
+  expiresAt: number;
+  status: 'pending' | 'accepted' | 'refused' | 'expired';
+}
+
 export interface Gang {
   id: ID;
   /** Strategic AI doctrine shaping legal, courtroom, audit, and street tactics. */
@@ -833,6 +857,14 @@ export interface Gang {
   offered: Record<ID, DiplomacyLevel>;
   /** Stance we believe they hold — updates one week late. */
   known: Record<ID, DiplomacyLevel>;
+  /** Monotonic `campaignMinute(w)` expiration of active non-aggression truces per rival gang. */
+  truceUntil?: Record<ID, number>;
+  /** Monotonic `campaignMinute(w)` cooldown before issuing another turf ultimatum to a rival gang. */
+  ultimatumCooldownUntil?: Record<ID, number>;
+  /** Active attributed blood grudges against rival gangs / known perpetrators. */
+  vendettas?: Vendetta[];
+  /** Rolling 7-day counter of attributed rank-and-file member deaths caused by each rival gang. */
+  attributedKillWindow?: Record<ID, { count: number; since: number }>;
   evadingTax: boolean;
   taxEvaded: number[]; // last 8 weeks
   uncoveredTax: number;
@@ -1135,7 +1167,8 @@ export type LiveAlertKind =
   | 'hijack'
   | 'lawRaid'
   | 'kidnap'
-  | 'skimming';
+  | 'skimming'
+  | 'diplomacy';
 
 export interface SimMessage {
   /** Explicit firearm cue; other combat events must not sound like gunfire. */
@@ -1292,6 +1325,8 @@ export interface WorldState {
   auditTakings?: Record<string, { week: number; gross: number; declared: number; targetPersonId: ID }>;
   prevAuditTakings?: Record<string, { week: number; gross: number; declared: number; targetPersonId: ID }>;
   auditRecords?: Record<string, AuditRecord>;
+  /** Live 24-hour turf ultimatums and negotiated truce offers between gangs. */
+  diplomacyOffers?: DiplomacyOffer[];
 }
 
 export interface AuditRecord {

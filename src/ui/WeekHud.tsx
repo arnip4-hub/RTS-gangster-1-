@@ -86,6 +86,7 @@ const ALERT_LABELS: Record<LiveAlertKind, string> = {
   lawRaid: 'Police / FBI',
   kidnap: 'Kidnapping',
   skimming: 'Audit Alert',
+  diplomacy: 'Diplomacy',
 };
 function alertHeading(m: SimMessage): string {
   if (m.alertKind) return ALERT_LABELS[m.alertKind];
@@ -134,7 +135,7 @@ export function WeekHud() {
     if(fresh.some(m=>m.sound==='gunshot'))audio.gunshot();
     else if(fresh.some(m=>m.category==='combat'))audio.alert();
     else if(fresh.some(m=>m.category==='police'))audio.siren();
-    else if(fresh.some(m=>m.category==='failed'))audio.alert();
+    else if(fresh.some(m=>m.category==='failed'||m.alertKind==='diplomacy'))audio.alert();
     if(!override && fresh.some(m=>filter[m.category]))state().setSpeed(1);
     setFlashes([...new Set(fresh.map(m=>m.category))]);
   },[latest,w.messages,override,filter]);
@@ -246,9 +247,9 @@ export function WeekHud() {
           return <div key={m.id} role="button" tabIndex={0}
             className={`rts-alert-toast${fading?' is-fading':''}`}
             data-kind={m.alertKind??m.category}
-            title="Click to jump camera to incident (Space)"
-            onClick={()=>{if(state().focusAlert(m.id)){setView('street');cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}}
-            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(state().focusAlert(m.id)){setView('street');cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}}}>
+            title={m.alertKind==='diplomacy'?'Click to open Diplomacy in the Organizer (Space)':'Click to jump camera to incident (Space)'}
+            onClick={()=>{if(state().focusAlert(m.id)&&m.alertKind!=='diplomacy'){setView('street');cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}}
+            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(state().focusAlert(m.id)&&m.alertKind!=='diplomacy'){setView('street');cameraApi.ref?.setZoom(VIEW_ZOOM.street);}}}}>
             <div className="rts-alert-toast-head">
               <span className="rts-alert-kind">{alertHeading(m)}</span>
               <time>{weekTime24(m.minute,!!w.options.continuousTime)}</time>
