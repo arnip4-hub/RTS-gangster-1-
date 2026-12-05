@@ -1,5 +1,6 @@
 import { notifyAiIncident } from '../ai';
-import { breakTruceIfActive, hasActiveTruce, recordAttributedKidnapping } from '../ai/diplomacyWarfare';
+import { breakTruceIfActive, evaluateHonestAttribution, hasActiveTruce, recordAttributedKidnapping } from '../ai/diplomacyWarfare';
+import { issueAiRansomDemand } from '../ai/hostageWarfare';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { validAmbushTarget } from '../ambush';
 import {
@@ -785,14 +786,43 @@ function resolveTarget(
     case 'explore': {
       if (!building) return;
       building.knowledge[gang.id] = Math.max(building.knowledge[gang.id] ?? 0, 3);
+      let uncoveredOfficeId: ID | null = building.typeId === 'office' ? building.id : null;
       if (building.hidesId != null) {
         const hidden = w.buildings[building.hidesId];
         if (hidden && hidden.ownerGangId !== gang.id) {
           const found = roll(rng, actors, ['stealth', 'intelligence'], 0.35 + hidden.cover * 0.4);
           if (found) {
             hidden.knowledge[gang.id] = 3;
+            if (hidden.typeId === 'office') uncoveredOfficeId = hidden.id;
             say(`Found a ${buildingName(w, hidden.id)} behind ${placeName(w, building)}.`);
             reportToGang(w, gang.id, 'waiting', `Your hoods uncovered a hidden ${buildingName(w, hidden.id)}.`, here, lead.id);
+          }
+        }
+      }
+      if (uncoveredOfficeId != null) {
+        const safeHouse = w.buildings[uncoveredOfficeId];
+        for (const p of peopleList(w)) {
+          if (
+            p.gangId === gang.id &&
+            p.status === 'kidnapped' &&
+            p.captivity?.stage === 'held' &&
+            p.captivity.officeId === uncoveredOfficeId
+          ) {
+            p.captivity.rivalDiscovered = true;
+            if (safeHouse?.ownerGangId != null) {
+              p.captivity.knownCaptorGangId = safeHouse.ownerGangId;
+            }
+            reportToGang(
+              w,
+              gang.id,
+              'waiting',
+              `Your scouts traced ${p.name} to ${placeName(w, safeHouse)}! A rescue raid can bring them home.`,
+              buildingDoor(w, safeHouse),
+              p.id,
+              undefined,
+              safeHouse.id,
+              'kidnap',
+            );
           }
         }
       }
@@ -1124,6 +1154,26 @@ function resolveTarget(
         captive.buildingId = office.id; captive.inVehicle = false;
         if (!gang.prisonerIds.includes(captive.id)) gang.prisonerIds.push(captive.id);
         delete order.kidnapDelivery;
+        // Honest witnessed delivery check: did an active street member of the victim's gang see them brought into `office`?
+        if (captive.gangId != null && captive.gangId !== gang.id && w.gangs[captive.gangId]) {
+          const victimGang = w.gangs[captive.gangId];
+          const deliverySeen = evaluateHonestAttribution(
+            w,
+            victimGang,
+            gang.id,
+            buildingDoor(w, office),
+            lead.id,
+            captive.id,
+          );
+          if (deliverySeen.attributed && (office.knowledge[victimGang.id] ?? 0) >= 2) {
+            captive.captivity.rivalDiscovered = true;
+            captive.captivity.knownCaptorGangId = gang.id;
+            office.knowledge[victimGang.id] = Math.max(office.knowledge[victimGang.id] ?? 0, 3);
+          }
+          if (!gang.isPlayer) {
+            issueAiRansomDemand(w, rng, gang.id, captive.id);
+          }
+        }
         say(`${captive.name} reached the safe house.`);
         reportToGang(w, gang.id, 'waiting', `${captive.name} is being held at your office.`, captive.pos, captive.id, undefined, office.id, 'kidnap');
         break;
@@ -1154,7 +1204,8 @@ function resolveTarget(
         }, rng);
       }
       if (success) {
-        recordAttributedKidnapping(w, victim, gang.id, lead.id);
+        const abductionPos = { ...victim.pos };
+        const witnessedByVictimGang = recordAttributedKidnapping(w, victim, gang.id, lead.id);
         if (victim.role === 'owner') shiftAttitude(victim, gang.id, -32, 32);
         victim.status = 'kidnapped';
         victim.capturedBy = gang.id;
@@ -1164,8 +1215,17 @@ function resolveTarget(
         if (victim.vehicleKey) dismount(w, victim);
         victim.inVehicle = false;
         clearDestination(victim);
-        victim.captivity = { stage: 'transport', officeId: office.id, crimeId: crime.id, startedAt: campaignMinute(w),
-          reported: crime.reported, discovered: false, searchProgress: 0, nextEscapeAt: campaignMinute(w) + 360 };
+        victim.captivity = {
+          stage: 'transport',
+          officeId: office.id,
+          crimeId: crime.id,
+          startedAt: campaignMinute(w),
+          reported: crime.reported,
+          discovered: false,
+          searchProgress: 0,
+          nextEscapeAt: campaignMinute(w) + 360,
+          ...(witnessedByVictimGang ? { knownCaptorGangId: gang.id } : {}),
+        };
         if (victim.familyOfId != null && w.people[victim.familyOfId])
           shiftAttitude(w.people[victim.familyOfId], gang.id, 80, 30);
         rememberPersonalEvent(w, victim, { kind: 'kidnapped', gangId: gang.id, intensity: 85 });
@@ -1175,9 +1235,10 @@ function resolveTarget(
         const pocket = victim.gangId == null ? rng.int(20, 100) : rng.int(120, 900);
         receiveOrderCash(w, gang, order, 'other', pocket);
         say(`Took ${victim.name} — and $${pocket} from his pockets.`);
-        reportToGang(w, gang.id, 'waiting', `${victim.name} is being transported to your office.`, victim.pos, victim.id, undefined, office.id, 'kidnap');
+        reportToGang(w, gang.id, 'waiting', `${victim.name} is being transported to your office.`, abductionPos, victim.id, undefined, office.id, 'kidnap');
         if (victim.gangId != null && victim.gangId !== gang.id) {
-          reportToGang(w, victim.gangId, 'combat', `${victim.name} was kidnapped by ${gang.name}!`, victim.pos, victim.id, undefined, null, 'kidnap');
+          const culpritLabel = witnessedByVictimGang ? gang.name : 'unknown abductors';
+          reportToGang(w, victim.gangId, 'combat', `${victim.name} was kidnapped on the street by ${culpritLabel}!`, abductionPos, victim.id, undefined, null, 'kidnap');
         }
       } else {
         miss(`${victim.name} got away.`);
@@ -1640,6 +1701,34 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             reportToGang(w, order.gangId, 'waiting', `${actors[0].name} is in position and waiting for the word.`, actors[0].pos, actors[0].id);
           } else {
             order.state = 'executing';
+            if (order.type === 'raid') {
+              const raidSite = w.buildings[order.targetBuildingIds[order.cursor]];
+              if (raidSite && raidSite.ownerGangId != null && raidSite.ownerGangId !== order.gangId && w.gangs[raidSite.ownerGangId]?.isPlayer) {
+                const heldTarget = peopleList(w).find(
+                  (p) =>
+                    p.status === 'kidnapped' &&
+                    p.capturedBy === raidSite.ownerGangId &&
+                    p.captivity?.stage === 'held' &&
+                    p.captivity.officeId === raidSite.id &&
+                    p.captivity.rescueAlertOrderId !== order.id,
+                );
+                if (heldTarget?.captivity) {
+                  heldTarget.captivity.rescueAlertOrderId = order.id;
+                  reportToGang(
+                    w,
+                    raidSite.ownerGangId,
+                    'combat',
+                    `${w.gangs[order.gangId]?.name ?? 'A rival crew'} is raiding ${placeName(w, raidSite)} to rescue ${heldTarget.name}!`,
+                    w.lots[raidSite.lotId].center,
+                    actors[0].id,
+                    'gunshot',
+                    raidSite.id,
+                    'buildingAttack',
+                    raidSite.blockId,
+                  );
+                }
+              }
+            }
           }
         }
         continue;

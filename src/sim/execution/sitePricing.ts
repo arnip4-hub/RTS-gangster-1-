@@ -1,5 +1,6 @@
 import { cleanupEliminatedGangDiplomacy } from '../ai/diplomacyWarfare';
-import { buildingList } from '../entityLists';
+import { freeCaptive } from '../captivity';
+import { buildingList, peopleList } from '../entityLists';
 import type { Building, ID, WorldState } from '../types';
 import { typeOf } from '../world';
 
@@ -7,6 +8,11 @@ import { typeOf } from '../world';
  *  its rackets are free for the taking, and its hidden businesses are shut. */
 export function releaseGangHoldings(w: WorldState, gangId: ID): void {
   cleanupEliminatedGangDiplomacy(w, gangId);
+  for (const captive of peopleList(w)) {
+    if (captive.status === 'kidnapped' && captive.capturedBy === gangId) {
+      freeCaptive(w, captive, `${captive.name} escaped after ${w.gangs[gangId]?.name ?? 'the gang'} collapsed.`);
+    }
+  }
   for (const b of buildingList(w)) {
     if (b.protection?.gangId === gangId) b.protection = null;
     if (b.ownerGangId !== gangId) continue;

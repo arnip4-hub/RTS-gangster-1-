@@ -6,8 +6,9 @@ import {
   respondToDiplomacyOffer,
   type TruceQuote,
 } from '../ai/diplomacyWarfare';
+import { payCaptiveRansomByPerson } from '../ai/hostageWarfare';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
-import { freeCaptive } from '../captivity';
+import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { peopleList } from '../entityLists';
 import { killPerson, nearestOffice } from '../execution';
@@ -100,6 +101,7 @@ export function releasePrisoner(w: WorldState, gangId: ID, personId: ID): ApiRes
   if (!gang || !p || p.capturedBy !== gangId) return fail('You hold no such prisoner.');
   if (p.captivity?.stage === 'transport') return fail('The captive has not reached the safe house.');
   if (p.captivity) { freeCaptive(w, p); return ok(`${p.name} has been thrown out onto the street.`); }
+  invalidateRansomOffersForCaptive(w, p.id);
   p.status = 'active';
   p.capturedBy = null;
   p.interrogationValue = 0;
@@ -136,8 +138,13 @@ export function respondDiplomacyOffer(
   gangId: ID,
   offerId: ID,
   accept: boolean,
+  rng?: Rng,
 ): ApiResult {
-  return respondToDiplomacyOffer(w, gangId, offerId, accept);
+  return respondToDiplomacyOffer(w, gangId, offerId, accept, rng);
+}
+
+export function payCaptiveRansom(w: WorldState, gangId: ID, captivePersonId: ID): ApiResult {
+  return payCaptiveRansomByPerson(w, gangId, captivePersonId);
 }
 
 export function proposePaidTruce(w: WorldState, fromGangId: ID, toGangId: ID): ApiResult {

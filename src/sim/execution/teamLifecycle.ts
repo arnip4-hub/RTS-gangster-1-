@@ -1,7 +1,7 @@
 import { handleDiplomacyOnPersonDeath } from '../ai/diplomacyWarfare';
 import { MEMBER_DEATH_FEAR, shiftAttitude } from '../attitudes';
 import { campaignMinute, stampedMinute } from '../calendar';
-import { freeCaptive } from '../captivity';
+import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
 import { hoodPayDemand, newId } from '../citygen';
 import { ORDERS, WEAPON_ORDER } from '../constants';
 import { buildingList, peopleList } from '../entityLists';
@@ -160,6 +160,11 @@ export function destroyBuilding(w: WorldState, b: Building): void {
   b.state = 'destroyed';
   b.protection = null;
   b.isHQ = false;
+  for (const captive of peopleList(w)) {
+    if (captive.status === 'kidnapped' && captive.captivity?.stage === 'held' && captive.captivity.officeId === b.id) {
+      freeCaptive(w, captive, `${captive.name} escaped after the safe house was destroyed.`);
+    }
+  }
   const blk = w.blocks[b.blockId];
   blk.squalor = Math.min(100, blk.squalor + 6);
   blk.landValue = Math.max(5, blk.landValue - 4);
@@ -310,6 +315,7 @@ export function killPerson(
   alight(w, p);
   p.inVehicle = false;
   if (p.status === 'dead') return;
+  invalidateRansomOffersForCaptive(w, p.id);
   handleDiplomacyOnPersonDeath(
     w,
     p,

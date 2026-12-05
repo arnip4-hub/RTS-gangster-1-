@@ -9,13 +9,18 @@ import {
   killPrisoner,
   moveToPool,
   outOfReach,
+  payCaptiveRansom,
   releasePrisoner,
   repeatOrder,
+  respondDiplomacyOffer,
   sackPerson,
 } from '../../sim/api';
+import { describeDiplomacyBlock } from '../../sim/ai/diplomacyWarfare';
+import { safeHouseKnownToGang } from '../../sim/ai/hostageWarfare';
 import { ORDERS, ORDER_GROUPS } from '../../sim/constants';
-import { weekDuration } from '../../sim/calendar';
+import { campaignMinute, weekDuration } from '../../sim/calendar';
 import { demandRansom, pressureOfficial, pressureOwner, ransomQuote, refusedOwnerSites } from '../../sim/captivity';
+import { peopleList } from '../../sim/entityLists';
 import type { ID, Order, Team, WorldState } from '../../sim/types';
 import { buildingName, money, placeName } from '../../sim/world';
 import { buildingMapIntel } from '../../sim/mapIntel';
@@ -356,6 +361,11 @@ export function LieutenantsTab() {
             </button>
             <button aria-pressed={mode === 'reports'} className={mode === 'reports' ? 'on' : ''} onClick={() => setMode('reports')}>
               Reports
+              {peopleList(w).some((p) => p.gangId === gang.id && p.status === 'kidnapped')
+                ? ' · Hostage!'
+                : gang.prisonerIds.length > 0
+                  ? ` · ${gang.prisonerIds.length}`
+                  : ''}
             </button>
           </div>
           <span className="planning-time">{Math.round(timePct)}% of this crew’s week assigned</span>
@@ -513,8 +523,11 @@ function ReportsPanel({ teamId }: { teamId: ID }) {
   const centreOnPerson = useGame((s) => s.centreOnPerson);
   const selectBuilding = useGame((s) => s.selectBuilding);
   const requestCamera = useGame((s) => s.requestCamera);
+  const beginOrder = useGame((s) => s.beginOrder);
+  const updateJobCard = useGame((s) => s.updateJobCard);
   const w = sim.world;
   const gang = sim.playerGang;
+  const nowMin = campaignMinute(w);
 
   const currentDone = w.options.continuousTime
     ? Object.values(w.orders).filter((o) => o.teamId === teamId && (o.state === 'done' || o.state === 'failed'))
@@ -523,6 +536,9 @@ function ReportsPanel({ teamId }: { teamId: ID }) {
     ...currentDone,
     ...w.lastWeekOrders.filter((o) => o.teamId === teamId && !currentDone.some((c) => c.id === o.id)),
   ];
+  const heldByRivals = peopleList(w).filter(
+    (p) => p.gangId === gang.id && p.status === 'kidnapped' && p.captivity != null,
+  );
   const prisoners = gang.prisonerIds.map((id) => w.people[id]).filter(Boolean);
   const deaths = w.weekLog;
   const seen = gang.knownPeople
@@ -576,6 +592,110 @@ function ReportsPanel({ teamId }: { teamId: ID }) {
             )}
           </div>
         ))
+      )}
+
+      {heldByRivals.length > 0 && (
+        <>
+          <Kicker style={{ margin: '12px 0 4px' }}>Missing / Held by Rivals</Kicker>
+          {heldByRivals.map((p) => {
+            const hold = p.captivity!;
+            const ransomOffer = (w.diplomacyOffers ?? []).find(
+              (o) =>
+                o.kind === 'ransomDemand' &&
+                o.toGangId === gang.id &&
+                o.captivePersonId === p.id &&
+                o.status === 'pending' &&
+                nowMin < o.expiresAt,
+            );
+            const knownCaptorId = ransomOffer?.fromGangId ?? hold.knownCaptorGangId;
+            const captorName = knownCaptorId != null ? w.gangs[knownCaptorId]?.name ?? 'Unknown abductors' : 'Unknown abductors';
+            const knownSafeHouse =
+              hold.stage === 'held' && safeHouseKnownToGang(w, gang.id, hold.officeId, p)
+                ? w.buildings[hold.officeId]
+                : undefined;
+            const remainingMin = ransomOffer ? Math.max(0, ransomOffer.expiresAt - nowMin) : 0;
+            return (
+              <div key={p.id} className="report-item">
+                <div className="row between wrap" style={{ gap: 6 }}>
+                  <b>
+                    {p.name} <span className="muted tiny">({p.role})</span>
+                  </b>
+                  <Pill kind="bad">
+                    {hold.stage === 'transport' ? 'In transit' : `Held by ${captorName}`}
+                  </Pill>
+                </div>
+                {ransomOffer && (
+                  <div className="tiny" style={{ marginTop: 3 }}>
+                    Ransom demanded: <b>{money(ransomOffer.cashDemand)}</b> ·{' '}
+                    <b>{hours(remainingMin)} remaining</b>
+                  </div>
+                )}
+                <div className="muted tiny" style={{ marginTop: 3 }}>
+                  {knownSafeHouse
+                    ? `Safe house: ${placeName(w, knownSafeHouse)} (${describeDiplomacyBlock(w, knownSafeHouse.blockId)})`
+                    : 'Safe house unknown — scout rival turf or buy snitch intel'}
+                </div>
+                <div className="row wrap" style={{ gap: 4, marginTop: 5 }}>
+                  {ransomOffer && (
+                    <>
+                      <button
+                        className="btn sm"
+                        disabled={gang.cash < ransomOffer.cashDemand}
+                        title={
+                          gang.cash < ransomOffer.cashDemand
+                            ? `You need ${money(ransomOffer.cashDemand)} in cash.`
+                            : undefined
+                        }
+                        onClick={() =>
+                          notify(act((s) => payCaptiveRansom(s.world, gang.id, p.id))!)
+                        }
+                      >
+                        Pay Ransom ({money(ransomOffer.cashDemand)})
+                      </button>
+                      <button
+                        className="btn sm danger"
+                        onClick={() =>
+                          notify(
+                            act((s) =>
+                              respondDiplomacyOffer(s.world, gang.id, ransomOffer.id, false, s.rng),
+                            )!,
+                          )
+                        }
+                      >
+                        Refuse
+                      </button>
+                    </>
+                  )}
+                  {knownSafeHouse && (
+                    <>
+                      <button
+                        className="btn sm"
+                        onClick={() => {
+                          selectBuilding(knownSafeHouse.id);
+                          requestCamera({
+                            x: w.lots[knownSafeHouse.lotId].center.x,
+                            y: w.lots[knownSafeHouse.lotId].center.y,
+                          });
+                        }}
+                      >
+                        Locate Safe House
+                      </button>
+                      <button
+                        className="btn sm"
+                        onClick={() => {
+                          beginOrder('raid', teamId);
+                          updateJobCard({ buildingIds: [knownSafeHouse.id] });
+                        }}
+                      >
+                        Prepare Rescue Raid
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </>
       )}
 
       {prisoners.length > 0 && (

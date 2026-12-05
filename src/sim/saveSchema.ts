@@ -300,6 +300,12 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid attributed kill window.');
     }
     if (
+      g.aiNextKidnapAt != null &&
+      (!Number.isFinite(g.aiNextKidnapAt) || g.aiNextKidnapAt < 0)
+    ) {
+      throw Error('Save has an invalid AI kidnap cooldown.');
+    }
+    if (
       g.vendettas &&
       g.vendettas.some(
         (v) =>
@@ -323,6 +329,8 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
         !w.gangs[o.toGangId] ||
         o.fromGangId === o.toGangId ||
         (o.contestedBlockId != null && !w.blocks[o.contestedBlockId]) ||
+        (o.captivePersonId != null && !w.people[o.captivePersonId]) ||
+        (o.kind === 'ransomDemand' && o.captivePersonId == null) ||
         !Number.isFinite(o.cashDemand) ||
         o.cashDemand < 0 ||
         !Number.isFinite(o.createdAt) ||
@@ -380,6 +388,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     const hold=p.captivity;
     if (hold && (p.status!=='kidnapped' || p.capturedBy==null || !w.gangs[p.capturedBy] ||
       !w.buildings[hold.officeId] || hold.searchProgress<0 || !Number.isFinite(hold.searchProgress) ||
+      (hold.knownCaptorGangId != null && !w.gangs[hold.knownCaptorGangId]) ||
       hold.startedAt<0 || hold.nextEscapeAt<hold.startedAt ||
       hold.stage==='held' && !w.gangs[p.capturedBy].prisonerIds.includes(p.id) ||
       hold.stage==='transport' && !Object.values(w.orders).some(o=>o.kidnapDelivery?.victimId===p.id)))

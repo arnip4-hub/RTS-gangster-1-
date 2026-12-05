@@ -64,6 +64,12 @@ import {
   pendingOffersBetween,
 } from './ai/diplomacyWarfare';
 import { gangDoctrine, type LiveJob } from './ai/doctrines';
+import {
+  buildHostageAndKidnapCrewJobs,
+  manageAiCaptives,
+  maybeTraceCaptiveViaSnitch,
+  stampAiKidnapCooldown,
+} from './ai/hostageWarfare';
 import { buildLegalCrewJobs, lawyerIdleForVisit, manageLegalWarfare } from './ai/legalWarfare';
 import {
   analyzeGangSupplyChain,
@@ -424,11 +430,12 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   const timePhase = aiTimePhase(w);
   const now = campaignMinute(w);
 
-  // Specialist warfare runs even when all street crews are busy or detained.
+  // Specialist & snitch intelligence runs even when all street crews are busy or detained.
   actOnAuditFindings(w, gang);
   manageStaffVehicles(w, gang);
   manageLegalWarfare(w, rng, gang, false);
   manageAccountantAudits(w, gang);
+  maybeTraceCaptiveViaSnitch(w, rng, gang);
 
   const teams = teamsOf(w, gang).filter(team => idleCrew(w, team));
   if (!teams.length) return;
@@ -512,6 +519,16 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
 
   const jobs: LiveJob[] = [
     ...buildLegalCrewJobs(w, gang, maxCrewSize, timePhase, nightStrikeReady),
+    ...buildHostageAndKidnapCrewJobs(
+      w,
+      gang,
+      maxCrewSize,
+      timePhase,
+      nightStrikeReady,
+      hostileRivals,
+      ordered,
+      explored,
+    ),
   ];
   // Re-staff any owned trading business left without a manager (e.g. after sacking a skimmer).
   if (maxCrewSize >= 2) {
@@ -532,14 +549,6 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
         });
       }
     }
-  }
-  for (const captive of peopleList(w)) {
-    if (captive.gangId!==gang.id || captive.status!=='kidnapped' || !captive.captivity?.rivalDiscovered) continue;
-    const office=w.buildings[captive.captivity.officeId];
-    if (office && office.ownerGangId!==gang.id && (office.knowledge[gang.id]??0)>=3 &&
-      !ordered.get('raid')?.has(office.id))
-      jobs.push({input:{teamId:-1,type:'raid',buildingIds:[office.id],opts:{manpower:2}},
-        siteId:office.id,blockId:office.blockId,base:240});
   }
 
   // Batch uncollected protected rackets into multi-stop street collection runs (up to 4 nearby stops per crew).
@@ -759,7 +768,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       });
     }
 
-    // Nocturnal targeted hits & kidnappings against known hostile rival members on the street.
+    // Nocturnal targeted hits against known hostile rival members on the street.
+    // (`kidnap` is scheduled exclusively through `buildHostageAndKidnapCrewJobs` with a 5-7 day cooldown.)
     const knownTargets = gang.knownPeople
       .map((id) => w.people[id])
       .filter((p): p is Person =>
@@ -779,13 +789,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
         input: { teamId: -1, type: 'kill', personId: target.id, opts: { manpower: 2 } },
         blockId: blkId, base: 102 + aggBoost,
       });
-      if (hasOffice) {
-        jobs.push({
-          input: { teamId: -1, type: 'kidnap', personId: target.id, opts: { manpower: 2 } },
-          blockId: blkId, base: 96 + aggBoost,
-        });
-      }
     }
+    void hasOffice;
   }
 
   if (goal.kind === 'defend' && !goal.acted) {
@@ -858,7 +863,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     const risk = violent
       ? law.filter(p => dist(p.pos, pos) <= LAW_SIGHT_RADIUS).length * (timePhase === 'night' ? 55 : 95)
       : 0;
-    const clockBias = aiDayNightOrderBias(job.input.type, timePhase);
+    const rawClockBias = aiDayNightOrderBias(job.input.type, timePhase);
+    const clockBias = job.base >= 240 ? Math.max(0, rawClockBias) : rawClockBias;
     const stopCount = Math.max(1, job.input.buildingIds?.length ?? 1);
     const jitter = rng ? rng.range(-2.5, 2.5) : 0;
     return job.base + clockBias + Math.min(12, nominalProfit / 1000) + (nearbyHoldings.get(block.id) ?? 0) * 5 - travel * 7 -
@@ -882,7 +888,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
         if (candidateType === 'export' && (team.vehicles.truck ?? 0) <= 0) continue;
         if (candidateType === 'bomb' && (team.weapons.explosives ?? 0) <= 0 && (gang.weapons.explosives ?? 0) <= 0) continue;
         if (candidateType === 'kill' && !crewHasFirearm(team) && crewWeaponLoadout(w, team).size === 0) continue;
-        if (goal.kind === 'layLow') {
+        if (goal.kind === 'layLow' && jobs[i].base < 240) {
           if (candidateType !== 'explore' && candidateType !== 'bribe' && candidateType !== 'pressureWitness') continue;
           if (law.some(p => dist(p.pos, w.blocks[jobs[i].blockId].center) <= LAW_SIGHT_RADIUS)) continue;
         }
@@ -893,8 +899,24 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       }
       if (best < 0) break;
       const job = jobs.splice(best, 1)[0];
+      // Provision a car & firearms from HQ cache onto a rescue-raid crew before dispatch when available.
+      if (job.input.type === 'raid' && job.base >= 240) {
+        if ((team.vehicles.speedster ?? 0) + (team.vehicles.coupe ?? 0) === 0) {
+          for (const vk of ['speedster', 'coupe'] as const) {
+            if ((gang.vehicles[vk] ?? 0) > 0 && transferVehicle(w, gang.id, vk, team.id, true).ok) break;
+          }
+        }
+        if (!crewHasFirearm(team)) {
+          for (const wk of ['tommy', 'shotgun', 'rifle', 'twinPistols', 'pistol'] as const) {
+            if ((gang.weapons[wk] ?? 0) > 0 && transferWeapon(w, gang.id, wk, team.id, true).ok) break;
+          }
+        }
+      }
       const result = issueOrder(w, gang.id, { ...job.input, teamId: team.id });
       if (!result.ok) continue;
+      if (job.input.type === 'kidnap') {
+        stampAiKidnapCooldown(w, rng, gang);
+      }
       if (job.input.type === 'guardBusiness' || job.input.type === 'patrol') {
         w.orders[team.orderIds.at(-1)!].aiGuardUntil = campaignMinute(w) + LIVE_GOAL_MINUTES;
         goal.acted = true;
@@ -1246,15 +1268,9 @@ function resetToStartingStances(w: WorldState, gang: Gang): void {
 }
 
 function managePrisoners(w: WorldState, rng: Rng, gang: Gang): void {
-  for (const id of [...gang.prisonerIds]) {
-    const p = w.people[id];
-    if (!p || p.status !== 'kidnapped') {
-      gang.prisonerIds = gang.prisonerIds.filter((x) => x !== id);
-      continue;
-    }
-    if (rng.chance(0.45)) interrogatePrisoner(w, rng, gang.id, id);
-    if (p.interrogationValue <= 0 && rng.chance(aggression(gang) * 0.35)) killPrisoner(w, gang.id, id);
-  }
+  manageAiCaptives(w, rng, gang, aggression(gang));
+  void interrogatePrisoner;
+  void killPrisoner;
 }
 
 function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {

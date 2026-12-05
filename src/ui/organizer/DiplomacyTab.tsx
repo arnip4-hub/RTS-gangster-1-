@@ -18,10 +18,11 @@ import {
   vendettaLabel,
 } from '../../sim/ai/diplomacyWarfare';
 import { DOCTRINE_LABELS, DOCTRINE_SUMMARIES, gangDoctrine } from '../../sim/ai/doctrines';
+import { safeHouseKnownToGang } from '../../sim/ai/hostageWarfare';
 import { campaignMinute, FULL_DAY_MINUTES } from '../../sim/calendar';
 import { GANG_COLORS } from '../../sim/constants';
 import { DIPLOMACY_ORDER, type DiplomacyLevel, type ID, type OrderType } from '../../sim/types';
-import { gangAssets, gangManpower, money, powerRating, territoryCount } from '../../sim/world';
+import { gangAssets, gangManpower, money, placeName, powerRating, territoryCount } from '../../sim/world';
 import { crestUrl } from '../art';
 import { Empty, Hint, Icon, Panel, Pill } from '../common';
 
@@ -62,6 +63,8 @@ export function DiplomacyTab() {
   const beginOrder = useGame((s) => s.beginOrder);
   const updateJobCard = useGame((s) => s.updateJobCard);
   const setOrganizerOpen = useGame((s) => s.setOrganizerOpen);
+  const requestCamera = useGame((s) => s.requestCamera);
+  const selectBuilding = useGame((s) => s.selectBuilding);
   useGame((s) => s.version);
   const [snitchTargets, setSnitchTargets] = useState<ID[]>([]);
   const [viewGang, setViewGang] = useState<ID | null>(null);
@@ -92,22 +95,43 @@ export function DiplomacyTab() {
     setOrganizerOpen(true);
   };
 
+  const planRescueRaid = (officeId: ID) => {
+    const teamId = gang.teamIds[0];
+    if (teamId == null) {
+      notify('Promote a lieutenant before preparing a rescue raid.');
+      return;
+    }
+    setTab('lieutenants');
+    beginOrder('raid', teamId);
+    updateJobCard({ buildingIds: [officeId] });
+    setOrganizerOpen(true);
+  };
+
   return (
     <div>
       {pendingOffers.length > 0 && (
-        <Panel title="Pending Ultimatums & Truce Offers">
+        <Panel title="Pending Ultimatums, Ransom Demands & Truce Offers">
           {pendingOffers.map((offer) => {
             const sender = w.gangs[offer.fromGangId];
             if (!sender) return null;
             const remainingMin = Math.max(0, offer.expiresAt - nowMin);
             const isUltimatum = offer.kind === 'ultimatum';
-            const canAfford = !isUltimatum || gang.cash >= offer.cashDemand;
+            const isRansom = offer.kind === 'ransomDemand';
+            const isHostileDemand = isUltimatum || isRansom;
+            const canAfford = !isHostileDemand || gang.cash >= offer.cashDemand;
+            const captive =
+              isRansom && offer.captivePersonId != null ? w.people[offer.captivePersonId] : undefined;
+            const knownSafeHouse =
+              captive?.captivity?.stage === 'held' &&
+              safeHouseKnownToGang(w, gang.id, captive.captivity.officeId, captive)
+                ? w.buildings[captive.captivity.officeId]
+                : undefined;
             return (
               <div
                 key={offer.id}
                 style={{
-                  border: `1px solid ${isUltimatum ? '#9c3a2d' : '#8a7242'}`,
-                  background: isUltimatum ? 'rgba(130, 34, 24, 0.14)' : 'rgba(110, 88, 38, 0.12)',
+                  border: `1px solid ${isHostileDemand ? '#9c3a2d' : '#8a7242'}`,
+                  background: isHostileDemand ? 'rgba(130, 34, 24, 0.14)' : 'rgba(110, 88, 38, 0.12)',
                   borderRadius: 4,
                   padding: '8px 10px',
                   marginBottom: 8,
@@ -117,8 +141,12 @@ export function DiplomacyTab() {
                   <div className="row wrap" style={{ gap: 7 }}>
                     <img className="crest" src={crestUrl(sender.color)} alt="" draggable={false} />
                     <b>{sender.name}</b>
-                    <Pill kind={isUltimatum ? 'bad' : 'good'}>
-                      {isUltimatum ? '24h Ultimatum' : '7-Day Truce Offer'}
+                    <Pill kind={isHostileDemand ? 'bad' : 'good'}>
+                      {isUltimatum
+                        ? '24h Ultimatum'
+                        : isRansom
+                          ? 'Ransom Demand'
+                          : '7-Day Truce Offer'}
                     </Pill>
                   </div>
                   <span className="tiny mono">
@@ -138,6 +166,18 @@ export function DiplomacyTab() {
                       ) : null}{' '}
                       for a 4-day non-aggression truce — or face immediate <b>Gang Warfare</b> when time expires.
                     </>
+                  ) : isRansom ? (
+                    <>
+                      <div>
+                        Holding <b>{captive?.name ?? 'your member'}</b> ({captive?.role ?? 'member'}) for{' '}
+                        <b>{money(offer.cashDemand)}</b> ransom.
+                      </div>
+                      <div className="muted" style={{ marginTop: 3 }}>
+                        {knownSafeHouse
+                          ? `Safe house located: ${placeName(w, knownSafeHouse)} (${describeDiplomacyBlock(w, knownSafeHouse.blockId)})`
+                          : 'Safe house unknown — scout rival turf or buy snitch intel'}
+                      </div>
+                    </>
                   ) : (
                     <>
                       <b>{sender.name}</b> offers to pay you <b>{money(offer.cashDemand)}</b> in exchange for a
@@ -145,25 +185,52 @@ export function DiplomacyTab() {
                     </>
                   )}
                 </div>
-                <div className="row" style={{ gap: 6 }}>
+                <div className="row wrap" style={{ gap: 6 }}>
                   <button
                     className="btn sm"
                     disabled={!canAfford}
-                    title={!canAfford ? `You need ${money(offer.cashDemand)} in cash to accept.` : undefined}
+                    title={!canAfford ? `You need ${money(offer.cashDemand)} in cash.` : undefined}
                     onClick={() =>
-                      notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, true))!)
+                      notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, true, s.rng))!)
                     }
                   >
-                    {isUltimatum ? `Accept (${money(offer.cashDemand)})` : `Accept (+${money(offer.cashDemand)})`}
+                    {isRansom
+                      ? `Pay Ransom (${money(offer.cashDemand)})`
+                      : isUltimatum
+                        ? `Accept (${money(offer.cashDemand)})`
+                        : `Accept (+${money(offer.cashDemand)})`}
                   </button>
                   <button
-                    className={`btn sm${isUltimatum ? ' danger' : ''}`}
+                    className={`btn sm${isHostileDemand ? ' danger' : ''}`}
                     onClick={() =>
-                      notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, false))!)
+                      notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, false, s.rng))!)
                     }
                   >
                     {isUltimatum ? 'Refuse (Go to War)' : 'Refuse'}
                   </button>
+                  {isRansom && knownSafeHouse && (
+                    <>
+                      <button
+                        className="btn sm"
+                        onClick={() => {
+                          selectBuilding(knownSafeHouse.id);
+                          requestCamera({
+                            x: w.lots[knownSafeHouse.lotId].center.x,
+                            y: w.lots[knownSafeHouse.lotId].center.y,
+                          });
+                        }}
+                      >
+                        Locate Safe House
+                      </button>
+                      <button
+                        className="btn sm"
+                        disabled={!gang.teamIds.length}
+                        onClick={() => planRescueRaid(knownSafeHouse.id)}
+                      >
+                        Prepare Rescue Raid
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );

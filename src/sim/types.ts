@@ -256,6 +256,10 @@ export interface Person {
     policeDispatched?: boolean;
     nextPoliceAt?: number;
     nextEscapeAt: number;
+    /** Set only when the victim's gang witnessed the abduction or received a ransom demand. */
+    knownCaptorGangId?: ID;
+    /** Whether a besieged-safe-house rescue raid alert has already fired for the current raid order. */
+    rescueAlertOrderId?: ID;
   };
   /** Live order given directly on the street during the working week. */
   streetOrder: {
@@ -800,10 +804,12 @@ export interface DiplomacyOffer {
   id: ID;
   fromGangId: ID;
   toGangId: ID;
-  kind: 'ultimatum' | 'truceOffer';
-  /** Tribute demanded from `toGangId` (ultimatum) or payout offered by `fromGangId` (truceOffer). */
+  kind: 'ultimatum' | 'truceOffer' | 'ransomDemand';
+  /** Tribute/ransom demanded from `toGangId`, or payout offered by `fromGangId` (`truceOffer`). */
   cashDemand: number;
   contestedBlockId?: ID;
+  /** Kidnapped gang member held for ransom (`kind === 'ransomDemand'`). */
+  captivePersonId?: ID;
   createdAt: number;
   expiresAt: number;
   status: 'pending' | 'accepted' | 'refused' | 'expired';
@@ -844,6 +850,8 @@ export interface Gang {
   aiLastNightAttackAt?: number;
   /** Campaign minute of the last courthouse crime-file inquiry queued by the AI lawyer. */
   aiLastInquiryAt?: number;
+  /** Monotonic `campaignMinute(w)` earliest time before this AI gang may schedule another kidnap order. */
+  aiNextKidnapAt?: number;
   cash: number;
   teamIds: ID[];
   poolIds: ID[];

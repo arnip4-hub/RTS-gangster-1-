@@ -4040,6 +4040,26 @@
           "shape": {
             "type": "number"
           }
+        },
+        "knownCaptorGangId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "rescueAlertOrderId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -4502,6 +4522,16 @@
           }
         },
         "aiLastInquiryAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "aiNextKidnapAt": {
           "optional": true,
           "shape": {
             "union": [
@@ -8692,6 +8722,9 @@
               },
               {
                 "literal": "truceOffer"
+              },
+              {
+                "literal": "ransomDemand"
               }
             ]
           }
@@ -8703,6 +8736,16 @@
           }
         },
         "contestedBlockId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "captivePersonId": {
           "optional": true,
           "shape": {
             "union": [

@@ -1,4 +1,6 @@
 import { businessFrontReady, resetBusinessInvestigation } from '../businessState';
+import { freeCaptive } from '../captivity';
+import { peopleList } from '../entityLists';
 import { reportBusinessMove } from '../events';
 import { buildingValue, forgetWhatWasThere, stopBusinessGuards } from '../execution';
 import { payCash, receiveAssetCash } from '../finances';
@@ -76,6 +78,11 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   b.typeId = 'emptyLand';
   b.cls = 'empty';
   b.state = 'empty';
+  for (const captive of peopleList(w)) {
+    if (captive.status === 'kidnapped' && captive.captivity?.stage === 'held' && captive.captivity.officeId === b.id) {
+      freeCaptive(w, captive, `${captive.name} escaped when the safe house was closed.`);
+    }
+  }
   forgetWhatWasThere(b, gangId);
   stopBusinessGuards(w, b, 'The business was shut down.');
   resetBusinessInvestigation(w, b);

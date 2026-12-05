@@ -83,6 +83,7 @@ export {
   interrogatePrisoner,
   issueTurfUltimatum,
   killPrisoner,
+  payCaptiveRansom,
   proposePaidTruce,
   quoteTruceTerms,
   releasePrisoner,

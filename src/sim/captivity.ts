@@ -1,3 +1,4 @@
+import { gangDoctrine } from './ai/doctrines';
 import { campaignMinute } from './calendar';
 import { policeOnDuty } from './duty';
 import { addCaseEvidence, ensurePoliceFile } from './caseEvidence';
@@ -6,14 +7,24 @@ import { payCash, receiveCash } from './finances';
 import { clearDestination, setDestination } from './movement';
 import type { Rng } from './rng';
 import type { ID, Person, WorldState } from './types';
-import { buildingDoor, buildingName, dist } from './world';
+import { buildingDoor, buildingName, dist, powerRating, teamsOf } from './world';
 import { peopleList } from './entityLists';
 import { protectionFee } from './premises';
 import { shiftAttitude } from './attitudes';
 import { rememberPersonalEvent } from './personalHistory';
 type Outcome = {ok:true;message:string} | {ok:false;error:string};
 
+export function invalidateRansomOffersForCaptive(w: WorldState, captiveId: ID): void {
+  if (!w.diplomacyOffers?.length) return;
+  for (const o of w.diplomacyOffers) {
+    if (o.kind === 'ransomDemand' && o.captivePersonId === captiveId && o.status === 'pending') {
+      o.status = 'expired';
+    }
+  }
+}
+
 export function freeCaptive(w: WorldState, p: Person, text?: string): void {
+  invalidateRansomOffersForCaptive(w, p.id);
   if (p.capturedBy == null || p.status !== 'kidnapped') return;
   const captorId = p.capturedBy;
   const captor = w.gangs[captorId], office = p.captivity && w.buildings[p.captivity.officeId];
@@ -48,9 +59,40 @@ export function demandRansom(w: WorldState, rng: Rng, gangId: ID, personId: ID, 
   if ((hold.demandCount??0)>=3) return {ok:false,error:'The family will not consider another demand.'};
   hold.lastDemandAt=now; hold.demandCount=(hold.demandCount??0)+1; hold.searchProgress+=12;
   hold.rivalSearchProgress=(hold.rivalSearchProgress??0)+12;
+  hold.knownCaptorGangId = gangId;
   const payer=p.gangId==null?undefined:w.gangs[p.gangId];
   const available=payer?.cash ?? (p.householdCash ?? ransomQuote(w,p));
-  const accepted=available>=amount && rng.chance(Math.max(.08,Math.min(.9,.72-(amount/quote-1)*.4+(p.familyOfId!=null?.08:0))));
+  let accepted = false;
+  if (payer && !payer.isPlayer) {
+    const doctrine = gangDoctrine(w, payer);
+    const highRank =
+      p.role === 'lieutenant' ||
+      p.role === 'lawyer' ||
+      p.role === 'accountant' ||
+      payer.teamIds.some((tid) => w.teams[tid]?.lieutenantId === p.id);
+    const office = w.buildings[hold.officeId];
+    const knowsSafeHouse =
+      !!hold.rivalDiscovered || (office != null && (office.knowledge[payer.id] ?? 0) >= 3);
+    const hasActiveCrew = teamsOf(w, payer).some(
+      (t) => w.people[t.lieutenantId]?.status === 'active',
+    );
+    const minReserve = highRank ? 600 : 1800;
+    if (available >= amount + minReserve) {
+      let prob = 0.62 - (amount / Math.max(1, quote) - 1) * 0.38;
+      if (highRank) prob += 0.25;
+      else prob -= 0.1;
+      if (doctrine === 'syndicate') prob += 0.2;
+      else if (doctrine === 'enforcer') {
+        prob -= powerRating(w, payer) >= powerRating(w, gang) * 0.9 ? 0.32 : 0.15;
+      }
+      if (knowsSafeHouse && hasActiveCrew) {
+        prob = doctrine === 'enforcer' ? 0.04 : prob - 0.38;
+      }
+      accepted = rng.chance(Math.max(0.04, Math.min(0.94, prob)));
+    }
+  } else {
+    accepted = available>=amount && rng.chance(Math.max(.08,Math.min(.9,.72-(amount/quote-1)*.4+(p.familyOfId!=null?.08:0))));
+  }
   if (!accepted) return {ok:true,message:`The demand for $${amount.toLocaleString('en-US')} was refused. The search intensifies.`};
   if (payer) payCash(w,payer,'purchases',amount);
   else p.householdCash=Math.max(0,available-amount);
@@ -134,12 +176,32 @@ export function tickCaptivity(w: WorldState, rng: Rng): void {
         if (official?.role==='fbiHead') w.gangs[p.capturedBy].suspicion=Math.min(100,w.gangs[p.capturedBy].suspicion+8);
       }
       if (w.gangs[p.capturedBy]?.isPlayer || p.gangId!=null && w.gangs[p.gangId]?.isPlayer)
-        addMessage(w,'police',`${p.name} has been reported missing. Investigators are looking for leads.`, buildingDoor(w, office), p.id, undefined, office.id, 'kidnap');
+        addMessage(w,'police',`${p.name} has been reported missing. Investigators are looking for leads.`, null, p.id, undefined, null, 'kidnap');
     }
     if (p.gangId!=null && !hold.rivalDiscovered) {
-      hold.rivalSearchProgress=(hold.rivalSearchProgress??0)+(hold.reported?10:6);
+      const victimGang = w.gangs[p.gangId];
+      const officeDoor = buildingDoor(w, office);
+      const aiObservingSafeHouse =
+        !!victimGang &&
+        !victimGang.isPlayer &&
+        peopleList(w).some(
+          (q) =>
+            q.gangId === p.gangId &&
+            q.status === 'active' &&
+            q.buildingId == null &&
+            dist(q.pos, officeDoor) <= 75,
+        );
+      const step = victimGang?.isPlayer
+        ? hold.reported ? 10 : 6
+        : (hold.rivalSearchProgress ?? 0) >= 90
+          ? 10
+          : aiObservingSafeHouse
+            ? 35
+            : 0;
+      hold.rivalSearchProgress = (hold.rivalSearchProgress ?? 0) + step;
       if (hold.rivalSearchProgress>=100) {
         hold.rivalDiscovered=true;
+        hold.knownCaptorGangId = office.ownerGangId ?? hold.knownCaptorGangId;
         office.knowledge[p.gangId]=Math.max(office.knowledge[p.gangId]??0,3);
         if (w.gangs[p.gangId]?.isPlayer) addMessage(w,'waiting',`Your people traced ${p.name} to a safe house. A raid can bring them home.`,buildingDoor(w,office),p.id, undefined, office.id, 'kidnap');
       }
@@ -152,7 +214,8 @@ export function tickCaptivity(w: WorldState, rng: Rng): void {
           addMessage(w,'police',`Investigators found the place where ${p.name} is held.`,buildingDoor(w,office),p.id, undefined, office.id, 'kidnap');
       }
     }
-    if (p.gangId!=null && hold.rivalDiscovered && !w.gangs[p.gangId]?.isPlayer && !hold.rescuerId &&
+    if (p.gangId!=null && hold.rivalDiscovered && !w.gangs[p.gangId]?.isPlayer &&
+      (w.gangs[p.gangId]?.teamIds.length ?? 0) === 0 && !hold.rescuerId &&
       now>=(hold.nextRescueAt??0)) {
       const rescuer=peopleList(w).find(q=>q.gangId===p.gangId && q.status==='active' && q.teamId==null &&
         q.role==='hood' && q.orderId==null && !q.streetOrder);

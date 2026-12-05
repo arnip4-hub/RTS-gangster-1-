@@ -22,6 +22,11 @@ import type {
 } from '../types';
 import { allBuildings, buildingDoor, buildingsOfBlock, dist, gangManpower, powerRating, teamsOf } from '../world';
 import { gangDoctrine, gangOperatingReserve } from './doctrines';
+import {
+  evaluateAiIncomingRansomOffer,
+  resolveUnpaidAiRansom,
+  settleRansomDemandOffer,
+} from './hostageWarfare';
 
 export const ULTIMATUM_DURATION_MINUTES = FULL_DAY_MINUTES; // 24h (1,440 min)
 export const ULTIMATUM_COOLDOWN_MINUTES = 4 * FULL_DAY_MINUTES; // 4 days (5,760 min)
@@ -468,14 +473,14 @@ export function recordAttributedKidnapping(
   victim: Person,
   attackerGangId: ID,
   attackerPersonId?: ID,
-): void {
+): boolean {
   if (
     victim.gangId == null ||
     victim.gangId === attackerGangId ||
     !w.gangs[victim.gangId] ||
     !w.gangs[attackerGangId]
   ) {
-    return;
+    return false;
   }
   const victimGang = w.gangs[victim.gangId];
   const attr = evaluateHonestAttribution(
@@ -486,7 +491,7 @@ export function recordAttributedKidnapping(
     attackerPersonId,
     victim.id,
   );
-  if (!attr.attributed) return;
+  if (!attr.attributed) return false;
 
   breakTruceIfActive(w, attackerGangId, victimGang.id);
   addOrRefreshVendetta(w, victimGang, {
@@ -496,6 +501,7 @@ export function recordAttributedKidnapping(
     reason: 'kidnappedMember',
     durationMinutes: MEMBER_VENDETTA_MINUTES,
   });
+  return true;
 }
 
 export function cleanupEliminatedGangDiplomacy(w: WorldState, eliminatedGangId: ID): void {
@@ -521,6 +527,11 @@ export function cleanupEliminatedGangDiplomacy(w: WorldState, eliminatedGangId: 
     if (g.vendettas) {
       g.vendettas = g.vendettas.filter((v) => v.targetGangId !== eliminatedGangId);
       if (!g.vendettas.length) delete g.vendettas;
+    }
+  }
+  for (const p of peopleList(w)) {
+    if (p.captivity?.knownCaptorGangId === eliminatedGangId) {
+      delete p.captivity.knownCaptorGangId;
     }
   }
 }
@@ -799,6 +810,7 @@ export function respondToDiplomacyOffer(
   gangId: ID,
   offerId: ID,
   accept: boolean,
+  rng?: Rng,
 ): ApiResult {
   const responder = w.gangs[gangId];
   const offer = (w.diplomacyOffers ?? []).find((o) => o.id === offerId);
@@ -814,6 +826,10 @@ export function respondToDiplomacyOffer(
   if (!sender || sender.eliminated) {
     offer.status = 'expired';
     return fail('That gang is no longer active.');
+  }
+
+  if (offer.kind === 'ransomDemand') {
+    return settleRansomDemandOffer(w, responder, offer, accept, rng);
   }
 
   if (offer.kind === 'ultimatum') {
@@ -984,15 +1000,20 @@ function evaluateAiIncomingOffer(w: WorldState, rng: Rng, receiver: Gang, offer:
     return;
   }
 
+  if (offer.kind === 'ransomDemand') {
+    evaluateAiIncomingRansomOffer(w, rng, receiver, offer);
+    return;
+  }
+
   // Incoming `truceOffer` to AI `receiver`:
   const quote = quoteTruceTerms(w, sender.id, receiver.id);
   const accept = quote.accepted && offer.cashDemand >= quote.cost * 0.85;
-  respondToDiplomacyOffer(w, receiver.id, offer.id, accept);
+  respondToDiplomacyOffer(w, receiver.id, offer.id, accept, rng);
 }
 
 /**
- * Tick pending 24-hour Ultimatums & Truce Offers, expire elapsed truces/vendettas,
- * and let AI bosses respond to incoming diplomatic demands.
+ * Tick pending 24-hour Ultimatums, 36–48h Ransom Demands & Truce Offers,
+ * expire elapsed truces/vendettas, and let AI bosses respond.
  */
 export function tickDiplomacyOffers(w: WorldState, rng: Rng): void {
   if (w.phase !== 'week' || w.settlementStage != null) return;
@@ -1007,6 +1028,18 @@ export function tickDiplomacyOffers(w: WorldState, rng: Rng): void {
         offer.status = 'expired';
         continue;
       }
+      if (offer.kind === 'ransomDemand') {
+        const captive = offer.captivePersonId != null ? w.people[offer.captivePersonId] : undefined;
+        if (
+          !captive ||
+          captive.status !== 'kidnapped' ||
+          captive.capturedBy !== sender.id ||
+          captive.captivity?.stage !== 'held'
+        ) {
+          offer.status = 'expired';
+          continue;
+        }
+      }
       if (now >= offer.expiresAt) {
         offer.status = 'expired';
         if (offer.kind === 'ultimatum') {
@@ -1017,6 +1050,11 @@ export function tickDiplomacyOffers(w: WorldState, rng: Rng): void {
             `24-hour ultimatum expired — ${sender.name} and ${receiver.isPlayer ? 'your outfit' : receiver.name} are now at war!`,
             offer.contestedBlockId,
           );
+        } else if (offer.kind === 'ransomDemand') {
+          const captive = offer.captivePersonId != null ? w.people[offer.captivePersonId] : undefined;
+          if (captive) {
+            resolveUnpaidAiRansom(w, rng, sender, receiver, captive);
+          }
         } else if (sender.isPlayer || receiver.isPlayer) {
           const other = sender.isPlayer ? receiver : sender;
           addMessage(w, 'waiting', `Truce offer with ${other.name} expired without an agreement.`);
