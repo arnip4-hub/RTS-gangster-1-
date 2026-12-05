@@ -18,13 +18,23 @@ function rosterFor(w: WorldState, gang: Gang): ReturnType<typeof streetRoster> {
   rosterCache = { w, gangId: gang.id, at: now, roster: streetRoster(w, gang) };
   return rosterCache.roster;
 }
+let loadoutCache: { w: WorldState; gangId: number; week: number; minute: number; sig: string; loadout: ReturnType<typeof allocateGangWeapons> } | null = null;
+function gangLoadoutFor(w: WorldState, gang: Gang): ReturnType<typeof allocateGangWeapons> {
+  const sig = `${Object.values(gang.weapons).join(',')}|${gang.teamIds.map(id => Object.values(w.teams[id]?.weapons ?? {}).join(',')).join(';')}`;
+  if (loadoutCache && loadoutCache.w === w && loadoutCache.gangId === gang.id && loadoutCache.week === w.week && loadoutCache.minute === w.minute && loadoutCache.sig === sig) {
+    return loadoutCache.loadout;
+  }
+  const loadout = allocateGangWeapons(w, gang.id);
+  loadoutCache = { w, gangId: gang.id, week: w.week, minute: w.minute, sig, loadout };
+  return loadout;
+}
 import { audio } from '../audio/audio';
 import { ORDERS, WEAPONS } from '../sim/constants';
 import { cargoActivity } from '../sim/cargo';
 import { restingStatus } from '../sim/transport';
 import type { Gang, LiveAlertKind, MessageCategory, Person, SimMessage, WorldState } from '../sim/types';
 import type { OverlayKind } from '../render/scene';
-import { allocateWeapons } from '../sim/weapons';
+import { allocateGangWeapons } from '../sim/weapons';
 import { streetLocation } from '../sim/cityLayout';
 import { dayIndex } from '../sim/world';
 import { VIEW_ZOOM, viewForZoom, type CityViewMode } from '../render/viewModes';
@@ -109,7 +119,7 @@ export function WeekHud() {
   const lastMessage=useRef(sim.world.messages.at(-1)?.id??0);
   const hudBootMessageId=useRef(sim.world.messages.at(-1)?.id??0);
   const alertSeenAt=useRef<Map<number,number>>(new Map());
-  const w=sim.world,gang=sim.playerGang,roster=rosterFor(w,gang),loadout=rosterOpen?allocateWeapons(w):null;
+  const w=sim.world,gang=sim.playerGang,roster=rosterFor(w,gang),loadout=rosterOpen?gangLoadoutFor(w,gang):null;
   const state=useGame.getState;
   const worldRef=useRef(w);worldRef.current=w;
   useEffect(()=>{
@@ -131,8 +141,15 @@ export function WeekHud() {
   useEffect(()=>{if(!flashes.length)return;const timer=window.setTimeout(()=>setFlashes([]),5000);return ()=>clearTimeout(timer);},[flashes]);
   useEffect(()=>{setMessageId(null);},[messageBox]);
   const nowStamp=Date.now();
+  if(latest<hudBootMessageId.current){hudBootMessageId.current=0;alertSeenAt.current.clear();}
   const spatialAlerts=liveSpatialAlerts(w,dismissedAlertIds).filter(m=>m.id>hudBootMessageId.current);
   for(const m of spatialAlerts){if(!alertSeenAt.current.has(m.id))alertSeenAt.current.set(m.id,nowStamp);}
+  if(alertSeenAt.current.size>200){
+    const liveIds=new Set(w.messages.map(m=>m.id));
+    for(const id of alertSeenAt.current.keys()){
+      if(!liveIds.has(id)||alertSeenAt.current.size>200)alertSeenAt.current.delete(id);
+    }
+  }
   const activeAlerts=spatialAlerts
     .filter(m=>Math.max(alertNow,nowStamp)-(alertSeenAt.current.get(m.id)??nowStamp)<LIVE_ALERT_TTL_MS)
     .slice(0,LIVE_ALERT_MAX_VISIBLE);

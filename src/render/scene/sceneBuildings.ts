@@ -315,7 +315,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     nB * 64,
     { color: true, castShadow: true, receiveShadow: true },
   );
-  host.closedFronts = new InstancePool(front, closedFrontMaterial(), nB, { receiveShadow: true });
+  host.closedFronts = new InstancePool(front, closedFrontMaterial(host.ownedTextures), nB, { receiveShadow: true });
   host.shopBase = new InstancePool(front, host.shopMat, nB, {
     color: true,
     uv: true,

@@ -1,14 +1,16 @@
-import { campaignMinute, FULL_WEEK_MINUTES } from '../calendar';
+import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES } from '../calendar';
+import { ORDERS } from '../constants';
 import { ensureCourtOfficials } from '../courtOfficials';
 import { exposeTaxRecords } from './taxes';
 import { addMessage } from '../events';
 import type { Rng } from '../rng';
-import type { WorldState } from '../types';
+import { specialistJobActive } from '../specialistJobs';
+import type { OrderType, WorldState } from '../types';
 import { allBuildings } from '../world';
 import { peopleList } from '../entityLists';
 import { recordSqueal } from '../squealers';
 import { leavePoliceCustody, tickPoliceCases } from '../policeCases';
-import { refreshPoliceWanted } from '../caseEvidence';
+import { caseHasWarrant, refreshPoliceWanted } from '../caseEvidence';
 import { recordTaxDisclosures, tickRtsCourts } from '../rtsCourts';
 
 /**
@@ -23,9 +25,37 @@ export function weeklyLaw(w: WorldState, rng: Rng): void {
   handleSquealers(w, rng);
   refreshPoliceWanted(w);
   for (const blk of w.blocks) blk.crimeHeat = Math.max(0, blk.crimeHeat * 0.82);
-  w.crimes = w.crimes.filter(c => w.week - c.week <= 8 ||
+
+  const now = campaignMinute(w);
+  const protectedCrimeIds = new Set<number>();
+  for (const court of Object.values(w.cases)) {
+    if (court.status === 'awaiting' || court.status === 'onTrial' || court.status === 'appealing') {
+      if (court.sourceCrimeId != null) protectedCrimeIds.add(court.sourceCrimeId);
+      for (const cid of court.companionCrimeIds ?? []) protectedCrimeIds.add(cid);
+    }
+  }
+  for (const job of Object.values(w.specialistJobs ?? {})) {
+    if (specialistJobActive(job) && job.crimeId != null) protectedCrimeIds.add(job.crimeId);
+  }
+  for (const c of w.crimes) {
+    if (protectedCrimeIds.has(c.id) || !c.police || c.police.stage === 'closed') continue;
+    const severity = ORDERS[c.kind as OrderType]?.severity ?? 8;
+    const staleMinutes = (severity <= 5 || c.leadOnly) ? 14 * FULL_DAY_MINUTES : 28 * FULL_DAY_MINUTES;
+    if (
+      !caseHasWarrant(w, c) &&
+      c.police.stage !== 'charged' &&
+      c.police.stage !== 'arrested' &&
+      now - c.police.lastLeadAt >= staleMinutes
+    ) {
+      c.police.stage = 'closed';
+    }
+  }
+
+  w.crimes = w.crimes.filter(c =>
+    w.week - c.week <= 8 ||
     (c.police && c.police.stage !== 'closed') ||
-    Object.values(w.cases).some(court => court.sourceCrimeId === c.id && ['awaiting', 'onTrial'].includes(court.status)));
+    protectedCrimeIds.has(c.id),
+  );
 }
 
 /** Live RTS police investigations, custody reviews and court hearings. */

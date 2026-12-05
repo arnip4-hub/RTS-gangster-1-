@@ -1,4 +1,5 @@
 import { notifyAiIncident } from '../ai';
+import { isOnStreet } from '../ambush';
 import { addMessage, recordCrime } from '../events';
 import { respondToBureauViolence } from '../bureauViolence';
 import { keepContactDistance, killPerson, knockDown } from '../execution';
@@ -11,6 +12,7 @@ import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { trafficContext } from '../traffic';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
 import { alight, sendHome, vehicleOf } from '../transport';
+import { roadPosition } from '../vehicleNavigation';
 import { leaveStreetBuilding } from '../streetBuilding';
 import type { Rng } from '../rng';
 import type { Person, WorldState } from '../types';
@@ -42,6 +44,26 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
     }
     const so = p.streetOrder;
     if (!so || p.status !== 'active' || p.burningEscape?.week===w.week) continue;
+
+    if (so.untilMinute != null && w.minute >= so.untilMinute) {
+      const target = so.targetPersonId != null ? w.people[so.targetPersonId] : null;
+      const engagedOutdoors =
+        so.type === 'kill' &&
+        !!target &&
+        (target.status === 'active' || target.status === 'beaten') &&
+        isOnStreet(target, w) &&
+        dist(p.pos, target.pos) <= streetOrderRange(p, loadout);
+      if (engagedOutdoors) {
+        so.untilMinute = w.minute + 30;
+      } else {
+        leaveStreetBuilding(w, p);
+        alight(w, p);
+        p.streetOrder = null;
+        clearDestination(p);
+        standDown(w, p);
+        continue;
+      }
+    }
 
     if (so.type === 'enterBuilding') {
       const building = so.buildingId == null ? null : w.buildings[so.buildingId];
@@ -92,7 +114,30 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         continue;
       }
       if (reached) {
+        if (p.inVehicle || p.vehicleKey) {
+          const car = vehicleOf(w, p);
+          const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
+          for (const rider of riders) {
+            if (!rider) continue;
+            const rOrder = rider.streetOrder;
+            if (rOrder?.type === 'goTo' && rOrder.pos && dist(rider.pos, rOrder.pos) <= 18) {
+              alight(w, rider);
+              if (dist(rider.pos, rOrder.pos) > 1.5) {
+                setDestination(w, rider, rOrder.pos);
+              } else {
+                rider.streetOrder = null;
+                clearDestination(rider);
+              }
+            } else if (rider === p) {
+              alight(w, rider);
+              rider.streetOrder = null;
+              clearDestination(rider);
+            }
+          }
+          continue;
+        }
         p.streetOrder = null;
+        clearDestination(p);
       }
       continue;
     }
@@ -156,11 +201,29 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
 
     const { weapon, spec, skill } = attackProfile(loadout, p);
     const range = streetOrderRange(p,loadout);
+    if (!isOnStreet(target, w)) {
+      const targetBuilding = target.buildingId != null ? w.buildings[target.buildingId] : null;
+      const waitDoor = targetBuilding && targetBuilding.state !== 'destroyed' ? buildingDoor(w, targetBuilding) : target.pos;
+      const car = vehicleOf(w, p);
+      if (p.inVehicle && dist(p.pos, roadPosition(w, waitDoor)) <= 2) {
+        alight(w, p);
+        clearDestination(p);
+      }
+      if (dist(p.pos, waitDoor) > 3.5) {
+        if (!p.dest && !p.tramTrip && !car?.boarding) setDestination(w, p, waitDoor);
+        stepPerson(p, minutes, trafficContext(w));
+      } else {
+        if (p.inVehicle || p.vehicleKey) alight(w, p);
+        clearDestination(p);
+      }
+      continue;
+    }
     if (!prepareStreetPursuit(w,p,target,range)) {
       stepPerson(p, minutes, trafficContext(w));
       if (!prepareStreetPursuit(w,p,target,range)) continue;
     }
     if (so.type === 'tail') continue;
+    if (!isOnStreet(target, w)) continue;
 
     // In reach: stop the route so interpolation cannot slide a stationary attacker.
     clearDestination(p);

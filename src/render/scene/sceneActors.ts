@@ -164,6 +164,25 @@ export function findPeopleNear(
   return out.sort((a, b) => a.id - b.id);
 }
 
+const cachedOfficeDoors = new WeakMap<
+  WorldState,
+  { week: number; minute: number; byGang: Map<ID, Vec2[]> }
+>();
+
+function getCachedOfficeDoors(w: WorldState, gangId: ID): Vec2[] {
+  let entry = cachedOfficeDoors.get(w);
+  if (!entry || entry.week !== w.week || entry.minute !== w.minute) {
+    entry = { week: w.week, minute: w.minute, byGang: new Map() };
+    cachedOfficeDoors.set(w, entry);
+  }
+  let doors = entry.byGang.get(gangId);
+  if (!doors) {
+    doors = officeDoors(w, gangId);
+    entry.byGang.set(gangId, doors);
+  }
+  return doors;
+}
+
 export function refreshSceneAgents(host: SceneActorsHost): void {
   const w = host.world;
   host.agentIds = [];
@@ -198,12 +217,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     areas.some(a => Math.max(Math.abs(p.pos.x - a.x), Math.abs(p.pos.y - a.z)) <= a.r);
 
   const meeting = specialistParticipants(w);
-  const officeDoorsByGang = new Map<ID, Vec2[]>();
-  const doorsOf = (gangId: ID) => {
-    let doors = officeDoorsByGang.get(gangId);
-    if (!doors) officeDoorsByGang.set(gangId, doors = officeDoors(w, gangId));
-    return doors;
-  };
+  const doorsOf = (gangId: ID) => getCachedOfficeDoors(w, gangId);
   const people = findPeopleNear(host, areas, watchedIds).filter(p =>
     near(p) &&
     (p.status !== 'arrested' || streetPersonVisible(p, null)) &&
@@ -580,7 +594,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     });
   }
   const bodyTime = campaignMinute(w, w.minute + host.subMinute);
-  for (const p of Object.values(w.people)) {
+  for (const p of peopleList(w)) {
     if (p.status !== 'dead' || !p.bodyRecovery) continue;
     const hearse = hearseAt(p, bodyTime);
     if (!hearse || Math.abs(hearse.pos.x - cx) > reach || Math.abs(hearse.pos.y - cz) > reach) continue;

@@ -34,7 +34,9 @@ export class FireDamageDecor {
     const map=owner.own(new THREE.CanvasTexture(canvas));map.colorSpace=THREE.SRGBColorSpace;
     map.generateMipmaps=false;map.minFilter=map.magFilter=THREE.LinearFilter;
     const mat=new THREE.MeshStandardMaterial({map,roughness:1});patchInstancedUv(mat);
-    const signs=new InstancePool(new THREE.PlaneGeometry(1,1),mat,capacity,{uv:true});
+    const signPlane=new THREE.PlaneGeometry(1,1);
+    const signs=new InstancePool(signPlane,mat,capacity,{uv:true});
+    signPlane.dispose();
     this.pools=[stain,boards,rails,signs];
   }
   add(masses:Mass[],x:number,z:number,yaw:number,stage:NonNullable<ReturnType<typeof fireDamageStage>>,lowered:boolean):void {

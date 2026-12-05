@@ -11,6 +11,7 @@ export {
   damageBuilding,
   destroyBuilding,
   disbandTeam,
+  finishOrder,
   killPerson,
   knockDown,
   nearestOffice,

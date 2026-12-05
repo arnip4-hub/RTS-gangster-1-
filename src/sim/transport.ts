@@ -316,6 +316,7 @@ export function dismount(w:WorldState,p:Person):void {
     v.occupantIds=v.occupantIds.filter(id=>id!==p.id);
     if(v.driverId===p.id)v.driverId=bestDriver(w,v.occupantIds);
     if(!v.occupantIds.length){v.boarding=false;v.destination=null;v.returning=false;}
+    else if(v.boarding)tryBoard(w,v);
   }
   delete p.vehicleKey;p.inVehicle=false;
 }
@@ -330,6 +331,7 @@ function bestDriver(w:WorldState,ids:ID[]):ID|null{
 export function alight(w:WorldState,p:Person):void {
   const seated=p.inVehicle;
   if(p.vehicleKey)dismount(w,p);
+  else p.inVehicle=false;
   if(seated&&onRoad(w,p.pos))p.pos=pavementBeside(w,p.pos);
 }
 export function releaseTransportOrder(w:WorldState,orderId:ID):void {
@@ -447,10 +449,15 @@ export function reconcileTransport(w:WorldState):void {
 /** The nearest free man of the car's crew (or gang) to fetch it: the first on the books could be across town. */
 function freeCourier(w:WorldState,v:FleetVehicle):Person|undefined{
   const team=v.teamId==null?null:w.teams[v.teamId];
-  const candidates=team?[...team.memberIds,team.lieutenantId]:(w.gangs[v.gangId]?.poolIds??[]);
-  return candidates.map(id=>w.people[id]).filter(p=>p?.status==='active'&&p.gangId===v.gangId&&
-    p.buildingId==null&&p.orderId==null&&!p.streetOrder&&!p.dest&&!p.vehicleKey&&p.burningEscape?.week!==w.week)
+  const gang=w.gangs[v.gangId];
+  const pick=(ids:ID[])=>ids.map(id=>w.people[id]).filter(p=>p?.status==='active'&&p.gangId===v.gangId&&
+    p.buildingId==null&&p.orderId==null&&p.resumeOrderId==null&&!p.streetOrder&&!p.dest&&!p.vehicleKey&&!p.inVehicle&&p.burningEscape?.week!==w.week)
     .sort((a,b)=>dist(a.pos,v.pos)-dist(b.pos,v.pos)||a.id-b.id)[0];
+  if(team)return pick([...team.memberIds,team.lieutenantId]);
+  return pick(gang?.poolIds??[])??pick((gang?.teamIds??[]).flatMap(tid=>{
+    const t=w.teams[tid];
+    return t?[...t.memberIds,t.lieutenantId]:[];
+  }));
 }
 /** Further than this from the nearest office, an empty car is out on the streets, not parked at home. */
 const STRANDED_DISTANCE=25;

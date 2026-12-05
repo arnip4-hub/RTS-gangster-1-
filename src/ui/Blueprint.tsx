@@ -115,6 +115,28 @@ function fit(w: WorldState, area: { x: number; y: number; w: number; h: number }
   };
 }
 
+function computeStaticPlanRevision(w: WorldState, gangId: ID, selectedTeamId: ID | null): number {
+  let h = 2166136261 ^ w.week;
+  for (const b of buildingList(w)) {
+    const intel = buildingMapIntel(b, gangId);
+    h = Math.imul(h ^ b.id, 16777619);
+    h = Math.imul(h ^ ((intel.ownerGangId ?? -1) + 2), 16777619);
+    h = Math.imul(h ^ ((intel.protectionGangId ?? -1) + 2), 16777619);
+    h = Math.imul(h ^ (intel.siteKnown ? 1 : 0), 16777619);
+    h = Math.imul(h ^ (b.state === 'trading' ? 1 : b.state === 'damaged' ? 2 : b.state === 'destroyed' ? 3 : 4), 16777619);
+    h = Math.imul(h ^ ((b.fbiClosedWeek ?? -1) + 2), 16777619);
+    h = Math.imul(h ^ ((b.fireWeek ?? -1) + 2), 16777619);
+  }
+  const gang = w.gangs[gangId];
+  for (const tid of gang?.teamIds ?? []) {
+    const t = w.teams[tid];
+    if (!t) continue;
+    h = Math.imul(h ^ (tid === selectedTeamId ? 997 : 31), 16777619);
+    for (const bid of t.allocatedBlockIds) h = Math.imul(h ^ (bid + 1), 16777619);
+  }
+  return h >>> 0;
+}
+
 export function Blueprint() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -150,16 +172,18 @@ export function Blueprint() {
   const organizerOpen = useGame((s) => s.organizerOpen);
   const heat = HEAT_KEYS.find(o => overlays.includes(o));
   const heatLegend = heat ? HEAT_LEGENDS[heat] : null;
+  const staticPlanRev = sim ? computeStaticPlanRevision(sim.world, sim.playerGang.id, selectedTeamId) : 0;
+  const heatBucket = sim && heat ? Math.floor(sim.world.minute / 10) : 0;
   const knownGangs = useMemo(() => {
     if (!sim) return [];
     const ids = new Set<ID>([sim.playerGang.id]);
-    for (const b of Object.values(sim.world.buildings)) {
+    for (const b of buildingList(sim.world)) {
       const intel = buildingMapIntel(b, sim.playerGang.id);
       if (intel.ownerGangId != null) ids.add(intel.ownerGangId);
       if (intel.protectionGangId != null) ids.add(intel.protectionGangId);
     }
     return Object.values(sim.world.gangs).filter(g => !g.eliminated && ids.has(g.id));
-  }, [sim, version]);
+  }, [sim, staticPlanRev]);
 
   const syncCityCamera = () => {
     if (sim?.world.phase !== 'week') return;
@@ -369,11 +393,6 @@ export function Blueprint() {
           }
         }
       }
-      if (staff && !policeArea) for (const p of peopleList(w)) if (specialistTargetEligible(w, gang.id, staff.type, p)) {
-        ctx.beginPath(); ctx.arc(X(p.pos.x), Y(p.pos.y), staff.personId === p.id ? 6 : 4, 0, Math.PI * 2);
-        ctx.fillStyle = staff.personId === p.id ? PLAN.selected : PLAN.target; ctx.fill();
-        ctx.strokeStyle = '#fff8dd'; ctx.lineWidth = 1.5; ctx.stroke();
-      }
       ctx.restore();
 
     };
@@ -397,6 +416,18 @@ export function Blueprint() {
       ctx.clearRect(0, 0, cv.width, cv.height);
       ctx.drawImage(sc, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (staff && pickMode?.kind !== 'policeArea') {
+        const a = mapBounds.current, f = frame.current;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(a.x, a.y, a.w, a.h); ctx.clip();
+        for (const p of peopleList(w)) if (specialistTargetEligible(w, gang.id, staff.type, p)) {
+          ctx.beginPath(); ctx.arc(f.ox + p.pos.x * f.scale, f.oy + p.pos.y * f.scale, staff.personId === p.id ? 6 : 4, 0, Math.PI * 2);
+          ctx.fillStyle = staff.personId === p.id ? PLAN.selected : PLAN.target; ctx.fill();
+          ctx.strokeStyle = '#fff8dd'; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       if (showActivity && w.phase === 'week') {
         const a = mapBounds.current, f = frame.current;
@@ -470,6 +501,12 @@ export function Blueprint() {
     };
     composite.current = paint;
     paintBase.current();
+  }, [sim, staticPlanRev, heatBucket, overlays, heat, jobCard, reviewOrderId, staff, pickMode, selectedBuildingId, selectedTeamId, policeAreaBlockIds, collapsed, organizerOpen, showActivity]);
+
+  // Mount container ResizeObserver & font-load repaint once per container lifecycle, independent of 5 Hz version ticks.
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv || !sim) return;
     const ro = new ResizeObserver(() => paintBase.current());
     ro.observe(cv);
     const controls = document.querySelector('.map-buttons');
@@ -479,7 +516,13 @@ export function Blueprint() {
     let active = true;
     void document.fonts.ready.then(() => { if (active) paintBase.current(); });
     return () => { active = false; ro.disconnect(); };
-  }, [sim, version, overlays, heat, jobCard, reviewOrderId, staff, pickMode, selectedBuildingId, selectedTeamId, policeAreaBlockIds, collapsed, organizerOpen, showActivity]);
+  }, [sim, collapsed, organizerOpen]);
+
+  // Composite cached static backdrop + lightweight dynamic street activity on 5 Hz simulation version ticks.
+  useEffect(() => {
+    if (!sim) return;
+    composite.current();
+  }, [sim, version, showActivity]);
 
   // ---------------------------------------------------------------- hit-testing
 

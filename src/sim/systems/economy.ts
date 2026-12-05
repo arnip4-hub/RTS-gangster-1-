@@ -12,8 +12,14 @@ import { reclaimStaffVehicle } from '../specialists';
 import { settleElectionCampaign, withdrawUnavailableCandidates } from './politics';
 import type { Rng } from '../rng';
 import type { Building, Gang, ID, Person, WorldState } from '../types';
-import { disbandTeam } from '../execution';
-import { allBuildings, gangMembers, ownedBuildings, teamsOf } from '../world';
+import { disbandTeam, finishOrder, orderActors, releaseGuardPost } from '../execution';
+import { recoverExportGoods } from '../exportGoods';
+import { clearDestination } from '../movement';
+import { cancelSpecialistVisits } from '../specialistJobs';
+import { leaveStreetBuilding } from '../streetBuilding';
+import { cancelTramTrip } from '../tramCommute';
+import { alight } from '../transport';
+import { allBuildings, buildingDoor, gangMembers, ownedBuildings, teamsOf } from '../world';
 import { FULL_DAY_MINUTES, weekDuration } from '../calendar';
 
 /** Bank a conservative share of each day's takings; Sunday's remainder is
@@ -338,6 +344,35 @@ export function defect(w: WorldState, gang: Gang, personId: ID): void {
   const p = w.people[personId];
   if (!p) return;
   if (gang.accountantId === personId) rememberAccountantTax(w, gang);
+  cancelSpecialistVisits(w, personId);
+  leaveStreetBuilding(w, p);
+  if (p.tramTrip) cancelTramTrip(w, p);
+  const activeOrderId = p.orderId ?? p.resumeOrderId;
+  p.orderId = null;
+  delete p.resumeOrderId;
+  p.streetOrder = null;
+  delete p.sprintLeg;
+  releaseGuardPost(w, personId);
+  if (activeOrderId != null) {
+    const order = w.orders[activeOrderId];
+    if (order) {
+      order.assignedIds = order.assignedIds.filter((id) => id !== personId);
+      if (!order.assignedIds.length) {
+        recoverExportGoods(w, order, false);
+        if (order.kidnapDelivery && !orderActors(w, order).length) {
+          finishOrder(w, order, `${p.name} deserted during the kidnapping.`);
+        }
+      }
+    }
+  }
+  alight(w, p);
+  clearDestination(p);
+  if (gang.prisonIntel) {
+    for (const [k, intel] of Object.entries(gang.prisonIntel)) {
+      if (intel.sourceId === personId) delete gang.prisonIntel[Number(k)];
+    }
+    if (!Object.keys(gang.prisonIntel).length) delete gang.prisonIntel;
+  }
   p.gangId = null;
   p.loyalty = 50;
   if (p.role === 'lieutenant') p.role = 'hood';
@@ -352,7 +387,10 @@ export function defect(w: WorldState, gang: Gang, personId: ID): void {
   if (gang.lawyerId === personId) { reclaimStaffVehicle(w, gang, 'lawyer'); gang.lawyerId = null; }
   if (p.buildingId != null) {
     const b = w.buildings[p.buildingId];
-    if (b && b.managerId === personId) b.managerId = null;
+    if (b) {
+      if (b.managerId === personId) b.managerId = null;
+      if (p.status === 'active') p.pos = buildingDoor(w, b);
+    }
     p.buildingId = null;
   }
   // A lieutenant walking out sends his whole crew back to the pool — and takes

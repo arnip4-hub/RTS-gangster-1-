@@ -223,6 +223,31 @@ function nightlifeDoorPosition(world: WorldState, b: Building): { x: number; y: 
   return fallback ? { x: fallback.x, y: fallback.y } : null;
 }
 
+interface CachedNightlifeList {
+  buildingsRef: WorldState['buildings'];
+  week: number;
+  minute: number;
+  venues: Building[];
+}
+const nightlifeVenueCache = new WeakMap<WorldState, CachedNightlifeList>();
+
+function getCandidateNightlifeVenues(world: WorldState): Building[] {
+  const buildings = world.buildings;
+  const week = world.week ?? 0;
+  const minute = world.minute ?? 0;
+  const cached = nightlifeVenueCache.get(world);
+  if (cached && cached.buildingsRef === buildings && cached.week === week && cached.minute === minute) {
+    return cached.venues;
+  }
+  const venues: Building[] = [];
+  for (const key in buildings) {
+    const b = buildings[key as unknown as number];
+    if (b && NIGHTLIFE_VENUE_TYPES.has(b.typeId as string)) venues.push(b);
+  }
+  nightlifeVenueCache.set(world, { buildingsRef: buildings, week, minute, venues });
+  return venues;
+}
+
 /**
  * Pure evening/late-night street proximity & stereo pan check for open
  * `speakeasy`, `jazzClub`, and `whorehouse` (`brothel`) venues.
@@ -244,9 +269,10 @@ export function findNearestNightlifeSpillover(
   let bestDist = MAX_NIGHTLIFE_EARSHOT;
   let bestDoor: { x: number; y: number } | null = null;
 
-  for (const key of Object.keys(world.buildings)) {
-    const b = world.buildings[Number(key) as keyof typeof world.buildings] ?? (world.buildings as Record<string, Building>)[key];
-    if (!b || !isOpenNightlifeVenue(world, b)) continue;
+  const venues = getCandidateNightlifeVenues(world);
+  for (let i = 0; i < venues.length; i++) {
+    const b = venues[i];
+    if (!b || !NIGHTLIFE_VENUE_TYPES.has(b.typeId as string) || !isOpenNightlifeVenue(world, b)) continue;
     const door = nightlifeDoorPosition(world, b);
     if (!door) continue;
     const d = Math.hypot(door.x - target.x, door.y - target.z);
@@ -418,8 +444,8 @@ export class CityAudio {
     // Scheduled streetcars: rolling steel-wheel rumble + double brass bell (`ding-ding!`) on departure or junction entry.
     let nearestTram: TramVoiceInput | null = null;
     if (audibleStreet) {
-      const trams: TramAudioSource[] = sceneDetails?.trams
-        ? [...sceneDetails.trams]
+      const trams: readonly TramAudioSource[] = sceneDetails?.trams
+        ? sceneDetails.trams
         : world.cityLayout
           ? tramsAt(world, world.minute + (sceneDetails?.subMinute ?? 0))
               .filter(t => t.visible)

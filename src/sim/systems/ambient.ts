@@ -10,6 +10,7 @@ import { peopleSlice } from '../peopleSlices';
 import { hash32 } from '../hash';
 import { alight } from '../transport';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
+import { findNearestFireStation } from './buildingEmergency';
 import type { Rng } from '../rng';
 import type { Block, Building, Person, PersonRole, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist } from '../world';
@@ -150,6 +151,20 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
           const home = allBuildings(w).find(b => b.ownerGangId === p.gangId && b.isHQ && dist(buildingDoor(w, b), p.pos) < 24);
           if (home) { p.inVehicle = false; p.buildingId = home.id; p.pos = { ...w.lots[home.lotId].center }; }
         }
+        break;
+      }
+      case 'firefighter': {
+        if (!p.emergencyResponse && p.buildingId == null) {
+          if (p.inVehicle) alight(w, p);
+          const station = findNearestFireStation(w, p.pos);
+          if (station) {
+            const door = buildingDoor(w, station);
+            if (!p.dest || dist(p.dest, door) > 1.5) setDestination(w, p, door);
+            if (dist(p.pos, door) <= 2 || stepPerson(p, minutes, traffic)) enterBuilding(w, p, station);
+            break;
+          }
+        }
+        if (p.dest) stepPerson(p, minutes, traffic);
         break;
       }
       default:

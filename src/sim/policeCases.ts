@@ -3,6 +3,7 @@ import { caseEvidenceStrength, caseHasWarrant, activeCaseStatements, addCaseEvid
   refreshCaseIdentity, refreshPoliceWanted } from './caseEvidence';
 import { CELL, ORDERS } from './constants';
 import { isWeekend, policeOnDuty } from './duty';
+import { buildingList, peopleList } from './entityLists';
 import { addMessage } from './events';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import type { Rng } from './rng';
@@ -18,6 +19,9 @@ import { recordServiceCase, recordServiceMistake, serviceQuality } from './publi
 const MAX_ACTIVE_TASKS = 8;
 const ARREST_DISTANCE = 5;
 const KNOWN_POSITION_MINUTES = 120;
+const COLD_CASE_BACKOFF_MINUTES = 12 * 60;
+const MINOR_COLD_ARCHIVE_MINUTES = 14 * FULL_DAY_MINUTES;
+const MAJOR_COLD_ARCHIVE_MINUTES = 28 * FULL_DAY_MINUTES;
 
 function stableRoll(value: string): number {
   let hash = 2166136261;
@@ -202,8 +206,21 @@ function routeTask(w: WorldState, p: Person, task: PoliceTask): void {
   setDestination(w, p, task.target);
 }
 
+const stationCache = new WeakMap<WorldState, { fbi?: ReturnType<typeof buildingList>[number]; police?: ReturnType<typeof buildingList>[number] }>();
+
 function station(w: WorldState, p: Person) {
-  return Object.values(w.buildings).find(b => b.typeId === (p.role === 'fbi' ? 'fbiHQ' : 'policeHQ') && b.state !== 'destroyed');
+  let cached = stationCache.get(w);
+  if (!cached) {
+    cached = {};
+    stationCache.set(w, cached);
+  }
+  const key = p.role === 'fbi' ? 'fbi' : 'police';
+  const targetType = p.role === 'fbi' ? 'fbiHQ' : 'policeHQ';
+  const cur = cached[key];
+  if (cur && w.buildings[cur.id] === cur && cur.state !== 'destroyed') return cur;
+  const found = buildingList(w).find(b => b.typeId === targetType && b.state !== 'destroyed');
+  cached[key] = found;
+  return found;
 }
 
 /** Release at the police door instead of leaving an acquitted person indoors. */
@@ -397,7 +414,7 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
   stepTasks(w, rng, minutes);
   // Saved games, interrupted officers and cancelled assignments must not
   // leave someone arrested on the street indefinitely.
-  for (const suspect of Object.values(w.people)) {
+  for (const suspect of peopleList(w)) {
     if (suspect.status !== 'arrested' || !suspect.custody ||
         !['scene', 'escorted', 'vehicle'].includes(suspect.custody.transport ?? '')) continue;
     const officer = w.people[suspect.custody.officerId], task = officer?.policeTask;
@@ -407,7 +424,10 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
   }
   const active = officers(w);
   // An officer who personally sees an attack need not wait for a desk review.
-  for (const c of w.crimes) if (c.reported && c.police && !c.charge && !['closed', 'charged', 'arrested'].includes(c.police.stage)) {
+  for (let i = 0; i < w.crimes.length; i++) {
+    const c = w.crimes[i];
+    if (!c.reported || !c.police || c.charge || ['closed', 'charged', 'arrested'].includes(c.police.stage)) continue;
+    if (now - (c.lastShotAt ?? c.police.openedAt) > 16) continue;
     for (const s of activeCaseStatements(w, c)) {
       if (s.observation !== 'direct' || s.suspectId == null || now - s.observedAt > 15) continue;
       const officer = w.people[s.witnessId], suspect = w.people[s.suspectId];
@@ -426,17 +446,65 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
     }
   }
   // Reviewing hourly is independent of the weekly settlement and its resets.
-  const due = w.crimes.filter(c => c.reported && !c.charge && c.police &&
-    (!['closed', 'charged', 'arrested'].includes(c.police.stage) ||
-      c.police.stage === 'arrested' && c.police.prosecutorDecision === 'investigate') && c.police.nextReviewAt <= now)
-    .sort((a, b) => a.police!.nextReviewAt - b.police!.nextReviewAt || a.id - b.id).slice(0, 8);
+  // Active reported/investigating/wanted files always run ahead of cold-case re-checks.
+  const stageRank = (stage: NonNullable<CrimeRecord['police']>['stage']) => (stage === 'cold' ? 1 : 0);
+  const due: CrimeRecord[] = [];
+  for (let i = 0; i < w.crimes.length; i++) {
+    const c = w.crimes[i];
+    const pf = c.police;
+    if (!c.reported || c.charge || !pf || pf.nextReviewAt > now) continue;
+    if (['closed', 'charged', 'arrested'].includes(pf.stage) &&
+        !(pf.stage === 'arrested' && pf.prosecutorDecision === 'investigate')) continue;
+    due.push(c);
+  }
+  if (due.length > 1) {
+    due.sort((a, b) => stageRank(a.police!.stage) - stageRank(b.police!.stage) ||
+      a.police!.nextReviewAt - b.police!.nextReviewAt || a.id - b.id);
+    if (due.length > 8) due.length = 8;
+  }
   for (const c of due) {
     const f = c.police!; f.nextReviewAt = now + 60;
     if (terminal(w, c)) { f.stage = 'closed'; continue; }
     const reportedAt = c.reportedAt ?? f.openedAt;
     if (now - reportedAt < 30) { f.nextReviewAt = reportedAt + 30; continue; }
-    if (f.stage === 'cold' && now - f.lastLeadAt > 2 * FULL_DAY_MINUTES) continue;
+    if (f.stage === 'cold') {
+      const severity = ORDERS[c.kind as OrderType]?.severity ?? 8;
+      const archiveAfter = (severity <= 5 || c.leadOnly) ? MINOR_COLD_ARCHIVE_MINUTES : MAJOR_COLD_ARCHIVE_MINUTES;
+      if (now - f.lastLeadAt >= archiveAfter && !caseHasWarrant(w, c)) {
+        f.stage = 'closed';
+        continue;
+      }
+      if (now - f.lastLeadAt > 2 * FULL_DAY_MINUTES) {
+        f.nextReviewAt = now + COLD_CASE_BACKOFF_MINUTES;
+        continue;
+      }
+    }
     refreshCaseIdentity(w, c);
+    // Repeat brazen daytime extortion complaints naming the same suspect corroborate one another.
+    if (c.kind === 'extort' && f.suspectId != null && f.identityConfidence >= 60) {
+      const repeatNote = `Corroborated repeat extortion complaints against suspect ${f.suspectId}`;
+      if (!f.evidence.some((e) => e.note === repeatNote)) {
+        let otherComplaints = 0;
+        for (let i = w.crimes.length - 1; i >= 0 && otherComplaints < 2; i--) {
+          const other = w.crimes[i];
+          if (other.id === c.id || !other.reported || other.kind !== 'extort' || !other.police) continue;
+          if (now - other.police.openedAt > 7 * FULL_DAY_MINUTES) continue;
+          const namesSame = other.police.suspectId === f.suspectId ||
+            other.police.statements.some((s) => s.reportedAt != null && s.reportedAt <= now && !s.withdrawn && s.suspectId === f.suspectId);
+          if (namesSame) otherComplaints++;
+        }
+        if (otherComplaints >= 2) {
+          addCaseEvidence(w, c, {
+            kind: 'informant',
+            strength: 16,
+            personId: f.suspectId,
+            collectedAt: now,
+            note: repeatNote,
+          });
+          refreshCaseIdentity(w, c);
+        }
+      }
+    }
     const strength = caseEvidenceStrength(w, c);
     const investigator = c.investigatorId == null ? undefined : w.people[c.investigatorId];
     if (investigator && investigator.status !== 'active') { delete c.investigatorId; c.investigatorKnown = false; f.disclosureKnown = false; }
@@ -462,7 +530,7 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
     if (f.warrantExpiresAt != null && now >= f.warrantExpiresAt) {
       const issued = f.warrantAt ?? f.openedAt;
       delete f.warrantAt; delete f.warrantExpiresAt;
-      if (f.lastLeadAt <= issued) { f.stage = 'cold'; f.coldAt = now; continue; }
+      if (f.lastLeadAt <= issued) { f.stage = 'cold'; f.coldAt = now; f.nextReviewAt = now + COLD_CASE_BACKOFF_MINUTES; continue; }
     }
     const detained = f.stage === 'arrested';
     if (!detained && f.identityConfidence >= 65 && strength >= 45) {
@@ -488,7 +556,9 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
       delete f.warrantAt; delete f.warrantExpiresAt;
       f.stage = f.identityConfidence >= 65 ? 'identified' : 'investigating';
     }
-    if (!detained && now - f.lastLeadAt > 2 * FULL_DAY_MINUTES && !caseHasWarrant(w, c)) { f.stage = 'cold'; f.coldAt = now; continue; }
+    if (!detained && now - f.lastLeadAt > 2 * FULL_DAY_MINUTES && !caseHasWarrant(w, c)) {
+      f.stage = 'cold'; f.coldAt = now; f.nextReviewAt = now + COLD_CASE_BACKOFF_MINUTES; continue;
+    }
     // A last known location ages; it is never replaced by the suspect's real
     // hidden position. Searching the stale address can simply fail.
     if (f.lastSeenAt != null && now - f.lastSeenAt > KNOWN_POSITION_MINUTES) delete f.lastKnownBuildingId;

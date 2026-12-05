@@ -118,10 +118,45 @@ function liveryLuminance(map: THREE.Texture | null): number {
   } catch { return fallbackLum; }
 }
 
-/** Load and normalise the tram, or null when it cannot be had (the procedural car stays). */
+let cachedTramTemplatePromise: Promise<TramModel | null> | null = null;
+
+function cloneTramModelFromTemplate(template: TramModel): TramModel {
+  const geometries = template.parts.map((p) => p.geometry.clone());
+  const textures = new Set<THREE.Texture>();
+  const materials = template.parts.map((p) => {
+    const src = p.material as THREE.MeshStandardMaterial;
+    const mat = src.clone();
+    mat.onBeforeCompile = src.onBeforeCompile;
+    mat.customProgramCacheKey = src.customProgramCacheKey;
+    if (src.map) {
+      const clonedTex = src.map.clone();
+      clonedTex.needsUpdate = true;
+      mat.map = clonedTex;
+      textures.add(clonedTex);
+    }
+    return mat;
+  });
+  return {
+    parts: geometries.map((geometry, i) => ({ geometry, material: materials[i] })),
+    release() {
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      textures.forEach((t) => t.dispose());
+    },
+  };
+}
+
+/** Load and normalise the tram once per session, returning an independently releasable clone. */
 export async function loadTramModel(): Promise<TramModel | null> {
-  try {
-    const gltf = await new GLTFLoader().loadAsync(TRAM_MODEL_URL);
-    return prepareTramModel(gltf.scene);
-  } catch { return null; }
+  if (!cachedTramTemplatePromise) {
+    cachedTramTemplatePromise = new GLTFLoader()
+      .loadAsync(TRAM_MODEL_URL)
+      .then((gltf) => prepareTramModel(gltf.scene))
+      .catch(() => {
+        cachedTramTemplatePromise = null;
+        return null;
+      });
+  }
+  const template = await cachedTramTemplatePromise;
+  return template ? cloneTramModelFromTemplate(template) : null;
 }

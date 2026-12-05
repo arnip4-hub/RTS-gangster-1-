@@ -3,13 +3,16 @@ import { hoodPayDemand } from '../citygen';
 import { MAX_TEAM_SIZE, MAX_TEAMS } from '../constants';
 import { disbandTeam, killPerson, nearestOffice, promoteToLieutenant } from '../execution';
 import { payCash } from '../finances';
-import { setDestination } from '../movement';
+import { clearDestination, setDestination } from '../movement';
 import { originalStartingWage, specialistAskingWage } from '../originalWages';
 import { reclaimStaffVehicle } from '../specialists';
+import { cancelSpecialistVisits } from '../specialistJobs';
+import { leaveStreetBuilding } from '../streetBuilding';
 import { defect } from '../systems/economy';
 import { rememberAccountantTax } from '../systems/taxes';
+import { alight } from '../transport';
 import type { ID, Person, WorldState } from '../types';
-import { teamsOf } from '../world';
+import { buildingDoor, teamsOf } from '../world';
 import { reestimateTeamOrders } from './ordersApi';
 import { fail, ok, type ApiResult } from './types';
 
@@ -155,9 +158,28 @@ export function hireRecruit(
       reclaimStaffVehicle(w, gang, p.role);
       const old = w.people[existing];
       if (old) {
+        cancelSpecialistVisits(w, old.id);
+        leaveStreetBuilding(w, old);
+        if (old.buildingId != null) {
+          const b = w.buildings[old.buildingId];
+          if (b && old.status === 'active') old.pos = buildingDoor(w, b);
+          old.buildingId = null;
+        }
+        old.streetOrder = null;
+        old.orderId = null;
+        delete old.resumeOrderId;
+        alight(w, old);
+        clearDestination(old);
+        if (gang.prisonIntel) {
+          for (const [k, intel] of Object.entries(gang.prisonIntel)) {
+            if (intel.sourceId === old.id) delete gang.prisonIntel[Number(k)];
+          }
+          if (!Object.keys(gang.prisonIntel).length) delete gang.prisonIntel;
+        }
         old.gangId = null;
         opinionSet(old, gangId, (old.opinion[gangId] ?? 0) - 25, LEFT_GANG);
       }
+      gang[slot] = null;
     }
     gang[slot] = p.id;
     p.gangId = gangId;

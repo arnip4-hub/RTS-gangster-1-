@@ -1029,13 +1029,13 @@ export const useGame = create<GameState>((set, get) => ({
   },
   clearToast: () => set({ toast: null }),
   dismissAlert: (id) => {
-    const { dismissedAlertIds } = get();
-    if (!dismissedAlertIds.includes(id)) {
-      set({ dismissedAlertIds: [...dismissedAlertIds, id] });
+    const { sim, dismissedAlertIds } = get();
+    if (!dismissedAlertIds.includes(id) || dismissedAlertIds.length > 200) {
+      set({ dismissedAlertIds: pruneAlertIds(dismissedAlertIds, sim?.world, id) });
     }
   },
   focusAlert: (id) => {
-    const { sim, readAlertIds } = get();
+    const { sim, readAlertIds, dismissedAlertIds } = get();
     if (!sim) return false;
     const msg = sim.world.messages.find((m) => m.id === id);
     if (!msg) return false;
@@ -1047,7 +1047,8 @@ export const useGame = create<GameState>((set, get) => ({
       weekPlanOpen: false,
       planningView: 'city',
       cameraRequest: { x: target.x, y: target.y, zoom: VIEW_ZOOM.street },
-      readAlertIds: readAlertIds.includes(id) ? readAlertIds : [...readAlertIds, id],
+      readAlertIds: pruneAlertIds(readAlertIds, sim.world, id),
+      ...(dismissedAlertIds.length > 200 ? { dismissedAlertIds: pruneAlertIds(dismissedAlertIds, sim.world) } : {}),
       ...(target.buildingId != null
         ? { selectedBuildingId: target.buildingId }
         : target.personId != null
@@ -1120,6 +1121,13 @@ export const useGame = create<GameState>((set, get) => ({
     if (res) get().notify(res);
   },
 }));
+
+function pruneAlertIds(ids: readonly ID[], w: WorldState | undefined, addId?: ID): ID[] {
+  const live = w ? new Set(w.messages.map((m) => m.id)) : null;
+  const filtered = live ? ids.filter((id) => live.has(id)) : [...ids];
+  if (addId != null && !filtered.includes(addId)) filtered.push(addId);
+  return filtered.length > 200 ? filtered.slice(filtered.length - 200) : filtered;
+}
 
 /** Longest name a manual save may have (the disk store allows 200). */
 export const SAVE_NAME_MAX = 60;

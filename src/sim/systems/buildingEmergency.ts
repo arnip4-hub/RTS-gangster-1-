@@ -21,24 +21,46 @@ import { recordPoliceObservation } from '../policeCases';
  * night; those stamps still describe the same journey after Monday midnight. */
 export function carryBuildingEmergencies(w: WorldState, oldWeek: number, minutes: number): void {
   for (const p of peopleList(w)) {
-    if (p.status !== 'active') continue;
+    if (p.status !== 'active') {
+      delete p.emergencyResponse;
+      delete p.shockReaction;
+      continue;
+    }
     const escape = p.burningEscape;
     if (escape?.week === oldWeek) {
       escape.week = w.week;
-      escape.startMinute -= minutes;
+      escape.startMinute = Math.max(-minutes, escape.startMinute - minutes);
     }
     const response = p.emergencyResponse;
     if (response?.week === oldWeek) {
-      response.week = w.week;
-      response.startMinute -= minutes;
-      response.untilMinute -= minutes;
-      if (response.arrivedMinute != null) response.arrivedMinute -= minutes;
+      if (response.startMinute - minutes < -minutes) {
+        p.inVehicle = false;
+        const home = response.homeBuildingId != null ? w.buildings[response.homeBuildingId] : undefined;
+        if (home && home.state !== 'destroyed') {
+          clearDestination(p);
+          p.buildingId = home.id;
+          p.pos = { ...w.lots[home.lotId].center };
+        } else if (!p.streetOrder && p.orderId == null) {
+          setDestination(w, p, response.home);
+        }
+        delete p.emergencyResponse;
+      } else {
+        response.week = w.week;
+        response.startMinute -= minutes;
+        response.untilMinute -= minutes;
+        if (response.arrivedMinute != null) response.arrivedMinute -= minutes;
+      }
     }
     const shock = p.shockReaction;
     if (shock?.week === oldWeek) {
-      shock.week = w.week;
-      shock.startMinute -= minutes;
-      shock.untilMinute -= minutes;
+      if (shock.startMinute - minutes < -minutes) {
+        delete p.shockReaction;
+        if (shock.resume && !p.streetOrder && p.orderId == null) setDestination(w, p, shock.resume);
+      } else {
+        shock.week = w.week;
+        shock.startMinute -= minutes;
+        shock.untilMinute -= minutes;
+      }
     }
   }
 }
@@ -101,16 +123,16 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
       clearDestination(p);
     });
   }
-  // Reuse existing people. Only create the bounded municipal fire crew once.
-  const firemen=peopleList(w).filter(p=>p.role==='firefighter'&&p.status==='active');
+  // Reuse existing people. Keep total municipal fire crew bounded even if one is temporarily incapacitated.
+  const allLivingFiremen=peopleList(w).filter(p=>p.role==='firefighter'&&p.status!=='dead');
+  const firemen=allLivingFiremen.filter(p=>p.status==='active');
   const station=findNearestFireStation(w,pavement,b.id);
   const firehouse=station?buildingDoor(w,station):{x:r.x-1.6,y:r.y-1.6};
-  if(firemen.length<2){
-    while(firemen.length<2){
-      const created=createPerson(w,rng,'firefighter',firehouse,{female:false});
-      if(station)created.buildingId=station.id;
-      firemen.push(created);
-    }
+  while(firemen.length<2&&allLivingFiremen.length<4){
+    const created=createPerson(w,rng,'firefighter',firehouse,{female:false});
+    if(station)created.buildingId=station.id;
+    allLivingFiremen.push(created);
+    firemen.push(created);
   }
   const available=(p:Person)=>p.status==='active'&&!p.emergencyResponse&&!p.policeTask&&p.burningEscape?.week!==w.week&&
     !p.streetOrder&&p.orderId==null&&!p.inVehicle;
@@ -212,7 +234,7 @@ export function settleBurningEscapes(w:WorldState,rng:Rng):void{
 
 function fireEngineCrewMembers(w: WorldState, leadId: ID): Person[] {
   const out: Person[] = [];
-  for (const q of Object.values(w.people)) {
+  for (const q of peopleList(w)) {
     if (
       q.status === 'active' &&
       q.emergencyResponse?.week === w.week &&
@@ -275,7 +297,7 @@ function beginFireEngineReturn(w: WorldState, lead: Person): void {
 export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):void{
   const secs = (seconds: number) => seconds * minuteRate();
   const traffic=trafficContext(w);
-  for(const p of Object.values(w.people)){
+  for(const p of peopleList(w)){
     const shock=p.shockReaction;
     if(shock){
       if(shock.week!==w.week||p.status!=='active'||w.minute>=shock.untilMinute){
@@ -291,9 +313,25 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
     const response=p.emergencyResponse;
     if(!response)continue;
     if(response.week!==w.week||p.status!=='active'||p.streetOrder||p.orderId!=null){
+      const wasInVehicle=p.inVehicle;
+      if(response.vehicleKind==='fireEngine'&&response.leadResponderId===p.id){
+        const mate=peopleList(w).find(q=>q.id!==p.id&&q.status==='active'&&
+          q.emergencyResponse?.week===w.week&&q.emergencyResponse.vehicleKind==='fireEngine'&&
+          q.emergencyResponse.leadResponderId===p.id);
+        if(mate?.emergencyResponse){
+          mate.emergencyResponse.leadResponderId=mate.id;
+          mate.inVehicle=wasInVehicle;
+          if(wasInVehicle){
+            mate.pos={...p.pos};
+            mate.dest=p.dest?{...p.dest}:null;
+            mate.path=p.path.map(pt=>({...pt}));
+          }
+        }
+      }
       p.inVehicle=false;
       // A responder the week (not an order) relieved still returns home.
       if(p.status==='active'&&!p.streetOrder&&p.orderId==null)setDestination(w,p,response.home);
+      else if(p.status!=='active')clearDestination(p);
       delete p.emergencyResponse;continue;
     }
 

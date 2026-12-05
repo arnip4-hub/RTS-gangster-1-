@@ -96,6 +96,13 @@ interface CoasterSirenNode {
   rotorLevel: number;
 }
 
+interface FireBellBus {
+  inputGain: GainNode;
+  panner: StereoPannerNode;
+  drySend: GainNode;
+  wetSend: GainNode;
+}
+
 interface EngineProfile {
   baseHz: number;
   spanHz: number;
@@ -210,6 +217,8 @@ export class VehicleAudioPool {
   private slots: EngineSlot[] = [];
   private tram: TramSlot | null = null;
   private siren: CoasterSirenNode | null = null;
+  private fireBellBus: FireBellBus | null = null;
+  private activeFireBellStops = new Set<() => void>();
   private activeCount = 0;
   private lastSirenPan = 0;
   private lastSirenGain = 0;
@@ -425,6 +434,37 @@ export class VehicleAudioPool {
     return this.siren;
   }
 
+  private ensureFireBellBus(rig: StreetRigEndpoints): FireBellBus {
+    if (this.fireBellBus && this.ctx === rig.ctx) return this.fireBellBus;
+    if (this.ctx && this.ctx !== rig.ctx) this.dispose();
+    this.ctx = rig.ctx;
+    const now = rig.ctx.currentTime;
+
+    const inputGain = rig.ctx.createGain();
+    inputGain.gain.setValueAtTime(1, now);
+    const panner = rig.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(0, now);
+
+    const drySend = rig.ctx.createGain();
+    drySend.gain.value = 0.78;
+    const wetSend = rig.ctx.createGain();
+    wetSend.gain.value = 0.44;
+
+    inputGain.connect(panner);
+    panner.connect(drySend).connect(rig.dry);
+    panner.connect(wetSend).connect(rig.wet);
+
+    this.fireBellBus = { inputGain, panner, drySend, wetSend };
+    return this.fireBellBus;
+  }
+
+  private stopActiveFireBellStrikes(): void {
+    for (const stop of this.activeFireBellStops) {
+      try { stop(); } catch { /* ignore */ }
+    }
+    this.activeFireBellStops.clear();
+  }
+
   updateVehicles(
     rig: StreetRigEndpoints,
     vehicles: readonly VehicleVoiceInput[],
@@ -591,6 +631,10 @@ export class VehicleAudioPool {
   ): void {
     const step = Math.max(0, Math.min(0.12, dt));
     if (!target || !running || fast || target.gain < 0.01) {
+      if (this.fireBellBus && (!running || fast)) {
+        this.fireBellBus.inputGain.gain.setTargetAtTime(0, rig.ctx.currentTime, 0.015);
+        this.stopActiveFireBellStrikes();
+      }
       this.lastFireBellGain = 0;
       this.fireBellTimer = 0;
       this.fireBellAccent = false;
@@ -604,10 +648,15 @@ export class VehicleAudioPool {
     this.lastFireBellPan = pan;
     this.lastFireBellGain = gain;
 
+    const bus = this.ensureFireBellBus(rig);
+    const now = rig.ctx.currentTime;
+    bus.inputGain.gain.setTargetAtTime(1, now, 0.015);
+    bus.panner.pan.setTargetAtTime(pan, now, 0.05);
+
     if (!wasActive) {
       this.fireBellTimer = 0;
       this.fireBellAccent = true;
-      this.triggerSpatialFireBellClang(rig, gain, pan, doppler, true);
+      this.triggerSpatialFireBellClang(rig, bus, gain, doppler, true);
       return;
     }
 
@@ -617,31 +666,23 @@ export class VehicleAudioPool {
     if (this.fireBellTimer >= interval) {
       this.fireBellTimer = Math.min(this.fireBellTimer - interval, 0.06);
       this.fireBellAccent = !this.fireBellAccent;
-      this.triggerSpatialFireBellClang(rig, gain, pan, doppler, this.fireBellAccent);
+      this.triggerSpatialFireBellClang(rig, bus, gain, doppler, this.fireBellAccent);
     }
   }
 
   private triggerSpatialFireBellClang(
     rig: StreetRigEndpoints,
+    bus: FireBellBus,
     gain: number,
-    pan: number,
     doppler: number,
     accent: boolean,
   ): void {
-    const g = rig.ctx.createGain();
-    g.gain.value = 1;
-    const panner = rig.ctx.createStereoPanner();
-    panner.pan.value = pan;
-    const drySend = rig.ctx.createGain();
-    const wetSend = rig.ctx.createGain();
-    drySend.gain.value = 0.78;
-    wetSend.gain.value = 0.44;
-    g.connect(panner);
-    panner.connect(drySend).connect(rig.dry);
-    panner.connect(wetSend).connect(rig.wet);
     const noiseOffset = ((this.fireBellStrikes * 0.173) % 0.9);
     this.fireBellStrikes++;
-    synthesizeFireBellClang(rig, g, gain, doppler, accent, noiseOffset);
+    const stopStrike = synthesizeFireBellClang(rig, bus.inputGain, gain, doppler, accent, noiseOffset, () => {
+      this.activeFireBellStops.delete(stopStrike);
+    });
+    this.activeFireBellStops.add(stopStrike);
   }
 
   dispose(): void {
@@ -677,6 +718,15 @@ export class VehicleAudioPool {
       try { this.siren.wetSend.disconnect(); } catch { /* already disconnected */ }
       this.siren = null;
     }
+
+    this.stopActiveFireBellStrikes();
+    if (this.fireBellBus) {
+      try { this.fireBellBus.inputGain.disconnect(); } catch { /* already disconnected */ }
+      try { this.fireBellBus.panner.disconnect(); } catch { /* already disconnected */ }
+      try { this.fireBellBus.drySend.disconnect(); } catch { /* already disconnected */ }
+      try { this.fireBellBus.wetSend.disconnect(); } catch { /* already disconnected */ }
+      this.fireBellBus = null;
+    }
     this.lastSirenGain = 0;
     this.lastSirenPan = 0;
     this.lastFireBellGain = 0;
@@ -691,7 +741,7 @@ export class VehicleAudioPool {
  * Procedural fallback for `streetSound.carSpeed`: punchy 1920s throttle rev
  * plus brief rubber-on-stone tire scrub for drive-bys and rapid departures.
  */
-export function synthesizeCarSpeed(rig: StreetRigEndpoints, dest: AudioNode, gain: number): void {
+export function synthesizeCarSpeed(rig: StreetRigEndpoints, dest: AudioNode, gain: number, onDone?: () => void): () => void {
   const now = rig.ctx.currentTime;
   const dur = 0.92;
 
@@ -739,14 +789,32 @@ export function synthesizeCarSpeed(rig: StreetRigEndpoints, dest: AudioNode, gai
   scrub.connect(scrubFilter).connect(scrubGain).connect(dest);
   scrub.start(now + 0.04, Math.random() * 0.8);
   scrub.stop(now + 0.35);
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      try { osc1.stop(); } catch { /* ignore */ }
+      try { osc2.stop(); } catch { /* ignore */ }
+      try { scrub.stop(); } catch { /* ignore */ }
+    }
+    try { env.disconnect(); } catch { /* ignore */ }
+    try { scrubGain.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  osc1.onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /**
  * Crisp synthesized double brass streetcar bell (`ding-ding!`):
  * inharmonic FM bell pair around 1150 Hz / 2770 Hz with ~0.20s spacing.
  */
-export function synthesizeTramBell(rig: StreetRigEndpoints, dest: AudioNode, gain: number): void {
+export function synthesizeTramBell(rig: StreetRigEndpoints, dest: AudioNode, gain: number, onDone?: () => void): () => void {
   const base = rig.ctx.currentTime;
+  const stoppers: (() => void)[] = [];
+  let lastCarrier: OscillatorNode | null = null;
   for (let strike = 0; strike < 2; strike++) {
     const at = base + strike * 0.2;
     const carrier = rig.ctx.createOscillator();
@@ -787,14 +855,31 @@ export function synthesizeTramBell(rig: StreetRigEndpoints, dest: AudioNode, gai
     mod.stop(at + 0.48);
     carrier.stop(at + 0.48);
     partial.stop(at + 0.2);
+    lastCarrier = carrier;
+    stoppers.push(() => {
+      try { mod.stop(); } catch { /* ignore */ }
+      try { carrier.stop(); } catch { /* ignore */ }
+      try { partial.stop(); } catch { /* ignore */ }
+      try { env.disconnect(); } catch { /* ignore */ }
+    });
   }
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const fn of stoppers) fn();
+    void forceStop;
+    onDone?.();
+  };
+  if (lastCarrier) lastCarrier.onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /**
  * Authentic 1920s dual-pea brass police whistle (~2850 Hz + ~3020 Hz
  * modulated pea trill, 0.35s) routed into the street voice/reverb.
  */
-export function synthesizePoliceWhistle(rig: StreetRigEndpoints, dest: AudioNode, gain: number): void {
+export function synthesizePoliceWhistle(rig: StreetRigEndpoints, dest: AudioNode, gain: number, onDone?: () => void): () => void {
   const now = rig.ctx.currentTime;
   const dur = 0.35;
 
@@ -853,13 +938,29 @@ export function synthesizePoliceWhistle(rig: StreetRigEndpoints, dest: AudioNode
   peaA.stop(now + dur + 0.03);
   peaB.stop(now + dur + 0.03);
   breath.stop(now + dur + 0.03);
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      try { trill.stop(); } catch { /* ignore */ }
+      try { peaA.stop(); } catch { /* ignore */ }
+      try { peaB.stop(); } catch { /* ignore */ }
+      try { breath.stop(); } catch { /* ignore */ }
+    }
+    try { env.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  peaA.onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /**
  * One-shot mechanical coaster siren fallback (1.3s wind-up + 2.6s coast-down)
  * when `streetSound.siren(gain, pan)` is triggered without an external MP3.
  */
-export function synthesizeCoasterSirenOneShot(rig: StreetRigEndpoints, dest: AudioNode, gain: number): void {
+export function synthesizeCoasterSirenOneShot(rig: StreetRigEndpoints, dest: AudioNode, gain: number, onDone?: () => void): () => void {
   const now = rig.ctx.currentTime;
   const windUp = 1.3;
   const coastDown = 2.6;
@@ -899,6 +1000,20 @@ export function synthesizeCoasterSirenOneShot(rig: StreetRigEndpoints, dest: Aud
   rotorB.start(now);
   rotorA.stop(now + total + 0.05);
   rotorB.stop(now + total + 0.05);
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      try { rotorA.stop(); } catch { /* ignore */ }
+      try { rotorB.stop(); } catch { /* ignore */ }
+    }
+    try { env.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  rotorA.onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /**
@@ -913,7 +1028,8 @@ export function synthesizeFireBellClang(
   doppler = 1,
   accent = true,
   noiseOffset = 0.1,
-): void {
+  onDone?: () => void,
+): () => void {
   const now = rig.ctx.currentTime;
   const dur = accent ? 0.36 : 0.31;
   const pitch = Math.max(0.88, Math.min(1.14, doppler)) * (accent ? 1 : 1.008);
@@ -982,4 +1098,31 @@ export function synthesizeFireBellClang(
   mid.stop(now + dur + 0.02);
   ring.stop(now + dur * 0.6 + 0.02);
   clapper.stop(now + 0.03);
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      try { fmMod.stop(); } catch { /* ignore */ }
+      try { fund.stop(); } catch { /* ignore */ }
+      try { mid.stop(); } catch { /* ignore */ }
+      try { ring.stop(); } catch { /* ignore */ }
+      try { clapper.stop(); } catch { /* ignore */ }
+    }
+    try { clapperGain.disconnect(); } catch { /* ignore */ }
+    try { clapperFilter.disconnect(); } catch { /* ignore */ }
+    try { fmDepth.disconnect(); } catch { /* ignore */ }
+    try { fundGain.disconnect(); } catch { /* ignore */ }
+    try { midGain.disconnect(); } catch { /* ignore */ }
+    try { ringGain.disconnect(); } catch { /* ignore */ }
+    try { env.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  clapper.onended = () => {
+    try { clapperGain.disconnect(); } catch { /* ignore */ }
+    try { clapperFilter.disconnect(); } catch { /* ignore */ }
+  };
+  fund.onended = () => cleanup(false);
+  return () => cleanup(true);
 }

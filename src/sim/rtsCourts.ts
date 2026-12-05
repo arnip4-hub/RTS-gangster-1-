@@ -247,8 +247,13 @@ function reviewAppeal(w: WorldState, rng: Rng, court: CourtCase, defendant: Pers
     court.appealDecision = 'overturned';
     if (gang.isPlayer) {
       addMessage(w, 'police', `${defendant.name}'s appeal overturned the conviction; he is free.`);
-      addNews(w, { section: 'law', headline: 'CONVICTION OVERTURNED', body: `${defendant.name} was released after an appeal exposed weaknesses in the case.`, gangId: gang.id });
     }
+    addNews(w, {
+      section: 'law',
+      headline: 'CONVICTION OVERTURNED',
+      body: `${defendant.name} was released after an appeal exposed weaknesses in the case.`,
+      gangId: gang.id,
+    });
   } else {
     court.status = 'convicted'; court.appealDecision = 'upheld';
     court.reviewAt = now + 7 * FULL_DAY_MINUTES;
@@ -311,14 +316,23 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
       court.strength = caseEvidenceStrength(w, source, court);
     }
     if (source?.police && (source.police.suspectId !== defendant.id || source.police.identityConfidence < RTS_IDENTITY_THRESHOLD || court.strength < 25)) {
+      const witnessCollapse = (court.bribedWitnessIds?.length ?? 0) + (court.silencedWitnessIds?.length ?? 0) > 0;
       closeCase(w, court, 'dismissed');
       if (gang.isPlayer) addMessage(w, 'police', `${defendant.name}'s case collapsed after its evidence was reviewed.`);
+      if (witnessCollapse) {
+        addNews(w, {
+          section: 'law',
+          headline: 'PROSECUTION CASE COLLAPSES',
+          body: `Charges against ${defendant.name} were dropped after key witnesses declined to testify.`,
+          gangId: gang.id,
+        });
+      }
       continue;
     }
     if (now < (court.trialAt ?? now + FULL_DAY_MINUTES)) { court.status = 'onTrial'; continue; }
     const lawyer = availableSpecialist(w, gang, 'lawyer');
     const lawyerBusy = !!lawyer && Object.values(w.specialistJobs ?? {}).some(j =>
-      j.actorId === lawyer.id && specialistJobActive(j));
+      j.actorId === lawyer.id && specialistJobActive(j) && !j.paused);
     if (lawyer && lawyerBusy) {
       court.trialAt = now + 60;
       court.status = 'onTrial';

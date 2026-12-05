@@ -182,6 +182,7 @@ export function leaveVehicle(w: WorldState, gangId: ID, personId: ID): ApiResult
 }
 
 export function clearStreetOrder(w: WorldState, personIds: ID[]): ApiResult {
+  const clearedSet = new Set(personIds);
   for (const id of personIds) {
     const p = w.people[id];
     if (!p?.streetOrder) continue;
@@ -190,16 +191,21 @@ export function clearStreetOrder(w: WorldState, personIds: ID[]): ApiResult {
     delete p.sprintLeg;
     p.streetOrder = null;
     clearDestination(p);
-    const car = p.inVehicle && p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
-    if (car?.driverId === p.id) for (const other of car.occupantIds.map(o => w.people[o]).filter(Boolean))
-      if (other.id !== p.id && other.streetOrder) {
-        alight(w, other);
-        if (other.streetOrder.pos && ['goTo', 'guard', 'patrol'].includes(other.streetOrder.type)) {
-          setDestination(w, other, other.streetOrder.pos);
-        } else if (other.streetOrder.type === 'enterBuilding' && other.streetOrder.buildingId != null && w.buildings[other.streetOrder.buildingId]) {
-          setDestination(w, other, buildingDoor(w, w.buildings[other.streetOrder.buildingId]));
+    const car = p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
+    const wasSeatedDriver = car?.driverId === p.id && p.inVehicle;
+    if (p.vehicleKey || p.inVehicle) alight(w, p);
+    if (wasSeatedDriver && car) {
+      for (const other of [...car.occupantIds].map(o => w.people[o]).filter(Boolean)) {
+        if (!clearedSet.has(other.id) && other.streetOrder) {
+          alight(w, other);
+          if (other.streetOrder.pos && ['goTo', 'guard', 'patrol'].includes(other.streetOrder.type)) {
+            setDestination(w, other, other.streetOrder.pos);
+          } else if (other.streetOrder.type === 'enterBuilding' && other.streetOrder.buildingId != null && w.buildings[other.streetOrder.buildingId]) {
+            setDestination(w, other, buildingDoor(w, w.buildings[other.streetOrder.buildingId]));
+          }
         }
       }
+    }
   }
   return ok();
 }

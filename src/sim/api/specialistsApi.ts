@@ -4,7 +4,7 @@ import { cityBlockAt } from '../cityLayout';
 import { CELL, GO_STRAIGHT_ASSETS, VEHICLES } from '../constants';
 import { payCash } from '../finances';
 import { quitGangPayroll } from '../payrollMark';
-import { queueAuditTour, queueSpecialistJob, type AuditTourTargets } from '../specialistJobs';
+import { queueAuditTour, queueCrimeInquiry, queueSpecialistJob, type AuditTourTargets } from '../specialistJobs';
 import { availableSpecialist, reclaimStaffVehicle } from '../specialists';
 import { campaignWeeklyCost, enterElection, officeEntryCheck, withdrawFromElection } from '../systems/politics';
 import { removeFleetVehicle } from '../transport';
@@ -26,6 +26,10 @@ export function orderAuditTour(w: WorldState, gangId: ID, targets: AuditTourTarg
 
 export function orderAudit(w: WorldState, gangId: ID, targetPersonId: ID): ApiResult {
   return queueSpecialistJob(w, gangId, 'audit', targetPersonId);
+}
+
+export function orderCrimeInquiry(w: WorldState, gangId: ID, crimeId: ID): ApiResult {
+  return queueCrimeInquiry(w, gangId, crimeId);
 }
 
 export function bribeOfficial(w: WorldState, gangId: ID, personId: ID): ApiResult {

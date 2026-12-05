@@ -346,7 +346,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     if (p.retainerShort != null && (typeof p.retainerShort !== 'boolean' || p.role !== 'police' || p.employedBy == null))
       throw Error('Save has an invalid retainer flag.');
     const e=p.burningEscape,r=p.emergencyResponse,s=p.shockReaction;
-    const earliest = (week: number) => week === w.week ? -weekDuration(w) : 0;
+    const earliest = (week: number) => week > 1 ? -weekDuration(w) : 0;
     if(e&&(!Number.isInteger(e.week)||e.week<1||e.week>w.week||!w.buildings[e.buildingId]||e.startMinute<earliest(e.week)))throw Error('Save has an invalid burning escape.');
     if(r&&(!Number.isInteger(r.week)||r.week<1||r.week>w.week||r.buildingId!=null&&!w.buildings[r.buildingId]||r.startMinute<earliest(r.week)||r.untilMinute<=r.startMinute||r.homeBuildingId!=null&&!w.buildings[r.homeBuildingId]||r.crimeId!=null&&!w.crimes.some(c=>c.id===r.crimeId)))throw Error('Save has an invalid emergency response.');
     if(s&&(!Number.isInteger(s.week)||s.week<1||s.week>w.week||!w.people[s.victimId]||s.startMinute<earliest(s.week)||s.untilMinute<=s.startMinute))throw Error('Save has an invalid shock reaction.');
@@ -405,9 +405,11 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       r.declared > r.gross || r.withheld < 0 || r.skimRate < 0 || r.skimRate > 1 ||
       (r.scope === 'premise' ? r.buildingId == null || !w.buildings[r.buildingId] || key !== `building:${r.buildingId}` : r.buildingId != null || key !== `person:${r.targetPersonId}`)) throw Error('Save has an invalid audit record.');
   }
-  for (const [key, t] of Object.entries(w.auditTakings ?? {})) {
-    if (!w.people[t.targetPersonId] || t.week < 1 || t.week > w.week || t.declared > t.gross ||
-      !(key === `person:${t.targetPersonId}` || (key.startsWith('building:') && w.buildings[Number(key.slice(9))]))) throw Error('Save has invalid scoped audit takings.');
+  for (const table of [w.auditTakings, w.prevAuditTakings]) {
+    for (const [key, t] of Object.entries(table ?? {})) {
+      if (!w.people[t.targetPersonId] || t.week < 1 || t.week > w.week || t.declared > t.gross ||
+        !(key === `person:${t.targetPersonId}` || (key.startsWith('building:') && w.buildings[Number(key.slice(9))]))) throw Error('Save has invalid scoped audit takings.');
+    }
   }
   for (const [id, t] of Object.entries(w.personTakings ?? {})) {
     // Businesses can run at a loss; skimming still cannot increase what is handed over.

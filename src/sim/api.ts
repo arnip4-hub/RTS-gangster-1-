@@ -70,6 +70,7 @@ export {
   fileCourtAppeal,
   orderAudit,
   orderAuditTour,
+  orderCrimeInquiry,
   policeTourCapacity,
   setGoStraight,
   setRunForOffice,

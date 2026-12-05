@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import type { TextureOwner } from './textureOwnership';
 
 /**
  * A shopfront the FBI has closed: planks nailed across the ground floor and a
  * government notice (TODO §4). Drawn over the frontage plane (unit width,
  * origin at the bottom centre), slightly pulled toward the camera.
  */
-export function closedFrontMaterial(): THREE.MeshStandardMaterial {
+export function closedFrontMaterial(owner?: TextureOwner): THREE.MeshStandardMaterial {
   const w = 256, h = 128, canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext('2d')!;
@@ -29,6 +30,7 @@ export function closedFrontMaterial(): THREE.MeshStandardMaterial {
   ctx.font = '8px Georgia, serif'; ctx.fillText('BY ORDER OF THE', w / 2, h * .56); ctx.fillText('U.S. GOVERNMENT', w / 2, h * .64);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
+  owner?.own(map);
   return new THREE.MeshStandardMaterial({ map, transparent: true, alphaTest: .1, roughness: .9,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 }

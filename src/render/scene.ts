@@ -1093,6 +1093,7 @@ export class CityRenderer implements
         {
           responderList,
           vehicles: this.audioVehicles,
+          trams: this.landscape?.audioTrams,
           subMinute: this.subMinute,
           indoors: this.indoorsAudio,
         },

@@ -1,4 +1,5 @@
 import { campaignMinute } from './calendar';
+import { buildingList, peopleList } from './entityLists';
 import { buildingDoor, dist } from './world';
 import { parkingSpot, vehicleRoute } from './vehicleNavigation';
 import type { CrimeRecord, Person, Vec2, WorldState } from './types';
@@ -27,7 +28,7 @@ export function tickBodyRecovery(w: WorldState): void {
   let civilianReportsLeft = w.minute % 5 === 0 ? 8 : 0;
   let civilians: Person[] | undefined;
   let station: Vec2 | undefined;
-  for (const p of Object.values(w.people)) {
+  for (const p of peopleList(w)) {
     if (p.status !== 'dead' || !p.bodyRecovery || p.bodyRecovery.coveredAt != null) continue;
     const officer = officers.find(officer => officer.buildingId == null && dist(officer.pos, p.pos) <= COVER_RADIUS);
     if (!officer) {
@@ -35,7 +36,7 @@ export function tickBodyRecovery(w: WorldState): void {
       const existing = crimeForBody(w, p);
       if (existing?.reported || existing?.police?.statements.some(s => s.description?.startsWith('Found a body') &&
           !s.withdrawn && w.people[s.witnessId]?.status === 'active')) continue;
-      civilians ??= Object.values(w.people).filter(q => q.status === 'active' && q.buildingId == null &&
+      civilians ??= peopleList(w).filter(q => q.status === 'active' && q.buildingId == null &&
         !q.inVehicle && q.tram?.phase !== 'riding' && q.tramTrip?.phase !== 'riding' && BODY_DISCOVERERS.has(q.role));
       const discoverer = civilians.filter(q => dist(q.pos, p.pos) <= COVER_RADIUS && hasWitnessLineOfSight(w, q.pos, p.pos))
         .sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos) || a.id - b.id)[0];
@@ -52,7 +53,7 @@ export function tickBodyRecovery(w: WorldState): void {
     }
     reportDiscoveredBody(w, p, officer);
     station ??= (() => {
-      const policeHQ = Object.values(w.buildings).find(b => b.typeId === 'policeHQ' && b.state !== 'destroyed');
+      const policeHQ = buildingList(w).find(b => b.typeId === 'policeHQ' && b.state !== 'destroyed');
       return policeHQ ? buildingDoor(w, policeHQ) : officers[0].pos;
     })();
     const destination = parkingSpot(w, p.pos, []);

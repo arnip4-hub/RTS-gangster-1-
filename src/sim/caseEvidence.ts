@@ -1,5 +1,6 @@
 import { campaignMinute } from './calendar';
 import { ORDERS } from './constants';
+import { peopleList } from './entityLists';
 import type { CourtCase, CrimeRecord, ID, OrderType, PoliceEvidence, PoliceFile, WitnessStatement, WorldState } from './types';
 import { buildingDoor } from './world';
 
@@ -133,18 +134,29 @@ export function caseHasWarrant(w: WorldState, crime: CrimeRecord, personId?: ID)
     !['closed', 'charged', 'arrested'].includes(f.stage));
 }
 
+const wantedSigCache = new WeakMap<WorldState, { sig: string; nextId: number }>();
+
 /** The UI's wanted score is now a projection of issued, identified warrants.
  * An unreported event never marks a man, or the rest of his crew, as wanted. */
 export function refreshPoliceWanted(w: WorldState): void {
   const scores = new Map<ID, number>(), federal = new Set<ID>();
-  for (const c of w.crimes) {
+  for (let i = 0; i < w.crimes.length; i++) {
+    const c = w.crimes[i];
     if (!caseHasWarrant(w, c)) continue;
     const id = c.police!.suspectId!;
     const severity = ORDERS[c.kind as OrderType]?.severity ?? 8;
     scores.set(id, Math.max(scores.get(id) ?? 0, Math.min(100, 35 + severity * 5)));
     if (c.police!.agency === 'fbi') federal.add(id);
   }
-  for (const p of Object.values(w.people)) {
+  let sig = '';
+  if (scores.size > 0 || federal.size > 0) {
+    sig = `${[...scores.entries()].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v}`).join(',')}|${[...federal].sort((a, b) => a - b).join(',')}`;
+  }
+  const prev = wantedSigCache.get(w);
+  if (prev && prev.sig === sig && prev.nextId === w.nextId) return;
+  wantedSigCache.set(w, { sig, nextId: w.nextId });
+
+  for (const p of peopleList(w)) {
     if (p.gangId == null) continue;
     p.wanted = scores.get(p.id) ?? 0;
     if (federal.has(p.id)) p.fbiWarrant = true; else delete p.fbiWarrant;

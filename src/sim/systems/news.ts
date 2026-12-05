@@ -69,6 +69,16 @@ function writeNews(w: WorldState, since?: number): void {
     });
   }
 
+  const witnessTampering = thisWeek.filter((c) => c.kind === 'pressureWitness');
+  if (witnessTampering.length) {
+    addNews(w, {
+      section: 'law',
+      headline: 'WITNESS TAMPERING ALLEGED',
+      body: `Prosecutors are investigating ${witnessTampering.length === 1 ? 'a report' : `${witnessTampering.length} reports`} of intimidation directed at court witnesses.`,
+      gangId: witnessTampering[0].gangId,
+    });
+  }
+
   // ---- deaths
   const dead = peopleList(w).filter((p) => p.status === 'dead' &&
     (daily ? p.diedAt!=null && p.diedAt>since : p.diedWeek===w.week));

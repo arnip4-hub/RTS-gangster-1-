@@ -273,6 +273,8 @@ export interface Person {
     patrolReturning?: boolean;
     /** Sprint on foot for this direct street order. */
     running?: boolean;
+    /** Optional week-relative minute when an automated street order expires. */
+    untilMinute?: number;
   } | null;
   /** Absolute minute until which he counts as under fire (shot at, hit or not). */
   underFireUntil?: number;
@@ -781,8 +783,12 @@ export const DIPLOMACY_ORDER: DiplomacyLevel[] = [
   'war',
 ];
 
+export type AiDoctrine = 'syndicate' | 'enforcer' | 'bootlegger';
+
 export interface Gang {
   id: ID;
+  /** Strategic AI doctrine shaping legal, courtroom, audit, and street tactics. */
+  doctrine?: AiDoctrine;
   /** Newspaper milestones already printed for this gang (pressStories.ts). */
   pressMilestones?: string[];
   /** Original city, AI only: the 7-byte personality profile (aiStance.ts). */
@@ -808,6 +814,12 @@ export interface Gang {
   aiLastThreatId?: ID;
   /** Campaign minute of the last immediate emergency crew reaction (`notifyAiIncident`). */
   aiLastReactionAt?: number;
+  /** Campaign day index of the last daily administrative pass (`planGang`). */
+  aiLastAdminDay?: number;
+  /** Campaign minute of the last nocturnal hostile strike dispatched by `planIdleCrews`. */
+  aiLastNightAttackAt?: number;
+  /** Campaign minute of the last courthouse crime-file inquiry queued by the AI lawyer. */
+  aiLastInquiryAt?: number;
   cash: number;
   teamIds: ID[];
   poolIds: ID[];
@@ -1278,6 +1290,7 @@ export interface WorldState {
   /** Per-week accumulators the UI reads. */
   weekLog: string[];
   auditTakings?: Record<string, { week: number; gross: number; declared: number; targetPersonId: ID }>;
+  prevAuditTakings?: Record<string, { week: number; gross: number; declared: number; targetPersonId: ID }>;
   auditRecords?: Record<string, AuditRecord>;
 }
 

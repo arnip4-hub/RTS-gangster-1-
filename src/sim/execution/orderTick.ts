@@ -16,6 +16,7 @@ import {
 import { respondToBureauViolence } from '../bureauViolence';
 import { resetBusinessInvestigation } from '../businessState';
 import { campaignMinute, weekDuration } from '../calendar';
+import { addCaseEvidence, ensurePoliceFile } from '../caseEvidence';
 import { freeCaptive, ransomQuote } from '../captivity';
 import { cargoVehicles, cargoWarehouse, emptyGoods, goodsTotal, loadCargo, refreshExportCargo, unloadCargo } from '../cargo';
 import { donationAmount, donationTarget } from '../charity';
@@ -45,6 +46,7 @@ import { claimedTerritoryBlocks, distanceToTerritory } from '../territory';
 import { trafficContext } from '../traffic';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import {
+  afterTransportStep,
   allocateTransport,
   alight,
   availableVehicle,
@@ -950,7 +952,7 @@ function resolveTarget(
       const difficulty =
         0.12 + Math.min(0.5, distance / 900) + Math.max(0, -(owner?.opinion[gang.id] ?? 0)) / 240;
       const success = roll(rng, actors, ['intimidation'], difficulty);
-      recordCrime(w, rng, {
+      const extortCrime = recordCrime(w, rng, {
         gangId: gang.id,
         perpetratorId: lead.id,
         type: 'extort',
@@ -966,10 +968,45 @@ function resolveTarget(
           if (w.cityLayout?.original) squealIfAbove200(w, gang, owner, building, here);
           else {
             opinionShift(owner, gang.id, -18, { hostility: 0, fear: 0 });
-            if (rng.chance(0.22)) {
+            if (rng.chance(0.32)) {
               recordSqueal(w, gang.id, owner);
               reportToGang(w, gang.id, 'police', `${owner.name} squealed to the police about your hoods.`, here, owner.id);
               gang.evidence = Math.min(100, gang.evidence + 3);
+              if (owner.status === 'active') {
+                const nowMin = campaignMinute(w);
+                extortCrime.reported = true;
+                extortCrime.reportedAt ??= nowMin;
+                if (!extortCrime.witnesses.includes(owner.id)) extortCrime.witnesses.push(owner.id);
+                const file = ensurePoliceFile(w, extortCrime, here);
+                const existing = file.statements.find((s) => s.witnessId === owner.id);
+                if (existing) {
+                  existing.observation = 'face';
+                  existing.suspectId = lead.id;
+                  existing.confidence = Math.max(existing.confidence, 82);
+                  existing.reliability = Math.max(existing.reliability, 78);
+                  existing.reportedAt ??= nowMin;
+                } else {
+                  file.statements.push({
+                    witnessId: owner.id,
+                    observation: 'face',
+                    suspectId: lead.id,
+                    confidence: 82,
+                    reliability: 78,
+                    observedAt: nowMin,
+                    reportedAt: nowMin,
+                    description: 'Premises owner identified the extortionist who demanded protection money.',
+                  });
+                }
+                addCaseEvidence(w, extortCrime, {
+                  kind: 'informant',
+                  strength: 18,
+                  personId: lead.id,
+                  witnessId: owner.id,
+                  buildingId: building.id,
+                  collectedAt: nowMin,
+                  note: `Sworn extortion complaint by owner ${owner.id} at ${building.id}`,
+                });
+              }
             }
           }
         }
@@ -1513,6 +1550,10 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           const asked = (a.inVehicle ? car?.destination : null) ?? (a.tramTrip ? a.tramTrip.finalDest : a.dest);
           if (!boarding && def.target === 'person' && (!a.dest || !asked || dist(asked, tp) > 12)) replanPursuit(w, a, tp);
           else if (!boarding && !a.dest && !a.tramTrip && dist(a.pos, tp) > 6) setDestination(w, a, tp);
+          else if (boarding && !a.inVehicle && !a.dest && car) {
+            if (dist(a.pos, car.pos) > 3) setDestination(w, a, car.pos);
+            else afterTransportStep(w, a, true);
+          }
           const stepped = stepPerson(a, minutes, trafficContext(w));
           if (a.tramTrip) {
             arriveAtTramPlatformIfClose(w, a);

@@ -69,6 +69,7 @@ interface SynthAmbienceRig {
 export class CityAmbienceController {
   private ctx: AudioContext | null = null;
   private synth: SynthAmbienceRig | null = null;
+  private activeCues = new Set<() => void>();
 
   private clock = 0;
   private nextFoghornAt = 12 + Math.random() * 20;
@@ -247,30 +248,44 @@ export class CityAmbienceController {
     s.breezeGain.gain.setTargetAtTime(breezeTarget, now, 0.6);
 
     // Sparse district signature cues (never fire when paused, fast-forwarding, or silent).
-    if (!running || fast || baseLevel < 0.08) return;
+    if (!running || fast || baseLevel < 0.08) {
+      if (!running || fast) this.stopActiveCues();
+      return;
+    }
     const step = Math.max(0, Math.min(0.25, dt));
     this.clock += step;
 
     // Distant 1920s steamship foghorn near harbor/river every 35-75s.
     if ((weights.harbor > 0.25 || weights.water > 0.45) && this.clock >= this.nextFoghornAt) {
       this.nextFoghornAt = this.clock + 35 + Math.random() * 40;
-      playDistantFoghorn(ctx, out, waterfront * baseLevel * duck);
+      const stop = playDistantFoghorn(ctx, out, waterfront * baseLevel * duck, () => this.activeCues.delete(stop));
+      this.activeCues.add(stop);
     }
 
     // Periodic industrial steam-valve hiss during work hours every 10-20s.
     if (weights.industrial > 0.3 && weights.dayActivity > 0.35 && this.clock >= this.nextSteamHissAt) {
       this.nextSteamHissAt = this.clock + 10 + Math.random() * 10;
-      playSteamValveHiss(ctx, out, noise, weights.industrial * baseLevel * duck);
+      const stop = playSteamValveHiss(ctx, out, noise, weights.industrial * baseLevel * duck, () => this.activeCues.delete(stop));
+      this.activeCues.add(stop);
     }
 
     // Occasional distant lonesome steam locomotive whistle / rail clatter near rail corridor every 40-85s.
     if (weights.rail > 0.25 && this.clock >= this.nextTrainWhistleAt) {
       this.nextTrainWhistleAt = this.clock + 40 + Math.random() * 45;
-      playDistantLocomotiveWhistle(ctx, out, noise, weights.rail * baseLevel * duck);
+      const stop = playDistantLocomotiveWhistle(ctx, out, noise, weights.rail * baseLevel * duck, () => this.activeCues.delete(stop));
+      this.activeCues.add(stop);
     }
   }
 
+  private stopActiveCues(): void {
+    for (const stop of this.activeCues) {
+      try { stop(); } catch { /* ignore */ }
+    }
+    this.activeCues.clear();
+  }
+
   dispose(): void {
+    this.stopActiveCues();
     if (this.synth) {
       const s = this.synth;
       try { s.urbanAirSrc.stop(); } catch { /* ignore */ }
@@ -297,7 +312,7 @@ export class CityAmbienceController {
  * Distant 1920s steamship foghorn: warm detuned fifth sawtooth (~68 Hz + 102 Hz)
  * through a 260 Hz lowpass filter with a slow swell and harbour tail.
  */
-function playDistantFoghorn(ctx: AudioContext, out: GainNode, strength: number): void {
+function playDistantFoghorn(ctx: AudioContext, out: GainNode, strength: number, onDone?: () => void): () => void {
   const now = ctx.currentTime;
   const dur = 3.2;
   const oscA = ctx.createOscillator();
@@ -330,10 +345,24 @@ function playDistantFoghorn(ctx: AudioContext, out: GainNode, strength: number):
   oscB.start(now);
   oscA.stop(now + dur + 0.05);
   oscB.stop(now + dur + 0.05);
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      try { oscA.stop(); } catch { /* ignore */ }
+      try { oscB.stop(); } catch { /* ignore */ }
+    }
+    try { env.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  oscA.onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /** Soft periodic factory steam-valve hiss on industrial blocks during work hours. */
-function playSteamValveHiss(ctx: AudioContext, out: GainNode, noise: AudioBuffer, strength: number): void {
+function playSteamValveHiss(ctx: AudioContext, out: GainNode, noise: AudioBuffer, strength: number, onDone?: () => void): () => void {
   const now = ctx.currentTime;
   const dur = 0.75;
   const src = ctx.createBufferSource();
@@ -350,10 +379,23 @@ function playSteamValveHiss(ctx: AudioContext, out: GainNode, noise: AudioBuffer
   src.connect(bp).connect(env).connect(out);
   src.start(now, Math.random() * Math.max(0.1, noise.duration - dur));
   src.stop(now + dur + 0.03);
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      try { src.stop(); } catch { /* ignore */ }
+    }
+    try { env.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  src.onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /** Distant lonesome 3-chime steam locomotive whistle + faint rail clatter near rail blocks. */
-function playDistantLocomotiveWhistle(ctx: AudioContext, out: GainNode, noise: AudioBuffer, strength: number): void {
+function playDistantLocomotiveWhistle(ctx: AudioContext, out: GainNode, noise: AudioBuffer, strength: number, onDone?: () => void): () => void {
   const now = ctx.currentTime;
   const freqs = [294, 370, 440];
   const lp = ctx.createBiquadFilter();
@@ -369,6 +411,7 @@ function playDistantLocomotiveWhistle(ctx: AudioContext, out: GainNode, noise: A
   env.gain.exponentialRampToValueAtTime(0.0004, now + 2.3);
   lp.connect(env).connect(out);
 
+  const oscs: OscillatorNode[] = [];
   for (const f of freqs) {
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
@@ -379,9 +422,11 @@ function playDistantLocomotiveWhistle(ctx: AudioContext, out: GainNode, noise: A
     osc.connect(part).connect(lp);
     osc.start(now);
     osc.stop(now + 2.35);
+    oscs.push(osc);
   }
 
   // Subtle rhythmic rail-joint clack beneath the whistle.
+  const clacks: { src: AudioBufferSourceNode; g: GainNode }[] = [];
   for (let i = 0; i < 4; i++) {
     const at = now + 0.15 + i * 0.36;
     const clack = ctx.createBufferSource();
@@ -396,7 +441,32 @@ function playDistantLocomotiveWhistle(ctx: AudioContext, out: GainNode, noise: A
     clack.connect(bp).connect(g).connect(out);
     clack.start(at, (i * 0.23) % Math.max(0.1, noise.duration));
     clack.stop(at + 0.09);
+    clack.onended = () => {
+      try { g.disconnect(); } catch { /* ignore */ }
+    };
+    clacks.push({ src: clack, g });
   }
+
+  let cleaned = false;
+  const cleanup = (forceStop = false) => {
+    if (cleaned) return;
+    cleaned = true;
+    if (forceStop) {
+      for (const osc of oscs) {
+        try { osc.stop(); } catch { /* ignore */ }
+      }
+      for (const c of clacks) {
+        try { c.src.stop(); } catch { /* ignore */ }
+      }
+    }
+    for (const c of clacks) {
+      try { c.g.disconnect(); } catch { /* ignore */ }
+    }
+    try { env.disconnect(); } catch { /* ignore */ }
+    onDone?.();
+  };
+  oscs[0].onended = () => cleanup(false);
+  return () => cleanup(true);
 }
 
 /**

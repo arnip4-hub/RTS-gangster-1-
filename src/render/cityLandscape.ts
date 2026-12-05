@@ -442,6 +442,10 @@ export class CityLandscape {
     this.trams?.update(minute);
   }
 
+  get audioTrams() {
+    return this.trams?.audioSources;
+  }
+
   /** Advance the elevated trains to simulated-clock time (they stop when paused). */
   updateTrains(simSeconds: number): void {
     this.trains?.update(simSeconds);

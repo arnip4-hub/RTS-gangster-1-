@@ -3,6 +3,7 @@ import { blockRect } from '../sim/cityLayout';
 import { CELL } from '../sim/constants';
 import { cityTramLines, tramsAt, TRAM_LENGTH } from '../sim/trams';
 import type { WorldState } from '../sim/types';
+import type { TramAudioSource } from './cityAudio';
 import { KERB_H, paveWidth } from './util';
 import { useDetailedModels } from './characterPresentation';
 import { loadTramModel, type TramModel } from './sculptTram';
@@ -39,6 +40,7 @@ export class StreetTrams {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly count: number;
+  readonly audioSources: TramAudioSource[] = [];
 
   constructor(private readonly w: WorldState) {
     this.group.name = 'street-trams';
@@ -108,9 +110,19 @@ export class StreetTrams {
   update(minute: number): void {
     this.minute = minute;
     const trams = tramsAt(this.w, minute);
+    this.audioSources.length = 0;
     for (let k = 0; k < this.count; k++) {
       const t = trams[k];
       if (!t?.visible) { for (const mesh of this.drawn) mesh.setMatrixAt(k, this.hidden); continue; }
+      this.audioSources.push({
+        key: `tram:${t.line}:${t.index}`,
+        x: t.x,
+        z: t.y,
+        dx: t.dx,
+        dz: t.dy,
+        moving: !t.halted && !t.dwelling,
+        stopped: t.halted || t.dwelling,
+      });
       this.quat.setFromAxisAngle(this.up, Math.atan2(t.dx, t.dy));
       // Wheels on the rail heads, which stand about 6 cm proud of the bed.
       this.pos.set(t.x, this.base(t.x, t.y, Math.abs(t.dx) >= Math.abs(t.dy)) + .06, t.y);

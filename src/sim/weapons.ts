@@ -54,6 +54,15 @@ export function allocateWeapons(w: WorldState, participants: readonly Person[] =
   return result;
 }
 
+export function allocateGangWeapons(w: WorldState, gangId: ID): Loadout {
+  if (!w.gangs[gangId]) return new Map();
+  const members: Person[] = [];
+  for (const p of peopleList(w)) {
+    if (p.gangId === gangId && p.status === 'active') members.push(p);
+  }
+  return allocateWeapons(w, members);
+}
+
 export function attackProfile(loadout: Loadout, person: Person) {
   const weapon = loadout.get(person.id);
   return { weapon, spec: weapon ? WEAPONS[weapon] : UNARMED,

@@ -38,11 +38,18 @@ export function specialistTargetEligible(w: WorldState, gangId: ID, type: Specia
     allBuildings(w).some(b => b.ownerGangId === gangId && b.managerId === p.id);
 }
 
-function availableLawyerForJob(w: WorldState, gang: Gang): Person | undefined {
+function availableLawyerForJob(w: WorldState, gang: Gang, ignoreJobId?: ID): Person | undefined {
   const lawyer = availableSpecialist(w, gang, 'lawyer');
   if (!lawyer) return undefined;
-  const alreadyWorking = Object.values(w.specialistJobs ?? {}).some(j => j.gangId === gang.id &&
-    j.actorId === lawyer.id && specialistJobActive(j) && j.type === 'investigateCrime');
+  const alreadyWorking = Object.values(w.specialistJobs ?? {}).some(
+    (j) =>
+      j.id !== ignoreJobId &&
+      j.gangId === gang.id &&
+      j.actorId === lawyer.id &&
+      specialistJobActive(j) &&
+      !j.paused &&
+      (j.type === 'investigateCrime' || j.state === 'travelling' || j.state === 'working'),
+  );
   return alreadyWorking ? undefined : lawyer;
 }
 
@@ -95,7 +102,7 @@ export function queueSpecialistJob(w: WorldState, gangId: ID, type: SpecialistJo
   if (type === 'investigateCrime') return { ok: false, error: 'Choose a reported crime from the lawyer’s investigations.' };
   const gang = w.gangs[gangId];
   if (!gang) return { ok: false, error: 'No such gang.' };
-  const actor = type === 'bribeOfficials' ? availableLawyerForJob(w, gang) : availableSpecialist(w, gang, roleFor({ type }));
+  const actor = availableSpecialist(w, gang, roleFor({ type }));
   if (!actor) return { ok: false, error: `You need an available ${roleFor({ type })}.` };
   const blocks = [...new Set(blockIds.map(id => w.blocks[id]?.layout?.mergedInto ?? id))];
   if (blocks.some(id => !w.blocks[id])) return { ok: false, error: 'Choose valid blocks for the tour.' };
@@ -121,18 +128,21 @@ export function queueCrimeInquiry(w: WorldState, gangId: ID, crimeId: ID): ApiRe
   const gang = w.gangs[gangId], crime = w.crimes.find(c => c.id === crimeId);
   if (!gang || !crime || crime.gangId !== gangId || !crime.reported || crime.charge)
     return { ok: false, error: 'Choose a reported crime against your gang.' };
-  const actor = availableLawyerForJob(w, gang);
+  const actor = availableSpecialist(w, gang, 'lawyer');
   if (!actor) return { ok: false, error: 'You need an available lawyer.' };
   if (crime.investigatorKnown && crime.police?.disclosureKnown)
     return { ok: true, message: 'Your lawyer already obtained this case file.' };
   if (Object.values(w.specialistJobs ?? {}).some(j => j.gangId === gangId && j.crimeId === crimeId && specialistJobActive(j)))
     return { ok: true, message: 'Your lawyer is already reviewing that file.' };
+  const pending = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gangId && specialistJobActive(j) && j.actorId === actor.id);
+  if (pending.length >= 16) return { ok: false, error: 'That specialist already has a full job list.' };
+  const busyNow = !availableLawyerForJob(w, gang);
   const job: SpecialistJob = { id: newId(w), gangId, actorId: actor.id, week: w.week,
     type: 'investigateCrime', crimeId, targetPersonId: null, blockIds: [], state: 'queued',
     quotedPrice: 0, workLeft: 0, progressMinutes: 0, visitedPersonIds: [], completed: 0, patrolIndex: 0,
     targetPos: null, result: '' };
   (w.specialistJobs ??= {})[job.id] = job;
-  return { ok: true, message: `${actor.name} will inspect the police file at the station.` };
+  return { ok: true, message: busyNow ? `${actor.name} queued the police file inspection until his current visit finishes.` : `${actor.name} will inspect the police file at the station.` };
 }
 
 function home(w: WorldState, gang: Gang, actor: Person): void {
@@ -217,7 +227,7 @@ export function specialistParticipants(w: WorldState): Set<ID> {
 /** Original saves can already contain an accountant's scheduled audit. */
 export function beginSpecialistJobs(w: WorldState): void {
   for (const [id, j] of Object.entries(w.specialistJobs ?? {}))
-    if (j.type !== 'investigateCrime' && j.week < w.week - 1) delete w.specialistJobs![Number(id)];
+    if ((j.type !== 'investigateCrime' || !specialistJobActive(j)) && j.week < w.week - 1) delete w.specialistJobs![Number(id)];
   for (const [gangId, target] of Object.entries(w.auditTargets)) {
     if (!Object.values(w.specialistJobs ?? {}).some(j => j.week === w.week && j.gangId === Number(gangId) && j.type === 'audit'))
       queueSpecialistJob(w, Number(gangId), 'audit', target);
@@ -266,13 +276,20 @@ export function visitDestination(w: WorldState, j: SpecialistJob, p: Person): Ve
   return b ? buildingDoor(w, b) : visitPosition(w, p);
 }
 function completeAudit(w: WorldState, j: SpecialistJob, p: Person): string {
-  const key = auditJobKey(j), scoped = w.auditTakings?.[key];
+  const key = auditJobKey(j), scoped = w.auditTakings?.[key], prevScoped = w.prevAuditTakings?.[key];
   const managed = allBuildings(w).filter(b => b.ownerGangId === j.gangId && b.managerId === p.id);
   const isLt = w.gangs[j.gangId].teamIds.some(id => w.teams[id]?.lieutenantId === p.id);
   const legacy = (j.auditBuildingId == null ? managed.length === 0 : managed.length === 1 && !isLt) && !w.auditTakings ? w.personTakings?.[p.id] : undefined;
-  const ledger = scoped?.targetPersonId === p.id ? scoped : legacy;
-  const gross = ledger?.week === w.week ? ledger.gross : 0;
-  const declared = ledger?.week === w.week ? ledger.declared : 0;
+  const currentLedger = scoped?.targetPersonId === p.id ? scoped : legacy;
+  const fallbackPrev = prevScoped?.targetPersonId === p.id && prevScoped.week === w.week - 1 ? prevScoped : undefined;
+  const ledger =
+    currentLedger?.week === w.week && (currentLedger.gross !== 0 || !fallbackPrev)
+      ? currentLedger
+      : currentLedger?.week === w.week - 1
+        ? currentLedger
+        : fallbackPrev;
+  const gross = ledger ? ledger.gross : 0;
+  const declared = ledger ? ledger.declared : 0;
   const withheld = Math.max(0, gross - declared);
   const liveRate = w.cityLayout?.original ? originalSkimFraction(p, j.gangId) : skimRate(p.loyalty, p.skills.organization);
   const estimated = withheld === 0 && liveRate > 0;
@@ -299,6 +316,12 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     const origin = w.people[a.actorId]?.pos, pa = route(a), pb = route(b);
     return origin && pa && pb ? dist(origin, pa) - dist(origin, pb) || a.id - b.id : a.id - b.id;
   });
+  others.sort((a, b) => {
+    const aQueued = a.state === 'queued' || !!a.paused;
+    const bQueued = b.state === 'queued' || !!b.paused;
+    if (aQueued !== bQueued) return aQueued ? 1 : -1;
+    return a.id - b.id;
+  });
   for (const j of [...others, ...audits]) {
     if (j.type === 'investigateCrime' && j.week < w.week && specialistJobActive(j)) {
       j.week = w.week;
@@ -307,24 +330,24 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     // preserve the actual travel/work state until it is complete.
     if ((j.week !== w.week && j.type !== 'investigateCrime') || !specialistJobActive(j)) continue;
     const gang = w.gangs[j.gangId];
-    if (j.type === 'investigateCrime' && j.actorId < 0) {
-      const replacement = availableLawyerForJob(w, gang);
-      if (!replacement) continue;
-      j.actorId = replacement.id; j.state = 'queued'; j.targetPos = null;
+    if (j.type === 'investigateCrime') {
+      const crime = gang ? w.crimes.find(c => c.id === j.crimeId && c.gangId === gang.id) : undefined;
+      const station = allBuildings(w).find(b => b.typeId === 'policeHQ' && b.state !== 'destroyed')
+        ?? allBuildings(w).find(b => b.typeId === 'courthouse');
+      if (!gang || !crime || crime.police?.stage === 'closed' || !station) {
+        finish(w, j, 'failed', 'The case file is no longer available.');
+        continue;
+      }
+      const rosterLawyer = availableSpecialist(w, gang, 'lawyer');
+      if (rosterLawyer && rosterLawyer.status === 'active' && j.actorId !== rosterLawyer.id && !activeActors.has(rosterLawyer.id)) {
+        j.actorId = rosterLawyer.id;
+        j.state = 'queued';
+        j.targetPos = null;
+        j.paused = false;
+      }
     }
-    let actor = gang && availableSpecialist(w, gang, roleFor(j));
-    if (j.type === 'investigateCrime' && actor && activeActors.has(actor.id)) {
-      const alternate = Object.values(w.specialistJobs ?? {}).some(other => other !== j && other.gangId === j.gangId &&
-        other.type === 'investigateCrime' && specialistJobActive(other) && other.actorId === actor!.id);
-      if (alternate) { j.actorId = -1; continue; }
-    }
-    if (actor && activeActors.has(actor.id)) {
-      if (j.type === 'audit') continue;
-      const pendingLongInquiry = Object.values(w.specialistJobs ?? {}).find(other => other !== j && other.gangId === j.gangId &&
-        other.type === 'investigateCrime' && specialistJobActive(other) && other.actorId === actor.id);
-      if (pendingLongInquiry && j.type !== 'investigateCrime') continue;
-      if (j.type === 'investigateCrime' && j.actorId !== actor.id) { j.actorId = -1; continue; }
-    }
+    const actor = gang && availableSpecialist(w, gang, roleFor(j));
+    if (actor && activeActors.has(actor.id)) continue;
     if (j.type === 'investigateCrime' && (!gang || !actor || actor.id !== j.actorId || actor.status !== 'active')) {
       // A file inquiry is independent office work: preserve progress if its
       // lawyer temporarily becomes unavailable.
@@ -336,8 +359,9 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
       j.type !== 'investigateCrime' && (actor.burningEscape?.week === w.week || actor.emergencyResponse)) {
       finish(w, j, 'failed', 'The specialist is no longer available for this job.'); continue;
     }
-    activeActors.add(actor.id);
     if (j.paused) continue;
+    if (j.state === 'queued' && j.type !== 'audit' && !availableLawyerForJob(w, gang, j.id)) continue;
+    activeActors.add(actor.id);
     if (j.state === 'queued') {
       j.state = 'travelling'; actor.buildingId = null; clearDestination(actor);
       if (j.type === 'audit' && actor.vehicleKey) dismount(w, actor);
@@ -391,8 +415,21 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
         if (previous || target) { j.targetPos = null; clearDestination(actor); }
       }
       if (!target) {
-        // No early success just because Monday's snapshot had no police here.
-        // Walk the selected beats and continue looking throughout the week.
+        if (actor.inVehicle || actor.vehicleKey) {
+          dismount(w, actor);
+          clearDestination(actor);
+        }
+        if (j.completed > 0 || j.patrolIndex >= j.blockIds.length) {
+          finish(
+            w,
+            j,
+            j.completed > 0 ? 'done' : 'failed',
+            j.completed > 0
+              ? `${j.completed} officer${j.completed === 1 ? '' : 's'} employed across the selected area.`
+              : 'No available police officers were found in the selected area.',
+          );
+          continue;
+        }
         if (!actor.dest) setDestination(w, actor, blockPavement(w.blocks[j.blockIds[j.patrolIndex % j.blockIds.length]], actor.id + j.patrolIndex));
         if (stepPerson(actor, minutes, trafficContext(w))) j.patrolIndex++;
         continue;

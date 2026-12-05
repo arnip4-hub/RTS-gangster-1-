@@ -1,11 +1,62 @@
 import { cityBlockAt } from './cityLayout';
 import { CELL } from './constants';
-import type { Order, Person, Vec2, WorldState } from './types';
+import { atOffice } from './transport';
+import type { Order, OrderType, Person, Vec2, WorldState } from './types';
+import { buildingDoor } from './world';
 
-/** Businesses and HQ occupants are not targets of a passing street encounter. */
-export function isOnStreet(p: Person): boolean {
-  return p.buildingId == null || p.dest != null || p.streetOrder != null || p.orderId != null ||
-    p.role === 'police' || p.role === 'fbi';
+const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set([
+  'extort',
+  'collectProtection',
+  'adjustProtection',
+  'intimidate',
+  'buyPremises',
+  'setUpBusiness',
+  'runBusiness',
+  'donate',
+  'recruit',
+]);
+
+function workingInsideOrder(w: WorldState, p: Person): boolean {
+  if (p.orderId == null || p.inVehicle) return false;
+  const order = w.orders[p.orderId];
+  if (!order || order.state !== 'executing' || !INDOOR_ORDERS.has(order.type)) return false;
+  const b = w.buildings[order.targetBuildingIds[order.cursor]];
+  if (!b || b.state === 'destroyed') return false;
+  const door = buildingDoor(w, b);
+  return Math.hypot(p.pos.x - door.x, p.pos.y - door.y) <= 6.5;
+}
+
+function restingInsideOffice(w: WorldState, p: Person): boolean {
+  if (atOffice(w, p)) return true;
+  if (
+    p.gangId == null ||
+    p.status !== 'active' ||
+    p.orderId != null ||
+    p.resumeOrderId != null ||
+    p.streetOrder ||
+    p.dest ||
+    p.inVehicle ||
+    p.vehicleKey
+  ) {
+    return false;
+  }
+  for (const b of Object.values(w.buildings)) {
+    if (b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed') {
+      const center = w.lots[b.lotId]?.center;
+      if (center && Math.hypot(p.pos.x - center.x, p.pos.y - center.y) <= 4) return true;
+    }
+  }
+  return false;
+}
+
+/** Businesses, homes, stations, and HQ occupants indoors are not targets of street gunfire. */
+export function isOnStreet(p: Person, w?: WorldState): boolean {
+  if (p.tram?.phase === 'riding' || p.tramTrip?.phase === 'riding') return false;
+  if (p.buildingId != null) {
+    if (!w || w.buildings[p.buildingId]?.state !== 'destroyed') return false;
+  }
+  if (w && (restingInsideOffice(w, p) || workingInsideOrder(w, p))) return false;
+  return true;
 }
 
 /** A car in the far lane of a street bordering the area is just over the
@@ -24,6 +75,6 @@ export function inAmbushArea(w: WorldState, order: Order, pos: Vec2): boolean {
 }
 
 export function validAmbushTarget(w: WorldState, order: Order, p: Person | undefined): p is Person {
-  return !!p && p.status === 'active' && p.burningEscape?.week !== w.week && isOnStreet(p) &&
+  return !!p && p.status === 'active' && p.burningEscape?.week !== w.week && isOnStreet(p, w) &&
     p.gangId != null && p.gangId !== order.gangId && inAmbushArea(w, order, p.pos);
 }

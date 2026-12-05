@@ -203,10 +203,19 @@ export function disbandTeam(w: WorldState, gang: Gang, teamId: ID, keepLieutenan
   for (const oid of team.orderIds) {
     const order = w.orders[oid];
     if (order) {
+      if (order.kidnapDelivery) {
+        const captive = w.people[order.kidnapDelivery.victimId];
+        if (captive?.capturedBy === order.gangId) {
+          freeCaptive(w, captive, `${captive.name} escaped when the crew was broken up.`);
+        }
+        delete order.kidnapDelivery;
+      }
+      releaseTransportOrder(w, order.id);
       recoverExportGoods(w, order, !orderActors(w, order).length);
       for (const id of order.assignedIds) {
+        if (order.type === 'guardBusiness') releaseGuardPost(w, id);
         const p = w.people[id];
-        if (p) p.orderId = null;
+        if (p && p.orderId === oid) p.orderId = null;
       }
     }
     delete w.orders[oid];
@@ -214,6 +223,7 @@ export function disbandTeam(w: WorldState, gang: Gang, teamId: ID, keepLieutenan
   for (const id of team.memberIds) {
     const m = w.people[id];
     if (!m || m.status === 'dead') continue;
+    if (m.resumeOrderId != null && !w.orders[m.resumeOrderId]) delete m.resumeOrderId;
     m.teamId = null;
     if (!gang.poolIds.includes(id)) gang.poolIds.push(id);
     if (m.vehicleKey) sendHome(w, m);
@@ -221,6 +231,7 @@ export function disbandTeam(w: WorldState, gang: Gang, teamId: ID, keepLieutenan
   if (keepLieutenant) {
     const lt = w.people[team.lieutenantId];
     if (lt && lt.status !== 'dead') {
+      if (lt.resumeOrderId != null && !w.orders[lt.resumeOrderId]) delete lt.resumeOrderId;
       lt.role = 'hood';
       lt.teamId = null;
       if (!gang.poolIds.includes(lt.id)) gang.poolIds.push(lt.id);
@@ -285,8 +296,32 @@ export function promoteToLieutenant(w: WorldState, gang: Gang, hood: Person): Te
 }
 
 export function killPerson(w: WorldState, p: Person, reason: string, causeGangId?: ID): void {
+  const wasInVehicle = p.inVehicle;
+  const savedPos = { ...p.pos };
+  const savedDest = p.dest ? { ...p.dest } : null;
+  const savedPath = p.path.map((pt) => ({ ...pt }));
   alight(w, p);
+  p.inVehicle = false;
   if (p.status === 'dead') return;
+  if (p.emergencyResponse?.vehicleKind === 'fireEngine' && p.emergencyResponse.leadResponderId === p.id) {
+    const mate = peopleList(w).find(
+      (q) =>
+        q.id !== p.id &&
+        q.status === 'active' &&
+        q.emergencyResponse?.week === w.week &&
+        q.emergencyResponse.vehicleKind === 'fireEngine' &&
+        q.emergencyResponse.leadResponderId === p.id,
+    );
+    if (mate?.emergencyResponse) {
+      mate.emergencyResponse.leadResponderId = mate.id;
+      mate.inVehicle = wasInVehicle;
+      if (wasInVehicle) {
+        mate.pos = savedPos;
+        mate.dest = savedDest;
+        mate.path = savedPath;
+      }
+    }
+  }
   const diedOnStreet = (p.status === 'active' || p.status === 'beaten') && p.buildingId == null && !p.captivity;
   if (!p.burningEscape?.fatal) presentDeath(w, p);
   p.status = 'dead';
@@ -300,6 +335,13 @@ export function killPerson(w: WorldState, p: Person, reason: string, causeGangId
   }
   delete p.policeTask;
   delete p.custody;
+  delete p.emergencyResponse;
+  delete p.shockReaction;
+  delete p.resumeOrderId;
+  if (p.orderId != null) {
+    const order = w.orders[p.orderId];
+    if (order) order.assignedIds = order.assignedIds.filter((id) => id !== p.id);
+  }
   p.hp = 0;
   p.dest = null;
   p.path = [];
@@ -321,6 +363,12 @@ export function killPerson(w: WorldState, p: Person, reason: string, causeGangId
     gang.recruitIds = gang.recruitIds.filter((id) => id !== p.id);
     gang.knownPeople = gang.knownPeople.filter((id) => id !== p.id);
     gang.employedPoliceIds = gang.employedPoliceIds.filter((id) => id !== p.id);
+    if (gang.prisonIntel) {
+      for (const [k, intel] of Object.entries(gang.prisonIntel)) {
+        if (intel.sourceId === p.id) delete gang.prisonIntel[Number(k)];
+      }
+      if (!Object.keys(gang.prisonIntel).length) delete gang.prisonIntel;
+    }
     if (gang.accountantId === p.id) { reclaimStaffVehicle(w, gang, 'accountant'); gang.accountantId = null; }
     if (gang.lawyerId === p.id) { reclaimStaffVehicle(w, gang, 'lawyer'); gang.lawyerId = null; }
   }

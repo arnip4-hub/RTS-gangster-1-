@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { act, useGame } from '../../app/store';
 import { selectableOrderPerson } from '../../app/orderSelection';
 import { buySnitchInfo, setDiplomacy, snitchPrice } from '../../sim/api';
+import { DOCTRINE_LABELS, DOCTRINE_SUMMARIES, gangDoctrine } from '../../sim/ai/doctrines';
 import { GANG_COLORS } from '../../sim/constants';
 import { DIPLOMACY_ORDER, type DiplomacyLevel, type ID, type OrderType } from '../../sim/types';
 import { gangAssets, gangManpower, money, powerRating, territoryCount } from '../../sim/world';
@@ -66,12 +67,16 @@ export function DiplomacyTab() {
         const mine = gang.offered[r.id] ?? 'peace';
         const theirs = gang.known[r.id] ?? 'peace';
         const agreed = mine === theirs;
+        const doctrine = gangDoctrine(w, r);
         return (
           <Panel key={r.id}>
-            <div className="row between" style={{ marginBottom: 7 }}>
-              <div className="row" style={{ gap: 8 }}>
+            <div className="row between wrap" style={{ marginBottom: 7, gap: 6 }}>
+              <div className="row wrap" style={{ gap: 8 }}>
                 <img className="crest" src={crestUrl(r.color)} alt="" draggable={false} />
                 <b>{r.name}</b>
+                <span title={DOCTRINE_SUMMARIES[doctrine]}>
+                  <Pill>{DOCTRINE_LABELS[doctrine]}</Pill>
+                </span>
                 {r.eliminated && <Pill kind="bad">wiped out</Pill>}
               </div>
               <div className="row" style={{ gap: 6 }}>
@@ -136,6 +141,12 @@ export function DiplomacyTab() {
           <div className="kv">
             <span>Estimated assets</span>
             <b>{money(gangAssets(w, viewed))}</b>
+          </div>
+          <div className="kv">
+            <span>Doctrine</span>
+            <b title={DOCTRINE_SUMMARIES[gangDoctrine(w, viewed)]}>
+              {DOCTRINE_LABELS[gangDoctrine(w, viewed)]}
+            </b>
           </div>
           <div className="kv">
             <span>Temperament</span>

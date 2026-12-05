@@ -23,7 +23,8 @@ import { clearDestination } from '../movement';
 import { kidnappableBy } from '../officialFamilies';
 import { orderStaffing } from '../orderStaffing';
 import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
-import { releaseTransportOrder, sendHome } from '../transport';
+import { cancelTramTrip } from '../tramCommute';
+import { alight, releaseTransportOrder, sendHome } from '../transport';
 import type { Building, ID, Order, OrderOptions, OrderType, Team, Vec2, WorldState } from '../types';
 import { roadPosition } from '../vehicleNavigation';
 import { allBuildings, buildingsOfBlock, CENTRE_LOT, dist } from '../world';
@@ -405,12 +406,19 @@ export function setWaiting(w: WorldState, orderId: ID, waiting: boolean): ApiRes
   if (!order) return fail('No such order.');
   if (!['travelling', 'executing', 'waiting'].includes(order.state)) return fail('That order is not in progress.');
   if (waiting) {
+    if (order.kidnapDelivery) return fail('Deliver the captive to headquarters first.');
     if (order.state === 'waiting') return ok();
     order.waitResumeState = order.state as 'travelling' | 'executing';
     order.state = 'waiting';
     for (const id of order.assignedIds) {
       const person = w.people[id];
-      if (person?.orderId === orderId && !person.streetOrder) clearDestination(person);
+      if (person?.orderId !== orderId || person.streetOrder) continue;
+      if (person.tramTrip) cancelTramTrip(w, person);
+      const car = person.vehicleKey ? w.vehicleFleet?.[person.vehicleKey] : undefined;
+      if (car && (!order.exportDelivery || !car.cargo)) {
+        alight(w, person);
+      }
+      clearDestination(person);
     }
   } else if (order.state === 'waiting') {
     order.waitReleased = true;

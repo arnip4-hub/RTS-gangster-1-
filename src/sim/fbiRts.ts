@@ -1,13 +1,14 @@
 import { campaignMinute } from './calendar';
 import { addCaseEvidence, caseEvidenceStrength, ensurePoliceFile, refreshPoliceWanted, refreshCaseIdentity, caseHasWarrant } from './caseEvidence';
 import { isWeekend } from './duty';
+import { buildingList, peopleList } from './entityLists';
 import { addMessage, addNews } from './events';
 import { stopBusinessGuards } from './execution';
 import { currentFinances } from './finances';
 import { clearDestination } from './movement';
 import { tryCaseArrest } from './policeCases';
 import { availableSpecialist } from './specialists';
-import { alight } from './transport';
+import { alight, sendHome } from './transport';
 import type { Building, CrimeRecord, ID, Person, WorldState } from './types';
 import type { Rng } from './rng';
 import { buildingDoor, buildingName, dist } from './world';
@@ -61,18 +62,40 @@ function importLegacyLeads(w: WorldState): void {
 /** A recorded owner's complaint supplies an address, not the identities of
  * every hood, manager or hidden business at that address. */
 function informantLeads(w: WorldState): void {
-  for (const p of Object.values(w.people)) {
+  const now = campaignMinute(w);
+  let recordedNotes: Set<string> | null = null;
+  let ownerSites: Map<ID, Building> | null = null;
+  for (const p of peopleList(w)) {
     if (p.status !== 'active' || !p.squealedOn) continue;
     for (const [id, at] of Object.entries(p.squealedOn)) {
       const gangId = Number(id);
-      if (!w.gangs[gangId] || at > campaignMinute(w)) continue;
+      if (!w.gangs[gangId] || at > now) continue;
       const note = `Owner complaint ${p.id} at ${at}`;
-      if (w.crimes.some(c => c.police?.evidence.some(e => e.note === note))) continue;
-      const site = Object.values(w.buildings).find(b => b.ownerPersonId === p.id && b.state !== 'destroyed');
+      if (!recordedNotes) {
+        recordedNotes = new Set<string>();
+        for (let i = 0; i < w.crimes.length; i++) {
+          const ev = w.crimes[i].police?.evidence;
+          if (!ev) continue;
+          for (let j = 0; j < ev.length; j++) {
+            if (ev[j].note.startsWith('Owner complaint ')) recordedNotes.add(ev[j].note);
+          }
+        }
+      }
+      if (recordedNotes.has(note)) continue;
+      if (!ownerSites) {
+        ownerSites = new Map<ID, Building>();
+        for (const b of buildingList(w)) {
+          if (b.ownerPersonId != null && b.state !== 'destroyed' && !ownerSites.has(b.ownerPersonId)) {
+            ownerSites.set(b.ownerPersonId, b);
+          }
+        }
+      }
+      const site = ownerSites.get(p.id);
       if (!site) continue;
       const crime = siteInquiry(w, gangId, site.id, 'an owner reported a protection racket', p.id);
-      addCaseEvidence(w, crime, { kind: 'informant', strength: 16, collectedAt: campaignMinute(w),
+      addCaseEvidence(w, crime, { kind: 'informant', strength: 16, collectedAt: now,
         witnessId: p.id, buildingId: site.id, note });
+      recordedNotes.add(note);
     }
   }
 }
@@ -188,6 +211,13 @@ export function raidRtsSite(w: WorldState, rng: Rng, front: Building, agent?: Pe
   if (manager && manager.gangId === crime.gangId && manager.status !== 'dead' && manager.teamId == null) {
     const gang = w.gangs[crime.gangId];
     if (gang && !gang.poolIds.includes(manager.id)) gang.poolIds.push(manager.id);
+    if (manager.buildingId === site.id || manager.buildingId === front.id) {
+      manager.buildingId = null;
+      if (manager.status === 'active') {
+        manager.pos = buildingDoor(w, front);
+        sendHome(w, manager);
+      }
+    }
   }
   site.managerId = null;
   agent.buildingId = null; agent.pos = entry;

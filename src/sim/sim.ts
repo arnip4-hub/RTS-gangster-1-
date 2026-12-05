@@ -8,6 +8,7 @@ import { finishTradingRestarts } from './businessState';
 import { validateSaveWorld, validateSaveWorldResponsive } from './saveSchema';
 import { canGoStraight, rolloverOrders } from './api';
 import { liveAiDue, planGang, planIdleCrews } from './ai';
+import { ensureGangDoctrines } from './ai/doctrines';
 import { createWorld } from './citygen';
 import { ensureOfficialFamilies, ensureRefusingOwnerFamilies } from './officialFamilies';
 import { tickCaptivity } from './captivity';
@@ -137,6 +138,7 @@ export class Sim {
       if (!gang.finances) openFinances(state, gang, true);
       currentFinances(state, gang);
     }
+    ensureGangDoctrines(state);
     const maximum = (ids: number[]) => ids.reduce((m, id) => Math.max(m, id), 0) + 1;
     const old = state.sequences;
     state.sequences = {
@@ -369,6 +371,19 @@ export class Sim {
     tickSightings(w, this.rng, sightingBefore);
     dailyBusinessIncome(w, this.rng);
     dailyNews(w, this.rng);
+    const campaignDay = Math.floor(campaignMinute(w) / FULL_DAY_MINUTES);
+    const dayMin = w.minute % FULL_DAY_MINUTES;
+    for (const gang of Object.values(w.gangs)) {
+      if (
+        (!gang.isPlayer || this.autopilot) &&
+        !gang.eliminated &&
+        gang.aiLastAdminDay !== campaignDay &&
+        dayMin >= 360 + ((gang.id * 15) % 60)
+      ) {
+        gang.aiLastAdminDay = campaignDay;
+        planGang(w, this.rng, gang, this.autopilot);
+      }
+    }
     // The minute's score peaks read only its closing state, which nothing but
     // the player changes before the next tick: they are taken in the first
     // sub-step after it (settleDeferred), not in this frame.
@@ -458,8 +473,24 @@ export class Sim {
       }
       case 16: {
         const oldWeek = w.week;
+        const weekDur = weekDuration(w);
+        if (w.auditTakings) {
+          const snap: NonNullable<WorldState['prevAuditTakings']> = {};
+          for (const [k, v] of Object.entries(w.auditTakings)) {
+            if (v.week === oldWeek) snap[k] = { ...v };
+          }
+          if (Object.keys(snap).length) w.prevAuditTakings = snap;
+          else delete w.prevAuditTakings;
+        } else {
+          delete w.prevAuditTakings;
+        }
         w.week++;
-        carryBuildingEmergencies(w, oldWeek, weekDuration(w));
+        carryBuildingEmergencies(w, oldWeek, weekDur);
+        for (const p of Object.values(w.people)) {
+          if (p.streetOrder?.untilMinute != null) {
+            p.streetOrder.untilMinute = Math.max(0, p.streetOrder.untilMinute - weekDur);
+          }
+        }
         finishBuildingRepairs(w);
         finishTradingRestarts(w);
         replenishRecruitPool(w, this.rng);
@@ -482,7 +513,10 @@ export class Sim {
       default: {
         const gang = Object.values(w.gangs)[stage - 17];
         if (gang) {
-          if ((!gang.isPlayer || this.autopilot) && !gang.eliminated) planGang(w, this.rng, gang, this.autopilot);
+          if ((!gang.isPlayer || this.autopilot) && !gang.eliminated) {
+            gang.aiLastAdminDay = Math.floor(campaignMinute(w) / FULL_DAY_MINUTES);
+            planGang(w, this.rng, gang, this.autopilot);
+          }
         } else {
           w.minute = 0;
           dispatchFbi(w, this.rng);

@@ -87,8 +87,13 @@ export function rtsWitnessStatements(w: WorldState, rng: Rng, params: CrimeParam
   // this does not let other residents look through unrelated walls.
   const directVictim = (p: Person) => p.id === victim?.id && p.status !== 'dead' &&
     ['active', 'beaten'].includes(p.status) && !!perp && dist(perp.pos, params.pos) <= 35;
+  const victimLotCenter = victim?.buildingId != null && victim.buildingId === params.buildingId
+    ? w.lots[w.buildings[victim.buildingId]?.lotId ?? -1]?.center
+    : undefined;
   const interior = params.buildingId != null && perp?.buildingId === params.buildingId ? params.buildingId
-    : victim?.buildingId != null && dist(victim.pos, params.pos) <= 4 ? victim.buildingId : null;
+    : victim?.buildingId != null && (dist(victim.pos, params.pos) <= 4 || (victimLotCenter != null && dist(victim.pos, victimLotCenter) <= 4))
+      ? victim.buildingId
+      : null;
   const loud = params.type === 'shootout' || params.type === 'bomb' || params.type === 'torch';
   const soundRange = loud ? 70 : severity >= 5 ? 26 : 12;
   const visionRange = witnessNight(w) ? 22 : 38;
@@ -99,9 +104,11 @@ export function rtsWitnessStatements(w: WorldState, rng: Rng, params: CrimeParam
     (p.buildingId == null || p.buildingId === interior || directVictim(p)) && dist(p.pos, params.pos) <= Math.max(visionRange, soundRange))
     .sort((a, b) => dist(a.pos, params.pos) - dist(b.pos, params.pos) || a.id - b.id).slice(0, 16);
   for (const p of possible) {
-    const distance = dist(p.pos, params.pos), official = p.role === 'police' || p.role === 'fbi';
+    const rawDist = dist(p.pos, params.pos), isDirectVictim = directVictim(p);
+    const distance = isDirectVictim ? Math.min(rawDist, 2.5) : rawDist;
+    const official = p.role === 'police' || p.role === 'fbi';
     if (official && severity < 9 && (onGangPayroll(p, params.gangId) || p.bribedBy === params.gangId)) continue;
-    const visual = directVictim(p) || distance <= visionRange && (interior != null && p.buildingId === interior ||
+    const visual = isDirectVictim || distance <= visionRange && (interior != null && p.buildingId === interior ||
       interior == null && p.buildingId == null && hasWitnessLineOfSight(w, p.pos, params.pos));
     if (!visual && distance > soundRange) continue;
     const stealth = perp?.skills.stealth ?? 2.5;

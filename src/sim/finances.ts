@@ -14,6 +14,9 @@ export function recordTakings(w: WorldState, personId: ID, gross: number, declar
   entry.gross += gross; entry.declared += declared; w.personTakings[personId] = entry;
   if (scopeKey) {
     const ledger = (w.auditTakings ??= {}), prior = ledger[scopeKey];
+    if (prior && prior.week === w.week - 1 && prior.week >= 1) {
+      (w.prevAuditTakings ??= {})[scopeKey] = { ...prior };
+    }
     const scoped = prior?.week === w.week && prior.targetPersonId === personId ? prior : { week: w.week, gross: 0, declared: 0, targetPersonId: personId };
     scoped.gross += gross; scoped.declared += declared; ledger[scopeKey] = scoped;
   }

@@ -1,4 +1,5 @@
 import { rollOriginalProfile, startingHostility, stanceOfHostility } from './aiStance';
+import { ensureGangDoctrines } from './ai/doctrines';
 import { BLOCK_SIZE, CITIZENS_PER_BLOCK, MAYOR_INITIAL_TERM_WEEKS, SNITCH_COUNT } from './constants';
 import { BUILDING_BY_ID, BUILDING_TYPES, coverQuality } from './data/buildings';
 import {
@@ -920,6 +921,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
   if (original) for (const g of Object.values(w.gangs))
     for (const p of gangMembers(w, g)) if (p.role !== 'boss') originalStartingWage(p, g.id);
 
+  ensureGangDoctrines(w);
   w.rngState = rng.state;
   if (options.mode === 'territory') validateTerritoryTarget(options, potentialTerritoryCapacity(w));
   forgetEntityLists(w);

@@ -52,6 +52,63 @@ let rig: Rig | null = null;
 const vehiclePool = new VehicleAudioPool();
 const ambienceController = new CityAmbienceController();
 const nightlifeController = new NightlifeSpilloverController();
+const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+const activeOneShots = new Set<() => void>();
+
+function cancelTransientStreetCues(): void {
+  for (const timer of pendingTimers) clearTimeout(timer);
+  pendingTimers.clear();
+  for (const stop of activeOneShots) {
+    try { stop(); } catch { /* ignore */ }
+  }
+  activeOneShots.clear();
+}
+
+interface VoiceHandle {
+  input: GainNode;
+  disconnect: () => void;
+}
+
+function voiceHandle(r: Rig, gain: number, pan: number, wetness = 0.5): VoiceHandle {
+  const g = r.ctx.createGain();
+  g.gain.value = gain;
+  const panner = r.ctx.createStereoPanner();
+  panner.pan.value = Math.max(-1, Math.min(1, pan));
+  g.connect(panner);
+  const dry = r.ctx.createGain();
+  dry.gain.value = 1 - wetness * 0.5;
+  const wet = r.ctx.createGain();
+  wet.gain.value = wetness;
+  panner.connect(dry).connect(r.dry);
+  panner.connect(wet).connect(r.wet);
+  let closed = false;
+  return {
+    input: g,
+    disconnect: () => {
+      if (closed) return;
+      closed = true;
+      try { g.disconnect(); } catch { /* ignore */ }
+      try { panner.disconnect(); } catch { /* ignore */ }
+      try { dry.disconnect(); } catch { /* ignore */ }
+      try { wet.disconnect(); } catch { /* ignore */ }
+    },
+  };
+}
+
+function registerVoiceOneShot(v: VoiceHandle, build: (dest: GainNode, onDone: () => void) => () => void): void {
+  let stopInner: (() => void) | null = null;
+  const finish = () => {
+    activeOneShots.delete(stopAll);
+    v.disconnect();
+  };
+  const stopAll = () => {
+    activeOneShots.delete(stopAll);
+    try { stopInner?.(); } catch { /* ignore */ }
+    v.disconnect();
+  };
+  stopInner = build(v.input, finish);
+  activeOneShots.add(stopAll);
+}
 
 function ready(): Rig | null {
   const bus = audio.bus();
@@ -192,7 +249,14 @@ export const streetSound = {
   fall(gain: number, pan: number): void {
     const r = ready();
     if (!r || gain < 0.01) return;
-    if (sample('fall')) { window.setTimeout(() => recorded(r, 'fall', gain, pan, 0.1), 350); return; }
+    if (sample('fall')) {
+      const timer = globalThis.setTimeout(() => {
+        pendingTimers.delete(timer);
+        if (rig === r) recorded(r, 'fall', gain, pan, 0.1);
+      }, 350);
+      pendingTimers.add(timer);
+      return;
+    }
     const t = r.ctx.currentTime + 0.35, v = voice(r, gain, pan, 0.3);
     thump(r, v, t, 90, 40, 0.25, 0.7);
     burst(r, v, t, 0.18, 'lowpass', 500, 0.5);
@@ -213,7 +277,7 @@ export const streetSound = {
     const r = ready();
     if (!r || gain < 0.01) return;
     if (recorded(r, 'car-speed', gain * 0.6, pan, 0.3)) return;
-    synthesizeCarSpeed(r, voice(r, 1, pan, 0.3), gain);
+    registerVoiceOneShot(voiceHandle(r, 1, pan, 0.3), (dest, done) => synthesizeCarSpeed(r, dest, gain, done));
   },
 
   /** A car door slammed: a man getting out to strike. */
@@ -231,28 +295,30 @@ export const streetSound = {
     const r = ready();
     if (!r || gain < 0.01) return;
     if (recorded(r, 'siren', gain * 0.3, pan, 0.4)) return;
-    synthesizeCoasterSirenOneShot(r, voice(r, 1, pan, 0.45), gain);
+    registerVoiceOneShot(voiceHandle(r, 1, pan, 0.45), (dest, done) => synthesizeCoasterSirenOneShot(r, dest, gain, done));
   },
 
   /** Crisp double brass streetcar bell (`ding-ding!`) when departing a stop or crossing an intersection. */
   tramBell(gain: number, pan: number): void {
     const r = ready();
     if (!r || gain < 0.01) return;
-    synthesizeTramBell(r, voice(r, 1, pan, 0.32), gain);
+    registerVoiceOneShot(voiceHandle(r, 1, pan, 0.32), (dest, done) => synthesizeTramBell(r, dest, gain, done));
   },
 
   /** Dual-pea 1920s brass police whistle when a foot officer begins a pursuit nearby. */
   policeWhistle(gain: number, pan: number): void {
     const r = ready();
     if (!r || gain < 0.01) return;
-    synthesizePoliceWhistle(r, voice(r, 1, pan, 0.42), gain);
+    registerVoiceOneShot(voiceHandle(r, 1, pan, 0.42), (dest, done) => synthesizePoliceWhistle(r, dest, gain, done));
   },
 
   /** Single cast-brass 1920s fire-engine bell clang through street reverb. */
   fireBell(gain: number, pan: number, doppler = 1): void {
     const r = ready();
     if (!r || gain < 0.01) return;
-    synthesizeFireBellClang(r, voice(r, 1, pan, 0.44), gain * 0.42, doppler, true);
+    registerVoiceOneShot(voiceHandle(r, 1, pan, 0.44), (dest, done) =>
+      synthesizeFireBellClang(r, dest, gain * 0.42, doppler, true, 0.1, done),
+    );
   },
 
   /** Update pooled 1920s vehicle engines (max 4 nearest) and nearby tram rolling rumble. */
@@ -326,6 +392,7 @@ export const streetSound = {
 
   /** Stop all continuous beds, pooled vehicle oscillators, nightlife spillover, and sirens outright. */
   quiet(): void {
+    cancelTransientStreetCues();
     vehiclePool.dispose();
     ambienceController.dispose();
     nightlifeController.dispose();
@@ -346,6 +413,9 @@ export const streetSound = {
     running = traffic > 0,
     fast = false,
   ): void {
+    if (!running || fast || traffic <= 0) {
+      cancelTransientStreetCues();
+    }
     const r = ready();
     if (!r) return;
     const now = r.ctx.currentTime;
@@ -375,7 +445,15 @@ export const streetSound = {
         gain.connect(r.dry);
         gain.connect(r.wet);
         src.start(0, Math.random() * flames.duration);
-        r.fire = { gain, stop: () => { try { src.stop(); } catch { /* ignore */ } }, recorded: true };
+        r.fire = {
+          gain,
+          stop: () => {
+            try { src.stop(); } catch { /* ignore */ }
+            try { src.disconnect(); } catch { /* ignore */ }
+            try { gain.disconnect(); } catch { /* ignore */ }
+          },
+          recorded: true,
+        };
       } else {
         r.fire = createProceduralFireBed(r.ctx, r.dry, r.wet, r.noise);
       }

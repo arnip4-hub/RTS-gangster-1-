@@ -192,6 +192,25 @@ function recordRtsCrime(w: WorldState, rng: Rng, params: CrimeParams, severity: 
 }
 
 
+const pendingWitnessCache = new WeakMap<WorldState, { len: number; lastId: number; pending: CrimeRecord[] }>();
+
+function hasUnpublishedWitnessStatement(w: WorldState, crime: CrimeRecord): boolean {
+  const file = crime.police;
+  if (!file || crime.charge) return false;
+  for (let i = 0; i < file.statements.length; i++) {
+    const s = file.statements[i];
+    if (
+      s.reportedAt != null &&
+      !s.withdrawn &&
+      !crime.witnesses.includes(s.witnessId) &&
+      w.people[s.witnessId]?.status !== 'dead'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Later shots in the same fight add observations to the open file. The same
  * witness saying the same thing twice is not a second statement. */
 export function appendGunfightWitnesses(w: WorldState, rng: Rng, crime: CrimeRecord,
@@ -203,13 +222,31 @@ export function appendGunfightWitnesses(w: WorldState, rng: Rng, crime: CrimeRec
     file.statements.push(s);
   }
   publishWitnessReports(w, crime);
+  pendingWitnessCache.delete(w);
 }
 
 /** Saved report deadlines advance on the agreed game clock, across weekends
  * and week boundaries. A captive or arrested witness cannot make a fresh call. */
 export function tickWitnessReports(w: WorldState): void {
   if (w.phase !== 'week') return;
-  for (const crime of w.crimes) if (crime.police && !crime.charge) publishWitnessReports(w, crime);
+  const len = w.crimes.length;
+  const lastId = w.crimes.at(-1)?.id ?? 0;
+  let entry = pendingWitnessCache.get(w);
+  if (!entry || entry.len !== len || entry.lastId !== lastId) {
+    entry = {
+      len,
+      lastId,
+      pending: w.crimes.filter((c) => hasUnpublishedWitnessStatement(w, c)),
+    };
+    pendingWitnessCache.set(w, entry);
+  }
+  for (let i = entry.pending.length - 1; i >= 0; i--) {
+    const crime = entry.pending[i];
+    publishWitnessReports(w, crime);
+    if (!hasUnpublishedWitnessStatement(w, crime)) {
+      entry.pending.splice(i, 1);
+    }
+  }
 }
 
 const REPORTED_CRIME_LABELS: Record<string, string> = {

@@ -422,12 +422,22 @@
             ]
           }
         },
-        "auditRecords": {
+        "prevAuditTakings": {
           "optional": true,
           "shape": {
             "union": [
               {
                 "ref": "T133"
+              }
+            ]
+          }
+        },
+        "auditRecords": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T135"
               }
             ]
           }
@@ -4140,6 +4150,16 @@
               }
             ]
           }
+        },
+        "untilMinute": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -4312,6 +4332,22 @@
             "type": "number"
           }
         },
+        "doctrine": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "syndicate"
+              },
+              {
+                "literal": "enforcer"
+              },
+              {
+                "literal": "bootlegger"
+              }
+            ]
+          }
+        },
         "pressMilestones": {
           "optional": true,
           "shape": {
@@ -4426,6 +4462,36 @@
           }
         },
         "aiLastReactionAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "aiLastAdminDay": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "aiLastNightAttackAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "aiLastInquiryAt": {
           "optional": true,
           "shape": {
             "union": [
@@ -8337,6 +8403,40 @@
       }
     },
     "T134": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "gross": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T135": {
+      "object": {},
+      "values": {
+        "ref": "T136"
+      }
+    },
+    "T136": {
       "object": {
         "gangId": {
           "optional": false,

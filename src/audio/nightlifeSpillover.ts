@@ -126,6 +126,9 @@ export class NightlifeSpilloverController {
     sub.start(at);
     body.stop(at + 0.41);
     sub.stop(at + 0.41);
+    body.onended = () => {
+      try { env.disconnect(); } catch { /* ignore */ }
+    };
   }
 
   /** Single muffled upright-piano voice using two gently detuned oscillators (±3.5 cents). */
@@ -160,6 +163,9 @@ export class NightlifeSpilloverController {
     oscB.start(at);
     oscA.stop(at + duration + 0.03);
     oscB.stop(at + duration + 0.03);
+    oscA.onended = () => {
+      try { env.disconnect(); } catch { /* ignore */ }
+    };
   }
 
   /** Sparse swung saloon piano chord + occasional lazy blues grace note. */
