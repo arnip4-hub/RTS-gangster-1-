@@ -24,7 +24,7 @@ const SECTIONS: { id: NewsItem['section']; label: string }[] = [
   { id: 'city', label: 'Around Town' },
 ];
 
-/** The week's paper: "The City Chronicle" Sunday Broadsheet + Daily Press Wire. */
+/** The week's paper: engraved masthead, daily section wire, and The City Chronicle Sunday Broadsheet. */
 export function NewspaperTab() {
   const sim = useGame((s) => s.sim)!;
   useGame((s) => s.version);
@@ -36,17 +36,15 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
   const editions = getChronicleEditions(w);
   const latestEdition = editions[editions.length - 1]!;
 
-  const [mode, setMode] = useState<'chronicle' | 'wire'>('chronicle');
-  const [selectedWeek, setSelectedWeek] = useState<number>(latestEdition.week);
   const [section, setSection] = useState<NewsItem['section']>('front');
+  const [selectedWeek, setSelectedWeek] = useState<number>(latestEdition.week);
 
   const { paper, week: lastWeek, editionAt, items } = newspaperEdition(w, sim.playerGang.id);
 
+  useEffect(() => setSection('front'), [sim, w.week, editionAt]);
   useEffect(() => {
     setSelectedWeek(latestEdition.week);
   }, [sim, latestEdition.week]);
-
-  useEffect(() => setSection('front'), [sim, w.week, editionAt]);
 
   const activeEdition = editions.find((e) => e.week === selectedWeek) ?? latestEdition;
   const activeSection = items.some((n) => n.section === section) ? section : 'front';
@@ -55,7 +53,7 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
   const shown = lead ? all.filter((n) => n !== lead) : all;
   const paperIndex = paper ? newspaperNameIndex(w, paper) : 0;
   const paperName = NEWSPAPER_NAMES[paperIndex];
-  const wirePhoto = lead
+  const photo = lead
     ? pressPhoto(
         lead.section === 'front' ? 'front' : lead.section,
         (editionAt == null ? lastWeek * 7 : Math.floor(editionAt / 1440)) + paperIndex,
@@ -69,52 +67,95 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
 
   return (
     <div className="newspaper">
-      <div className="chronicle-toolbar">
-        <div className="row wrap" style={{ gap: 4 }}>
-          <button
-            type="button"
-            aria-pressed={mode === 'chronicle'}
-            className={`btn sm${mode === 'chronicle' ? ' on' : ''}`}
-            onClick={() => setMode('chronicle')}
-          >
-            The City Chronicle
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === 'wire'}
-            className={`btn sm${mode === 'wire' ? ' on' : ''}`}
-            onClick={() => setMode('wire')}
-          >
-            Daily Press Wire
-          </button>
-        </div>
-
-        {mode === 'chronicle' && editions.length > 1 && (
-          <div className="chronicle-archive" role="group" aria-label="Past editions">
-            <span>Back Issues:</span>
-            {editions.map((ed) => (
-              <button
-                key={ed.week}
-                type="button"
-                aria-pressed={ed.week === activeEdition.week}
-                className={`btn sm${ed.week === activeEdition.week ? ' on' : ''}`}
-                title={`${ed.dateLabel} — ${ed.bannerHeadline}`}
-                onClick={() => setSelectedWeek(ed.week)}
-              >
-                #{ed.editionNumber}
-              </button>
-            ))}
-          </div>
+      <div className="masthead">
+        {paper ? (
+          <img className="masthead-img" src={MASTHEADS[paperIndex]} alt={paperName} />
+        ) : (
+          <h2>No newspaper available</h2>
         )}
+        <div className="meta">
+          <span>New Temperance</span>
+          <span>
+            {editionAt == null
+              ? lastWeek === 0
+                ? 'Opening edition'
+                : `Week ${lastWeek}`
+              : `${WEEK_DAYS[Math.floor(editionAt / 1440) % 7]} · Week ${Math.floor(editionAt / 10080) + 1} · Morning edition`}
+          </span>
+          <span>Two Cents</span>
+        </div>
       </div>
 
-      {mode === 'chronicle' ? (
-        <div className="chronicle-broadsheet">
+      <div className="row wrap" style={{ gap: 4, marginBottom: 10 }}>
+        {(available.length ? available : SECTIONS.slice(0, 1)).map((s) => (
+          <button
+            key={s.id}
+            aria-pressed={activeSection === s.id}
+            className={`btn sm${activeSection === s.id ? ' on' : ''}`}
+            onClick={() => setSection(s.id)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {lead && (
+        <div className="lead" style={{ marginBottom: 12 }}>
+          <h2>{lead.headline}</h2>
+          {photo && (
+            <figure className="press-photo">
+              <img src={photo} alt="" />
+            </figure>
+          )}
+          <p>{lead.body}</p>
+        </div>
+      )}
+
+      {shown.length === 0 ? (
+        lead || (paper && activeSection === 'front') ? null : <Empty>No news under this heading.</Empty>
+      ) : (
+        <>
+          <img className="rule-ornament" src={art('press/rule-ornament.png')} alt="" />
+          <div className={shown.length > 2 ? 'paper-cols' : ''}>
+            {shown.map((n, i) => (
+              <article key={i}>
+                <h3>{n.headline}</h3>
+                <p>{n.body}</p>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+
+      {paper && activeSection === 'front' && (
+        <div className="chronicle-broadsheet" style={{ marginTop: 14 }}>
+          <img className="rule-ornament" src={art('press/rule-ornament.png')} alt="" />
+
+          {editions.length > 1 && (
+            <div className="chronicle-toolbar">
+              <div className="chronicle-archive" role="group" aria-label="Past editions">
+                <span>Sunday Chronicle Archive:</span>
+                {editions.map((ed) => (
+                  <button
+                    key={ed.week}
+                    type="button"
+                    aria-pressed={ed.week === activeEdition.week}
+                    className={`btn sm${ed.week === activeEdition.week ? ' on' : ''}`}
+                    title={`${ed.dateLabel} — ${ed.bannerHeadline}`}
+                    onClick={() => setSelectedWeek(ed.week)}
+                  >
+                    #{ed.editionNumber}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <header className="chronicle-masthead">
             <div className="chronicle-ears">
               <span className="chronicle-ear">All The Underworld &amp; Civic News Fit To Print</span>
-              <h2 className="chronicle-title">THE CITY CHRONICLE</h2>
-              <span className="chronicle-ear">Weather: Crisp Harbour Fog · Late Final</span>
+              <h3 className="chronicle-title">THE CITY CHRONICLE</h3>
+              <span className="chronicle-ear">Weather: Crisp Harbour Fog · Sunday Supplement</span>
             </div>
             <div className="chronicle-meta">
               <span>Vol. XXXI · No. {activeEdition.editionNumber}</span>
@@ -124,7 +165,7 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
           </header>
 
           <section className="chronicle-lead">
-            <h1 className="chronicle-banner">{activeEdition.bannerHeadline}</h1>
+            <h3 className="chronicle-banner">{activeEdition.bannerHeadline}</h3>
             <p className="chronicle-deck">{activeEdition.leadDeck}</p>
             <div className="chronicle-lead-body">
               {chroniclePhoto && (
@@ -135,8 +176,6 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
               <p>{activeEdition.leadBody}</p>
             </div>
           </section>
-
-          <img className="rule-ornament" src={art('press/rule-ornament.png')} alt="" />
 
           <div className="chronicle-grid">
             <section className="chronicle-col">
@@ -193,74 +232,10 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
               ))}
             </section>
           </div>
-
-          <img className="column-end" src={art('press/column-end.png')} alt="" />
         </div>
-      ) : (
-        <>
-          <div className="masthead">
-            {paper ? (
-              <img className="masthead-img" src={MASTHEADS[paperIndex]} alt={paperName} />
-            ) : (
-              <h2>No newspaper available</h2>
-            )}
-            <div className="meta">
-              <span>New Temperance</span>
-              <span>
-                {editionAt == null
-                  ? lastWeek === 0
-                    ? 'Opening edition'
-                    : `Week ${lastWeek}`
-                  : `${WEEK_DAYS[Math.floor(editionAt / 1440) % 7]} · Week ${Math.floor(editionAt / 10080) + 1} · Morning edition`}
-              </span>
-              <span>Two Cents</span>
-            </div>
-          </div>
-
-          <div className="row wrap" style={{ gap: 4, marginBottom: 10 }}>
-            {(available.length ? available : SECTIONS.slice(0, 1)).map((s) => (
-              <button
-                key={s.id}
-                aria-pressed={activeSection === s.id}
-                className={`btn sm${activeSection === s.id ? ' on' : ''}`}
-                onClick={() => setSection(s.id)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-
-          {lead && (
-            <div className="lead" style={{ marginBottom: 12 }}>
-              <h2>{lead.headline}</h2>
-              {wirePhoto && (
-                <figure className="press-photo">
-                  <img src={wirePhoto} alt="" />
-                </figure>
-              )}
-              <p>{lead.body}</p>
-            </div>
-          )}
-
-          {shown.length === 0 ? (
-            lead ? null : <Empty>No news under this heading.</Empty>
-          ) : (
-            <>
-              <img className="rule-ornament" src={art('press/rule-ornament.png')} alt="" />
-              <div className={shown.length > 2 ? 'paper-cols' : ''}>
-                {shown.map((n, i) => (
-                  <article key={i}>
-                    <h3>{n.headline}</h3>
-                    <p>{n.body}</p>
-                  </article>
-                ))}
-              </div>
-            </>
-          )}
-
-          <img className="column-end" src={art('press/column-end.png')} alt="" />
-        </>
       )}
+
+      <img className="column-end" src={art('press/column-end.png')} alt="" />
     </div>
   );
 }
