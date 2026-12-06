@@ -324,6 +324,55 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     ) {
       throw Error('Save has an invalid weekly discretionary spend.');
     }
+    if (
+      g.underworldInfamy != null &&
+      (!Number.isInteger(g.underworldInfamy) || g.underworldInfamy < 0 || g.underworldInfamy > 100)
+    ) {
+      throw Error('Save has an invalid underworld infamy score.');
+    }
+    if (
+      g.rivalMemory &&
+      Object.entries(g.rivalMemory).some(
+        ([id, m]) =>
+          !w.gangs[Number(id)] ||
+          Number(id) === g.id ||
+          !m ||
+          !Number.isInteger(m.trust) ||
+          m.trust < -100 ||
+          m.trust > 100 ||
+          !Number.isInteger(m.submissiveness) ||
+          m.submissiveness < 0 ||
+          m.submissiveness > 100 ||
+          !Number.isInteger(m.deterrence) ||
+          m.deterrence < 0 ||
+          m.deterrence > 100 ||
+          (m.refusedUltimatumUntil != null && (!Number.isFinite(m.refusedUltimatumUntil) || m.refusedUltimatumUntil < 0)) ||
+          (m.lastRansomPaidAt != null && (!Number.isFinite(m.lastRansomPaidAt) || m.lastRansomPaidAt < 0)) ||
+          (m.interactions != null && (!Number.isInteger(m.interactions) || m.interactions < 0 || m.interactions > 1000)) ||
+          (m.observedDeliveries != null && (!Number.isInteger(m.observedDeliveries) || m.observedDeliveries < 0 || m.observedDeliveries > 1000)) ||
+          (m.snitchIntelUnlocked != null && typeof m.snitchIntelUnlocked !== 'boolean'),
+      )
+    ) {
+      throw Error('Save has an invalid rival memory table.');
+    }
+    if (
+      g.tacticalMo &&
+      (!Number.isInteger(g.tacticalMo.trucksHijacked) ||
+        g.tacticalMo.trucksHijacked < 0 ||
+        g.tacticalMo.trucksHijacked > 100 ||
+        !Number.isInteger(g.tacticalMo.premisesAttacked) ||
+        g.tacticalMo.premisesAttacked < 0 ||
+        g.tacticalMo.premisesAttacked > 100 ||
+        !Number.isInteger(g.tacticalMo.kidnappings) ||
+        g.tacticalMo.kidnappings < 0 ||
+        g.tacticalMo.kidnappings > 100 ||
+        (g.tacticalMo.lastHijackerGangId != null &&
+          (!w.gangs[g.tacticalMo.lastHijackerGangId] || g.tacticalMo.lastHijackerGangId === g.id)) ||
+        (g.tacticalMo.traumaUntil != null &&
+          (!Number.isFinite(g.tacticalMo.traumaUntil) || g.tacticalMo.traumaUntil < 0)))
+    ) {
+      throw Error('Save has invalid tactical MO state.');
+    }
     const venture = g.activeVenture;
     if (
       venture &&

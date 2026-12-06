@@ -17,7 +17,7 @@ import {
   truceRemainingMinutes,
   vendettaLabel,
 } from '../../sim/ai/diplomacyWarfare';
-import { DOCTRINE_LABELS, DOCTRINE_SUMMARIES, gangDoctrine } from '../../sim/ai/doctrines';
+import { rivalDoctrineDisplay, rivalTemperamentDisplay } from '../../sim/ai/memory';
 import { safeHouseKnownToGang } from '../../sim/ai/hostageWarfare';
 import { campaignMinute, FULL_DAY_MINUTES } from '../../sim/calendar';
 import { GANG_COLORS } from '../../sim/constants';
@@ -246,7 +246,8 @@ export function DiplomacyTab() {
         const mine = gang.offered[r.id] ?? 'peace';
         const theirs = gang.known[r.id] ?? 'peace';
         const agreed = mine === theirs;
-        const doctrine = gangDoctrine(w, r);
+        const docInfo = rivalDoctrineDisplay(w, gang.id, r.id);
+        const tempInfo = rivalTemperamentDisplay(w, gang.id, r.id);
         const inTruce = !r.eliminated && hasActiveTruce(w, gang.id, r.id);
         const truceLeft = inTruce ? truceRemainingMinutes(w, gang.id, r.id) : 0;
         const rivalGrudges = !r.eliminated ? activeVendettas(w, r, gang.id) : [];
@@ -266,9 +267,14 @@ export function DiplomacyTab() {
               <div className="row wrap" style={{ gap: 8 }}>
                 <img className="crest" src={crestUrl(r.color)} alt="" draggable={false} />
                 <b>{r.name}</b>
-                <span title={DOCTRINE_SUMMARIES[doctrine]}>
-                  <Pill>{DOCTRINE_LABELS[doctrine]}</Pill>
+                <span title={docInfo.summary}>
+                  <Pill>{docInfo.label}</Pill>
                 </span>
+                {tempInfo.revealed && tempInfo.label === 'Word-Breaker' && (
+                  <span title={tempInfo.summary}>
+                    <Pill kind="bad">Word-Breaker</Pill>
+                  </span>
+                )}
                 {inTruce && <Pill kind="good">Truce · {formatCountdown(truceLeft)} left</Pill>}
                 {rivalGrudges.map((g, gi) => (
                   <Pill key={`${g.reason}-${gi}`} kind="bad">
@@ -363,16 +369,29 @@ export function DiplomacyTab() {
             <span>Estimated assets</span>
             <b>{money(gangAssets(w, viewed))}</b>
           </div>
-          <div className="kv">
-            <span>Doctrine</span>
-            <b title={DOCTRINE_SUMMARIES[gangDoctrine(w, viewed)]}>
-              {DOCTRINE_LABELS[gangDoctrine(w, viewed)]}
-            </b>
-          </div>
-          <div className="kv">
-            <span>Temperament</span>
-            <b>{viewed.personality}</b>
-          </div>
+          {(() => {
+            const viewedDoc = rivalDoctrineDisplay(w, gang.id, viewed.id);
+            const viewedTemp = rivalTemperamentDisplay(w, gang.id, viewed.id);
+            const infamy = viewed.underworldInfamy ?? 0;
+            return (
+              <>
+                <div className="kv">
+                  <span>Operations</span>
+                  <b title={viewedDoc.summary}>{viewedDoc.label}</b>
+                </div>
+                <div className="kv">
+                  <span>Reputation</span>
+                  <b title={viewedTemp.summary}>{viewedTemp.label}</b>
+                </div>
+                {infamy > 0 && (
+                  <div className="kv">
+                    <span>Underworld infamy</span>
+                    <b>{infamy} / 100</b>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div style={{ marginTop: 8 }}>
             <b className="tiny">Key staff</b>
             <div className="tiny muted" style={{ margin: '3px 0 6px' }}>
@@ -425,12 +444,11 @@ export function DiplomacyTab() {
 
       <Panel title="Snitches">
         <Hint>
-          A snitch sells you the names of people you have not identified: a rival gang's members, or the
-          unattached hoods about town (worth knowing before you recruit). Named people appear on the Clipboard
+          A snitch sells you the names of people you have not identified — and unlocks a rival outfit's street
+          operations and boss reputation dossier. Named people appear on the Clipboard
           and can be made the target of an order. When you ask about one gang, its accountant and lawyer are
           named before ordinary members if either is still unknown. Choose whose names you want, then the snitch
-          to buy them from: the price is for the names asked for, whichever snitch you use. One purchase a week;
-          they sell names, never places, and never anybody you already know.
+          to buy them from: the price is for the names asked for, whichever snitch you use. One purchase a week.
         </Hint>
         <div className="row wrap" style={{ gap: 4, marginBottom: 8 }}>
           {activeSnitchRivals.map((r) => (

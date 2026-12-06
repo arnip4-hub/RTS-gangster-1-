@@ -1,4 +1,5 @@
 import { gangDoctrine } from './ai/doctrines';
+import { recordRansomHonoured } from './ai/memory';
 import { campaignMinute } from './calendar';
 import { policeOnDuty } from './duty';
 import { addCaseEvidence, ensurePoliceFile } from './caseEvidence';
@@ -97,6 +98,7 @@ export function demandRansom(w: WorldState, rng: Rng, gangId: ID, personId: ID, 
   if (payer) payCash(w,payer,'purchases',amount);
   else p.householdCash=Math.max(0,available-amount);
   receiveCash(w,gang,'other',amount);
+  if (payer) recordRansomHonoured(w, gangId, payer.id);
   freeCaptive(w,p,`${p.name} was released after a $${amount.toLocaleString('en-US')} ransom.`);
   return {ok:true,message:`The ransom of $${amount.toLocaleString('en-US')} was paid; ${p.name} is free.`};
 }

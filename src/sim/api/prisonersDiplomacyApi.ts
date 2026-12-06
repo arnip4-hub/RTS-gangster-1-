@@ -7,6 +7,11 @@ import {
   type TruceQuote,
 } from '../ai/diplomacyWarfare';
 import { payCaptiveRansomByPerson } from '../ai/hostageWarfare';
+import {
+  checkPostRansomBetrayal,
+  recordRansomBetrayal,
+  unlockSnitchGangIntel,
+} from '../ai/memory';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
 import { BUILDING_BY_ID } from '../data/buildings';
@@ -69,6 +74,10 @@ export function assaultPrisoner(w: WorldState, rng: Rng, gangId: ID, personId: I
   const gang = w.gangs[gangId];
   const p = w.people[personId];
   if (!gang || !p || p.capturedBy !== gangId) return fail('You hold no such prisoner.');
+  const rivalId = p.gangId;
+  if (rivalId != null && rivalId !== gangId) {
+    checkPostRansomBetrayal(w, gangId, rivalId);
+  }
   gang.evidence = Math.min(100, gang.evidence + (p.familyOfId != null ? 8 : 3));
   if (p.captivity) p.captivity.searchProgress += 15;
   p.hp -= rng.int(20, 45);
@@ -89,6 +98,18 @@ export function killPrisoner(w: WorldState, gangId: ID, personId: ID): ApiResult
   if (p.captivity?.stage === 'transport') return fail('The captive has not reached the safe house.');
   gang.evidence = Math.min(100, gang.evidence + (p.familyOfId != null ? 30 : 12));
   const rivalId = p.gangId;
+  if (rivalId != null && rivalId !== gangId) {
+    const hadAcceptedRansom = (w.diplomacyOffers ?? []).some(
+      (o) =>
+        o.kind === 'ransomDemand' &&
+        o.captivePersonId === p.id &&
+        o.fromGangId === gangId &&
+        o.status === 'accepted',
+    );
+    if (hadAcceptedRansom || !checkPostRansomBetrayal(w, gangId, rivalId)) {
+      if (hadAcceptedRansom) recordRansomBetrayal(w, gangId, rivalId);
+    }
+  }
   killPerson(w, p, `killed in custody by ${gang.name}`, gang.id, gang.bossId);
   gang.prisonerIds = gang.prisonerIds.filter((id) => id !== personId);
   provoke(w, rivalId, gangId, INCIDENT_HOSTILITY.kill);
@@ -199,12 +220,25 @@ export function buySnitchInfo(
       candidates.push(p);
     }
   }
-  if (!candidates.length) return fail('He has nothing you do not already know.');
+  const unrevealedIntelGroups = activeGroups.filter(
+    (id) => id > 0 && !gang.rivalMemory?.[id]?.snitchIntelUnlocked,
+  );
+  if (!candidates.length && !unrevealedIntelGroups.length) {
+    return fail('He has nothing you do not already know.');
+  }
 
   const price = snitchFee(activeGroups.length, candidates.length);
   if (gang.cash < price) return fail(`He wants ${price.toLocaleString('en-US')} for that.`);
   payCash(w, gang, 'purchases', price);
   gang.snitchUsedWeek = w.week;
+
+  for (const rivalId of activeGroups) {
+    if (rivalId > 0) unlockSnitchGangIntel(w, gangId, rivalId);
+  }
+
+  if (!candidates.length) {
+    return ok(`${snitch.name} sold you their street operations and boss dossier for ${price.toLocaleString('en-US')}.`);
+  }
 
   rng.shuffle(candidates);
   const n = Math.min(candidates.length, rng.int(2, SNITCH_MOST_NAMES));

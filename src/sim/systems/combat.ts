@@ -1,4 +1,5 @@
 import { notifyAiIncident } from '../ai';
+import { recordBossTrauma } from '../ai/memory';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { cityBlockAt } from '../cityLayout';
 import { inAmbushArea, isOnStreet, validAmbushTarget } from '../ambush';
@@ -236,6 +237,9 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
         addMessage(w, 'combat', `${b.name} was ${weapon ? 'shot dead' : 'killed in close combat'} in the street.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
       }
     } else {
+      if (b.gangId != null && w.gangs[b.gangId]?.bossId === b.id) {
+        recordBossTrauma(w, b.gangId, 10 * 1440);
+      }
       if (weapon) fileGunfight(w, rng, a, b.pos, false);
       if (w.gangs[a.gangId!]?.isPlayer || w.gangs[b.gangId!]?.isPlayer)
         addMessage(w, 'combat', weapon ? `Shots exchanged — ${b.name} is hit.` : `${b.name} was struck in close combat.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');

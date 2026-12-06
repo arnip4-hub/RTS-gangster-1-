@@ -406,7 +406,8 @@ export function manageFreight(w: WorldState, gang: Gang, rng?: Rng): void {
       site.stock.liquor + site.stock.stolen + site.stock.counterfeit > 0 ||
       chain.liquorSupplyWeekly > 0 ||
       chain.counterfeitSupplyWeekly > 0;
-    const elevatedHeat = gang.suspicion >= 35 || localHeat >= 40;
+    const elevatedHeat =
+      gang.suspicion >= 35 || localHeat >= 40 || (gang.tacticalMo?.trucksHijacked ?? 0) >= 1;
 
     const starvingDownstream =
       chain.hungryLiquorVenues > 0 ||

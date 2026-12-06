@@ -1,4 +1,5 @@
 import { campaignMinute } from './calendar';
+import { recordBossTrauma } from './ai/memory';
 import { freeCaptive } from './captivity';
 import { addCaseEvidence, caseEvidenceStrength, ensurePoliceFile, refreshPoliceWanted, refreshCaseIdentity, caseHasWarrant } from './caseEvidence';
 import { isWeekend } from './duty';
@@ -30,6 +31,10 @@ function siteInquiry(w: WorldState, gangId: ID, buildingId: ID, note: string, wi
   };
   w.crimes.push(crime);
   ensurePoliceFile(w, crime, buildingDoor(w, w.buildings[buildingId]), 'fbi');
+  const site = w.buildings[buildingId];
+  if (site && (site.cls === 'illegal' || site.hidesId != null)) {
+    recordBossTrauma(w, gangId, 10 * 1440);
+  }
   if (w.gangs[gangId]?.isPlayer) addMessage(w, 'police', `The FBI opened an inquiry: ${note}`, null);
   return crime;
 }

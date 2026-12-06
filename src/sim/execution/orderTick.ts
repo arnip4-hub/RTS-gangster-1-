@@ -1,6 +1,13 @@
 import { notifyAiIncident } from '../ai';
 import { breakTruceIfActive, evaluateHonestAttribution, hasActiveTruce, recordAttributedKidnapping } from '../ai/diplomacyWarfare';
 import { issueAiRansomDemand } from '../ai/hostageWarfare';
+import {
+  checkPostRansomBetrayal,
+  recordBossTrauma,
+  recordObservedRivalDelivery,
+  recordPremisesAttacked,
+  recordTruckHijacked,
+} from '../ai/memory';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { validAmbushTarget } from '../ambush';
 import {
@@ -440,6 +447,8 @@ function tickStandingOrder(
       stores.sort((a, b) => dist(buildingDoor(w, a), point) - dist(buildingDoor(w, b), point));
       if (!stores.length) break;
       const lead = actors[0], victimGang = w.gangs[delivery.gangId];
+      recordObservedRivalDelivery(w, order.gangId, victimGang.id);
+      const hijackAttributed = evaluateHonestAttribution(w, victimGang, order.gangId, delivery.pos, lead.id).attributed;
       const crime = recordCrime(w, rng, { gangId: order.gangId, perpetratorId: lead.id,
         type: 'hijack', pos: delivery.pos, buildingId: delivery.sourceId, isPublic: true });
       notifyAiIncident(w, {
@@ -452,6 +461,7 @@ function tickStandingOrder(
       }, rng);
       const success = roll(rng, actors, ['firearms', 'driving', 'stealth'], .4);
       if (!success) {
+        if (hijackAttributed) recordObservedRivalDelivery(w, victimGang.id, order.gangId);
         order.results.push(`The driver of ${victimGang.name}'s truck escaped the hijack.`);
         if (!crime.reported) { crime.reported = true; w.gangs[order.gangId].evidence = Math.min(100, w.gangs[order.gangId].evidence + 3); }
         reportToGang(w, order.gangId, 'failed', `The driver of ${victimGang.name}'s truck escaped your hijack attempt.`, delivery.pos, lead.id, undefined, delivery.sourceId, 'hijack');
@@ -459,6 +469,7 @@ function tickStandingOrder(
         finishOrder(w, order, 'The hijack failed and the driver reported it.');
         return;
       }
+      recordTruckHijacked(w, victimGang.id, hijackAttributed ? order.gangId : null);
       divertHijackedDelivery(w, delivery, order.gangId, stores[0]);
       order.completedTargets++;
       order.results.push(`Seized ${delivery.amount} cases of ${delivery.kind} from ${victimGang.name}; the truck is bound for ${placeName(w, stores[0])}.`);
@@ -1099,8 +1110,12 @@ function resolveTarget(
       });
       if (defGangId != null && defGangId !== gang.id) {
         const defGang = w.gangs[defGangId];
-        if (defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed) {
+        const attributed = !!defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed;
+        if (attributed) {
           breakTruceIfActive(w, gang.id, defGangId);
+        }
+        if (success) {
+          recordPremisesAttacked(w, defGangId, attributed ? gang.id : null, 18);
         }
         notifyAiIncident(w, {
           victimGangId: defGangId,
@@ -1292,8 +1307,12 @@ function resolveTarget(
       });
       if (defGangId != null && defGangId !== gang.id) {
         const defGang = w.gangs[defGangId];
-        if (defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed) {
+        const attributed = !!defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed;
+        if (attributed) {
           breakTruceIfActive(w, gang.id, defGangId);
+        }
+        if (success) {
+          recordPremisesAttacked(w, defGangId, attributed ? gang.id : null, 18);
         }
         notifyAiIncident(w, {
           victimGangId: defGangId,
@@ -1359,6 +1378,12 @@ function resolveTarget(
         } else {
           victim.hp = Math.max(5, victim.hp - 45);
           knockDown(w, victim);
+          if (victimGangId != null && victimGangId !== gang.id) {
+            checkPostRansomBetrayal(w, gang.id, victimGangId);
+            if (w.gangs[victimGangId]?.bossId === victim.id) {
+              recordBossTrauma(w, victimGangId, 10 * 1440);
+            }
+          }
           opinionShift(victim, gang.id, -25, { hostility: -16, fear: 32 });
           if (victim.role === 'owner' && victim.buildingId != null) {
             const b = w.buildings[victim.buildingId];
@@ -1396,8 +1421,12 @@ function resolveTarget(
       });
       if (defGangId != null && defGangId !== gang.id) {
         const defGang = w.gangs[defGangId];
-        if (defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed) {
+        const attributed = !!defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed;
+        if (attributed) {
           breakTruceIfActive(w, gang.id, defGangId);
+        }
+        if (success) {
+          recordPremisesAttacked(w, defGangId, attributed ? gang.id : null, 18);
         }
         notifyAiIncident(w, {
           victimGangId: defGangId,
@@ -1434,10 +1463,13 @@ function resolveTarget(
       if ((team.weapons.explosives ?? 0) > 0) team.weapons.explosives--;
       else gang.weapons.explosives--;
       const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
-      if (defGangId != null && defGangId !== gang.id && w.gangs[defGangId]) {
-        if (evaluateHonestAttribution(w, w.gangs[defGangId], gang.id, here, lead.id).attributed) {
-          breakTruceIfActive(w, gang.id, defGangId);
-        }
+      const bombAttributed =
+        defGangId != null &&
+        defGangId !== gang.id &&
+        !!w.gangs[defGangId] &&
+        evaluateHonestAttribution(w, w.gangs[defGangId], gang.id, here, lead.id).attributed;
+      if (bombAttributed && defGangId != null) {
+        breakTruceIfActive(w, gang.id, defGangId);
       }
       const siteLabel = placeName(w, building);
       stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
@@ -1452,6 +1484,9 @@ function resolveTarget(
         isPublic: order.opts.isPublic,
       });
       if (success) {
+        if (defGangId != null && defGangId !== gang.id) {
+          recordPremisesAttacked(w, defGangId, bombAttributed ? gang.id : null, 24);
+        }
         const before = structuredClone(building);
         startBuildingEmergency(w, rng, building, 'explosion', THROW_TIMING.release + THROW_TIMING.flight, lead);
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.bomb);
@@ -1550,6 +1585,10 @@ function resolveTarget(
         miss(`${victim.name} survived the attempt.`);
         victim.hp = Math.max(10, victim.hp - 30);
         if (victimGangId != null && victimGangId !== gang.id) {
+          checkPostRansomBetrayal(w, gang.id, victimGangId);
+          if (w.gangs[victimGangId]?.bossId === victim.id) {
+            recordBossTrauma(w, victimGangId, 10 * 1440);
+          }
           reportToGang(w, victimGangId, 'combat', `${victim.name} came under fire from ${gang.name}!`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
         }
       }

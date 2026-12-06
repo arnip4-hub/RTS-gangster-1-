@@ -11,6 +11,7 @@ import { liveAiDue, planGang, planIdleCrews } from './ai';
 import { committedOrderCash, evaluateGangFinances, rebalanceSolvency } from './ai/cfo';
 import { pruneDiplomacyState, tickDiplomacyOffers } from './ai/diplomacyWarfare';
 import { ensureGangDoctrines } from './ai/doctrines';
+import { decayWeeklyRivalMemory } from './ai/memory';
 import { createWorld } from './citygen';
 import { ensureOfficialFamilies, ensureRefusingOwnerFamilies } from './officialFamilies';
 import { tickCaptivity } from './captivity';
@@ -456,7 +457,10 @@ export class Sim {
       case 7: territoryGoodwill(w); break;
       case 8: weeklyPolitics(w, this.rng); break;
       case 9: break; // Editions publish daily at 06:00 via dailyNews.
-      case 10: this.updateDiplomacyKnowledge(); break;
+      case 10:
+        this.updateDiplomacyKnowledge();
+        decayWeeklyRivalMemory(w);
+        break;
       case 11: this.rebuildCommand(); break;
       case 12: this.recordHistory(); break;
       case 13: this.checkSuccession(); break;

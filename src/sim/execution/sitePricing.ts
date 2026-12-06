@@ -1,4 +1,5 @@
 import { cleanupEliminatedGangDiplomacy } from '../ai/diplomacyWarfare';
+import { cleanupEliminatedGangMemory } from '../ai/memory';
 import { freeCaptive } from '../captivity';
 import { buildingList, peopleList } from '../entityLists';
 import { clearDestination } from '../movement';
@@ -13,6 +14,7 @@ import { disbandTeam, stopBusinessGuards } from './teamLifecycle';
  *  its rackets are free for the taking, and its hidden businesses are shut. */
 export function releaseGangHoldings(w: WorldState, gangId: ID): void {
   cleanupEliminatedGangDiplomacy(w, gangId);
+  cleanupEliminatedGangMemory(w, gangId);
   for (const captive of peopleList(w)) {
     if (captive.status === 'kidnapped' && captive.capturedBy === gangId) {
       freeCaptive(w, captive, `${captive.name} escaped after ${w.gangs[gangId]?.name ?? 'the gang'} collapsed.`);

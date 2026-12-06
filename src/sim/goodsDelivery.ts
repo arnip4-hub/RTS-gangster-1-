@@ -1,3 +1,4 @@
+import { recordObservedRivalDelivery } from './ai/memory';
 import { DRIVE_SPEED, movementScale, VEHICLES } from './constants';
 import { FULL_DAY_MINUTES } from './calendar';
 import { BUILDING_BY_ID } from './data/buildings';
@@ -7,7 +8,7 @@ import { noteDrive, previewVehicle } from './movement';
 import { roadHeading, roadPosition, vehicleRoute } from './vehicleNavigation';
 import { buildingDoor, dist } from './world';
 import type { Building, FreightKind, GoodsDelivery, Vec2, WorldState } from './types';
-import { buildingList } from './entityLists';
+import { buildingList, peopleList } from './entityLists';
 
 const KINDS: FreightKind[] = ['counterfeit', 'stolen', 'liquor', 'meat', 'ice'];
 const legalKind = (kind: FreightKind): kind is 'meat' | 'ice' => kind === 'meat' || kind === 'ice';
@@ -168,6 +169,24 @@ export function tickGoods(w: WorldState, minutes: number): void {
       }
     }
     if (d.amount > 0) { d.targetId=null; continue; }
+    if (!legalKind(d.kind)) {
+      const seenGangs = new Set<number>();
+      for (const observer of peopleList(w)) {
+        if (
+          observer.gangId == null ||
+          observer.gangId === d.gangId ||
+          seenGangs.has(observer.gangId) ||
+          observer.status !== 'active' ||
+          observer.buildingId != null
+        ) {
+          continue;
+        }
+        if (dist(observer.pos, d.pos) <= 65) {
+          seenGangs.add(observer.gangId);
+          recordObservedRivalDelivery(w, observer.gangId, d.gangId);
+        }
+      }
+    }
     d.returning=true;d.unloadLeft=UNLOAD_MINUTES;
   }
   // Reconcile inventories at a bounded cadence. Existing trucks keep moving

@@ -42,6 +42,7 @@ import {
 import type { AiTimePhase } from '../ai';
 import { evaluateGangFinances, releaseVentureEscrowForEmergency } from './cfo';
 import { gangDoctrine, gangOperatingReserve, type LiveJob } from './doctrines';
+import { recordRansomHonoured } from './memory';
 
 export { invalidateRansomOffersForCaptive };
 
@@ -379,6 +380,7 @@ export function settleRansomDemandOffer(
     payCash(w, responder, 'purchases', offer.cashDemand);
     receiveCash(w, sender, 'other', offer.cashDemand);
     offer.status = 'accepted';
+    recordRansomHonoured(w, sender.id, responder.id);
     freeCaptive(
       w,
       captive,

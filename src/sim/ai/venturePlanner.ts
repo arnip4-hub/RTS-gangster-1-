@@ -13,7 +13,7 @@ import { buildingMapIntel } from '../mapIntel';
 import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
 import type { Rng } from '../rng';
 import type { Block, Building, Gang, GangVenture, ID, Person, Team, WorldState } from '../types';
-import { buildingsOfBlock, CENTRE_LOT, ownedBuildings, teamsOf, territoryBlocks } from '../world';
+import { buildingsOfBlock, CENTRE_LOT, ownedBuildings, teamsOf, territoryBlocks, allBuildings } from '../world';
 import { evaluateGangFinances, ratchetVentureEscrow } from './cfo';
 import { gangDoctrine } from './doctrines';
 import { analyzeGangSupplyChain, scorePremisesAcquisitionForGang } from './supplyChain';
@@ -230,6 +230,7 @@ function findBestCandidateForIllicitType(
   illegalTypeId: string,
   buyBlocks: readonly Block[],
   budgetCap?: number,
+  lockToOwnedFront = false,
 ): Omit<GangVenture, 'startedAt'> | null {
   const def = BUILDING_BY_ID[illegalTypeId];
   if (!def || def.cls !== 'illegal') return null;
@@ -286,6 +287,15 @@ function findBestCandidateForIllicitType(
     if (!bestOwnedFrontPlan || score > bestOwnedFrontPlan.score) {
       bestOwnedFrontPlan = { plan, score };
     }
+  }
+
+  // Hard Front Cap before First Illicit Opening: never shop for a 3rd front (`acquireFront`)
+  // while an already-owned unencumbered street front has a developable `emptyLand` centre lot!
+  if (lockToOwnedFront && bestOwnedFrontPlan) {
+    return bestOwnedFrontPlan.plan;
+  }
+  if (lockToOwnedFront) {
+    return null;
   }
 
   // 2. Check scouted purchasable fronts within `BUY_REACH_BLOCKS` on blocks with an unowned `emptyLand` centre lot.
@@ -384,11 +394,12 @@ function pickBestAmongIllicit(
   candidates: readonly string[],
   buyBlocks: readonly Block[],
   budgetCap?: number,
+  lockToOwnedFront = false,
 ): Omit<GangVenture, 'startedAt'> | null {
   let best: { plan: Omit<GangVenture, 'startedAt'>; rank: number } | null = null;
   for (let idx = 0; idx < candidates.length; idx++) {
     const typeId = candidates[idx];
-    const plan = findBestCandidateForIllicitType(w, gang, typeId, buyBlocks, budgetCap);
+    const plan = findBestCandidateForIllicitType(w, gang, typeId, buyBlocks, budgetCap, lockToOwnedFront);
     if (!plan) continue;
     const front = plan.frontBuildingId != null ? w.buildings[plan.frontBuildingId] : undefined;
     const cover = front ? coverQuality(typeId, front.typeId) : 0.5;
@@ -401,47 +412,265 @@ function pickBestAmongIllicit(
   return best ? best.plan : null;
 }
 
+export interface HonestCityMarketSignals {
+  knownLiquorProducers: number;
+  knownRivalLiquorProducers: number;
+  observedRivalTruckGangs: number;
+  knownLiquorRetailers: number;
+  highValueDryBlocks: number;
+  nearWaterfrontOrIndustrial: boolean;
+  avgReachableLandValue: number;
+  saturatedRivalLiquorSupply: boolean;
+  undersuppliedRetailDemand: boolean;
+}
+
 /**
- * Select the next multi-step empire venture according to the gang's `doctrine`.
+ * Evaluate city market & supply opportunities using ONLY fog-of-war-honest map intel
+ * (`buildingMapIntel` + visually observed freight encounters).
  */
-export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | null {
+export function evaluateHonestCityMarket(
+  w: WorldState,
+  gang: Gang,
+  buyBlocks: readonly Block[] = reachableBuyBlocks(w, gang.id),
+): HonestCityMarketSignals {
+  let knownLiquorProducers = 0;
+  let knownRivalLiquorProducers = 0;
+  let knownLiquorRetailers = 0;
+
+  for (const b of allBuildings(w)) {
+    if (b.state === 'destroyed') continue;
+    const intel = buildingMapIntel(b, gang.id);
+    if (!intel.siteKnown) continue;
+    if (b.typeId === 'moonshineStill' || b.typeId === 'brewery') {
+      knownLiquorProducers++;
+      if (intel.ownerGangId != null && intel.ownerGangId !== gang.id) {
+        knownRivalLiquorProducers++;
+      }
+    } else if (b.typeId === 'speakeasy' || (b.typeId === 'jazzClub' && intel.ownerGangId != null)) {
+      knownLiquorRetailers++;
+    }
+  }
+
+  let observedRivalTruckGangs = 0;
+  for (const other of Object.values(w.gangs)) {
+    if (other.id === gang.id || other.eliminated) continue;
+    if ((gang.rivalMemory?.[other.id]?.observedDeliveries ?? 0) >= 1) {
+      observedRivalTruckGangs++;
+    }
+  }
+
+  let highValueDryBlocks = 0;
+  let nearWaterfrontOrIndustrial = false;
+  let landSum = 0;
+  for (const blk of buyBlocks) {
+    landSum += blk.landValue ?? 40;
+    const blockSites = buildingsOfBlock(w, blk);
+    if (
+      blk.district === 'industrial' ||
+      blockSites.some((b) => b.typeId === 'docks' || b.typeId === 'railroad' || isStorageSite(b))
+    ) {
+      nearWaterfrontOrIndustrial = true;
+    }
+    if ((blk.landValue ?? 40) >= 48) {
+      const hasScouted = blockSites.some((b) => (b.knowledge[gang.id] ?? 0) >= 2);
+      const hasKnownRetail = blockSites.some((b) => {
+        if (b.state === 'destroyed') return false;
+        const intel = buildingMapIntel(b, gang.id);
+        return intel.siteKnown && (b.typeId === 'speakeasy' || b.typeId === 'jazzClub');
+      });
+      if (hasScouted && !hasKnownRetail) highValueDryBlocks++;
+    }
+  }
+
+  const avgReachableLandValue = buyBlocks.length > 0 ? landSum / buyBlocks.length : 45;
+  const rivalSupplySignals = knownRivalLiquorProducers + observedRivalTruckGangs;
+
+  return {
+    knownLiquorProducers,
+    knownRivalLiquorProducers,
+    observedRivalTruckGangs,
+    knownLiquorRetailers,
+    highValueDryBlocks,
+    nearWaterfrontOrIndustrial,
+    avgReachableLandValue,
+    saturatedRivalLiquorSupply: rivalSupplySignals >= 1 && highValueDryBlocks >= 1 && knownLiquorRetailers <= knownLiquorProducers + 1,
+    undersuppliedRetailDemand: knownLiquorRetailers >= knownLiquorProducers + 2,
+  };
+}
+
+function hasDevelopableOwnedFront(w: WorldState, gang: Gang): boolean {
+  for (const front of ownedBuildings(w, gang.id)) {
+    if (
+      front.isHQ ||
+      front.cls === 'illegal' ||
+      front.cls === 'empty' ||
+      front.hidesId != null ||
+      front.state !== 'trading' ||
+      front.fbiClosedWeek != null
+    ) {
+      continue;
+    }
+    const centre = blockCentreBuilding(w, front.blockId);
+    if (
+      centre &&
+      centre.state !== 'destroyed' &&
+      centre.fbiClosedWeek == null &&
+      centre.cls === 'empty' &&
+      (centre.ownerGangId == null || centre.ownerGangId === gang.id)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findBestJazzClubVenture(
+  w: WorldState,
+  gang: Gang,
+  buyBlocks: readonly Block[],
+  budgetCap?: number,
+): Omit<GangVenture, 'startedAt'> | null {
+  let best: { b: Building; ask: number; score: number } | null = null;
+  for (const blk of buyBlocks) {
+    for (const b of buildingsOfBlock(w, blk)) {
+      if (b.state === 'destroyed' || b.typeId !== 'jazzClub' || !purchasablePremisesType(b)) continue;
+      const intel = buildingMapIntel(b, gang.id);
+      if ((b.knowledge[gang.id] ?? 0) < 2 || intel.ownerGangId != null) continue;
+      if (intel.protectionGangId != null && intel.protectionGangId !== gang.id) continue;
+      const ask = premisesAskingPrice(w, b);
+      if (budgetCap != null && ask > budgetCap) continue;
+      const score = (blk.landValue ?? 45) * 8 - ask * 0.1;
+      if (!best || score > best.score) best = { b, ask, score };
+    }
+  }
+  if (!best) return null;
+  return {
+    targetTypeId: 'jazzClub',
+    stage: 'acquireDepot',
+    blockId: best.b.blockId,
+    frontBuildingId: best.b.id,
+    targetCash: best.ask,
+  };
+}
+
+const DEDICATED_RETAIL_BAR_FRONTS = new Set([
+  'cafe',
+  'milkBar',
+  'breakfastBar',
+  'restaurant',
+  'poolHall',
+  'jazzClub',
+  'hotelSmall',
+  'hotelLarge',
+]);
+
+/**
+ * Select the next multi-step empire venture according to the gang's `doctrine`,
+ * honest city market conditions, and deterministic `rng` opening weights.
+ */
+export function selectDoctrineVenture(w: WorldState, gang: Gang, rng?: Rng): GangVenture | null {
   const doctrine = gangDoctrine(w, gang);
   const p = countPortfolio(w, gang);
   const chain = analyzeGangSupplyChain(w, gang.id);
   const now = campaignMinute(w);
   const buyBlocks = reachableBuyBlocks(w, gang.id);
   const noUnscoutedVentureBlocks = unscoutedVentureBlocksFromList(w, gang, buyBlocks).length === 0;
+  const market = evaluateHonestCityMarket(w, gang, buyBlocks);
 
   const fin = evaluateGangFinances(w, gang);
   const totalIllicitCount =
-    p.speakeasies + p.jazzClubs + p.stills + p.breweries + p.brothels + p.casinos + p.insiderTradings + p.viceMid;
-  // For a gang's very first illicit venue on normal starting cash, cap total 3-step cost
-  // (`front + centreLot + setup`) to reachable capital (`ventureReadyCash + $2,600` = ~1 week's racket income)
-  // so it never commits $18k to a luxury front before opening a fast-payback starter operation!
+    p.speakeasies + p.stills + p.breweries + p.brothels + p.casinos + p.insiderTradings + p.viceMid;
+  // Step 2B.1: While `totalIllicitCount === 0` and the gang already owns a non-HQ street front
+  // with a developable `emptyLand` centre lot, lock exclusively onto finishing `acquireCentreLot -> setupIllicit`!
+  const lockFirstIllicitToOwnedFront = totalIllicitCount === 0 && hasDevelopableOwnedFront(w, gang);
+
   const firstVentureBudgetCap =
     totalIllicitCount === 0 && fin.ventureReadyCash < 14000
-      ? Math.max(8800, fin.ventureReadyCash + 2600)
+      ? Math.max(
+          lockFirstIllicitToOwnedFront ? 9400 : gang.cash >= 11500 ? 14500 : 8800,
+          fin.ventureReadyCash + 2600,
+        )
       : undefined;
   let chosen: Omit<GangVenture, 'startedAt'> | null = null;
 
   if (doctrine === 'bootlegger') {
-    if (p.speakeasies + p.jazzClubs === 0) {
-      // Venture 1: First Retail Outlet (Speakeasy; or affordable Moonshine Still / starter back-room if full 3-step Speakeasy exceeds early capital).
+    if (p.speakeasies + p.jazzClubs === 0 && p.stills + p.breweries === 0) {
+      const ownsDedicatedRetailFront = ownedBuildings(w, gang.id).some(
+        (b) =>
+          !b.isHQ &&
+          b.hidesId == null &&
+          b.state === 'trading' &&
+          DEDICATED_RETAIL_BAR_FRONTS.has(b.typeId) &&
+          blockCentreBuilding(w, b.blockId)?.cls === 'empty',
+      );
+      const canBranchEarly =
+        !!rng && gang.cash < 20000 && !ownsDedicatedRetailFront;
+      let bootBranch: 'retail' | 'producer' | 'depot' = 'retail';
+      if (canBranchEarly && rng) {
+        const retailWeight =
+          (gang.personality === 'aggressive' ? 30 : 38) *
+          (market.saturatedRivalLiquorSupply ? 2.4 : 1) *
+          (market.undersuppliedRetailDemand ? 0.55 : 1);
+        const producerWeight =
+          (gang.personality === 'passive' ? 46 : 36) *
+          (market.undersuppliedRetailDemand ? 2.4 : 1) *
+          (market.saturatedRivalLiquorSupply ? 0.45 : 1);
+        const depotWeight =
+          !lockFirstIllicitToOwnedFront &&
+          p.depots === 0 &&
+          market.nearWaterfrontOrIndustrial &&
+          gang.personality !== 'passive'
+            ? 24
+            : 0;
+        bootBranch = rng.weighted([
+          { item: 'retail' as const, weight: Math.max(5, Math.round(retailWeight)) },
+          { item: 'producer' as const, weight: Math.max(5, Math.round(producerWeight)) },
+          ...(depotWeight > 0 ? [{ item: 'depot' as const, weight: depotWeight }] : []),
+        ]);
+      } else if (market.undersuppliedRetailDemand && !ownsDedicatedRetailFront && gang.cash < 20000) {
+        bootBranch = 'producer';
+      }
+
+      if (bootBranch === 'depot' && !lockFirstIllicitToOwnedFront) {
+        chosen = findBestDepotVenture(w, gang, buyBlocks);
+      }
+      if (!chosen && bootBranch === 'producer') {
+        chosen =
+          findBestCandidateForIllicitType(w, gang, 'moonshineStill', buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront) ??
+          findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront);
+      }
+      if (!chosen) {
+        chosen =
+          findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront) ??
+          (!lockFirstIllicitToOwnedFront ? findBestJazzClubVenture(w, gang, buyBlocks, firstVentureBudgetCap) : null) ??
+          (firstVentureBudgetCap != null
+            ? pickBestAmongIllicit(
+                w,
+                gang,
+                ['moonshineStill', 'numbersRacket', 'grifters', 'cardGames', 'diceGame'],
+                buyBlocks,
+                firstVentureBudgetCap,
+                lockFirstIllicitToOwnedFront,
+              )
+            : null) ??
+          (noUnscoutedVentureBlocks
+            ? findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks, undefined, lockFirstIllicitToOwnedFront)
+            : null);
+      }
+    } else if (p.speakeasies + p.jazzClubs === 0) {
+      // Producer-first Bootlegger Venture 2: open Retail Outlet (`speakeasy` or `jazzClub`) to sell own liquor!
       chosen =
-        findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks, firstVentureBudgetCap) ??
-        (firstVentureBudgetCap != null && p.viceMid + p.stills === 0
-          ? pickBestAmongIllicit(
-              w,
-              gang,
-              ['moonshineStill', 'numbersRacket', 'grifters', 'cardGames', 'diceGame'],
-              buyBlocks,
-              firstVentureBudgetCap,
-            )
-          : null) ??
-        (noUnscoutedVentureBlocks ? findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks) : null);
+        findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks) ??
+        findBestJazzClubVenture(w, gang, buyBlocks) ??
+        findBestDepotVenture(w, gang, buyBlocks);
     } else if (p.stills + p.breweries === 0) {
-      // Venture 2: Vertical Integration (Moonshine Still, or Depot / Illegal Brewery when >= 2 outlets are hungry).
-      if (p.speakeasies + p.jazzClubs >= 2 && gang.cash >= 18000) {
+      // Retail-first Bootlegger Venture 2: Vertical Integration (unless rival liquor saturates blocks & high-value dry retail exists).
+      if (market.saturatedRivalLiquorSupply && p.speakeasies + p.jazzClubs < 2) {
+        chosen =
+          findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks) ??
+          findBestJazzClubVenture(w, gang, buyBlocks) ??
+          findBestCandidateForIllicitType(w, gang, 'moonshineStill', buyBlocks);
+      } else if (p.speakeasies + p.jazzClubs >= 2 && gang.cash >= 18000) {
         chosen =
           ((p.depots === 0 || chain.needsIceProducer) && chain.hungryLiquorVenues >= 1
             ? findBestDepotVenture(w, gang, buyBlocks)
@@ -456,13 +685,12 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | 
           findBestDepotVenture(w, gang, buyBlocks);
       }
     } else if (p.speakeasies + p.jazzClubs < 2) {
-      // Venture 3: Second Retail Outlet to absorb remaining Moonshine Still output.
-      chosen = findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks);
+      chosen =
+        findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks) ??
+        findBestJazzClubVenture(w, gang, buyBlocks);
     } else if (p.depots === 0) {
-      // Venture 4: Logistics Depot (Warehouse / Ice House / Haulage Company).
       chosen = findBestDepotVenture(w, gang, buyBlocks) ?? findBestCandidateForIllicitType(w, gang, 'brewery', buyBlocks);
     } else if (p.breweries === 0) {
-      // Venture 5: Industrial Bootlegging Scale (Illegal Brewery — 260 crates/wk).
       chosen =
         findBestCandidateForIllicitType(w, gang, 'brewery', buyBlocks) ??
         findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks);
@@ -474,22 +702,76 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | 
     }
   } else if (doctrine === 'syndicate') {
     if (p.viceMid + p.brothels + p.casinos + p.insiderTradings === 0) {
-      // Venture 1: Fast Cash Vice (Bookmaker / Gambling Den / Loan Shark, or affordable Card/Dice/Grifters/Numbers within early 3-step budget).
+      let viceOrder: string[] = ['bookmaker', 'gamblingDen', 'loanShark'];
+      if (rng && gang.cash < 30000) {
+        const highLand = market.avgReachableLandValue >= 50;
+        const primary = rng.weighted([
+          {
+            item: 'bookmaker',
+            weight: (highLand ? 44 : 30) + (gang.personality === 'passive' ? 18 : 0),
+          },
+          {
+            item: 'gamblingDen',
+            weight: (highLand ? 36 : 38) + (gang.personality === 'normal' ? 14 : 0),
+          },
+          {
+            item: 'loanShark',
+            weight: (highLand ? 24 : 36) + (gang.personality === 'aggressive' ? 24 : 0),
+          },
+        ]);
+        viceOrder = [primary, ...viceOrder.filter((x) => x !== primary)];
+      }
       chosen =
-        pickBestAmongIllicit(w, gang, ['bookmaker', 'gamblingDen', 'loanShark'], buyBlocks, firstVentureBudgetCap) ??
+        findBestCandidateForIllicitType(w, gang, viceOrder[0], buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront) ??
+        pickBestAmongIllicit(w, gang, viceOrder, buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront) ??
         (firstVentureBudgetCap != null
-          ? pickBestAmongIllicit(w, gang, ['numbersRacket', 'grifters', 'cardGames', 'diceGame'], buyBlocks, firstVentureBudgetCap)
+          ? pickBestAmongIllicit(
+              w,
+              gang,
+              ['numbersRacket', 'grifters', 'cardGames', 'diceGame'],
+              buyBlocks,
+              firstVentureBudgetCap,
+              lockFirstIllicitToOwnedFront,
+            )
           : null) ??
         (noUnscoutedVentureBlocks
-          ? pickBestAmongIllicit(w, gang, ['diceGame', 'cardGames', 'grifters', 'numbersRacket', 'gamblingDen', 'bookmaker'], buyBlocks)
+          ? pickBestAmongIllicit(
+              w,
+              gang,
+              ['diceGame', 'cardGames', 'grifters', 'numbersRacket', 'gamblingDen', 'bookmaker'],
+              buyBlocks,
+              undefined,
+              lockFirstIllicitToOwnedFront,
+            )
           : null);
+    } else if (p.brothels === 0 && p.casinos === 0) {
+      // Venture 2: weighted branch between Brothel (`whorehouse` leverage/graft) and early `casino` / `jazzClub`.
+      const v2Choice =
+        rng && gang.cash < 35000
+          ? rng.weighted([
+              { item: 'whorehouse' as const, weight: gang.personality === 'passive' ? 48 : 62 },
+              { item: 'casino' as const, weight: market.avgReachableLandValue >= 50 ? 30 : 18 },
+              { item: 'jazzClub' as const, weight: gang.cash < 30000 && p.jazzClubs === 0 ? 16 : 0 },
+            ])
+          : 'whorehouse';
+      if (v2Choice === 'casino') {
+        chosen =
+          findBestCandidateForIllicitType(w, gang, 'casino', buyBlocks) ??
+          findBestCandidateForIllicitType(w, gang, 'whorehouse', buyBlocks);
+      } else if (v2Choice === 'jazzClub') {
+        chosen =
+          findBestJazzClubVenture(w, gang, buyBlocks) ??
+          findBestCandidateForIllicitType(w, gang, 'whorehouse', buyBlocks);
+      } else {
+        chosen =
+          findBestCandidateForIllicitType(w, gang, 'whorehouse', buyBlocks) ??
+          pickBestAmongIllicit(w, gang, ['bookmaker', 'loanShark', 'gamblingDen'], buyBlocks);
+      }
     } else if (p.brothels === 0) {
-      // Venture 2: Brothel (`whorehouse`) — high cash margin + 60% official-bribe leverage!
       chosen =
         findBestCandidateForIllicitType(w, gang, 'whorehouse', buyBlocks) ??
         pickBestAmongIllicit(w, gang, ['bookmaker', 'loanShark', 'gamblingDen'], buyBlocks);
     } else if (p.casinos === 0) {
-      // Venture 3: Downtown Crown Jewel (`casino`).
       chosen =
         findBestCandidateForIllicitType(w, gang, 'casino', buyBlocks) ??
         findBestCandidateForIllicitType(w, gang, 'insiderTrading', buyBlocks) ??
@@ -503,16 +785,55 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | 
       chosen = pickBestAmongIllicit(w, gang, ['casino', 'whorehouse', 'insiderTrading', 'bookmaker'], buyBlocks);
     }
   } else {
-    // `'enforcer'` Roadmap: Core Turf Venue -> Speakeasy / Teamsters / Gambling Den -> Expansion
+    // `'enforcer'` Roadmap: Core Turf Venue (`loanShark`, `prizeFight`, `numbersRacket`/`bookmaker`) -> `speakeasy` / `teamsters` / `gamblingDen`
     if (p.viceMid + p.speakeasies + p.casinos + p.brothels === 0) {
+      let enfOrder: string[] = ['loanShark', 'prizeFight', 'bookmaker', 'numbersRacket'];
+      if (rng) {
+        const primary = rng.weighted([
+          { item: 'loanShark', weight: gang.personality === 'normal' ? 42 : 34 },
+          { item: 'prizeFight', weight: gang.personality === 'aggressive' ? 48 : 30 },
+          { item: 'numbersRacket', weight: gang.personality === 'passive' ? 40 : 22 },
+          { item: 'bookmaker', weight: market.avgReachableLandValue >= 50 ? 28 : 16 },
+        ]);
+        enfOrder = [primary, ...enfOrder.filter((x) => x !== primary)];
+      }
       chosen =
-        pickBestAmongIllicit(w, gang, ['loanShark', 'prizeFight', 'bookmaker', 'numbersRacket'], buyBlocks, firstVentureBudgetCap) ??
+        findBestCandidateForIllicitType(w, gang, enfOrder[0], buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront) ??
+        pickBestAmongIllicit(w, gang, enfOrder, buyBlocks, firstVentureBudgetCap, lockFirstIllicitToOwnedFront) ??
         (firstVentureBudgetCap != null
-          ? pickBestAmongIllicit(w, gang, ['cardGames', 'diceGame', 'grifters'], buyBlocks, firstVentureBudgetCap)
+          ? pickBestAmongIllicit(
+              w,
+              gang,
+              ['cardGames', 'diceGame', 'grifters'],
+              buyBlocks,
+              firstVentureBudgetCap,
+              lockFirstIllicitToOwnedFront,
+            )
           : null) ??
         (noUnscoutedVentureBlocks
-          ? pickBestAmongIllicit(w, gang, ['diceGame', 'cardGames', 'numbersRacket', 'prizeFight', 'loanShark'], buyBlocks)
+          ? pickBestAmongIllicit(
+              w,
+              gang,
+              ['diceGame', 'cardGames', 'numbersRacket', 'prizeFight', 'loanShark'],
+              buyBlocks,
+              undefined,
+              lockFirstIllicitToOwnedFront,
+            )
           : null);
+    } else if (p.speakeasies === 0 && p.teamsters === 0) {
+      const v2Order = rng
+        ? (() => {
+            const pick = rng.weighted([
+              { item: 'speakeasy', weight: 42 },
+              { item: 'teamsters', weight: gang.personality === 'aggressive' ? 38 : 28 },
+              { item: 'gamblingDen', weight: 26 },
+            ]);
+            return [pick, ...['speakeasy', 'teamsters', 'gamblingDen'].filter((x) => x !== pick)];
+          })()
+        : ['speakeasy', 'teamsters', 'gamblingDen'];
+      chosen =
+        findBestCandidateForIllicitType(w, gang, v2Order[0], buyBlocks) ??
+        pickBestAmongIllicit(w, gang, v2Order, buyBlocks);
     } else if (p.speakeasies === 0) {
       chosen =
         findBestCandidateForIllicitType(w, gang, 'speakeasy', buyBlocks) ??
@@ -522,9 +843,9 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | 
     }
   }
 
-  // Fallback ONLY when zero unscouted venture blocks remain within BUY_REACH_BLOCKS and cash >= $7.5k:
-  // buying a profitable edge premise expands territory reach (+2 blocks) to unlock fresh centre lots!
-  if (!chosen && noUnscoutedVentureBlocks && gang.cash >= 7500) {
+  // Fallback ONLY when zero unscouted venture blocks remain within BUY_REACH_BLOCKS, no owned developable
+  // front is waiting for Venture 1 (`!lockFirstIllicitToOwnedFront`), and cash >= $7.5k:
+  if (!chosen && !lockFirstIllicitToOwnedFront && noUnscoutedVentureBlocks && gang.cash >= 7500) {
     let bestFallback: { b: Building; score: number } | null = null;
     for (const blk of buyBlocks) {
       for (const b of buildingsOfBlock(w, blk)) {
@@ -570,12 +891,58 @@ function hasInFlightVentureOrder(w: WorldState, gang: Gang, venture: GangVenture
   return false;
 }
 
+function isDoctrineCompatibleTarget(doctrine: string, typeId: string): boolean {
+  if (doctrine === 'bootlegger') {
+    return [
+      'speakeasy',
+      'jazzClub',
+      'moonshineStill',
+      'brewery',
+      'warehouse',
+      'iceHouse',
+      'haulageCompany',
+      'numbersRacket',
+      'grifters',
+      'cardGames',
+      'diceGame',
+    ].includes(typeId);
+  }
+  if (doctrine === 'syndicate') {
+    return [
+      'bookmaker',
+      'gamblingDen',
+      'loanShark',
+      'whorehouse',
+      'casino',
+      'insiderTrading',
+      'jazzClub',
+      'numbersRacket',
+      'grifters',
+      'cardGames',
+      'diceGame',
+    ].includes(typeId);
+  }
+  return [
+    'loanShark',
+    'prizeFight',
+    'bookmaker',
+    'numbersRacket',
+    'speakeasy',
+    'teamsters',
+    'gamblingDen',
+    'cardGames',
+    'diceGame',
+    'grifters',
+  ].includes(typeId);
+}
+
 /**
  * Reconcile, update `targetCash` on, or re-select `gang.activeVenture` (safe to call
  * even when no idle crew is free so `SyndicateCFO` always knows `targetCash`!).
  */
-export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null {
+export function syncActiveVenture(w: WorldState, gang: Gang, rng?: Rng): GangVenture | null {
   let v = gang.activeVenture;
+  const doctrine = gangDoctrine(w, gang);
 
   if (v) {
     if (hasInFlightVentureOrder(w, gang, v)) {
@@ -587,6 +954,9 @@ export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null
     if (v.stage === 'acquireDepot') {
       const site = v.frontBuildingId != null ? w.buildings[v.frontBuildingId] : undefined;
       const siteIntel = site ? buildingMapIntel(site, gang.id) : null;
+      const p = countPortfolio(w, gang);
+      const totalIllicit =
+        p.speakeasies + p.stills + p.breweries + p.brothels + p.casinos + p.insiderTradings + p.viceMid;
       const invalidDepot =
         !site ||
         site.state === 'destroyed' ||
@@ -594,21 +964,19 @@ export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null
         (site.knowledge[gang.id] ?? 0) < 2 ||
         siteIntel?.ownerGangId != null ||
         (siteIntel?.protectionGangId != null && siteIntel.protectionGangId !== gang.id) ||
-        !nearTerritory(w, gang.id, site.blockId, BUY_REACH_BLOCKS);
+        !nearTerritory(w, gang.id, site.blockId, BUY_REACH_BLOCKS) ||
+        (totalIllicit === 0 && hasDevelopableOwnedFront(w, gang));
       if (invalidDepot) {
         delete gang.activeVenture;
         v = undefined;
-      } else {
-        const preferred = selectDoctrineVenture(w, gang);
-        if (
-          preferred &&
-          (preferred.targetTypeId !== v.targetTypeId || preferred.frontBuildingId !== v.frontBuildingId)
-        ) {
+      } else if (!isDoctrineCompatibleTarget(doctrine, v.targetTypeId)) {
+        const preferred = selectDoctrineVenture(w, gang, rng);
+        if (preferred) {
           gang.activeVenture = preferred;
           v = preferred;
-        } else {
-          v.targetCash = premisesAskingPrice(w, site);
         }
+      } else {
+        v.targetCash = premisesAskingPrice(w, site);
       }
     } else {
       const def = BUILDING_BY_ID[v.targetTypeId];
@@ -661,27 +1029,33 @@ export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null
           v.targetCash = premisesAskingPrice(w, front);
         }
 
-        // 2. Only pivot `v` before buying `front`, OR for an urgent supply-chain depot before buying `centre`,
-        //    OR onto a better/affordable illicit venue behind the SAME `front` (or after a doctrine override).
-        const preferred = selectDoctrineVenture(w, gang);
-        if (preferred && preferred.targetTypeId !== v.targetTypeId) {
-          const sameFront = preferred.frontBuildingId === front.id;
-          const finNow = evaluateGangFinances(w, gang);
-          const bootleggerOverride =
-            v.stage === 'acquireCentreLot' &&
-            gangDoctrine(w, gang) === 'bootlegger' &&
-            preferred.targetTypeId === 'speakeasy' &&
-            v.targetTypeId !== 'speakeasy';
-          const canPivot =
-            v.stage === 'acquireFront' ||
-            (v.stage === 'acquireCentreLot' && preferred.stage === 'acquireDepot') ||
-            bootleggerOverride ||
-            (sameFront &&
-              (v.stage === 'acquireCentreLot' ||
-                (v.stage === 'setupIllicit' &&
-                  finNow.ventureReadyCash < def.cost &&
-                  finNow.ventureReadyCash >= preferred.targetCash)));
-          if (canPivot) {
+        // 2. Preserve seeded `v.targetTypeId` variety unless doctrine changed, or an owned front
+        //    should preempt `acquireFront` on Venture 1, or a cheaper same-front setup is ready now.
+        const p = countPortfolio(w, gang);
+        const totalIllicit =
+          p.speakeasies + p.stills + p.breweries + p.brothels + p.casinos + p.insiderTradings + p.viceMid;
+        const shouldLockOwnedFront =
+          v.stage === 'acquireFront' && totalIllicit === 0 && hasDevelopableOwnedFront(w, gang);
+        const doctrineMismatch = !isDoctrineCompatibleTarget(doctrine, v.targetTypeId);
+        const finNow = evaluateGangFinances(w, gang);
+        const needAffordableCheck = v.stage === 'setupIllicit' && finNow.ventureReadyCash < def.cost;
+
+        if (shouldLockOwnedFront || doctrineMismatch || needAffordableCheck) {
+          const preferred = selectDoctrineVenture(w, gang, doctrineMismatch ? rng : undefined);
+          if (preferred && preferred.targetTypeId !== v.targetTypeId) {
+            const sameFront = preferred.frontBuildingId === front.id;
+            const canPivot =
+              shouldLockOwnedFront ||
+              doctrineMismatch ||
+              (sameFront &&
+                v.stage === 'setupIllicit' &&
+                finNow.ventureReadyCash < def.cost &&
+                finNow.ventureReadyCash >= preferred.targetCash);
+            if (canPivot) {
+              gang.activeVenture = preferred;
+              v = preferred;
+            }
+          } else if (shouldLockOwnedFront && preferred && preferred.frontBuildingId !== front.id) {
             gang.activeVenture = preferred;
             v = preferred;
           }
@@ -691,7 +1065,7 @@ export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null
   }
 
   if (!v) {
-    const next = selectDoctrineVenture(w, gang);
+    const next = selectDoctrineVenture(w, gang, rng);
     if (next) {
       gang.activeVenture = next;
       v = next;
@@ -707,12 +1081,11 @@ export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null
  * Replaces the stateless `manageProperty` pass while preserving its signature.
  */
 export function advanceGangVenture(w: WorldState, rng: Rng | undefined, gang: Gang, teamIds: ID[]): boolean {
-  void rng;
   // 1. Top priority: staff any owned trading premise missing a manager so it earns full income.
   if (staffUnmanagedPremises(w, gang, teamIds)) return true;
 
   // 2. Sync or pick the gang's active multi-step venture so CFO locks 70% savings even if no crew is free yet.
-  const venture = syncActiveVenture(w, gang);
+  const venture = syncActiveVenture(w, gang, rng);
   if (!venture || !teamIds.length) return false;
   if (hasInFlightVentureOrder(w, gang, venture)) return false;
 

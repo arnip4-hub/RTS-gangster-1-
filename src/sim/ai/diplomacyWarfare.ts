@@ -20,7 +20,7 @@ import type {
   VendettaReason,
   WorldState,
 } from '../types';
-import { allBuildings, buildingDoor, buildingsOfBlock, dist, gangManpower, powerRating, teamsOf } from '../world';
+import { allBuildings, buildingDoor, buildingsOfBlock, dist, gangManpower, ownedBuildings, powerRating, teamsOf } from '../world';
 import { evaluateGangFinances, releaseVentureEscrowForEmergency } from './cfo';
 import { gangDoctrine, gangOperatingReserve } from './doctrines';
 import {
@@ -28,6 +28,18 @@ import {
   resolveUnpaidAiRansom,
   settleRansomDemandOffer,
 } from './hostageWarfare';
+import {
+  bumpRivalInteractions,
+  checkPostRansomBetrayal,
+  cleanupEliminatedGangMemory,
+  evaluateVisibleKingpin,
+  recordMemberKidnapped,
+  recordRetaliatoryDamage,
+  recordTruceBetrayal,
+  recordTruceHonoured,
+  recordUltimatumPaid,
+  recordUltimatumRefused,
+} from './memory';
 
 export const ULTIMATUM_DURATION_MINUTES = FULL_DAY_MINUTES; // 24h (1,440 min)
 export const ULTIMATUM_COOLDOWN_MINUTES = 4 * FULL_DAY_MINUTES; // 4 days (5,760 min)
@@ -303,6 +315,7 @@ export function breakTruceIfActive(w: WorldState, breakerGangId: ID, victimGangI
     reason: 'brokenTruce',
     durationMinutes: LT_VENDETTA_MINUTES,
   });
+  recordTruceBetrayal(w, breakerGangId, victimGangId);
 
   if (victim.isPlayer || breaker.isPlayer) {
     const text = breaker.isPlayer
@@ -438,11 +451,13 @@ export function handleDiplomacyOnPersonDeath(
   if (!attr.attributed) return;
 
   breakTruceIfActive(w, causeGangId, victimGang.id);
+  checkPostRansomBetrayal(w, causeGangId, victimGang.id);
 
   const isLeader =
     victim.role === 'boss' ||
     victim.role === 'lieutenant' ||
     victimGang.teamIds.some((tid) => w.teams[tid]?.lieutenantId === victim.id);
+  recordRetaliatoryDamage(w, victimGang.id, causeGangId, isLeader ? 26 : 16);
 
   if (isLeader) {
     addOrRefreshVendetta(w, victimGang, {
@@ -499,6 +514,11 @@ export function recordAttributedKidnapping(
   if (!attr.attributed) return false;
 
   breakTruceIfActive(w, attackerGangId, victimGang.id);
+  const isLeaderVictim =
+    victim.role === 'boss' ||
+    victim.role === 'lieutenant' ||
+    victimGang.teamIds.some((tid) => w.teams[tid]?.lieutenantId === victim.id);
+  recordMemberKidnapped(w, victimGang.id, isLeaderVictim, attackerGangId);
   addOrRefreshVendetta(w, victimGang, {
     targetGangId: attackerGangId,
     targetPersonId: attr.knownKillerId,
@@ -510,6 +530,7 @@ export function recordAttributedKidnapping(
 }
 
 export function cleanupEliminatedGangDiplomacy(w: WorldState, eliminatedGangId: ID): void {
+  cleanupEliminatedGangMemory(w, eliminatedGangId);
   if (w.diplomacyOffers) {
     w.diplomacyOffers = w.diplomacyOffers.filter(
       (o) => o.fromGangId !== eliminatedGangId && o.toGangId !== eliminatedGangId,
@@ -643,9 +664,17 @@ export function issueTurfUltimatumOffer(
   const rawDemand =
     1000 + Math.min(950, powerRating(w, fromGang) * 0.4 + landVal * 6);
   const docMult = doctrine === 'enforcer' ? 1.25 : doctrine === 'syndicate' ? 1.15 : 1.0;
+  const submissiveness = fromGang.rivalMemory?.[toGangId]?.submissiveness ?? 0;
+  const pushoverMult =
+    submissiveness > 0
+      ? 1 +
+        (submissiveness / 100) *
+          (fromGang.personality === 'aggressive' || doctrine === 'enforcer' ? 0.55 : 0.3)
+      : 1;
+  const maxDemand = submissiveness >= 25 ? 3600 : 2500;
   const cashDemand = Math.max(
     1000,
-    Math.min(2500, Math.round((rawDemand * docMult) / 50) * 50),
+    Math.min(maxDemand, Math.round((rawDemand * docMult * pushoverMult) / 50) * 50),
   );
 
   const offer: DiplomacyOffer = {
@@ -704,6 +733,13 @@ export function quoteTruceTerms(w: WorldState, fromGangId: ID, toGangId: ID): Tr
   const now = campaignMinute(w);
   const doctrine = gangDoctrine(w, toGang);
   const grudges = activeVendettas(w, toGang, fromGangId);
+  const infamy = fromGang.underworldInfamy ?? 0;
+  const trust = toGang.rivalMemory?.[fromGangId]?.trust ?? 0;
+  const kingpinId = evaluateVisibleKingpin(w, toGangId);
+  const antiKingpinCoalition =
+    kingpinId != null && kingpinId !== fromGangId && kingpinId !== toGangId;
+  const receiverDesperate =
+    teamsOf(w, toGang).filter((t) => w.people[t.lieutenantId]?.status === 'active').length === 0;
 
   const freshBrokenTruce = grudges.find(
     (v) => v.reason === 'brokenTruce' && now - v.createdAt < 3 * FULL_DAY_MINUTES,
@@ -716,10 +752,24 @@ export function quoteTruceTerms(w: WorldState, fromGangId: ID, toGangId: ID): Tr
     };
   }
 
+  if (
+    !antiKingpinCoalition &&
+    !receiverDesperate &&
+    (infamy >= 65 ||
+      trust <= -65 ||
+      (infamy >= 42 && (toGang.personality === 'passive' || doctrine === 'syndicate')))
+  ) {
+    return {
+      accepted: false,
+      cost: 0,
+      reason: `${toGang.name} refuses to bargain with a notorious word-breaker.`,
+    };
+  }
+
   const freshLtKill = grudges.find(
     (v) => v.reason === 'killedLieutenant' && now - v.createdAt < 2 * FULL_DAY_MINUTES,
   );
-  if (freshLtKill && doctrine === 'enforcer') {
+  if (freshLtKill && doctrine === 'enforcer' && !antiKingpinCoalition) {
     return {
       accepted: false,
       cost: 0,
@@ -740,6 +790,17 @@ export function quoteTruceTerms(w: WorldState, fromGangId: ID, toGangId: ID): Tr
       (toGang.offered[g.id] === 'war' || toGang.offered[g.id] === 'aggression'),
   ).length;
   const multiWarDiscount = otherWars >= 1 ? 0.75 : 1.0;
+  const coalitionMult = antiKingpinCoalition ? 0.45 : 1.0;
+
+  const treacheryMult =
+    infamy >= 45 || trust <= -45
+      ? 2.65
+      : infamy >= 20 || trust <= -20
+        ? 2.1
+        : infamy > 0 || trust < 0
+          ? 1 + Math.max(infamy, Math.max(0, -trust)) * 0.025
+          : 1;
+  const trustDiscount = trust > 0 && infamy < 20 ? Math.max(0.68, 1 - trust * 0.004) : 1;
 
   let bloodMoney = 0;
   for (const v of grudges) {
@@ -747,16 +808,24 @@ export function quoteTruceTerms(w: WorldState, fromGangId: ID, toGangId: ID): Tr
     else bloodMoney += 1100;
   }
 
-  const rawCost = 1500 * powerFactor * docMult * multiWarDiscount + bloodMoney;
-  const cost = Math.max(800, Math.round(rawCost / 50) * 50);
+  const rawCost =
+    (1500 * powerFactor * docMult * multiWarDiscount + bloodMoney) *
+    treacheryMult *
+    trustDiscount *
+    coalitionMult;
+  const minCost = antiKingpinCoalition ? 600 : 800;
+  const cost = Math.max(minCost, Math.round(rawCost / 50) * 50);
 
   return {
     accepted: true,
     cost,
-    reason:
-      bloodMoney > 0
-        ? `${toGang.name} demands blood-money compensation to suspend their vendetta for 7 days.`
-        : `${toGang.name} will sign a 7-day non-aggression truce for $${cost.toLocaleString('en-US')}.`,
+    reason: antiKingpinCoalition
+      ? `${toGang.name} is willing to sign a cheap $${cost.toLocaleString('en-US')} truce against ${w.gangs[kingpinId!]?.name ?? 'the dominant syndicate'}.`
+      : treacheryMult >= 1.5
+        ? `${toGang.name} demands a steep $${cost.toLocaleString('en-US')} treachery premium for a 7-day truce.`
+        : bloodMoney > 0
+          ? `${toGang.name} demands blood-money compensation to suspend their vendetta for 7 days.`
+          : `${toGang.name} will sign a 7-day non-aggression truce for $${cost.toLocaleString('en-US')}.`,
   };
 }
 
@@ -840,6 +909,7 @@ export function respondToDiplomacyOffer(
   if (offer.kind === 'ultimatum') {
     if (!accept) {
       offer.status = 'refused';
+      recordUltimatumRefused(w, sender.id, responder.id);
       escalatePairToWar(
         w,
         sender.id,
@@ -867,6 +937,7 @@ export function respondToDiplomacyOffer(
     }
 
     offer.status = 'accepted';
+    recordUltimatumPaid(w, sender.id, responder.id);
     establishTruce(w, sender.id, responder.id, ULTIMATUM_TRUCE_MINUTES);
     return ok(
       `Paid $${offer.cashDemand.toLocaleString('en-US')} to ${sender.name}. A 4-day non-aggression truce is now in effect.`,
@@ -876,6 +947,7 @@ export function respondToDiplomacyOffer(
   // `truceOffer`: `sender` offered `offer.cashDemand` to `responder` for a 7-day truce.
   if (!accept) {
     offer.status = 'refused';
+    bumpRivalInteractions(w, sender.id, responder.id, 1);
     return ok(`Rejected ${sender.name}'s truce offer.`);
   }
   if (sender.cash < offer.cashDemand) {
@@ -885,6 +957,7 @@ export function respondToDiplomacyOffer(
   payCash(w, sender, 'purchases', offer.cashDemand);
   receiveCash(w, responder, 'other', offer.cashDemand);
   offer.status = 'accepted';
+  bumpRivalInteractions(w, sender.id, responder.id, 1);
   establishTruce(w, sender.id, responder.id, PAID_TRUCE_MINUTES);
   return ok(
     `Accepted $${offer.cashDemand.toLocaleString('en-US')} from ${sender.name}. A 7-day truce is now in force.`,
@@ -924,35 +997,53 @@ export function maybeSendAiTruceOffer(w: WorldState, rng: Rng, gang: Gang, oppon
       (c) => c.gangId === gang.id && (c.status === 'awaiting' || c.status === 'onTrial'),
     ).length >= 2;
 
+  const kingpinId = evaluateVisibleKingpin(w, gang.id);
+  const antiKingpinCoalition =
+    kingpinId != null && kingpinId !== gang.id && kingpinId !== opponent.id;
+  const hasCoreVenue = ownedBuildings(w, gang.id).some(
+    (b) => !b.isHQ && b.cls === 'illegal' && b.state !== 'destroyed' && b.fbiClosedWeek == null,
+  );
+  const coreVenueThreatened = hasCoreVenue && (gang.tacticalMo?.premisesAttacked ?? 0) >= 2;
+
   const bleeding =
+    antiKingpinCoalition ||
+    coreVenueThreatened ||
     activeWars >= 2 ||
     (activeCrews <= 1 && manpower <= 3) ||
     myPower / oppPower <= 0.68 ||
     heavyLegalHeat;
   if (!bleeding) return false;
 
-  // Don't beg a rival we hold a fresh slain-lieutenant vendetta against unless nearly wiped out.
+  // Don't beg a rival we hold a fresh slain-lieutenant vendetta against unless nearly wiped out or uniting against a Kingpin.
   const hasLtGrudge = activeVendettas(w, gang, opponent.id).some(
     (v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce',
   );
-  if (hasLtGrudge && manpower > 2) return false;
+  if (hasLtGrudge && manpower > 2 && !antiKingpinCoalition) return false;
 
   const fin = evaluateGangFinances(w, gang);
-  const existentialCrisis = activeCrews === 0 || manpower <= 2;
-  const maxTruceSpend = existentialCrisis ? fin.freeCashAboveReserve : fin.discretionaryCash;
-  if (maxTruceSpend < 1200) return false;
+  const emergencyTruce =
+    activeCrews === 0 ||
+    manpower <= 2 ||
+    coreVenueThreatened ||
+    (activeWars >= 2 && myPower < oppPower * 0.95);
+  const maxTruceSpend = emergencyTruce ? fin.freeCashAboveReserve : fin.discretionaryCash;
+  const minOffer = antiKingpinCoalition ? 600 : 1200;
+  if (maxTruceSpend < minOffer) return false;
 
+  const quote = quoteTruceTerms(w, gang.id, opponent.id);
+  if (!quote.accepted) return false;
+
+  const desiredAmount = antiKingpinCoalition
+    ? quote.cost
+    : Math.round(Math.min(gang.cash * 0.3, Math.max(quote.cost, 1400 + (oppPower - myPower) * 0.6)) / 50) * 50;
   const offerAmount = Math.max(
-    1200,
-    Math.min(
-      3500,
-      maxTruceSpend,
-      Math.round(Math.min(gang.cash * 0.3, 1400 + (oppPower - myPower) * 0.6) / 50) * 50,
-    ),
+    minOffer,
+    Math.min(3500, maxTruceSpend, desiredAmount),
   );
   if (offerAmount > maxTruceSpend) return false;
-  if (!rng.chance(0.45)) return false;
-  if (existentialCrisis && offerAmount > fin.discretionaryCash) {
+  const rollChance = antiKingpinCoalition ? 0.88 : emergencyTruce ? 0.65 : 0.45;
+  if (!rng.chance(rollChance)) return false;
+  if (emergencyTruce && offerAmount > fin.discretionaryCash) {
     releaseVentureEscrowForEmergency(w, gang, offerAmount);
   }
 
@@ -1064,6 +1155,7 @@ export function tickDiplomacyOffers(w: WorldState, rng: Rng): void {
       if (now >= offer.expiresAt) {
         offer.status = 'expired';
         if (offer.kind === 'ultimatum') {
+          recordUltimatumRefused(w, sender.id, receiver.id);
           escalatePairToWar(
             w,
             sender.id,
@@ -1106,8 +1198,19 @@ export function pruneDiplomacyState(w: WorldState): void {
   for (const g of Object.values(w.gangs)) {
     if (g.truceUntil) {
       for (const [id, until] of Object.entries(g.truceUntil)) {
-        if (now >= until || !w.gangs[Number(id)] || w.gangs[Number(id)].eliminated) {
-          delete g.truceUntil[Number(id)];
+        const otherId = Number(id);
+        const other = w.gangs[otherId];
+        if (!other || other.eliminated || g.eliminated) {
+          delete g.truceUntil[otherId];
+          continue;
+        }
+        if (now >= until) {
+          delete g.truceUntil[otherId];
+          if (other.truceUntil) {
+            delete other.truceUntil[g.id];
+            if (!Object.keys(other.truceUntil).length) delete other.truceUntil;
+          }
+          recordTruceHonoured(w, g.id, otherId);
         }
       }
       if (!Object.keys(g.truceUntil).length) delete g.truceUntil;

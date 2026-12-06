@@ -28,7 +28,8 @@ import { BUILDING_BY_ID } from './data/buildings';
 import { blockAtPos } from './events';
 import { nearestOffice, replaceLieutenant } from './execution';
 import { isStorageSite } from './goodsStorage';
-import { crewHasFirearm, crewWeaponLoadout } from './orderStaffing';
+import { crewHasFirearm, crewWeaponLoadout, freeForDispatch } from './orderStaffing';
+import { alight } from './transport';
 import { buildingMapIntel, personMapPosition } from './mapIntel';
 import type { Rng } from './rng';
 import { campaignWeeklyCost, canRunForOffice, electionBlocksRequired } from './systems/politics';
@@ -51,12 +52,14 @@ import { quitGangPayroll } from './payrollMark';
 import { actOnAuditFindings, manageAccountantAudits, manageStaffVehicles } from './ai/auditsAndStaff';
 import {
   activeVendettas,
+  establishTruce,
   evaluateHonestAttribution,
   findEncroachedTurfBlock,
   hasActiveTruce,
   issueTurfUltimatumOffer,
   maybeSendAiTruceOffer,
   pendingOffersBetween,
+  ULTIMATUM_TRUCE_MINUTES,
 } from './ai/diplomacyWarfare';
 import { gangDoctrine, type LiveJob } from './ai/doctrines';
 import {
@@ -67,8 +70,10 @@ import {
   rebalanceSolvency,
   releaseVentureEscrowForEmergency,
 } from './ai/cfo';
+import { evaluateVisibleKingpin, isUnderTrauma } from './ai/memory';
 import {
   advanceGangVenture,
+  evaluateHonestCityMarket,
   syncActiveVenture,
   unscoutedVentureBlocks,
 } from './ai/venturePlanner';
@@ -113,7 +118,8 @@ function homeBlocks(w: WorldState, gang: Gang, radius: number): Block[] {
   return [...out.values()];
 }
 
-function aggression(gang: Gang): number {
+function aggression(gang: Gang, w?: WorldState): number {
+  if (w && isUnderTrauma(w, gang)) return 0.22;
   return gang.personality === 'aggressive' ? 1 : gang.personality === 'normal' ? 0.55 : 0.2;
 }
 
@@ -145,6 +151,7 @@ export function aiDayNightOrderBias(type: OrderType, phase: AiTimePhase): number
       case 'buyPremises':
       case 'setUpBusiness': return 28;
       case 'guardBusiness': return 22;
+      case 'patrol': return 18;
       case 'pressureWitness': return 18;
       case 'bribe': return 16;
       case 'torch':
@@ -505,11 +512,15 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       const incap = !lt || lt.status === 'dead' || lt.status === 'jailed' || lt.status === 'kidnapped';
       if (!incap) continue;
       for (const mid of [...t.memberIds]) {
-        if (!freeHoodForReassignment(w.people[mid])) continue;
+        const mp = w.people[mid];
+        if (!mp || mp.status !== 'active' || mp.role !== 'hood' || mp.buildingId != null || !freeForDispatch(w, mp)) {
+          continue;
+        }
         const dest = operationalTeams
           .filter((ot) => ot.memberIds.length < MAX_TEAM_SIZE - 1)
           .sort((a, b) => a.memberIds.length - b.memberIds.length || a.id - b.id)[0];
         if (!dest) break;
+        if (mp.vehicleKey) alight(w, mp);
         moveToTeam(w, gang.id, mid, dest.id);
       }
     }
@@ -643,6 +654,13 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   // Batch uncollected protected rackets into multi-stop street collection runs (up to 4 nearby stops per crew).
   const dueCollections = uncollectedProtectionSites(w, gang.id)
     .filter(b => !ordered.get('collectProtection')?.has(b.id));
+  const dayOfWeek = Math.floor(w.minute / FULL_DAY_MINUTES);
+  const singleCrewSavingPriority =
+    teams.length === 1 &&
+    dueCollections.length > 6 &&
+    timePhase === 'day' &&
+    dayOfWeek <= 5 &&
+    gang.activeVenture != null;
   if (dueCollections.length) {
     const remaining = [...dueCollections];
     while (remaining.length) {
@@ -660,6 +678,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       const collectionBase =
         (timePhase === 'day' ? 142 : 96) +
         (goal.kind === 'income' ? 24 : 0) +
+        (singleCrewSavingPriority ? 58 : 0) +
         Math.min(28, batch.length * 6 + dueCollections.length * 2);
       jobs.push({
         input: { teamId: -1, type: 'collectProtection', buildingIds: batch.map(x => x.id), opts: { manpower: 1 } },
@@ -670,8 +689,78 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     }
   }
 
-  // Warehouse export runs when contraband stock accumulates and a crew has a truck.
-  const anyCrewHasTruck = teams.some((t) => (t.vehicles.truck ?? 0) > 0);
+  // Tactical MO CounterAdaptation:
+  // 1. Repeated Arson/Bombing/Raids (`premisesAttacked >= 1`) or Trauma -> station armed guards at top-profit illicit venue/HQ!
+  const minCrewSize = Math.min(...teams.map((t) => t.memberIds.length + 1));
+  const guardPatrolManpower = minCrewSize >= 2 ? 2 : 1;
+  const trucksHijacked = gang.tacticalMo?.trucksHijacked ?? 0;
+  const premisesAttacked = gang.tacticalMo?.premisesAttacked ?? 0;
+  const underTrauma = isUnderTrauma(w, gang);
+  if (premisesAttacked >= 1 || underTrauma) {
+    const guardCandidates = ownedBuildings(w, gang.id)
+      .filter(
+        (b) =>
+          b.state === 'trading' &&
+          b.fbiClosedWeek == null &&
+          b.guardIds.filter((id) => id >= 0 && w.people[id]?.status === 'active').length === 0 &&
+          !ordered.get('guardBusiness')?.has(b.id) &&
+          (b.cls === 'illegal' || b.hidesId != null || (underTrauma && b.isHQ)),
+      )
+      .sort((a, b) => {
+        const aVal =
+          (a.typeId === 'brewery' ? 3200 : a.typeId === 'moonshineStill' ? 1600 : BUILDING_BY_ID[a.typeId]?.profit ?? 0) +
+          (!a.isHQ ? 2000 : 0);
+        const bVal =
+          (b.typeId === 'brewery' ? 3200 : b.typeId === 'moonshineStill' ? 1600 : BUILDING_BY_ID[b.typeId]?.profit ?? 0) +
+          (!b.isHQ ? 2000 : 0);
+        return bVal - aVal || a.id - b.id;
+      });
+    const keyVenue = guardCandidates[0];
+    if (keyVenue) {
+      jobs.push({
+        input: {
+          teamId: -1,
+          type: 'guardBusiness',
+          buildingIds: [keyVenue.id],
+          opts: { manpower: guardPatrolManpower },
+        },
+        siteId: keyVenue.id,
+        blockId: keyVenue.blockId,
+        base: 206 + Math.min(32, premisesAttacked * 14) + (underTrauma ? 16 : 0),
+      });
+    }
+  }
+
+  // 2. Repeated Truck Hijacks (`trucksHijacked >= 1`) -> dispatch armed convoy-escort patrol on supply hub blocks!
+  if (trucksHijacked >= 1 && (teams.length >= 2 || dueCollections.length <= 4)) {
+    const supplyHub = ownedBuildings(w, gang.id).find(
+      (b) =>
+        b.state === 'trading' &&
+        (isStorageSite(b) || b.typeId === 'brewery' || b.typeId === 'moonshineStill') &&
+        !ordered.get('patrol')?.has(b.blockId),
+    );
+    if (supplyHub) {
+      jobs.push({
+        input: {
+          teamId: -1,
+          type: 'patrol',
+          blockIds: [supplyHub.blockId],
+          opts: { manpower: guardPatrolManpower },
+        },
+        siteId: supplyHub.id,
+        blockId: supplyHub.blockId,
+        base: 224 + Math.min(24, trucksHijacked * 12),
+      });
+    }
+  }
+
+  // Warehouse export runs when contraband stock accumulates and a crew has a truck
+  // (when suffering active truck hijacks, require >= 2 armed crewmen or daytime safer dispatch).
+  const anyCrewHasTruck = teams.some(
+    (t) =>
+      (t.vehicles.truck ?? 0) > 0 &&
+      (trucksHijacked === 0 || (t.memberIds.length >= 1 && (crewHasFirearm(t) || timePhase === 'day'))),
+  );
   if (anyCrewHasTruck) {
     for (const wh of ownedBuildings(w, gang.id)) {
       if (wh.typeId !== 'warehouse' || wh.state !== 'trading' || ordered.get('export')?.has(wh.id)) continue;
@@ -727,8 +816,10 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   }
 
   // Rival operations across all mapped city sites: weighted by economic bottleneck
-  // leverage (`brewery`, depots, `casino`, `brothel`, `speakeasy`) and doctrine.
+  // leverage (`brewery`, depots, `casino`, `brothel`, `speakeasy`), doctrine, and Anti-Kingpin focus.
   const hijackQueued = ordered.has('hijack');
+  const visibleKingpinId = evaluateVisibleKingpin(w, gang.id);
+  const marketSignals = doctrine === 'bootlegger' ? evaluateHonestCityMarket(w, gang) : null;
   if (hostileRivals.size > 0 && nightStrikeReady) {
     for (const b of allBuildings(w)) {
       if (b.state !== 'trading' || b.isHQ) continue;
@@ -748,7 +839,13 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
           : grudges.length > 0
             ? 28
             : 0;
-        const aggBoost = Math.round(aggression(gang) * 16) + bottleneck + vendettaBoost;
+        const kingpinBias =
+          visibleKingpinId != null && visibleKingpinId !== gang.id
+            ? rivalOwner === visibleKingpinId
+              ? 28
+              : -24
+            : 0;
+        const aggBoost = Math.round(aggression(gang, w) * 16) + bottleneck + vendettaBoost + kingpinBias;
         const retBoost = goal.kind === 'retaliate' && !goal.acted && goal.targetGangId === rivalOwner ? 55 : 0;
         if (!ordered.get('smashUp')?.has(b.id)) {
           jobs.push({
@@ -793,7 +890,13 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
           : grudges.length > 0
             ? 24
             : 0;
-        const aggBoost = Math.round(aggression(gang) * 16) + vendettaBoost;
+        const kingpinBias =
+          visibleKingpinId != null && visibleKingpinId !== gang.id
+            ? rivalProtector === visibleKingpinId
+              ? 24
+              : -20
+            : 0;
+        const aggBoost = Math.round(aggression(gang, w) * 16) + vendettaBoost + kingpinBias;
         const retBoost = goal.kind === 'retaliate' && !goal.acted && goal.targetGangId === rivalProtector ? 50 : 0;
         if (!ordered.get('smashUp')?.has(b.id)) {
           jobs.push({
@@ -819,14 +922,20 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       const corridor = pickFreightCorridorAmbush(w, gang, hostileRivals);
       if (corridor) {
         const ambushBlkId = blockAtPos(w, corridor.pos) ?? corridor.anchorBuilding.blockId;
+        const anchorOwner = buildingMapIntel(corridor.anchorBuilding, gang.id).ownerGangId;
+        const kingpinHijackBoost =
+          visibleKingpinId != null && visibleKingpinId !== gang.id && anchorOwner === visibleKingpinId ? 26 : 0;
+        const marketHijackBoost = marketSignals?.saturatedRivalLiquorSupply ? 24 : 0;
         jobs.push({
           input: { teamId: -1, type: 'hijack', pos: corridor.pos, opts: { manpower: 2 } },
           siteId: corridor.anchorBuilding.id,
           blockId: ambushBlkId,
           base:
             98 +
-            Math.round(aggression(gang) * 16) +
+            Math.round(aggression(gang, w) * 16) +
             corridor.leverage +
+            kingpinHijackBoost +
+            marketHijackBoost +
             sabotageDoctrineOrderBias(doctrine, 'hijack', corridor.anchorBuilding.typeId),
         });
       }
@@ -890,7 +999,13 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       const honestPos = personMapPosition(w, gang.id, target) ?? target.pos;
       const blkId = blockAtPos(w, honestPos) ?? 0;
       const vendettaBoost = activeVendettas(w, gang, target.gangId!).length > 0 ? 28 : 0;
-      const aggBoost = Math.round(aggression(gang) * 20) + (doctrine === 'syndicate' ? 14 : 0) + vendettaBoost;
+      const hijackerHuntBoost =
+        trucksHijacked >= 1 && gang.tacticalMo?.lastHijackerGangId === target.gangId ? 32 : 0;
+      const aggBoost =
+        Math.round(aggression(gang, w) * 20) +
+        (doctrine === 'syndicate' ? 14 : 0) +
+        vendettaBoost +
+        hijackerHuntBoost;
       jobs.push({
         input: { teamId: -1, type: 'kill', personId: target.id, opts: { manpower: 2 } },
         blockId: blkId, base: 102 + aggBoost,
@@ -912,6 +1027,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   }
 
   const ventureScoutBlocks = new Set(unscoutedVentureBlocks(w, gang));
+  const hasUrgentPreExploreJob = jobs.some((j) => j.base >= 165);
   let localExploreCount = 0;
   const nearIds = new Set<ID>();
   for (const block of near) {
@@ -922,17 +1038,23 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     if (unknown) {
       localExploreCount++;
       const ventureBoost =
-        ventureScoutBlocks.has(block.id) && gang.activeVenture == null
-          ? 156
-          : ventureScoutBlocks.has(block.id) && !hasEstablishedIllicitVenue
-            ? 56
-            : 0;
+        singleCrewSavingPriority || hasUrgentPreExploreJob
+          ? 0
+          : ventureScoutBlocks.has(block.id) && gang.activeVenture == null
+            ? timePhase === 'day'
+              ? 156
+              : 32
+            : ventureScoutBlocks.has(block.id) && !hasEstablishedIllicitVenue
+              ? timePhase === 'day'
+                ? 56
+                : 18
+              : 0;
       jobs.push({ input: { teamId: -1, type: 'explore', blockIds: [block.id], opts: { manpower: 1 } },
         blockId: block.id, base: (goal.kind === 'expand' ? 75 : 42) + ventureBoost + Math.min(unknown, 8) });
     }
   }
   // Once immediate neighborhood blocks are mapped, scout outward across the city to discover rival turf.
-  if (localExploreCount < 2) {
+  if (localExploreCount < 2 && !singleCrewSavingPriority) {
     const anchor = homeOffice ? w.lots[homeOffice.lotId].center : (w.blocks[0]?.center ?? { x: 0, y: 0 });
     const outward = w.blocks
       .filter(blk => !nearIds.has(blk.id) && !explored.has(blk.id))
@@ -965,6 +1087,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     const pos = job.siteId == null ? block.center : w.lots[w.buildings[job.siteId].lotId].center;
     const rawTravel = dist(w.people[team.lieutenantId].pos, pos) / CELL;
     const crossTownPriority =
+      job.base >= 165 ||
       DESTRUCTIVE_RIVAL_ORDERS.has(job.input.type) ||
       job.input.type === 'pressureWitness' ||
       job.input.type === 'bribe';
@@ -1082,7 +1205,7 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false)
   rebalanceSolvency(w, gang);
   manageRepairs(w, gang);
   actOnAuditFindings(w, gang);
-  syncActiveVenture(w, gang);
+  syncActiveVenture(w, gang, rng);
   ratchetVentureEscrow(w, gang);
 
   // Prioritize revenue-generating premises & illegal back-lot setups before
@@ -1159,8 +1282,12 @@ function needsManagerReserveHood(w: WorldState, gang: Gang): boolean {
   if (hasUnmanagedPremise) return true;
   for (const o of Object.values(w.orders)) {
     if (o.gangId !== gang.id || o.isStreetOrder || !openOrder(o.state)) continue;
-    if (o.type === 'setUpBusiness' && o.assignedIds.length < 2) return true;
-    if (o.type === 'buyPremises' && o.assignedIds.length < 2) {
+    const expectedActors =
+      o.state === 'queued'
+        ? Math.min(o.opts.manpower ?? 1, (w.teams[o.teamId]?.memberIds.length ?? 0) + 1)
+        : o.assignedIds.length;
+    if (o.type === 'setUpBusiness' && expectedActors < 2) return true;
+    if (o.type === 'buyPremises' && expectedActors < 2) {
       const site = o.targetBuildingIds[0] != null ? w.buildings[o.targetBuildingIds[0]] : undefined;
       if (site && site.cls !== 'empty') return true;
     }
@@ -1206,7 +1333,9 @@ function manageStaff(w: WorldState, rng: Rng, gang: Gang): void {
   const finForPromo = evaluateGangFinances(w, gang);
   const totalManpower = gangManpower(w, gang);
   const needEmergencyFirstCrew = finForPromo.activeCrews === 0 && gang.teamIds.length < MAX_TEAMS;
-  const canSustainParallelCrews = hasIllicit || finForPromo.realisticWeeklyRevenue >= 3400;
+  // Step 2B.2: Never promote a non-emergency 2nd crew while `hasIllicit === false` and `activeVenture` is mid-flight!
+  const canSustainParallelCrews =
+    hasIllicit || (gang.activeVenture == null && finForPromo.realisticWeeklyRevenue >= 3400);
   const wantSecondCrew =
     finForPromo.activeCrews === 1 &&
     gang.teamIds.length < 2 &&
@@ -1299,7 +1428,9 @@ function manageSpecialists(w: WorldState, rng: Rng, gang: Gang): void {
   const specCount = (gang.accountantId != null ? 1 : 0) + (gang.lawyerId != null ? 1 : 0);
   const fin = evaluateGangFinances(w, gang);
 
+  const underTrauma = isUnderTrauma(w, gang);
   const urgentLegalCrisis =
+    underTrauma ||
     fin.hasUrgentLeadershipCase ||
     Object.values(w.cases).some((c) => c.gangId === gang.id && (c.status === 'awaiting' || c.status === 'onTrial')) ||
     peopleList(w).some((p) => p.gangId === gang.id && p.status === 'arrested');
@@ -1373,12 +1504,14 @@ function manageSpecialists(w: WorldState, rng: Rng, gang: Gang): void {
     const illicitRunningCount = ownedBuildings(w, gang.id).filter(
       (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
     ).length;
-    const maxRoutineCops = Math.min(3, 1 + illicitRunningCount);
+    const underFire = (gang.tacticalMo?.premisesAttacked ?? 0) >= 1 || underTrauma;
+    const maxRoutineCops = Math.min(underFire ? 4 : 3, 1 + illicitRunningCount + (underFire ? 1 : 0));
+    const copCashGate = underFire ? 1600 : 3500;
     if (
       gang.employedPoliceIds.length < maxRoutineCops &&
       canAffordPayrollExpansion(finCop, 200, 'policeRetainer') &&
-      finCop.discretionaryCash > 3500 &&
-      rng.chance(0.35)
+      finCop.discretionaryCash > copCashGate &&
+      rng.chance(underFire ? 0.65 : 0.35)
     ) {
       const office = nearestOffice(w, gang.id, w.blocks[0].center);
       if (office) {
@@ -1513,7 +1646,10 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
   // Vehicles: Enforcer Roadmap Venture 1 allows buying the 1st street car as soon as
   // `freeCashAboveReserve` covers it; additional/other-doctrine cars come out of `discretionaryCash`.
   const finCar = evaluateGangFinances(w, gang);
-  const cars = total(gang.vehicles) + teams.reduce((s, t) => s + total(t.vehicles), 0);
+  const staffCars =
+    (gang.staffVehicles?.lawyer ? 1 : 0) + (gang.staffVehicles?.accountant ? 1 : 0);
+  const cars =
+    total(gang.vehicles) + teams.reduce((s, t) => s + total(t.vehicles), 0) + staffCars;
   const hasCrewTruck = (gang.vehicles.truck ?? 0) + teams.reduce((s, t) => s + (t.vehicles.truck ?? 0), 0) > 0;
   const carKind =
     doctrine === 'bootlegger' && !hasCrewTruck
@@ -1617,14 +1753,31 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
   const myPower = powerRating(w, gang);
   const now = campaignMinute(w);
   const graceOver = now >= Math.round(2.5 * FULL_DAY_MINUTES);
+  const underTrauma = isUnderTrauma(w, gang);
+  const kingpinId = evaluateVisibleKingpin(w, gang.id);
   let activeConflicts = others.filter((o) => {
     const s = gang.offered[o.id] ?? 'peace';
     const k = gang.known[o.id] ?? 'peace';
     return s === 'war' || s === 'aggression' || k === 'war' || k === 'aggression';
   }).length;
-  const maxUnprovokedConflicts = gang.personality === 'aggressive' || doctrine === 'enforcer' ? 2 : 1;
+  const maxUnprovokedConflicts = underTrauma
+    ? 0
+    : gang.personality === 'aggressive' || doctrine === 'enforcer'
+      ? 2
+      : 1;
 
-  for (const other of others) {
+  // Evaluate softer pushover targets and visible Kingpins ahead of high-deterrence rivals.
+  const orderedOthers = [...others].sort((a, b) => {
+    const memA = gang.rivalMemory?.[a.id];
+    const memB = gang.rivalMemory?.[b.id];
+    const scoreA =
+      (a.id === kingpinId ? 35 : 0) + (memA?.submissiveness ?? 0) - (memA?.deterrence ?? 0);
+    const scoreB =
+      (b.id === kingpinId ? 35 : 0) + (memB?.submissiveness ?? 0) - (memB?.deterrence ?? 0);
+    return scoreB - scoreA || a.id - b.id;
+  });
+
+  for (const other of orderedOthers) {
     // Never escalate or break a binding truce in diplomatic administration.
     if (hasActiveTruce(w, gang.id, other.id)) continue;
 
@@ -1634,6 +1787,33 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
     const theirs = gang.known[other.id] ?? 'peace';
     const provoked = gang.aiGoal?.targetGangId === other.id;
     const grudges = activeVendettas(w, gang, other.id);
+    const mem = gang.rivalMemory?.[other.id];
+    const submissiveness = mem?.submissiveness ?? 0;
+    const deterrence = mem?.deterrence ?? 0;
+    const bothUnderdogsAgainstKingpin =
+      kingpinId != null && kingpinId !== gang.id && other.id !== kingpinId;
+
+    // Anti-Kingpin Underworld Balancing: non-allied underdogs settle bilateral wars cheaply
+    // so they can focus raids, truck hijacks, and turf pressure against the >50% Kingpin!
+    if (
+      bothUnderdogsAgainstKingpin &&
+      (current === 'war' || current === 'aggression' || theirs === 'war' || theirs === 'aggression')
+    ) {
+      const hasLtBloodGrudge = grudges.some(
+        (v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce',
+      );
+      if (maybeSendAiTruceOffer(w, rng, gang, other)) continue;
+      if (!other.isPlayer && !hasLtBloodGrudge) {
+        establishTruce(w, gang.id, other.id, ULTIMATUM_TRUCE_MINUTES);
+        activeConflicts = Math.max(0, activeConflicts - 1);
+        continue;
+      }
+      if (!hasLtBloodGrudge && current !== 'ceasefire' && current !== 'peace') {
+        setDiplomacy(w, gang.id, other.id, 'ceasefire');
+        activeConflicts = Math.max(0, activeConflicts - 1);
+        continue;
+      }
+    }
 
     // Bleeding / multi-front AI gangs at war can offer a 7-day Paid Truce.
     if (current === 'war' || current === 'aggression' || theirs === 'war') {
@@ -1661,25 +1841,41 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
       continue;
     }
     if ((theirs === 'aggression' || provoked) && (current === 'peace' || current === 'alliance')) {
-      const reply = gang.personality === 'passive' ? 'ceasefire' : 'aggression';
+      const reply = gang.personality === 'passive' || underTrauma ? 'ceasefire' : 'aggression';
       setDiplomacy(w, gang.id, other.id, reply);
       if (reply === 'aggression') activeConflicts++;
       continue;
     }
 
-    // Direct block encroachment onto established turf (`>= 2` holdings): issue a 24h Ultimatum first!
-    if ((current === 'peace' || current === 'ceasefire') && gang.personality !== 'passive') {
+    // Never start unprovoked conflicts with fellow underdogs while a >50% Kingpin dominates the city.
+    if (bothUnderdogsAgainstKingpin) continue;
+
+    // Direct block encroachment onto established turf (`>= 2` holdings): issue a 24h Ultimatum first
+    // (unless deterred by heavy prior retaliation from `other`).
+    if ((current === 'peace' || current === 'ceasefire') && gang.personality !== 'passive' && deterrence < 65) {
       const encroached = findEncroachedTurfBlock(w, gang, other.id);
       if (encroached && issueTurfUltimatumOffer(w, gang.id, other.id, encroached.blockId).ok) {
         continue;
       }
     }
 
-    if (ratio < 0.6 && (current === 'war' || current === 'aggression') && rng.chance(0.35)) {
+    // Aggressive / Enforcer bosses press repeat steeper ultimatums against known pushovers (`submissiveness >= 28`)!
+    if (
+      (current === 'peace' || current === 'ceasefire') &&
+      submissiveness >= 28 &&
+      deterrence < 35 &&
+      !underTrauma &&
+      (gang.personality === 'aggressive' || doctrine === 'enforcer') &&
+      rng.chance(0.55)
+    ) {
+      if (issueTurfUltimatumOffer(w, gang.id, other.id).ok) continue;
+    }
+
+    if ((ratio < 0.6 || underTrauma) && (current === 'war' || current === 'aggression') && rng.chance(0.4)) {
       setDiplomacy(w, gang.id, other.id, 'ceasefire');
       continue;
     }
-    if (gang.personality === 'passive') {
+    if (gang.personality === 'passive' || underTrauma) {
       if (current !== 'peace' && theirs === 'peace' && rng.chance(0.25)) {
         setDiplomacy(w, gang.id, other.id, 'peace');
       }
@@ -1688,9 +1884,10 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
 
     // Empire-Before-Total-War Pacing: in Weeks 1–2, hold off unprovoked war escalation
     // until at least 1 illicit revenue venue is established (unless retaliating/encroached above).
-    if (w.week <= 2 && !hasIllicitVenue) continue;
+    if (w.week <= 2 && !hasIllicitVenue && other.id !== kingpinId) continue;
 
-    if (!graceOver || ratio < 0.75) continue;
+    const minRatio = other.id === kingpinId ? 0.52 : 0.75;
+    if (!graceOver || ratio < minRatio) continue;
 
     const overlap = turfOverlapCount(w, gang.id, other.id);
     const hostility = (gang.aiHostility?.[other.id] ?? 35) / 100;
@@ -1700,30 +1897,36 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
         : doctrine === 'syndicate'
           ? -0.04
           : 0;
+    const memoryDrive =
+      (submissiveness / 100) * (gang.personality === 'aggressive' || doctrine === 'enforcer' ? 0.28 : 0.14) -
+      (deterrence / 100) * 0.45 +
+      (other.id === kingpinId ? 0.26 : 0);
     const drive =
-      aggression(gang) * 0.22 +
+      aggression(gang, w) * 0.22 +
       Math.min(0.24, overlap * 0.06) +
       Math.max(0, ratio - 0.85) * 0.25 +
       Math.max(0, hostility - 0.35) * 0.2 +
-      doctrineDrive;
+      doctrineDrive +
+      memoryDrive;
+    if (drive <= 0.04) continue;
 
     if (current === 'peace' && activeConflicts < maxUnprovokedConflicts) {
-      if ((overlap > 0 || ratio >= 0.92 || w.week >= 2) && rng.chance(Math.min(0.45, drive))) {
-        if (overlap > 0 && issueTurfUltimatumOffer(w, gang.id, other.id).ok) {
+      if ((overlap > 0 || ratio >= 0.92 || other.id === kingpinId || w.week >= 2) && rng.chance(Math.min(0.5, drive))) {
+        if ((overlap > 0 || submissiveness >= 25) && issueTurfUltimatumOffer(w, gang.id, other.id).ok) {
           continue;
         }
         setDiplomacy(w, gang.id, other.id, 'ceasefire');
       }
     } else if (current === 'ceasefire' && activeConflicts < maxUnprovokedConflicts) {
-      if (rng.chance(Math.min(0.42, drive))) {
-        if (issueTurfUltimatumOffer(w, gang.id, other.id).ok) {
+      if (rng.chance(Math.min(0.48, drive))) {
+        if (deterrence < 55 && issueTurfUltimatumOffer(w, gang.id, other.id).ok) {
           continue;
         }
         setDiplomacy(w, gang.id, other.id, 'aggression');
         activeConflicts++;
       }
-    } else if (current === 'aggression' && ratio >= 0.95) {
-      if ((overlap >= 2 || gang.personality === 'aggressive') && rng.chance(0.2)) {
+    } else if (current === 'aggression' && (ratio >= 0.95 || other.id === kingpinId)) {
+      if ((overlap >= 2 || gang.personality === 'aggressive' || other.id === kingpinId) && rng.chance(0.25)) {
         setDiplomacy(w, gang.id, other.id, 'war');
       }
     }

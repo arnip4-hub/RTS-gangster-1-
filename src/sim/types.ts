@@ -829,6 +829,34 @@ export interface GangVenture {
   startedAt: number;
 }
 
+export interface RivalMemoryEntry {
+  /** Bilateral trustworthiness [-100, 100]: drops on betrayals, rises on honoured truces/ransoms. */
+  trust: number;
+  /** Perceived willingness of that rival to appease ultimatums [0, 100]. */
+  submissiveness: number;
+  /** Perceived retaliatory pain of provoking that rival [0, 100]. */
+  deterrence: number;
+  /** Monotonic campaign minute until which an unpaid/refused ultimatum amplifies retaliatory deterrence. */
+  refusedUltimatumUntil?: number;
+  /** Monotonic campaign minute when ransom was last paid to this rival (used to detect post-ransom betrayal). */
+  lastRansomPaidAt?: number;
+  /** Count of direct diplomatic or attributed hostile interactions with that rival [0, 1000]. */
+  interactions?: number;
+  /** Count of illicit freight deliveries or hijack encounters observed involving that rival [0, 1000]. */
+  observedDeliveries?: number;
+  /** True once this gang purchased a Snitch dossier covering that rival. */
+  snitchIntelUnlocked?: boolean;
+}
+
+export interface GangTacticalMo {
+  trucksHijacked: number;
+  premisesAttacked: number;
+  kidnappings: number;
+  lastHijackerGangId?: ID;
+  /** Monotonic campaign minute until which Boss/FBI trauma shifts the gang into defensive consolidation. */
+  traumaUntil?: number;
+}
+
 export interface Gang {
   id: ID;
   /** Strategic AI doctrine shaping legal, courtroom, audit, and street tactics. */
@@ -895,6 +923,12 @@ export interface Gang {
   vendettas?: Vendetta[];
   /** Rolling 7-day counter of attributed rank-and-file member deaths caused by each rival gang. */
   attributedKillWindow?: Record<ID, { count: number; since: number }>;
+  /** Event-driven long-term diplomatic & tactical memory per rival gang. */
+  rivalMemory?: Record<ID, RivalMemoryEntry>;
+  /** Public underworld notoriety for breaking truces or betraying paid ransoms [0, 100]. */
+  underworldInfamy?: number;
+  /** Recent hostile modus-operandi counters & defensive trauma timer (decayed weekly). */
+  tacticalMo?: GangTacticalMo;
   evadingTax: boolean;
   taxEvaded: number[]; // last 8 weeks
   uncoveredTax: number;
