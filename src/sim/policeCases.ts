@@ -447,7 +447,8 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
   for (let i = 0; i < w.crimes.length; i++) {
     const c = w.crimes[i];
     if (!c.reported || !c.police || c.charge || ['closed', 'charged', 'arrested'].includes(c.police.stage)) continue;
-    if (now - (c.lastShotAt ?? c.police.openedAt) > 16) continue;
+    // A fresh direct observation can concern an older file. Its own timestamp,
+    // checked below, determines whether an immediate response is justified.
     for (const s of activeCaseStatements(w, c)) {
       if (s.observation !== 'direct' || s.suspectId == null || now - s.observedAt > 15) continue;
       const officer = w.people[s.witnessId], suspect = w.people[s.suspectId];
