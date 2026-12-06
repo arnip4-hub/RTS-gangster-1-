@@ -106,25 +106,36 @@ export function fireBayGrowth(time:number,bay:FireBay):number {
 /** Shared by the main and Tagged cameras; spreading is presentation-only. */
 export class ShopfrontFire {
   readonly volumes:FireVolume[];
+  private readonly maxIgnition:number;
   private lowered=false;
   private visible=false;
   constructor(texture:THREE.Texture,seed:number,readonly bays:FireBay[],scene:THREE.Scene,
     private x:number,private z:number,private sideX:number,private sideZ:number){
+    this.maxIgnition=Math.max(0.01,...bays.map(b=>b.ignition));
     this.volumes=bays.map((bay,i)=>{
       const volume=new FireVolume(texture,r01(seed+i*97,123)*19);
       volume.mesh.rotation.y=Math.atan2(-sideZ,sideX)+(bay.turn??0)*Math.PI/2;scene.add(volume.mesh);return volume;
     });
   }
-  update(time:number,fade:number,visible:boolean):void {
+  update(time:number,fade:number,visible:boolean,douse=0):void {
     this.visible=visible;
     this.bays.forEach((bay,i)=>{
-      const growth=fireBayGrowth(time,bay),volume=this.volumes[i];
-      const height=bay.height*(.35+.65*growth),width=bay.width*(.45+.55*growth);
-      volume.mesh.scale.set(width,height,1.8);
+      const rawGrowth=fireBayGrowth(time,bay),volume=this.volumes[i];
+      let remain=1;
+      if(douse>0){
+        const rank=bay.ignition/this.maxIgnition;
+        const startDouse=0.06+(1-rank)*0.49;
+        const endDouse=startDouse+0.45;
+        remain=1-THREE.MathUtils.smoothstep(douse,startDouse,endDouse);
+      }
+      const growth=rawGrowth*remain;
+      const height=bay.height*(douse>0?(.20+.80*growth):(.35+.65*growth));
+      const width=bay.width*(douse>0?(.35+.65*growth):(.45+.55*growth));
+      volume.mesh.scale.set(width,Math.max(0.01,height),1.8);
       const local=fireBayLocal(bay);
       volume.mesh.position.set(this.x+this.sideX*local.x-this.sideZ*local.z,KERB_H+(bay.elevation??0)+height/2,
         this.z+this.sideZ*local.x+this.sideX*local.z);
-      volume.update(Math.max(0,time-bay.ignition),fade*growth,visible&&(!this.lowered||(!bay.elevation&&!bay.intactOnly)));
+      volume.update(Math.max(0,time-bay.ignition),fade*growth,visible&&remain>0.004&&(!this.lowered||(!bay.elevation&&!bay.intactOnly)));
     });
   }
   setLowered(lowered:boolean):void {

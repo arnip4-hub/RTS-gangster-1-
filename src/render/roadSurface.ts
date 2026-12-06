@@ -64,8 +64,8 @@ function markingTile(streetInset: number, paveW = PAVE_W): HTMLCanvasElement {
   const half = BLOCK_SIZE / 2 + paveW - streetInset, start = CELL / 2 - half, size = half * 2;
   // The stroke is centred on the slab edge; the raised pavement hides its
   // inner half, leaving a soft 1.2 m recessed gutter with matching curves.
-  ctx.strokeStyle = 'rgba(12,13,15,0.42)';
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = 'rgba(10,11,13,0.52)';
+  ctx.lineWidth = 2.6;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   const scaledRadius = KERB_CORNER_RADIUS * size / (BLOCK_SIZE + PAVE_W * 2);
@@ -189,7 +189,7 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
           vec2 streetIndex = floor(roadGrid + 0.5);
           vec2 streetOffset = vRoadPosition - streetIndex * ${CELL.toFixed(1)};
           vec3 aggregateSample = texture2D(roadAsphalt, vec2(vRoadPosition.x, -vRoadPosition.y) / ${ROAD_ASPHALT_METRES.toFixed(1)}).rgb;
-          vec3 macadamBase = vec3(70.0, 72.0, 73.0) / 255.0;
+          vec3 macadamBase = vec3(56.0, 58.0, 60.0) / 255.0;
           // Neutralise source hue and retain only a restrained amount of its
           // mineral variation. Smooth world-space noise cannot reveal tile or
           // block boundaries: 18 cm aggregate and 14 m tonal undulation stay

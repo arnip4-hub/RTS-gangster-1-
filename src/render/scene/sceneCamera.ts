@@ -4,6 +4,7 @@ import type { VehicleTypeId, WorldState } from '../../sim/types';
 import { CityEffects } from '../cityEffects';
 import type { FurnitureKind } from '../cutawayRooms';
 import { CHARACTER_SCALE } from '../detailedCharacters';
+import { FireDamageDecor } from '../fireDamageDecor';
 import { InstancePool } from '../pool';
 import { SculptTrees } from '../sculptTrees';
 import { TaggedView } from '../taggedView';
@@ -35,6 +36,13 @@ export interface SceneCameraHost {
   signs: InstancePool;
   awnings: InstancePool;
   awningStripes?: InstancePool;
+  marquees?: InstancePool;
+  bladeSigns?: InstancePool;
+  pilasters?: InstancePool;
+  skylights?: InstancePool;
+  bulkheads?: InstancePool;
+  chimneys?: InstancePool;
+  fireDamageDecor?: FireDamageDecor;
   hydrants: InstancePool;
   trashCans?: InstancePool;
   trees: InstancePool;
@@ -102,18 +110,27 @@ export function updateSceneCamera(host: SceneCameraHost): void {
   host.signs.mesh.visible = streetDetail;
   host.awnings.mesh.visible = streetDetail;
   if (host.awningStripes) host.awningStripes.mesh.visible = streetDetail;
+  if (host.marquees) host.marquees.mesh.visible = streetDetail;
+  if (host.bladeSigns) host.bladeSigns.mesh.visible = streetDetail;
+  if (host.pilasters) host.pilasters.mesh.visible = streetDetail;
+  if (host.skylights) host.skylights.mesh.visible = streetDetail;
+  if (host.bulkheads) host.bulkheads.mesh.visible = streetDetail;
+  if (host.chimneys) host.chimneys.mesh.visible = streetDetail;
+  if (host.fireDamageDecor) {
+    for (const p of host.fireDamageDecor.pools) p.mesh.visible = streetDetail;
+  }
   host.hydrants.mesh.visible = streetDetail;
   if (host.trashCans) host.trashCans.mesh.visible = streetDetail;
   host.trees.mesh.visible = host.zoom > 0.7;
   if (host.treeModels) host.treeModels.group.visible = host.zoom > 0.7;
-  host.fireEscapes.mesh.visible = near;
+  host.fireEscapes.mesh.visible = streetDetail;
   host.interiorMachines.mesh.visible = near;
   host.cutawayCaps.mesh.visible = near;
   host.cutawayLinings.mesh.visible = near;
   for (const pool of host.furniture.values()) pool.mesh.visible = near;
   host.interiorStorage.mesh.visible = near;
   host.lamps.mesh.visible = host.zoom > 0.75;
-  host.tanks.mesh.visible = host.zoom > 0.7;
+  host.tanks.mesh.visible = streetDetail;
   host.columns.mesh.visible = close || host.zoom > 0.9;
 
   if (host.scene.fog) {

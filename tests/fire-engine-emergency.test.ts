@@ -9,6 +9,7 @@ import { validateSaveWorld } from '../src/sim/saveSchema';
 import { Sim } from '../src/sim/sim';
 import {
   findNearestFireStation,
+  isFireAwaitingBrigade,
   startBuildingEmergency,
   tickBuildingEmergencies,
 } from '../src/sim/systems/buildingEmergency';
@@ -179,6 +180,39 @@ describe('1920s Fire Engine dispatch, shared crew rig, save safety, and sculpted
         expect(Math.hypot(normals.getX(i), normals.getY(i), normals.getZ(i))).toBeCloseTo(1, 4);
       }
       geo.dispose();
+    }
+  });
+
+  it('queues a third simultaneous fire while both municipal rigs are busy and dispatches a freed engine until every fire is extinguished', () => {
+    const sim = new Sim({ ...defaultGameOptions(), seed: 717, citySize: 10 });
+    sim.launchWeek();
+    const w = sim.world;
+    w.minute = 240;
+
+    const sites = allBuildings(w)
+      .filter((b) => b.cls === 'commercial' && !b.isHQ)
+      .slice(0, 3);
+    expect(sites).toHaveLength(3);
+
+    for (const s of sites) {
+      s.state = 'damaged';
+      s.fireWeek = w.week;
+      startBuildingEmergency(w, sim.rng, s, 'fire', 0);
+    }
+
+    // All three fires are tracked as awaiting extinguishment until a Fire Engine crew finishes working each one.
+    for (const s of sites) {
+      expect(isFireAwaitingBrigade(w, s.id)).toBe(true);
+    }
+
+    // Advance clock until both initial fires AND the queued third fire are visited and extinguished.
+    for (let i = 0; i < 420 && sites.some((s) => isFireAwaitingBrigade(w, s.id)); i++) {
+      w.minute++;
+      tickBuildingEmergencies(w, sim.rng, 1);
+    }
+
+    for (const s of sites) {
+      expect(isFireAwaitingBrigade(w, s.id)).toBe(false);
     }
   });
 });

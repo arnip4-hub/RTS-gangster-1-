@@ -1,7 +1,7 @@
 import type { Material } from 'three';
 
-/** Pavement top, where walls meet the ground, and how dark their foot is. */
-const KERB_TOP = .34, CONTACT_SHADE = .58;
+/** Pavement top, where walls meet the ground, and 2.0m coal-soot foot shading. */
+const KERB_TOP = .34, CONTACT_SHADE = .52;
 
 /** One photographic flat-roof tile covers the same six metres on every mass. */
 export const FLAT_ROOF_TILE_METRES = 6;
@@ -26,11 +26,15 @@ export function patchInstancedUv(mat: Material, facade = false): void {
         #endif
         #ifdef USE_EMISSIVEMAP
           vEmissiveMapUv = vEmissiveMapUv * instanceUvScale + aUvXform.zw;
+        #endif
+        #ifdef USE_BUMPMAP
+          vBumpMapUv = vBumpMapUv * instanceUvScale + aUvXform.zw;
+        #endif
+        #ifdef USE_ROUGHNESSMAP
+          vRoughnessMapUv = vRoughnessMapUv * instanceUvScale + aUvXform.zw;
         #endif`);
     if (facade) {
-      // Ground contact: a wall darkens over its lowest metre and a half, where
-      // the street's bounce light cannot reach, so a building sits on the
-      // pavement instead of floating above it.
+      // Ground contact: 1930s coal-smoke & street splash darkens the lowest 2.0m of masonry.
       shader.vertexShader = shader.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
         vec4 wallWorld = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
@@ -40,10 +44,10 @@ export function patchInstancedUv(mat: Material, facade = false): void {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vWallHeight;')
         .replace('#include <map_fragment>', `#include <map_fragment>
-          diffuseColor.rgb *= mix(${CONTACT_SHADE.toFixed(2)}, 1.0, smoothstep(${KERB_TOP.toFixed(2)}, ${(KERB_TOP + 1.6).toFixed(2)}, vWallHeight));`);
+          diffuseColor.rgb *= mix(${CONTACT_SHADE.toFixed(2)}, 1.0, smoothstep(${KERB_TOP.toFixed(2)}, ${(KERB_TOP + 2.0).toFixed(2)}, vWallHeight));`);
     }
   };
-  mat.customProgramCacheKey = () => `og-instanced-uv-v3-${facade ? 'facade' : 'frontage'}`;
+  mat.customProgramCacheKey = () => `og-instanced-uv-v4-${facade ? 'facade' : 'frontage'}`;
 }
 
 /** Unit shell-roof UVs become metre-based rather than repeating per building. */

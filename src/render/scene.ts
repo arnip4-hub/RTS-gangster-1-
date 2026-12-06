@@ -125,6 +125,7 @@ export class CityRenderer implements
   roofMat!: THREE.MeshStandardMaterial;
   plinthMat!: THREE.MeshStandardMaterial;
   signMat!: THREE.MeshStandardMaterial;
+  bladeSignMat?: THREE.MeshStandardMaterial;
   awnMat!: THREE.MeshStandardMaterial;
   sawMat!: THREE.MeshStandardMaterial;
   disposed = false;
@@ -552,9 +553,12 @@ export class CityRenderer implements
         color: new THREE.Color(gain, gain, gain),
         map: this.ownedTextures.clone(f.map),
         emissiveMap: this.ownedTextures.clone(f.lights),
+        bumpMap: this.ownedTextures.clone(f.bump),
+        bumpScale: 0.045,
+        roughnessMap: this.ownedTextures.clone(f.roughness),
         emissive: new THREE.Color(0xffc978),
         emissiveIntensity: 0,
-        roughness: 0.88,
+        roughness: 0.92,
         metalness: 0.02,
       });
       patchInstancedUv(m, true);
@@ -1006,7 +1010,7 @@ export class CityRenderer implements
       { x: this.target.x, z: this.target.z },
       ...Array.from(this.tagged.views.values()).filter(t => t.visible).map(t => ({ x: t.target.x, z: t.target.z })),
     ]);
-    this.cityEffects?.update(this.world, dt * Math.min(2, this.timeScale), this.streetsOpen && !this.buildingsRemoved);
+    this.cityEffects?.update(this.world, dt * Math.min(2, this.timeScale), this.streetsOpen && !this.buildingsRemoved, this.subMinute);
     if (effectRevision !== this.cityEffects?.revision) { this.buildingsDirty = true; this.buildingsUrgent = true; }
 
     const groundNow = performance.now();

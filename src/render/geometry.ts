@@ -742,3 +742,79 @@ export function awningStripeGeometry(): THREE.BufferGeometry {
 
   return merge(parts);
 }
+
+/**
+ * 1930s Vertical Projecting Blade Sign (~0.22m thick, 3.1m tall, projecting 0.95m
+ * along +Z on two wrought-iron brackets). UV-mapped side faces allow porcelain-enamel
+ * lettering and bulb-trimmed night illumination via instanced UVs.
+ */
+export function verticalBladeSignGeometry(): THREE.BufferGeometry {
+  const iron: [number, number, number] = [0.16, 0.17, 0.18];
+  const rim: [number, number, number] = [0.76, 0.68, 0.48];
+  const cabinet = new THREE.BoxGeometry(0.20, 3.05, 0.68).toNonIndexed();
+  cabinet.translate(0, 0, 0.60);
+  const nrm = cabinet.getAttribute('normal');
+  const pos = cabinet.getAttribute('position');
+  const uv = cabinet.getAttribute('uv');
+  for (let i = 0; i < pos.count; i++) {
+    if (Math.abs(nrm.getX(i)) > 0.5) {
+      const u = (pos.getZ(i) - 0.26) / 0.68;
+      const v = (pos.getY(i) + 1.525) / 3.05;
+      uv.setXY(i, Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v)));
+    } else {
+      uv.setXY(i, 0.02, 0.02);
+    }
+  }
+  const parts: Part[] = [
+    { geo: cabinet, color: [1, 1, 1] },
+    { geo: setAllUvs(new THREE.BoxGeometry(0.24, 0.12, 0.74), 0.02, 0.02), color: rim, matrix: place(0, 1.56, 0.60) },
+    { geo: setAllUvs(new THREE.BoxGeometry(0.16, 0.14, 0.48), 0.02, 0.02), color: rim, matrix: place(0, -1.58, 0.60) },
+    { geo: setAllUvs(new THREE.BoxGeometry(0.05, 0.06, 0.30), 0.02, 0.02), color: iron, matrix: place(0, 1.12, 0.15) },
+    { geo: setAllUvs(new THREE.BoxGeometry(0.05, 0.06, 0.30), 0.02, 0.02), color: iron, matrix: place(0, -1.12, 0.15) },
+    { geo: setAllUvs(new THREE.BoxGeometry(0.12, 0.22, 0.03), 0.02, 0.02), color: iron, matrix: place(0, 1.12, 0.015) },
+    { geo: setAllUvs(new THREE.BoxGeometry(0.12, 0.22, 0.03), 0.02, 0.02), color: iron, matrix: place(0, -1.12, 0.015) },
+  ];
+  return merge(parts);
+}
+
+/**
+ * 1930s Stepped Art Deco Theatre / Hotel Canopy Marquee:
+ * unit width 1.0, projecting 1.65m outward along +Z from z = 0, with stepped
+ * bulb-lit fascia, warm soffit ceiling, and wrought-iron diagonal tie rods.
+ */
+export function steppedMarqueeGeometry(): THREE.BufferGeometry {
+  const bronze: [number, number, number] = [0.34, 0.28, 0.21];
+  const creamFascia: [number, number, number] = [0.95, 0.88, 0.72];
+  const soffit: [number, number, number] = [0.88, 0.78, 0.58];
+  const iron: [number, number, number] = [0.15, 0.16, 0.17];
+  const parts: Part[] = [
+    { geo: new THREE.BoxGeometry(1.0, 0.24, 1.65), color: bronze, matrix: place(0, 0, 0.825) },
+    { geo: new THREE.BoxGeometry(0.94, 0.03, 1.54), color: soffit, matrix: place(0, -0.125, 0.82) },
+    { geo: new THREE.BoxGeometry(0.94, 0.16, 0.04), color: creamFascia, matrix: place(0, 0.01, 1.655) },
+    { geo: new THREE.BoxGeometry(0.04, 0.15, 1.46), color: creamFascia, matrix: place(-0.505, 0.01, 0.84) },
+    { geo: new THREE.BoxGeometry(0.04, 0.15, 1.46), color: creamFascia, matrix: place(0.505, 0.01, 0.84) },
+    { geo: new THREE.BoxGeometry(0.62, 0.14, 0.26), color: bronze, matrix: place(0, 0.18, 1.52) },
+    { geo: new THREE.BoxGeometry(0.34, 0.10, 0.22), color: creamFascia, matrix: place(0, 0.29, 1.52) },
+  ];
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const xSide of [-0.36, 0.36]) {
+    const start = new THREE.Vector3(xSide, 0.68, 0.02);
+    const end = new THREE.Vector3(xSide, 0.12, 1.42);
+    const delta = end.clone().sub(start);
+    const rodMat = M().compose(
+      start.clone().add(end).multiplyScalar(0.5),
+      new THREE.Quaternion().setFromUnitVectors(up, delta.clone().normalize()),
+      new THREE.Vector3(1, 1, 1),
+    );
+    parts.push({ geo: new THREE.CylinderGeometry(0.014, 0.014, delta.length(), 6), color: iron, matrix: rodMat });
+    parts.push({ geo: new THREE.BoxGeometry(0.05, 0.10, 0.03), color: iron, matrix: place(xSide, 0.68, 0.015) });
+  }
+  return merge(parts);
+}
+
+function setAllUvs(geo: THREE.BufferGeometry, u: number, v: number): THREE.BufferGeometry {
+  const out = geo.index ? geo.toNonIndexed() : geo;
+  const uv = out.getAttribute('uv');
+  if (uv) for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+  return out;
+}

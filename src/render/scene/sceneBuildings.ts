@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fireDamageStage } from '../../sim/buildingDamage';
+import { campaignMinute } from '../../sim/calendar';
 import { activeBlocks, blockRect, streetNameIndex } from '../../sim/cityLayout';
 import { BLOCK_SIZE, GANG_COLORS } from '../../sim/constants';
 import { BUILDING_BY_ID } from '../../sim/data/buildings';
@@ -20,6 +21,7 @@ import {
   loadingCanopyGeometry,
   massesForView,
   mouldingsFor,
+  parapetWallsFor,
   pitchedRoofGeometry,
   rusticationCourses,
   sectionMasses,
@@ -52,8 +54,10 @@ import {
   sawtoothGeometry,
   slabGeometry,
   spireGeometry,
+  steppedMarqueeGeometry,
   trashCanGeometry,
   treeGeometry,
+  verticalBladeSignGeometry,
   wallShellGeometry,
   waterTankGeometry,
 } from '../geometry';
@@ -102,6 +106,7 @@ export interface SceneBuildingsHost {
   roofMat: THREE.MeshStandardMaterial;
   plinthMat: THREE.MeshStandardMaterial;
   signMat: THREE.MeshStandardMaterial;
+  bladeSignMat?: THREE.MeshStandardMaterial;
   awnMat: THREE.MeshStandardMaterial;
   sawMat: THREE.MeshStandardMaterial;
   ground: THREE.Mesh;
@@ -305,15 +310,20 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   const slab = slabGeometry();
 
   const corniceMat = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0.02 });
-  host.cornice = new InstancePool(slab, corniceMat, nB * 5 + 2400, {
+  host.cornice = new InstancePool(slab, corniceMat, nB * 20 + 3600, {
     color: true,
     castShadow: true,
     receiveShadow: true,
   });
 
+  const rubbleMat = new THREE.MeshStandardMaterial({
+    roughness: 0.96,
+    color: 0xb8a898,
+    ...(host.tex.rubble ? { map: host.ownedTextures.clone(host.tex.rubble, 1, 1) } : {}),
+  });
   host.rubble = new InstancePool(
     rubbleGeometry(true),
-    new THREE.MeshStandardMaterial({ roughness: 1, color: 0x8c7160 }),
+    rubbleMat,
     nB * 64,
     { color: true, castShadow: true, receiveShadow: true },
   );
@@ -371,16 +381,40 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   host.awnings = new InstancePool(awningGeometry(), awnMat, nB * 2, { color: true, castShadow: true });
   const awnStripeMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide, vertexColors: true });
   host.awningStripes = new InstancePool(awningStripeGeometry(), awnStripeMat, nB * 2, { castShadow: false, receiveShadow: true });
-  const marqueeGeo = new THREE.BoxGeometry(1, 0.18, 0.6);
-  const bladeGeo = new THREE.BoxGeometry(0.12, 1.2, 0.35);
-  const pilasterGeo = new THREE.BoxGeometry(0.22, 1, 0.18);
+  const marqueeGeo = steppedMarqueeGeometry();
+  const bladeGeo = verticalBladeSignGeometry();
+  const pilasterGeo = new THREE.BoxGeometry(0.24, 1, 0.2);
   const stoopGeo = new THREE.BoxGeometry(1.4, 0.18, 0.7);
-  const skylightGeo = new THREE.BoxGeometry(1.6, 0.12, 1.1);
-  host.marquees = new InstancePool(marqueeGeo, new THREE.MeshStandardMaterial({ color: 0x3a3028, roughness: 0.6, metalness: 0.15, emissive: 0x221810 }), nB, { color: true, castShadow: true });
-  host.bladeSigns = new InstancePool(bladeGeo, new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.7, metalness: 0.1, emissive: 0x181410 }), nB, { color: true, castShadow: true });
-  host.pilasters = new InstancePool(pilasterGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), nB * 2, { color: true, castShadow: true });
+  const skylightGeo = new THREE.BoxGeometry(1.6, 0.16, 1.1);
+  host.marquees = new InstancePool(
+    marqueeGeo,
+    new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.18, vertexColors: true, emissive: 0x2c1e10 }),
+    nB,
+    { color: true, castShadow: true },
+  );
+  const bladeSignMat = new THREE.MeshStandardMaterial({
+    roughness: 0.52,
+    metalness: 0.14,
+    vertexColors: true,
+    ...(host.tex.bladeSigns
+      ? {
+        map: host.ownedTextures.clone(host.tex.bladeSigns.map),
+        emissiveMap: host.ownedTextures.clone(host.tex.bladeSigns.lights),
+        emissive: new THREE.Color(0xffd28a),
+        emissiveIntensity: 0.35,
+      }
+      : { color: 0x2a2420, emissive: 0x181410 }),
+  });
+  if (host.tex.bladeSigns) patchInstancedUv(bladeSignMat);
+  host.bladeSignMat = bladeSignMat;
+  host.bladeSigns = new InstancePool(bladeGeo, bladeSignMat, nB, {
+    color: true,
+    uv: !!host.tex.bladeSigns,
+    castShadow: true,
+  });
+  host.pilasters = new InstancePool(pilasterGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), nB * 3, { color: true, castShadow: true });
   host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0x6a6058, roughness: 0.9 }), nB, { color: true, castShadow: true });
-  host.skylights = new InstancePool(skylightGeo, new THREE.MeshStandardMaterial({ color: 0x8898a0, roughness: 0.3, metalness: 0.1, transparent: true, opacity: 0.7 }), nB, { color: true, castShadow: true });
+  host.skylights = new InstancePool(skylightGeo, new THREE.MeshStandardMaterial({ color: 0x7c8e96, roughness: 0.32, metalness: 0.14, transparent: true, opacity: 0.76 }), nB * 2, { color: true, castShadow: true });
 
   const ironMat = new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.35, vertexColors: true });
   host.fireEscapes = new InstancePool(fireEscapeGeometry(), ironMat, nB, { castShadow: true });
@@ -392,7 +426,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   host.smokestacks = new InstancePool(smokestackGeometry(), worksExteriorMat, nB * 2, { castShadow: true, receiveShadow: true });
   host.industrialSilos = new InstancePool(industrialSiloGeometry(), worksExteriorMat, nB * 3, { castShadow: true, receiveShadow: true });
   host.loadingCanopies = new InstancePool(loadingCanopyGeometry(), worksExteriorMat, nB, { castShadow: true, receiveShadow: true });
-  host.tanks = new InstancePool(waterTankGeometry(), roofPropMat, Math.ceil(nB / 2), { castShadow: true });
+  host.tanks = new InstancePool(waterTankGeometry(), roofPropMat, nB, { castShadow: true });
 
   const landmarkMat = new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.25, vertexColors: true });
   host.dockCranes = new InstancePool(dockCraneGeometry(), landmarkMat, 16, { castShadow: true, receiveShadow: true });
@@ -403,8 +437,8 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     { castShadow: true, receiveShadow: true },
   );
   host.stationClocks = new InstancePool(stationClockGeometry(), landmarkMat, 16, {});
-  host.chimneys = new InstancePool(chimneyGeometry(), roofPropMat, nB * 2, { castShadow: true, receiveShadow: true });
-  host.bulkheads = new InstancePool(bulkheadGeometry(), roofPropMat, nB, { castShadow: true, receiveShadow: true });
+  host.chimneys = new InstancePool(chimneyGeometry(), roofPropMat, nB * 3, { castShadow: true, receiveShadow: true });
+  host.bulkheads = new InstancePool(bulkheadGeometry(), roofPropMat, nB * 2, { castShadow: true, receiveShadow: true });
 
   const stoneMat = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true });
   host.columns = new InstancePool(columnGeometry(), stoneMat, 600, { color: true, castShadow: true });
@@ -483,7 +517,8 @@ export function buildSceneStreet(host: SceneBuildingsHost): void {
 
 export function computeBuildingSignature(host: SceneBuildingsHost): number {
   const w = host.world;
-  let s = (w.week * 131 + (host.hiddenRoofs ? 7 : 0) + (host.buildingsRemoved ? 13 : 0)) >>> 0;
+  const nowMin = w.week != null && w.minute != null ? campaignMinute(w) : 0;
+  let s = ((w.week ?? 0) * 131 + (host.hiddenRoofs ? 7 : 0) + (host.buildingsRemoved ? 13 : 0)) >>> 0;
   for (const id of host.foregroundCutaways) s = (Math.imul(s, 31) + id) >>> 0;
   for (const o of host.overlays) s = (Math.imul(s, 31) + o.length * 17 + o.charCodeAt(0)) >>> 0;
   s = (Math.imul(s, 31) + (host.overlayGang ?? -1) + host.overlayTeamBlocks.length * 7) >>> 0;
@@ -491,6 +526,7 @@ export function computeBuildingSignature(host: SceneBuildingsHost): number {
   for (const actual of buildingList(w)) {
     const b = host.cityEffects?.buildingBeforeImpact(actual.id) ?? actual;
     const intel = buildingMapIntel(b, host.overlayGang);
+    const suppressed = b.driveBySuppressedUntil != null && nowMin < b.driveBySuppressedUntil ? 2048 : 0;
     const v =
       (intel.ownerGangId ?? 9) * 31 +
       (intel.protectionGangId ?? 9) * 7 +
@@ -499,7 +535,9 @@ export function computeBuildingSignature(host: SceneBuildingsHost): number {
       (intel.isHQ ? 1024 : 0) +
       b.typeId.length * 13 +
       (b.fireWeek ?? 0) * 29 +
-      (b.repairCompleteWeek ?? 0) * 47;
+      (b.repairCompleteWeek ?? 0) * 47 +
+      (b.fbiClosedWeek != null ? (b.fbiClosedWeek + 1) * 53 : 0) +
+      suppressed;
     s = (Math.imul(s, 33) ^ v) >>> 0;
   }
   if (host.overlays.some((o) => o === 'landValue' || o === 'crime' || o === 'security' || o === 'events')) {
@@ -508,6 +546,33 @@ export function computeBuildingSignature(host: SceneBuildingsHost): number {
     }
   }
   return s;
+}
+
+function bladeSignColFor(typeId: string, id: number, cols: number): number {
+  if (cols <= 1) return 0;
+  if (typeId === 'hotelSmall' || typeId === 'hotelLarge') return 0 % cols;
+  if (typeId === 'chineseRestaurant') return 1 % cols;
+  if (typeId === 'pharmacist') return 2 % cols;
+  if (typeId === 'poolHall' || typeId === 'gamblingDen' || typeId === 'bettingShop') return 3 % cols;
+  if (typeId === 'pawnbroker' || typeId === 'loanShark') return 4 % cols;
+  if (
+    typeId === 'coffeeShop' ||
+    typeId === 'diner' ||
+    typeId === 'restaurant' ||
+    typeId === 'italianRestaurant' ||
+    typeId === 'frenchRestaurant' ||
+    typeId === 'speakeasy' ||
+    typeId === 'bar'
+  ) return 5 % cols;
+  if (typeId === 'newspaper' || typeId === 'radioStation' || typeId === 'bookshop') return 6 % cols;
+  if (
+    typeId === 'cinema' ||
+    typeId === 'theatre' ||
+    typeId === 'nightclub' ||
+    typeId === 'cabaret' ||
+    typeId === 'danceHall'
+  ) return 7 % cols;
+  return rint(id, 127, cols);
 }
 
 function addCutawayRooms(
@@ -666,6 +731,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   }
 
   const renderZones = cityZones(w);
+  const nowMin = w.week != null && w.minute != null ? campaignMinute(w) : 0;
 
   for (const actual of buildingList(w)) {
     const b = host.cityEffects?.buildingBeforeImpact(actual.id) ?? actual;
@@ -684,7 +750,20 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       cornerSide: relX < 0 ? -1 : 1,
     };
     const prof = profileForLot(b, t, lot, facing, renderContext);
-    const fireStage = fireDamageStage(b, w.week);
+    let facadeIdx = prof.facade;
+    if (
+      !prof.ruin &&
+      renderContext.district === 'downtown' &&
+      t?.special == null &&
+      host.wallPools.length >= 20 &&
+      r01(b.id, 119) < 0.45
+    ) {
+      const dtExtra = [14, 16, 18, 19];
+      facadeIdx = dtExtra[rint(b.id, 120, dtExtra.length)];
+    }
+    const fireStage = fireDamageStage(b, w.week ?? 1);
+    const driveByScarred = !prof.ruin && b.driveBySuppressedUntil != null && nowMin < b.driveBySuppressedUntil;
+    const blastDamaged = !prof.ruin && b.state === 'damaged' && !fireStage;
     const siteId = b.cls === 'residential' ? siteBuilding(w, b).id : b.id;
     const outlineStarts = outline && siteId === host.selectedBuildingId ? outlinePools.map(p => p.count) : null;
     const targetColor = host.planningSelected.has(siteId)
@@ -735,7 +814,17 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     const groundCutaway = lowered && host.foregroundCutaways.has(b.id);
     const masses = sectionMasses(intactMasses, lowered, groundCutaway);
     const frontCut = groundCutaway || (lowered && masses.length > 0 && masses[0].floorY === 0);
-    if (fireStage && host.fireDamageDecor) host.fireDamageDecor.add(masses, px, pz, yaw, fireStage, lowered);
+    if (fireStage && host.fireDamageDecor) {
+      host.fireDamageDecor.add(masses, px, pz, yaw, fireStage, lowered);
+    } else if (blastDamaged && host.fireDamageDecor) {
+      host.fireDamageDecor.addBlastDamage(b.id, masses, prof.baseHeight, px, pz, yaw, lowered);
+    }
+    if (driveByScarred && host.fireDamageDecor) {
+      host.fireDamageDecor.addDriveByDamage(b.id, masses, prof.baseHeight, px, pz, yaw, lowered);
+    }
+    if (prof.ruin && host.fireDamageDecor) {
+      host.fireDamageDecor.addRuinScorch(prof.width, prof.depth, px, pz, yaw);
+    }
     const placed: PlacedMass[] = [];
     for (let mi = 0; mi < masses.length; mi++) {
       const m = masses[mi];
@@ -747,7 +836,11 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       placed.push({ x: wx, y: KERB_H + m.y, z: wz, w: m.w + 0.5, h: mh, d: m.d + 0.5, yaw });
       host.dummy.updateMatrix();
       host.uvScratch.set(m.w / (TILE_BAYS * BAY_W), mh / (TILE_STOREYS * STOREY_H), uOff + mi * 0.37, 0);
-      (m.open ? host.cutawayWalls : host.wallPools)[prof.facade].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+      const wallTargetPools = m.open ? host.cutawayWalls : host.wallPools;
+      if (wallTargetPools.length > 0) {
+        const poolIdx = facadeIdx < wallTargetPools.length ? facadeIdx : facadeIdx % wallTargetPools.length;
+        wallTargetPools[poolIdx].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+      }
       if (m.floorY != null && !prof.ruin) {
         host.dummy.position.y = KERB_H + m.floorY;
         host.dummy.scale.set(m.w, 1, m.d);
@@ -772,6 +865,26 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           host.dummy.scale.set(m.w + band.projection * 2, band.height, m.d + band.projection * 2);
           host.dummy.updateMatrix();
           host.cornice.push(host.dummy.matrix, host.tintScratch);
+        }
+        if (prof.roof === 'flat' && !prof.sawtooth && !prof.spire) {
+          const steppedFront =
+            mi === 0 &&
+            !prof.pediment &&
+            !prof.dome &&
+            (b.cls === 'commercial' || b.cls === 'industrial' || renderContext.district === 'downtown') &&
+            r01(b.id, 122) < 0.65;
+          const parapetH = 0.56 + r01(b.id, 123) * 0.18;
+          for (const seg of parapetWallsFor(m, steppedFront, parapetH, 0.28)) {
+            const [sx2, sz2] = local(seg.dx, seg.dz);
+            host.dummy.position.set(sx2, KERB_H + m.y + seg.bottom, sz2);
+            host.dummy.rotation.set(0, yaw, 0);
+            host.dummy.scale.set(seg.w, seg.h, seg.d);
+            host.dummy.updateMatrix();
+            if (seg.coping) host.tintScratch.copy(host.colorScratch).multiply(STONE);
+            else host.tintScratch.copy(host.colorScratch);
+            host.cornice.push(host.dummy.matrix, host.tintScratch);
+            top = Math.max(top, m.y + seg.bottom + seg.h);
+          }
         }
       }
     }
@@ -861,12 +974,16 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       let hasMarquee = false;
       const style = storefrontStyle(b.typeId, b.id);
       if (!frontCut && !fireStage && !prof.ruin) {
-        if (prof.base === 'shop' && style === 'nightlifeLobby' && r01(b.id, 44) < 0.7 && host.marquees) {
-          const mf = frontOf(m0, 0.7);
+        const marqueeEligible =
+          prof.base === 'shop' &&
+          ((style === 'nightlifeLobby' && r01(b.id, 44) < 0.78) ||
+            (style === 'hotelCanopy' && r01(b.id, 44) < 0.68));
+        if (marqueeEligible && host.marquees) {
+          const mf = frontOf(m0, 0.04);
           const [mx, mz] = local(mf.x, mf.z);
-          host.dummy.position.set(mx, KERB_H + Math.min(bh - 0.95, m0.h - 0.3), mz);
+          host.dummy.position.set(mx, KERB_H + Math.min(bh - 0.15, m0.h - 0.35), mz);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(Math.min(5, m0.w * 0.6), 1, 1);
+          host.dummy.scale.set(Math.min(5.4, m0.w * 0.62), 1, 1);
           host.dummy.updateMatrix();
           host.marquees.push(host.dummy.matrix);
           hasMarquee = true;
@@ -904,25 +1021,63 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             host.awningStripes?.push(host.dummy.matrix);
           }
         }
-        if (prof.base === 'shop' && (style === 'classicDisplay' || style === 'artDecoGlazed' || style === 'nightlifeLobby') && r01(b.id, 45) < 0.5 && host.bladeSigns) {
-          const bf = frontOf(m0, 0.15);
-          const [bx2, bz2] = local(bf.x, bf.z);
-          host.dummy.position.set(bx2, KERB_H + Math.min(bh - 0.7, m0.h - 0.7), bz2);
+        const bladeStyleEligible =
+          (prof.base === 'shop' &&
+            (style === 'classicDisplay' ||
+              style === 'artDecoGlazed' ||
+              style === 'nightlifeLobby' ||
+              style === 'cafeBistro' ||
+              style === 'apothecarySoda' ||
+              style === 'pawnSecured' ||
+              style === 'poolParlor' ||
+              style === 'hotelCanopy')) ||
+          b.typeId === 'newspaper' ||
+          b.typeId === 'radioStation';
+        if (bladeStyleEligible && m0.h >= STOREY_H * 1.85 && r01(b.id, 45) < 0.56 && host.bladeSigns) {
+          const signSide = r01(b.id, 125) < 0.5 ? -1 : 1;
+          const bf = frontOf(m0, 0.03);
+          const [bx2, bz2] = local(bf.x + signSide * Math.max(0, m0.w * 0.34), bf.z);
+          const signScaleY = 0.85 + r01(b.id, 126) * 0.35;
+          const halfSignH = 1.55 * signScaleY;
+          const signY = KERB_H + Math.min(m0.h - halfSignH - 0.35, Math.max(bh + halfSignH + 0.35, 5.2));
+          host.dummy.position.set(bx2, signY, bz2);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(1, 1, 1);
+          host.dummy.scale.set(1, signScaleY, 1);
           host.dummy.updateMatrix();
-          host.bladeSigns.push(host.dummy.matrix);
+          if (tex.bladeSigns && host.bladeSigns.mesh.geometry.getAttribute('uv')) {
+            const cols = tex.bladeSigns.cols;
+            const col = bladeSignColFor(b.typeId, b.id, cols);
+            host.uvScratch.set(1 / cols, 1, col / cols, 0);
+            host.bladeSigns.push(host.dummy.matrix, undefined, host.uvScratch);
+          } else {
+            host.bladeSigns.push(host.dummy.matrix);
+          }
         }
-        if (prof.base === 'shop' && !host.deliveredStorefronts?.has(style) && host.pilasters) {
-          for (const side of [-1, 1]) {
+        const pilasterEligible =
+          !prof.spire &&
+          host.pilasters &&
+          (b.cls === 'commercial' ||
+            b.cls === 'municipal' ||
+            b.cls === 'charity' ||
+            renderContext.district === 'downtown') &&
+          m0.h >= STOREY_H * 1.85;
+        if (pilasterEligible) {
+          const deliveredGround = prof.base === 'shop' && host.deliveredStorefronts?.has(style);
+          const pilBaseY = deliveredGround ? bh : 0;
+          const pilTopY = Math.min(m0.h - 0.42, STOREY_H * 3.4);
+          const pilH = pilTopY - pilBaseY;
+          if (pilH >= 2.2) {
             const pf = frontOf(m0, 0.06);
-            const [px2, pz2] = local(pf.x + side * (m0.w * 0.5 - 0.11), pf.z);
-            host.dummy.position.set(px2, KERB_H + bh * 0.5, pz2);
-            host.dummy.rotation.set(0, yaw, 0);
-            host.dummy.scale.set(1, bh, 1);
-            host.dummy.updateMatrix();
+            const sides = m0.w >= 13.5 ? [-1, 0, 1] : [-1, 1];
             host.tintScratch.copy(host.colorScratch).multiply(STONE);
-            host.pilasters.push(host.dummy.matrix, host.tintScratch);
+            for (const side of sides) {
+              const [px2, pz2] = local(pf.x + side * (m0.w * 0.5 - 0.14), pf.z);
+              host.dummy.position.set(px2, KERB_H + pilBaseY + pilH * 0.5, pz2);
+              host.dummy.rotation.set(0, yaw, 0);
+              host.dummy.scale.set(1, pilH, 1);
+              host.dummy.updateMatrix();
+              host.pilasters.push(host.dummy.matrix, host.tintScratch);
+            }
           }
         }
         if (prof.base === 'entry' && r01(b.id, 46) < 0.4 && host.stoops) {
@@ -937,9 +1092,19 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       }
     }
 
-    if (!lowered && !prof.ruin && prof.roof === 'flat' && (b.cls === 'commercial' || b.cls === 'industrial') && r01(b.id, 47) < 0.3 && host.skylights) {
-      const m0 = masses[0];
-      host.dummy.position.set(px + m0.dx * Math.cos(yaw), KERB_H + m0.h + 0.08, pz - m0.dz * Math.sin(yaw));
+    if (
+      !lowered &&
+      !prof.ruin &&
+      prof.roof === 'flat' &&
+      !prof.sawtooth &&
+      !prof.dome &&
+      (b.cls === 'commercial' || b.cls === 'industrial' || b.cls === 'tenement') &&
+      r01(b.id, 47) < 0.52 &&
+      host.skylights
+    ) {
+      const topMass = masses[masses.length - 1];
+      const [skx, skz] = local(topMass.dx + topMass.w * 0.04, topMass.dz + topMass.d * 0.16);
+      host.dummy.position.set(skx, KERB_H + topMass.y + topMass.h + 0.06, skz);
       host.dummy.rotation.set(0, yaw, 0);
       host.dummy.scale.set(1, 1, 1);
       host.dummy.updateMatrix();
@@ -1058,11 +1223,12 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         top = Math.max(top, layout.top);
       }
 
-      if (!lowered && prof.waterTank) {
-        const [tx, tz] = local(m0.dx + m0.w * 0.22, m0.dz - m0.d * 0.2);
-        host.dummy.position.set(tx, KERB_H + prof.height - 0.3, tz);
+      if (!lowered && prof.waterTank && !prof.dome) {
+        const tankMass = masses[masses.length - 1];
+        const [tx, tz] = local(tankMass.dx + tankMass.w * 0.24, tankMass.dz - tankMass.d * 0.22);
+        host.dummy.position.set(tx, KERB_H + tankMass.y + tankMass.h - 0.15, tz);
         host.dummy.rotation.set(0, yaw + rint(b.id, 55, 4) * 0.4, 0);
-        host.dummy.scale.setScalar(0.8);
+        host.dummy.scale.setScalar(0.82);
         host.dummy.updateMatrix();
         host.tanks.push(host.dummy.matrix);
       }
@@ -1137,12 +1303,13 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
 
       if (!lowered) {
         const topMass = masses[masses.length - 1];
-        const roofY = KERB_H + topMass.y + topMass.h - 0.25 + (prof.roof === 'flat' ? 0 : prof.roofHeight * 0.7);
+        const roofY = KERB_H + topMass.y + topMass.h - 0.22 + (prof.roof === 'flat' ? 0 : prof.roofHeight * 0.7);
         const nChim = prof.spire || prof.smokestacks > 0 ? 0 : prof.sawtooth || prof.roof !== 'flat' ? 1 : rint(b.id, 56, 3);
         for (let k = 0; k < nChim; k++) {
+          const edgeSide = k % 2 === 0 ? -1 : 1;
           const [chx, chz] = local(
-            topMass.dx + (prof.roof === 'flat' ? (r01(b.id, 60 + k) - 0.5) * topMass.w * 0.72 : topMass.w * 0.15),
-            topMass.dz + (prof.roof === 'flat' ? (r01(b.id, 66 + k) - 0.5) * topMass.d * 0.72 : topMass.d * 0.12),
+            topMass.dx + (prof.roof === 'flat' ? edgeSide * topMass.w * 0.38 : topMass.w * 0.15),
+            topMass.dz + (prof.roof === 'flat' ? (r01(b.id, 66 + k) - 0.5) * topMass.d * 0.64 : topMass.d * 0.12),
           );
           host.dummy.position.set(chx, roofY, chz);
           host.dummy.rotation.set(0, yaw, 0);
@@ -1150,8 +1317,8 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           host.dummy.updateMatrix();
           host.chimneys.push(host.dummy.matrix);
         }
-        if (prof.roof === 'flat' && !prof.sawtooth && prof.height > STOREY_H * 2.5 && r01(b.id, 58) < 0.55) {
-          const [bx, bz] = local(topMass.dx - topMass.w * 0.2, topMass.dz + topMass.d * 0.18);
+        if (prof.roof === 'flat' && !prof.sawtooth && !prof.dome && prof.height > STOREY_H * 1.9 && r01(b.id, 58) < 0.72) {
+          const [bx, bz] = local(topMass.dx - topMass.w * 0.22, topMass.dz - topMass.d * 0.18);
           host.dummy.position.set(bx, roofY, bz);
           host.dummy.rotation.set(0, yaw, 0);
           host.dummy.scale.setScalar(1);

@@ -18,7 +18,7 @@ export interface Mass {
   w: number;
   d: number;
   h: number;
-  /** Draw a cornice on top of this mass. */
+  /** Draw a cornice / parapet on top of this mass. */
   cap: boolean;
 }
 
@@ -26,7 +26,7 @@ export type BaseKind = 'shop' | 'plinth' | 'entry' | 'none';
 
 export interface Profile {
   masses: Mass[];
-  /** Index into FACADE_PALETTES. */
+  /** Index into FACADE_PALETTES (0..19). */
   facade: number;
   base: BaseKind;
   baseHeight: number;
@@ -53,15 +53,40 @@ export interface Profile {
 
 const FULL = LOT_SIZE * 0.95;
 
-/** Which wall materials suit each class; the id picks one. */
+/** Which wall materials suit each class across all 20 1930s palettes; the id picks one. */
 const FACADE_BY_CLASS: Record<string, number[]> = {
-  commercial: [0, 1, 2, 3, 6, 7, 8, 10],
-  industrial: [1, 1, 0, 4, 6, 8, 11],
-  tenement: [0, 1, 2, 4, 3, 8, 9],
-  municipal: [3, 3, 2],
-  charity: [3, 2],
-  illegal: [1, 4],
+  commercial: [0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 14, 15, 16, 19],
+  industrial: [1, 0, 4, 6, 8, 11, 12, 17, 19],
+  tenement: [0, 1, 2, 3, 8, 12, 13, 15],
+  municipal: [3, 2, 6, 14, 16, 18],
+  charity: [3, 2, 12, 15, 18],
+  illegal: [1, 4, 8, 12],
   empty: [4],
+};
+
+/** Bespoke landmark material routing across the 20-palette 1930s library. */
+const BESPOKE_FACADES: Record<string, readonly number[]> = {
+  school: [15, 12, 2],
+  newspaper: [14, 16, 7],
+  radioStation: [14, 16, 7],
+  library: [18, 3],
+  museum: [18, 3],
+  usPost: [18, 3, 14],
+  cityHall: [18, 3],
+  courthouse: [18, 3],
+  policeHQ: [6, 18, 14],
+  fbiHQ: [14, 18, 6],
+  hospital: [16, 15, 2],
+  orphanage: [15, 12],
+  departmentStore: [16, 14, 7, 10],
+  bankLarge: [18, 14, 6, 3],
+  bankSmall: [18, 3, 6],
+  hotelLarge: [14, 16, 15, 7],
+  tenementRich: [13, 15, 3],
+  foundry: [17, 8, 1],
+  mill: [17, 12, 8],
+  cannery: [17, 12, 19],
+  warehouse: [17, 8, 12, 19],
 };
 
 export interface LotRenderContext {
@@ -73,80 +98,240 @@ export interface LotRenderContext {
 
 const DISTRICT_FACADES: Record<DistrictKind, number[]> = {
   downtown: [3, 6, 7, 10, 2, 11],
-  commercial: [0, 1, 2, 3, 7, 10, 11],
-  industrial: [1, 0, 6, 7, 8, 4],
-  residential: [0, 1, 2, 9],
-  civic: [3, 2, 6, 8],
+  commercial: [0, 1, 2, 3, 7, 10, 11, 12, 14, 15, 16, 19],
+  industrial: [1, 0, 6, 8, 12, 17, 19],
+  residential: [0, 1, 2, 9, 12, 13, 15],
+  civic: [3, 2, 6, 14, 16, 18],
 };
 const WATERFRONT_FACADES = [9, 1, 0, 7, 4];
 
 const LOW_INDUSTRIAL = new Set(['warehouse', 'garageDepot', 'docks', 'railroad']);
 const SAWTOOTH = new Set(['warehouse', 'foundry', 'mill', 'cannery', 'garageDepot']);
 const HEAVY_INDUSTRIAL = new Set(['foundry', 'mill', 'slaughterhouse', 'cannery', 'powerPlant', 'waterPlant']);
-const FREIGHT_BUILDINGS = new Set(['warehouse', 'docks', 'haulageCompany', 'garageDepot']);
+export const FREIGHT_BUILDINGS = new Set(['warehouse', 'docks', 'haulageCompany', 'garageDepot']);
 const LOADING_CANOPY = new Set(['warehouse', 'docks', 'haulageCompany', 'cannery', 'slaughterhouse', 'mill', 'garageDepot']);
 const LARGE_SMOKESTACKS = new Set(['foundry', 'mill', 'powerPlant', 'slaughterhouse', 'cannery']);
-// A tall tenement, hospital or civic institution is not automatically a tower.
-const SETBACK_TYPES = new Set(['hotelLarge', 'bankLarge', 'departmentStore', 'newspaper', 'hospital', 'policeHQ', 'fbiHQ', 'hotelSmall', 'financeCompany', 'accountancy', 'lawFirm', 'radioStation']);
-const CIVIC_PORTICO: Record<string, number> = { museum: 6, library: 4, usPost: 4, fbiHQ: 4 };
-const PITCHED_SHOPS = new Set(['bakers', 'butchers', 'grocers', 'convenienceStore', 'shoeStore', 'tailors',
-  'bookStore', 'pawnbroker', 'drugStore', 'plumbers', 'cafe', 'milkBar', 'breakfastBar', 'barbers', 'laundry', 'hardwareStore']);
+const SETBACK_TYPES = new Set([
+  'hotelLarge', 'bankLarge', 'departmentStore', 'newspaper', 'hospital',
+  'policeHQ', 'fbiHQ', 'hotelSmall', 'financeCompany', 'accountancy', 'lawFirm', 'radioStation',
+]);
+const CIVIC_WING_LANDMARKS = new Set([
+  'library', 'museum', 'usPost', 'policeHQ', 'fbiHQ', 'hospital', 'orphanage', 'publicBaths', 'labourExchange',
+]);
+const CIVIC_PORTICO: Record<string, number> = {
+  school: 4,
+  museum: 6,
+  library: 4,
+  usPost: 4,
+  fbiHQ: 4,
+  hospital: 4,
+  orphanage: 4,
+};
+const BRICK_FACADES = new Set([0, 1, 2, 8, 12, 13, 15, 17, 19]);
 
 // Which street a building fronts lives with the simulation, so the door men
 // use (buildingDoor) and the door drawn here are on the same side.
 export { lotFacing, type Facing } from '../sim/world';
 export const FACING_YAW: Record<Facing, number> = { south: 0, north: Math.PI, east: Math.PI / 2, west: -Math.PI / 2 };
 
-export function profileForLot(b: Building, t: BuildingType | undefined, lot: Lot, facing: Facing | undefined = lot.facing,
-  ctx?: LotRenderContext): Profile {
+export function profileForLot(
+  b: Building,
+  t: BuildingType | undefined,
+  lot: Lot,
+  facing: Facing | undefined = lot.facing,
+  ctx?: LotRenderContext,
+): Profile {
   let p = profileFor(b, t);
-  // Neighbouring plots in a block step through their class's wall materials,
-  // so a row of shops or tenements is not one repeated facade.
-  let candidates = ctx?.waterfront ? WATERFRONT_FACADES : ctx?.district ? DISTRICT_FACADES[ctx.district]
-    : FACADE_BY_CLASS[b.cls === 'residential' ? 'tenement' : b.cls] ?? [];
+
+  const bespoke = BESPOKE_FACADES[b.typeId];
+  // Neighbouring plots in a block step through their district/class wall materials,
+  // while keeping downtown/waterfront contracts exact for non-special types.
+  let candidates = ctx?.waterfront
+    ? WATERFRONT_FACADES
+    : ctx?.district === 'downtown'
+      ? DISTRICT_FACADES.downtown
+      : bespoke && !ctx?.waterfront
+        ? [...bespoke]
+        : ctx?.district
+          ? DISTRICT_FACADES[ctx.district]
+          : FACADE_BY_CLASS[b.cls === 'residential' ? 'tenement' : b.cls] ?? [];
   // Clapboard is a low residential/harbour material, not a tall apartment skin.
-  if (ctx?.district === 'residential' && !ctx.waterfront && p.height > STOREY_H * 2.6)
+  if (ctx?.district === 'residential' && !ctx.waterfront && p.height > STOREY_H * 2.6) {
     candidates = candidates.filter(facade => facade !== 9);
+  }
   const pal = [...new Set(candidates)];
-  if (!p.ruin && pal.length > 1 && t?.special == null) p.facade = pal[(rint(lot.blockId, 77, pal.length) + lot.index) % pal.length];
-  if (lot.bounds) {
+  if (!p.ruin && pal.length > 1 && t?.special == null && !BESPOKE_FACADES[b.typeId]) {
+    p.facade = pal[(rint(lot.blockId, 77, pal.length) + lot.index) % pal.length];
+  } else if (!p.ruin && bespoke && t?.special == null && ctx?.district !== 'downtown' && !ctx?.waterfront) {
+    p.facade = bespoke[(rint(lot.blockId, 77, bespoke.length) + lot.index) % bespoke.length];
+  }
+
+  if (lot.bounds || lot.footprint) {
     const rotated = facing === 'east' || facing === 'west';
-    // Ordinary parcels scale the authored footprint, not its bounding box:
-    // fitting every body to 95% erased narrow tenements and small back-lot sheds.
-    // Large reserved civic grounds still have their deliberately bespoke sizing.
-    const civic = b.cls !== 'illegal' && Math.max(lot.bounds.w, lot.bounds.h) > LOT_SIZE * 1.6;
-    const sx = lot.footprint ? (rotated ? lot.footprint.h : lot.footprint.w) / p.width
-      : (rotated ? lot.bounds.h : lot.bounds.w) / (civic ? p.width / .95 : LOT_SIZE);
-    const sz = lot.footprint ? (rotated ? lot.footprint.w : lot.footprint.h) / p.depth
-      : (rotated ? lot.bounds.w : lot.bounds.h) / (civic ? p.depth / .95 : LOT_SIZE);
-    const sy = lot.footprint && b.cls === 'tenement' ? Math.min(1, STOREY_H * 3 / p.height) : 1;
-    p = { ...p, width: p.width * sx, depth: p.depth * sz, height: p.height * sy,
-      masses: p.masses.map(m => ({ ...m, dx: m.dx * sx, dz: m.dz * sz, w: m.w * sx, d: m.d * sz, y: m.y * sy, h: m.h * sy })) };
+    const civic = b.cls !== 'illegal' && lot.bounds != null && Math.max(lot.bounds.w, lot.bounds.h) > LOT_SIZE * 1.6;
+    const sx = lot.footprint
+      ? (rotated ? lot.footprint.h : lot.footprint.w) / p.width
+      : (rotated ? lot.bounds!.h : lot.bounds!.w) / (civic ? p.width / 0.95 : LOT_SIZE);
+    const sz = lot.footprint
+      ? (rotated ? lot.footprint.w : lot.footprint.h) / p.depth
+      : (rotated ? lot.bounds!.w : lot.bounds!.h) / (civic ? p.depth / 0.95 : LOT_SIZE);
+
+    const fittedW = p.width * sx;
+    const fittedD = p.depth * sz;
+    const minDim = Math.min(fittedW, fittedD);
+
+    let sy = 1;
+    if (!p.ruin && !p.spire) {
+      // Downtown commercial blocks maintain >= 3 storeys for a genuine Loop/Midtown streetwall.
+      if (ctx?.district === 'downtown' && b.cls === 'commercial' && p.height < STOREY_H * 3) {
+        sy = Math.max(sy, (STOREY_H * 3) / p.height);
+      }
+      if (lot.footprint) {
+        if (b.cls === 'tenement') {
+          const capStoreys = minDim >= 10 ? 4.5 : 3;
+          sy = Math.min(sy, (STOREY_H * capStoreys) / p.height);
+        }
+        // Cap slenderness on narrow parcels (< 9.5m) so skinny lots never stretch into pencil needles.
+        if (minDim < 9.5) {
+          const maxNarrowH = Math.max(STOREY_H * 3, minDim * 1.55);
+          sy = Math.min(sy, maxNarrowH / p.height);
+        }
+      }
+    }
+
+    p = {
+      ...p,
+      width: fittedW,
+      depth: fittedD,
+      height: p.height * sy,
+      masses: p.masses.map(m => ({
+        ...m,
+        dx: m.dx * sx,
+        dz: m.dz * sz,
+        w: m.w * sx,
+        d: m.d * sz,
+        y: m.y * sy,
+        h: m.h * sy,
+      })),
+    };
+
+    if (p.base === 'shop' && p.masses.length > 0) {
+      p.baseHeight = Math.min(p.baseHeight, p.masses[0].h - 0.25);
+    } else if (p.base === 'entry') {
+      p.baseHeight = Math.min(p.baseHeight, p.height);
+    }
+
     if (p.spire && !p.ruin) {
-      // A larger church needs a longer nave, not a stretched, squat bell tower.
       const nave = p.masses[0], height = p.depth > 30 ? 9 : 8;
       nave.h = height;
-      const tower = p.masses[1], width = Math.min(6.5, p.width * .33);
+      const tower = p.masses[1], width = Math.min(6.5, p.width * 0.33);
       Object.assign(tower, { w: width, d: width, h: height * 1.65, dz: -p.depth / 2 + width / 2 });
-      p.height = height; p.roofHeight = Math.min(3.2, p.width * .23);
+      p.height = height;
+      p.roofHeight = Math.min(3.2, p.width * 0.23);
+    }
+
+    // Anti-Borg-Cube & wide-lot articulation: never leave a 1-mass box across large (> 21.3m) or wide (>= 20m) parcels.
+    if (
+      !p.ruin &&
+      !p.spire &&
+      !p.dome &&
+      b.cls !== 'illegal' &&
+      b.cls !== 'empty' &&
+      p.masses.length === 1 &&
+      (Math.max(p.width, p.depth) > LOT_SIZE * 1.6 || p.width >= 20)
+    ) {
+      const W = p.width;
+      const D = p.depth;
+      const H = p.height;
+      if (b.cls === 'industrial' || b.typeId === 'autoShop') {
+        // Industrial / automotive hall + 2-3 storey corner front office head-house.
+        const side = r01(b.id, 112) < 0.5 ? -1 : 1;
+        const headW = Math.min(12.5, W * 0.36);
+        const headD = Math.min(12.0, D * 0.46);
+        const headH = Math.max(H * 1.24, STOREY_H * 2.25);
+        const hallD = D * 0.88;
+        p.masses = [
+          { dx: 0, dz: (D - hallD) / 2, y: 0, w: W, d: hallD, h: H, cap: true },
+          { dx: side * (W / 2 - headW / 2), dz: D / 2 - headD / 2, y: 0, w: headW, d: headD, h: headH, cap: true },
+          { dx: -side * (W * 0.24), dz: -D / 2 + (D * 0.36) / 2, y: 0, w: W * 0.48, d: D * 0.36, h: H * 0.88, cap: true },
+        ];
+        p.height = Math.max(H, headH);
+      } else {
+        // 12m-14m deep street-front bar + twin courtyard wings framing a lightwell.
+        const frontD = Math.min(14.5, Math.max(8.5, D * 0.44));
+        const wingW = Math.min(13.5, Math.max(6.0, W * 0.30));
+        const wingD = Math.max(6.0, D - frontD + 1.2);
+        p.masses = [
+          { dx: 0, dz: D / 2 - frontD / 2, y: 0, w: W, d: frontD, h: H, cap: true },
+          { dx: -W / 2 + wingW / 2, dz: -D / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: H * 0.94, cap: true },
+          { dx: W / 2 - wingW / 2, dz: -D / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: H * 0.94, cap: true },
+        ];
+        if (H >= STOREY_H * 3) {
+          const crownH = Math.max(STOREY_H, H * 0.30);
+          p.masses.push({
+            dx: 0,
+            dz: D / 2 - frontD * 0.5,
+            y: H - crownH + STOREY_H * 0.45,
+            w: W * 0.48,
+            d: frontD * 0.72,
+            h: crownH,
+            cap: true,
+          });
+          p.height = H + STOREY_H * 0.45;
+        }
+      }
+    } else if (
+      !p.ruin &&
+      (b.cls === 'industrial' || b.typeId === 'autoShop') &&
+      p.width >= 20 &&
+      !HEAVY_INDUSTRIAL.has(b.typeId)
+    ) {
+      // Wide freight / auto parcel: add a 2-3 storey corner office head-house inside the parcel envelope.
+      const side = r01(b.id, 113) < 0.5 ? -1 : 1;
+      const headW = Math.min(11.5, p.width * 0.32);
+      const headD = Math.min(11.0, p.depth * 0.44);
+      const headH = Math.max(p.height * 1.22, STOREY_H * 2.25);
+      p.masses.push({
+        dx: side * (p.width / 2 - headW / 2),
+        dz: p.depth / 2 - headD / 2,
+        y: 0,
+        w: headW,
+        d: headD,
+        h: headH,
+        cap: true,
+      });
+      p.height = Math.max(p.height, headH);
     }
   }
 
   const cornerClass = b.cls === 'commercial' || b.cls === 'tenement' || ctx?.district === 'downtown';
-  if (ctx?.isCornerLot && cornerClass && !p.ruin && t?.special == null && p.height >= STOREY_H * 1.55) {
-    const side = ctx.cornerSide ?? (r01(b.id, 107) < .5 ? -1 : 1);
-    const frontD = p.depth * .60, returnW = p.width * .42, returnD = p.depth * .46;
+  if (
+    ctx?.isCornerLot &&
+    cornerClass &&
+    !p.ruin &&
+    t?.special == null &&
+    !BESPOKE_FACADES[b.typeId] &&
+    p.height >= STOREY_H * 1.55
+  ) {
+    const side = ctx.cornerSide ?? (r01(b.id, 107) < 0.5 ? -1 : 1);
+    const frontD = p.depth * 0.60, returnW = p.width * 0.42, returnD = p.depth * 0.46;
     const bodyH = p.height;
     p.masses = [
       { dx: 0, dz: (p.depth - frontD) / 2, y: 0, w: p.width, d: frontD, h: bodyH, cap: true },
-      { dx: side * (p.width - returnW) / 2, dz: -(p.depth - returnD) / 2, y: 0,
-        w: returnW, d: returnD, h: bodyH * .96, cap: true },
+      { dx: side * (p.width - returnW) / 2, dz: -(p.depth - returnD) / 2, y: 0, w: returnW, d: returnD, h: bodyH * 0.96, cap: true },
     ];
     if (p.height >= STOREY_H * 2.55 && (b.cls === 'commercial' || ctx.district === 'downtown')) {
-      const pavilionW = p.width * .32, pavilionD = p.depth * .32;
-      const pavilionH = bodyH + STOREY_H * (.8 + r01(b.id, 108) * .4);
-      p.masses.push({ dx: side * (p.width - pavilionW) / 2, dz: (p.depth - pavilionD) / 2, y: 0,
-        w: pavilionW, d: pavilionD, h: pavilionH, cap: p.roof === 'flat' });
+      const pavilionW = p.width * 0.32, pavilionD = p.depth * 0.32;
+      const pavilionH = bodyH + STOREY_H * (0.8 + r01(b.id, 108) * 0.4);
+      p.masses.push({
+        dx: side * (p.width - pavilionW) / 2,
+        dz: (p.depth - pavilionD) / 2,
+        y: 0,
+        w: pavilionW,
+        d: pavilionD,
+        h: pavilionH,
+        cap: p.roof === 'flat',
+      });
       p.height = pavilionH;
     }
   }
@@ -160,18 +345,14 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   const destroyed = b.state === 'destroyed';
   const illegal = cls === 'illegal';
 
-  // Plain row houses in the original city share the tenement brick.
-  const pal = FACADE_BY_CLASS[cls === 'residential' ? 'tenement' : cls] ?? FACADE_BY_CLASS.commercial;
+  const bespoke = BESPOKE_FACADES[b.typeId];
+  const pal = bespoke ?? FACADE_BY_CLASS[cls === 'residential' ? 'tenement' : cls] ?? FACADE_BY_CLASS.commercial;
   const facade = special === 'church' ? 5 : pal[rint(id, 3, pal.length)];
 
   if (destroyed) {
-    // A low perimeter shell. The renderer fills it with broken masonry;
-    // a second nested rectangular wall made destroyed buildings look intact.
     const w = FULL * 0.9;
     return {
-      masses: [
-        { dx: 0, dz: 0, y: 0, w, d: w, h: 1.4 + r01(id, 11) * 0.8, cap: false },
-      ],
+      masses: [{ dx: 0, dz: 0, y: 0, w, d: w, h: 1.4 + r01(id, 11) * 0.8, cap: false }],
       facade,
       base: 'none',
       baseHeight: 0,
@@ -196,28 +377,44 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     };
   }
 
-  // Ordinary shops and tenements vary by a storey either way, so a street's
-  // roofline steps rather than running level.
-  const rowBuilding = (cls === 'commercial' || cls === 'tenement' || cls === 'residential') && !special;
-  const storeys = Math.max(1, (t?.storeys ?? 2) - (cls === 'tenement' ? 1 : 0) + (rowBuilding ? rint(id, 78, 3) - 1 : 0));
-  const jitter = 0.94 + r01(id, 1) * 0.16;
+  let storeys: number;
+  if (b.typeId === 'newspaper' || b.typeId === 'radioStation') {
+    storeys = 5 + rint(id, 78, 3); // 5..7 storeys stepped Art Deco press tower
+  } else if (b.typeId === 'school') {
+    storeys = 3 + rint(id, 78, 2); // 3..4 storeys courtyard school
+  } else if (cls === 'commercial') {
+    const baseStoreys = t?.storeys ?? 2;
+    storeys = special || baseStoreys >= 6
+      ? Math.max(3, baseStoreys)
+      : Math.min(5, Math.max(2, baseStoreys + rint(id, 78, 2))); // strictly 2..5 storeys on ordinary shops; tall towers keep 6..8
+  } else if (cls === 'tenement') {
+    storeys = Math.min(5, Math.max(3, (t?.storeys ?? 4) - 1 + rint(id, 78, 2))); // strictly 3..5 storeys
+  } else if (cls === 'residential') {
+    storeys = 2 + rint(id, 78, 2);
+  } else if (cls === 'municipal' || cls === 'charity') {
+    storeys = Math.max(2, t?.storeys ?? 3);
+  } else {
+    storeys = Math.max(2, t?.storeys ?? 2);
+  }
+
+  const jitter = 0.95 + r01(id, 1) * 0.13;
 
   let w = FULL;
   let d = FULL;
-  // Keep a modest street skyline; the earlier seven/eight-storey business
-  // hints overwhelmed whole neighbouring blocks at the isometric camera.
-  let height = Math.min(storeys, cls === 'commercial' ? 5 : storeys) * STOREY_H * jitter;
+  let height = storeys * STOREY_H * jitter;
+  if (cls === 'commercial') height = Math.max(STOREY_H * 2, height);
+  else if (cls === 'tenement') height = Math.max(STOREY_H * 3, height);
 
   if (illegal) {
-    // Back-lot sheds and yard buildings, tucked inside the block.
+    // Back-lot sheds and yard buildings, tucked inside the block (< LOT_SIZE * 0.75).
     w = FULL * 0.6;
     d = FULL * 0.52;
-    height = STOREY_H * (0.9 + r01(id, 2) * 0.5);
+    height = STOREY_H * (0.95 + r01(id, 2) * 0.45);
   } else if (cls === 'tenement') {
-    // Narrow frontage, deep plan, and tall.
+    // Narrow frontage (< LOT_SIZE * 0.75 in profileFor), deep plan, 3..5 storeys.
     w = FULL * (0.6 + r01(id, 4) * 0.12);
     d = FULL * 0.94;
-    height *= 1.06;
+    height *= 1.04;
   } else if (special === 'church') {
     w = FULL * 0.62;
     d = FULL * 0.96;
@@ -225,159 +422,219 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   } else if (LOW_INDUSTRIAL.has(b.typeId)) {
     w = FULL * 1.0;
     d = FULL * 0.98;
-    height = STOREY_H * (1.5 + r01(id, 5) * 0.5);
+    height = Math.max(5.4, STOREY_H * (1.45 + r01(id, 5) * 0.45)); // tall 5.4m-8.0m freight bay
   } else if (cls === 'industrial') {
     w = FULL * 0.96;
     d = FULL * 0.94;
+    height = Math.max(5.4, height);
   } else if (cls === 'municipal' || cls === 'charity') {
     w = FULL * 0.94;
     d = FULL * 0.9;
   }
 
-  // Setbacks: downtown towers step back as they rise.
   const masses: Mass[] = [];
-  if (storeys >= 5 && SETBACK_TYPES.has(b.typeId)) {
-    const shoulder = storeys >= 7 ? 0.54 : 0.64;
-    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height * shoulder, cap: true });
+
+  if (b.typeId === 'school') {
+    // Symmetrical 3-to-4 storey U / H courtyard school with projecting classroom wings & forecourt.
+    const wingW = w * 0.30;
+    const hallW = w * 0.52;
+    const hallD = d * 0.44;
+    masses.push({ dx: 0, dz: d * 0.08, y: 0, w: hallW, d: hallD, h: height, cap: true });
+    masses.push({ dx: -(w / 2 - wingW / 2), dz: 0, y: 0, w: wingW, d: d * 0.94, h: height * 0.94, cap: true });
+    masses.push({ dx: w / 2 - wingW / 2, dz: 0, y: 0, w: wingW, d: d * 0.94, h: height * 0.94, cap: true });
+    masses.push({ dx: 0, dz: -(d / 2 - (d * 0.30) / 2), y: 0, w: hallW, d: d * 0.30, h: height * 0.88, cap: true });
+  } else if (b.typeId === 'newspaper' || b.typeId === 'radioStation') {
+    // Stepped 5-to-7 storey Art Deco press / broadcast tower (podium + setback + editorial crown).
+    const podiumH = Math.max(STOREY_H * 2, height * 0.42);
+    const midH = Math.max(STOREY_H * 1.3, height * 0.30);
+    const crownH = Math.max(STOREY_H * 1.15, height - podiumH - midH);
+    const totalH = podiumH + midH + crownH;
+    height = totalH;
+    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true });
+    masses.push({ dx: 0, dz: d * 0.04, y: podiumH, w: w * 0.74, d: d * 0.72, h: midH, cap: true });
+    masses.push({ dx: 0, dz: d * 0.06, y: podiumH + midH, w: w * 0.46, d: d * 0.46, h: crownH, cap: true });
+    masses.push({ dx: 0, dz: d * 0.08, y: podiumH, w: w * 0.24, d: d * 0.52, h: midH + crownH * 0.82, cap: true });
+  } else if (special === 'cityHall' || special === 'courthouse') {
+    // Preserve exact m0 dome drum envelope while articulating neoclassical side wings & rear apse.
+    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: true });
+    masses.push({ dx: -w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.76, h: height * 0.82, cap: true });
+    masses.push({ dx: w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.76, h: height * 0.82, cap: true });
+  } else if (CIVIC_WING_LANDMARKS.has(b.typeId)) {
+    // Neoclassical U/H/setback civic & charity landmarks.
+    const frontD = d * 0.56;
+    const wingW = w * 0.30;
+    const wingD = d * 0.44;
+    masses.push({ dx: 0, dz: d / 2 - frontD / 2, y: 0, w, d: frontD, h: height, cap: true });
+    masses.push({ dx: -(w / 2 - wingW / 2), dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
+    masses.push({ dx: w / 2 - wingW / 2, dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
+  } else if (storeys >= 5 && SETBACK_TYPES.has(b.typeId)) {
+    const shoulder = storeys >= 7 ? 0.50 : 0.58;
+    const podiumH = height * shoulder;
+    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true });
     const w2 = w * 0.78;
     const d2 = d * 0.78;
     if (storeys >= 7) {
-      masses.push({ dx: 0, dz: 0, y: height * shoulder, w: w2, d: d2, h: height * 0.28, cap: true });
-      masses.push({
-        dx: 0,
-        dz: 0,
-        y: height * (shoulder + 0.28),
-        w: w * 0.52,
-        d: d * 0.52,
-        h: height * (1 - shoulder - 0.28),
-        cap: true,
-      });
+      const midH = height * 0.26;
+      const crownH = Math.max(STOREY_H * 1.1, height - podiumH - midH);
+      height = podiumH + midH + crownH;
+      masses.push({ dx: 0, dz: 0, y: podiumH, w: w2, d: d2, h: midH, cap: true });
+      masses.push({ dx: 0, dz: 0, y: podiumH + midH, w: w * 0.52, d: d * 0.52, h: crownH, cap: true });
     } else {
-      masses.push({
-        dx: 0,
-        dz: 0,
-        y: height * shoulder,
-        w: w2,
-        d: d2,
-        h: height * (1 - shoulder),
-        cap: true,
-      });
+      const crownH = Math.max(STOREY_H * 1.1, height - podiumH);
+      height = podiumH + crownH;
+      masses.push({ dx: 0, dz: 0, y: podiumH, w: w2, d: d2, h: crownH, cap: true });
     }
   } else {
     masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: !illegal });
   }
 
-  // Works complexes leave a service-yard corner between a tall production
-  // hall and a lower boiler/machine return wing.
+  // Works complexes leave a service-yard corner between a tall production hall and boiler wing.
   if (HEAVY_INDUSTRIAL.has(b.typeId)) {
-    const side = r01(id, 101) < .5 ? -1 : 1;
-    // Keep the main hall deep enough for three longitudinal cutaway machines.
-    const hallW = w * .64, hallD = d * .88, wingW = w * .36, wingD = d * .44;
+    const side = r01(id, 101) < 0.5 ? -1 : 1;
+    const hallW = w * 0.64, hallD = d * 0.88, wingW = w * 0.36, wingD = d * 0.44;
     masses.length = 0;
-    masses.push({ dx: -side * (w - hallW) / 2, dz: (d - hallD) / 2, y: 0,
-      w: hallW, d: hallD, h: height, cap: true });
-    masses.push({ dx: side * (w - wingW) / 2, dz: -(d - wingD) / 2, y: 0,
-      w: wingW, d: wingD, h: height * (.55 + r01(id, 102) * .15), cap: true });
-    if (r01(id, 103) < .58) {
-      const bayW = w * .22, bayD = d * .18;
-      masses.push({ dx: side * (w / 2 - bayW / 2), dz: d / 2 - bayD / 2, y: 0,
-        w: bayW, d: bayD, h: Math.max(3.2, height * .34), cap: false });
+    masses.push({ dx: -side * (w - hallW) / 2, dz: (d - hallD) / 2, y: 0, w: hallW, d: hallD, h: height, cap: true });
+    masses.push({
+      dx: side * (w - wingW) / 2,
+      dz: -(d - wingD) / 2,
+      y: 0,
+      w: wingW,
+      d: wingD,
+      h: Math.max(3.6, height * (0.58 + r01(id, 102) * 0.14)),
+      cap: true,
+    });
+    if (r01(id, 103) < 0.58) {
+      const bayW = w * 0.22, bayD = d * 0.18;
+      masses.push({
+        dx: side * (w / 2 - bayW / 2),
+        dz: d / 2 - bayD / 2,
+        y: 0,
+        w: bayW,
+        d: bayD,
+        h: Math.max(3.4, height * 0.38),
+        cap: false,
+      });
     }
   } else if (FREIGHT_BUILDINGS.has(b.typeId)) {
-    const side = r01(id, 104) < .5 ? -1 : 1;
+    const side = r01(id, 104) < 0.5 ? -1 : 1;
     masses.length = 0;
-    if (r01(id, 105) < .55) {
-      // Twin freight halls share the public frontage but step at the rear.
-      const aW = w * .52, bW = w * .46, aD = d * .92, bD = d * .78;
-      masses.push({ dx: -side * (w - aW) / 2, dz: (d - aD) / 2, y: 0,
-        w: aW, d: aD, h: height, cap: true });
-      masses.push({ dx: side * (w - bW) / 2, dz: (d - bD) / 2, y: 0,
-        w: bW, d: bD, h: height * (.86 + r01(id, 106) * .10), cap: true });
+    if (r01(id, 105) < 0.55) {
+      const aW = w * 0.52, bW = w * 0.46, aD = d * 0.92, bD = d * 0.78;
+      masses.push({ dx: -side * (w - aW) / 2, dz: (d - aD) / 2, y: 0, w: aW, d: aD, h: height, cap: true });
+      masses.push({
+        dx: side * (w - bW) / 2,
+        dz: -(d - bD) / 2,
+        y: 0,
+        w: bW,
+        d: bD,
+        h: height * (0.86 + r01(id, 106) * 0.10),
+        cap: true,
+      });
     } else {
-      // An L-shaped shed frames a recessed cargo yard.
-      // The longitudinal primary shed accommodates three separate storage bays.
-      const shedW = w * .58, shedD = d * .86, returnW = w * .42, returnD = d * .48;
-      masses.push({ dx: -side * (w - shedW) / 2, dz: (d - shedD) / 2, y: 0,
-        w: shedW, d: shedD, h: height, cap: true });
-      masses.push({ dx: side * (w - returnW) / 2, dz: -(d - returnD) / 2, y: 0,
-        w: returnW, d: returnD, h: height * .88, cap: true });
+      const shedW = w * 0.58, shedD = d * 0.86, returnW = w * 0.42, returnD = d * 0.48;
+      masses.push({ dx: -side * (w - shedW) / 2, dz: (d - shedD) / 2, y: 0, w: shedW, d: shedD, h: height, cap: true });
+      masses.push({ dx: side * (w - returnW) / 2, dz: -(d - returnD) / 2, y: 0, w: returnW, d: returnD, h: height * 0.88, cap: true });
     }
-  // Courtyards: street-front bar + rear wings that extend outside masses[0].
   } else if (!illegal && !destroyed && storeys >= 3 && (cls === 'tenement' || b.typeId === 'hotelSmall' || b.typeId === 'hotelLarge')) {
     const wing = r01(id, 41);
     if (cls === 'tenement') {
-      // Reshape masses[0] into a street-front bar flush with +Z
-      masses[0] = { dx: 0, dz: d * .31, y: 0, w, d: d * .38, h: height, cap: true };
-      if (wing < .28) {
-        // L-wing extending into -Z
-        const side = r01(id, 42) < .5 ? -1 : 1;
-        masses.push({ dx: side * w * .22, dz: -d * .19, y: 0, w: w * .56, d: d * .62,
-          h: height - .18, cap: true });
-      } else if (wing < .57) {
-        // U-wings
-        masses.push({ dx: -w * .35, dz: -d * .19, y: 0, w: w * .30, d: d * .62, h: height - .18, cap: true });
-        masses.push({ dx: w * .35, dz: -d * .19, y: 0, w: w * .30, d: d * .62, h: height - .18, cap: true });
+      masses[0] = { dx: 0, dz: d * 0.31, y: 0, w, d: d * 0.38, h: height, cap: true };
+      if (wing < 0.28) {
+        const side = r01(id, 42) < 0.5 ? -1 : 1;
+        masses.push({ dx: side * w * 0.22, dz: -d * 0.19, y: 0, w: w * 0.56, d: d * 0.62, h: height - 0.18, cap: true });
+      } else if (wing < 0.57) {
+        masses.push({ dx: -w * 0.35, dz: -d * 0.19, y: 0, w: w * 0.30, d: d * 0.62, h: height - 0.18, cap: true });
+        masses.push({ dx: w * 0.35, dz: -d * 0.19, y: 0, w: w * 0.30, d: d * 0.62, h: height - 0.18, cap: true });
       } else {
-        // H-plan: front and rear ranges joined by a narrow spine, leaving
-        // deep lightwells open on both sides.
-        masses.push({ dx: 0, dz: -d * .36, y: 0, w, d: d * .28, h: height * .94, cap: true });
-        masses.push({ dx: 0, dz: -d * .05, y: 0, w: w * .30, d: d * .36, h: height * .90, cap: true });
+        masses.push({ dx: 0, dz: -d * 0.36, y: 0, w, d: d * 0.28, h: height * 0.94, cap: true });
+        masses.push({ dx: 0, dz: -d * 0.05, y: 0, w: w * 0.30, d: d * 0.36, h: height * 0.90, cap: true });
       }
-      if (r01(id, 45) < .58 && height > STOREY_H * 1.3) for (const side of [-1, 1])
-        masses.push({ dx: side * w * .31, dz: d * .41, y: STOREY_H, w: w * .14, d: d * .18,
-          h: height - STOREY_H, cap: true });
-    } else if (wing < .7) {
-      masses[0] = { dx: 0, dz: d * .22, y: 0, w, d: d * .56, h: height, cap: true };
-      if (wing < .45) masses.push({ dx: w * .18, dz: -d * .28, y: 0, w: w * .55, d: d * .44, h: height - .18, cap: true });
-      else {
-        masses.push({ dx: -w * .28, dz: -d * .28, y: 0, w: w * .28, d: d * .44, h: height - .18, cap: true });
-        masses.push({ dx: w * .28, dz: -d * .28, y: 0, w: w * .28, d: d * .44, h: height - .18, cap: true });
+      if (r01(id, 45) < 0.58 && height > STOREY_H * 1.3) {
+        for (const side of [-1, 1]) {
+          masses.push({
+            dx: side * w * 0.31,
+            dz: d * 0.41,
+            y: STOREY_H,
+            w: w * 0.14,
+            d: d * 0.18,
+            h: height - STOREY_H,
+            cap: true,
+          });
+        }
+      }
+    } else if (wing < 0.7 && b.typeId !== 'hotelLarge') {
+      masses[0] = { dx: 0, dz: d * 0.22, y: 0, w, d: d * 0.56, h: height, cap: true };
+      if (wing < 0.45) {
+        masses.push({ dx: w * 0.18, dz: -d * 0.28, y: 0, w: w * 0.55, d: d * 0.44, h: height - 0.18, cap: true });
+      } else {
+        masses.push({ dx: -w * 0.28, dz: -d * 0.28, y: 0, w: w * 0.28, d: d * 0.44, h: height - 0.18, cap: true });
+        masses.push({ dx: w * 0.28, dz: -d * 0.28, y: 0, w: w * 0.28, d: d * 0.44, h: height - 0.18, cap: true });
       }
     }
   }
 
   // L/T shop ranges keep a continuous public storefront and a narrower rear wing.
-  if (!illegal && !destroyed && cls === 'commercial' && special == null && storeys >= 2 &&
-      !SETBACK_TYPES.has(b.typeId) && r01(id, 43) < .45) {
-    const frontD = d * .64, rearD = d * .40, rearW = w * (.38 + r01(id, 46) * .12);
-    const side = r01(id, 44) < .5 ? -1 : 1;
+  if (
+    !illegal &&
+    !destroyed &&
+    cls === 'commercial' &&
+    special == null &&
+    storeys >= 2 &&
+    !SETBACK_TYPES.has(b.typeId) &&
+    r01(id, 43) < 0.48
+  ) {
+    const frontD = d * 0.64, rearD = d * 0.40, rearW = w * (0.38 + r01(id, 46) * 0.12);
+    const side = r01(id, 44) < 0.5 ? -1 : 1;
     masses[0] = { dx: 0, dz: (d - frontD) / 2, y: 0, w, d: frontD, h: height, cap: true };
-    masses.push({ dx: r01(id, 47) < .35 ? 0 : side * (w - rearW) / 2, dz: -(d - rearD) / 2,
-      y: 0, w: rearW, d: rearD, h: height * (.72 + r01(id, 48) * .12), cap: true });
+    masses.push({
+      dx: r01(id, 47) < 0.35 ? 0 : side * (w - rearW) / 2,
+      dz: -(d - rearD) / 2,
+      y: 0,
+      w: rearW,
+      d: rearD,
+      h: height * (0.72 + r01(id, 48) * 0.12),
+      cap: true,
+    });
   }
 
   // The square bell tower rises behind the entrance gable of a low nave.
   if (special === 'church') {
-    const towerW = w * .56, towerD = w * .60;
-    masses.push({ dx: 0, dz: -d / 2 + towerD / 2, y: 0,
-      w: towerW, d: towerD, h: height * 1.23, cap: false });
+    const towerW = w * 0.56, towerD = w * 0.60;
+    masses.push({ dx: 0, dz: -d / 2 + towerD / 2, y: 0, w: towerW, d: towerD, h: height * 1.23, cap: false });
   }
 
   const sawtooth = SAWTOOTH.has(b.typeId) ? 4 : 0;
-  const roof: Profile['roof'] = sawtooth ? 'flat' : special === 'church' ? 'gable'
-    : FREIGHT_BUILDINGS.has(b.typeId) && r01(id, 94) < .65 ? 'gable'
-    // Houses and tenements are mostly hipped grey slate in the original's streets.
-    : cls === 'tenement' || cls === 'residential' ? (r01(id, 91) < .35 ? 'hip' : r01(id, 91) < .5 ? 'gable' : r01(id, 91) < .65 ? 'mansard' : 'flat')
-    : b.typeId === 'school' || b.typeId === 'orphanage' ? 'hip'
-    : PITCHED_SHOPS.has(b.typeId) && storeys <= 3 && r01(id, 91) < .45 ? 'hip'
-    : cls === 'commercial' && storeys <= 3 && r01(id, 92) < .25 ? 'mansard'
-    : cls === 'commercial' && storeys <= 2 && r01(id, 92) < .3 ? (r01(id, 93) < .5 ? 'hip' : 'gable') : 'flat';
-  const roofHeight = roof === 'flat' ? 0 : Math.min(special === 'church' ? 3.2 : 3,
-    FREIGHT_BUILDINGS.has(b.typeId) ? 1.8 + r01(id, 95) * .6 : w * (special === 'church' ? .42 : .22));
+  // 1930s Chicago / New York flat tar-and-gravel roof dominance:
+  // ONLY churches and occasional low outer residential cottages carry pitched roofs.
+  const roof: Profile['roof'] = sawtooth
+    ? 'flat'
+    : special === 'church'
+      ? 'gable'
+      : cls === 'residential' && storeys <= 2 && r01(id, 91) < 0.22
+        ? 'gable'
+        : 'flat';
+  const roofHeight = roof === 'flat' ? 0 : Math.min(special === 'church' ? 3.2 : 3, w * (special === 'church' ? 0.42 : 0.22));
 
-  const isShop =
-    cls === 'commercial' ||
-    (cls === 'tenement' && r01(id, 6) < 0.4);
-
-  // Works, civic and residential fronts retain their masonry to the pavement.
+  const isShop = cls === 'commercial' || (cls === 'tenement' && r01(id, 6) < 0.4);
   const base: BaseKind = illegal ? 'none' : isShop ? 'shop' : 'entry';
-  const baseHeight = base === 'shop' ? (storeys === 1 ? masses[0].h - .25 : Math.min(masses[0].h - .25, STOREY_H * .98))
-    : base === 'entry' ? Math.min(height, 3.45) : 0;
+  const baseHeight = base === 'shop'
+    ? Math.min(masses[0].h - 0.25, STOREY_H * 0.98)
+    : base === 'entry'
+      ? Math.min(height, 3.45)
+      : 0;
 
-  // Classical civic fronts carry a column portico, as in the original's streets.
   const columns =
     special === 'bank' ? 4 : special === 'cityHall' || special === 'courthouse' ? 6 : special === 'policeHQ' ? 4
     : CIVIC_PORTICO[b.typeId] ?? 0;
+
+  const commercialFireEscapes =
+    cls === 'commercial' &&
+    special == null &&
+    storeys >= 3 &&
+    BRICK_FACADES.has(facade) &&
+    r01(id, 49) < 0.38
+      ? Math.min(3, storeys - 1)
+      : 0;
 
   return {
     masses,
@@ -386,9 +643,9 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     baseHeight,
     sign: !illegal && cls !== 'tenement' && cls !== 'residential' && cls !== 'empty' && special !== 'church',
     awning: cls === 'commercial' && base === 'shop' && r01(id, 7) < 0.62,
-    fireEscapes: cls === 'tenement' ? Math.min(4, Math.max(2, storeys - 1)) : 0,
+    fireEscapes: cls === 'tenement' ? Math.min(4, Math.max(2, storeys - 1)) : commercialFireEscapes,
     sawtooth,
-    smokestacks: LARGE_SMOKESTACKS.has(b.typeId) ? (r01(id, 109) < .38 ? 2 : 1)
+    smokestacks: LARGE_SMOKESTACKS.has(b.typeId) ? (r01(id, 109) < 0.38 ? 2 : 1)
       : ['bakers', 'laundry'].includes(b.typeId) ? 1 : 0,
     silos: b.typeId === 'mill' || b.typeId === 'cannery' ? 3
       : ['foundry', 'waterPlant', 'garageDepot'].includes(b.typeId) ? 2 : 0,
@@ -397,7 +654,7 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     pediment: columns > 0,
     dome: special === 'cityHall' || special === 'courthouse',
     spire: special === 'church',
-    waterTank: roof === 'flat' && !illegal && storeys >= 3 && storeys <= 6 && r01(id, 8) < 0.34,
+    waterTank: roof === 'flat' && !illegal && storeys >= 3 && r01(id, 8) < 0.58,
     roof,
     roofHeight,
     width: w,
@@ -407,8 +664,20 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   };
 }
 
-
-export type StorefrontStyle = 'classicDisplay' | 'provisionMarket' | 'artDecoGlazed' | 'cafeBistro' | 'nightlifeLobby' | 'financialStone' | 'serviceBay' | 'pawnSecured' | 'apothecarySoda' | 'luxuryBoutique' | 'poolParlor' | 'fireEngineBay' | 'hotelCanopy';
+export type StorefrontStyle =
+  | 'classicDisplay'
+  | 'provisionMarket'
+  | 'artDecoGlazed'
+  | 'cafeBistro'
+  | 'nightlifeLobby'
+  | 'financialStone'
+  | 'serviceBay'
+  | 'pawnSecured'
+  | 'apothecarySoda'
+  | 'luxuryBoutique'
+  | 'poolParlor'
+  | 'fireEngineBay'
+  | 'hotelCanopy';
 
 const STOREFRONT_BY_TYPE: Record<string, StorefrontStyle> = {
   bookStore: 'classicDisplay',
@@ -427,7 +696,11 @@ const STOREFRONT_BY_TYPE: Record<string, StorefrontStyle> = {
   firehouse: 'fireEngineBay',
   hotelSmall: 'hotelCanopy', hotelLarge: 'hotelCanopy', restaurant: 'hotelCanopy',
 };
-const ALL_STYLES: StorefrontStyle[] = ['classicDisplay', 'provisionMarket', 'artDecoGlazed', 'cafeBistro', 'nightlifeLobby', 'financialStone', 'serviceBay', 'pawnSecured', 'apothecarySoda', 'luxuryBoutique', 'poolParlor', 'fireEngineBay', 'hotelCanopy'];
+const ALL_STYLES: StorefrontStyle[] = [
+  'classicDisplay', 'provisionMarket', 'artDecoGlazed', 'cafeBistro', 'nightlifeLobby',
+  'financialStone', 'serviceBay', 'pawnSecured', 'apothecarySoda', 'luxuryBoutique',
+  'poolParlor', 'fireEngineBay', 'hotelCanopy',
+];
 
 /** Deterministic storefront style for a commercial building. */
 export function storefrontStyle(typeId: string, id: number): StorefrontStyle {

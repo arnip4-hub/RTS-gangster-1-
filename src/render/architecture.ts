@@ -248,6 +248,57 @@ export function rusticationCourses(groundFloor: number): Moulding[] {
   return out;
 }
 
+export interface ParapetSegment {
+  dx: number;
+  dz: number;
+  bottom: number;
+  w: number;
+  h: number;
+  d: number;
+  coping: boolean;
+}
+
+/**
+ * Raised 1930s masonry parapet rim + Indiana limestone coping cap around a
+ * capped flat roof, with an optional stepped Art Deco central front crest.
+ * Emitted separately from `cornicePlacement` / `mouldingsFor` so cornice contracts stay exact.
+ */
+export function parapetWallsFor(
+  mass: Pick<Mass, 'dx' | 'dz' | 'w' | 'd' | 'h'>,
+  steppedFront = false,
+  wallHeight = 0.62,
+  thickness = 0.28,
+): ParapetSegment[] {
+  const t = Math.min(thickness, mass.w * 0.22, mass.d * 0.22);
+  if (t < 0.06 || mass.w < 1.2 || mass.d < 1.2) return [];
+  const baseBottom = mass.h - 0.02;
+  const copingH = 0.09;
+  const copingOverhang = 0.04;
+  const sideD = Math.max(0.2, mass.d - t * 2);
+  const segs: ParapetSegment[] = [
+    // 4 perimeter masonry parapet walls flush inside the mass envelope
+    { dx: mass.dx, dz: mass.dz + mass.d / 2 - t / 2, bottom: baseBottom, w: mass.w, h: wallHeight, d: t, coping: false },
+    { dx: mass.dx, dz: mass.dz - mass.d / 2 + t / 2, bottom: baseBottom, w: mass.w, h: wallHeight, d: t, coping: false },
+    { dx: mass.dx - mass.w / 2 + t / 2, dz: mass.dz, bottom: baseBottom, w: t, h: wallHeight, d: sideD, coping: false },
+    { dx: mass.dx + mass.w / 2 - t / 2, dz: mass.dz, bottom: baseBottom, w: t, h: wallHeight, d: sideD, coping: false },
+    // 4 dressed limestone coping caps
+    { dx: mass.dx, dz: mass.dz + mass.d / 2 - t / 2, bottom: baseBottom + wallHeight, w: mass.w + copingOverhang * 2, h: copingH, d: t + copingOverhang * 2, coping: true },
+    { dx: mass.dx, dz: mass.dz - mass.d / 2 + t / 2, bottom: baseBottom + wallHeight, w: mass.w + copingOverhang * 2, h: copingH, d: t + copingOverhang * 2, coping: true },
+    { dx: mass.dx - mass.w / 2 + t / 2, dz: mass.dz, bottom: baseBottom + wallHeight, w: t + copingOverhang * 2, h: copingH, d: sideD, coping: true },
+    { dx: mass.dx + mass.w / 2 - t / 2, dz: mass.dz, bottom: baseBottom + wallHeight, w: t + copingOverhang * 2, h: copingH, d: sideD, coping: true },
+  ];
+  if (steppedFront && mass.w >= 4.2) {
+    const crestW = mass.w * 0.45;
+    const crestH = 0.42;
+    const frontZ = mass.dz + mass.d / 2 - t / 2;
+    segs.push(
+      { dx: mass.dx, dz: frontZ, bottom: baseBottom + wallHeight, w: crestW, h: crestH, d: t, coping: false },
+      { dx: mass.dx, dz: frontZ, bottom: baseBottom + wallHeight + crestH, w: crestW + copingOverhang * 2, h: copingH, d: t + copingOverhang * 2, coping: true },
+    );
+  }
+  return segs;
+}
+
 /** Unit roof rises from y=0 to y=1; gable ridge runs along local Z.
  * Slopes and vertical gable-end walls have separate material groups. */
 export function pitchedRoofGeometry(hip = false): THREE.BufferGeometry {

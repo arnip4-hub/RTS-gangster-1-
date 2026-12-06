@@ -16,10 +16,35 @@ import type {Building,ID,Person,Vec2,WorldState} from '../types';
 import { peopleList, buildingList } from '../entityLists';
 import { recordPoliceObservation } from '../policeCases';
 
+/** Transient runtime set of buildings with an active unextinguished blaze in the current session.
+ *  Keeps WorldState / save schemas untouched while ensuring every fire gets a Fire Engine crew
+ *  even when >2 fires ignite simultaneously or a responder is incapacitated en route. */
+const unextinguishedFires = new WeakMap<WorldState, Set<ID>>();
+
+function activeFireSet(w: WorldState): Set<ID> {
+  let set = unextinguishedFires.get(w);
+  if (!set) {
+    set = new Set<ID>();
+    unextinguishedFires.set(w, set);
+  }
+  return set;
+}
+
+export function isFireAwaitingBrigade(w: WorldState, buildingId: ID): boolean {
+  return unextinguishedFires.get(w)?.has(buildingId) ?? false;
+}
+
 /** Keep an incident's elapsed time and its people in place at an RTS week
  * boundary. Its local minute stamps may become negative if it began Sunday
  * night; those stamps still describe the same journey after Monday midnight. */
 export function carryBuildingEmergencies(w: WorldState, oldWeek: number, minutes: number): void {
+  const pendingFires = unextinguishedFires.get(w);
+  if (pendingFires) {
+    for (const id of [...pendingFires]) {
+      const site = w.buildings[id];
+      if (!site || (site.state === 'trading' && site.fireWeek == null)) pendingFires.delete(id);
+    }
+  }
   for (const p of peopleList(w)) {
     if (p.status !== 'active') {
       delete p.emergencyResponse;
@@ -65,6 +90,67 @@ export function carryBuildingEmergencies(w: WorldState, oldWeek: number, minutes
   }
 }
 
+function assignFireEngineCrew(
+  w: WorldState,
+  b: Building,
+  fireCrew: Person[],
+  station: Building | undefined,
+  firehouse: Vec2,
+  pavement: Vec2,
+  lotCenter: Vec2,
+  nx: number,
+  ny: number,
+  startMinute: number,
+  untilMinute: number,
+): void {
+  if (fireCrew.length === 0) return;
+  const stationRoad = parkingSpot(w, firehouse, []);
+  const curbSpot = parkingSpot(w, pavement, []);
+  const parkedFacing = roadHeading(w, curbSpot);
+  const lead = fireCrew[0];
+  lead.buildingId = null;
+  lead.orderId = null;
+  lead.streetOrder = null;
+  lead.pos = { ...stationRoad };
+  lead.inVehicle = true;
+  clearDestination(lead);
+  setDestination(w, lead, curbSpot);
+  if (!lead.path.length) {
+    lead.dest = { ...curbSpot };
+    lead.path = [{ ...curbSpot }];
+  }
+  fireCrew.forEach((f, idx) => {
+    const sideSlot = idx === 0 ? -1.1 : 1.1;
+    const target: Vec2 = { x: pavement.x + ny * sideSlot + nx * 0.55, y: pavement.y - nx * sideSlot + ny * 0.55 };
+    f.buildingId = null;
+    f.orderId = null;
+    f.streetOrder = null;
+    f.emergencyResponse = {
+      week: w.week,
+      buildingId: b.id,
+      startMinute,
+      untilMinute,
+      kind: 'fire',
+      stage: 'approaching',
+      vehicle: true,
+      vehicleKind: 'fireEngine',
+      leadResponderId: lead.id,
+      curbSpot: { ...curbSpot },
+      stationRoad: { ...stationRoad },
+      parkedFacing,
+      homeBuildingId: station?.id,
+      home: { ...stationRoad },
+      target,
+      lookAt: { ...lotCenter },
+    };
+    if (f !== lead) {
+      f.pos = { ...lead.pos };
+      f.inVehicle = true;
+      f.dest = lead.dest ? { ...lead.dest } : { ...curbSpot };
+      f.path = lead.path.map((pt) => ({ ...pt }));
+    }
+  });
+}
 /** Nearest intact Fire House (`typeId === 'firehouse'`), falling back to any municipal building only if none exists. */
 export function findNearestFireStation(w: WorldState, near: Vec2, excludeBuildingId?: ID): Building | undefined {
   const candidates = buildingList(w).filter(
@@ -135,7 +221,7 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
     firemen.push(created);
   }
   const available=(p:Person)=>p.status==='active'&&!p.emergencyResponse&&!p.policeTask&&p.burningEscape?.week!==w.week&&
-    !p.streetOrder&&p.orderId==null&&!p.inVehicle;
+    !p.streetOrder&&p.orderId==null&&(!p.inVehicle||(p.role==='firefighter'&&!p.vehicleKey));
   const nearest=(people:Person[])=>people.filter(available).sort((a,c)=>dist(a.pos,pavement)-dist(c.pos,pavement));
   const police=nearest(w.policeIds.map(id=>w.people[id]).filter((p):p is Person=>!!p&&policeOnDuty(w,p))).slice(0,1);
   const fireCrew=nearest(firemen).slice(0,2);
@@ -154,54 +240,22 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
   });
 
   // Dispatch the firefighter pair together aboard a single 1920s Fire Engine from the nearest Fire House.
-  if(fireCrew.length>0){
-    const stationRoad=parkingSpot(w,firehouse,[]);
-    const curbSpot=parkingSpot(w,pavement,[]);
-    const parkedFacing=roadHeading(w,curbSpot);
-    const lead=fireCrew[0];
-    lead.buildingId=null;
-    lead.orderId=null;
-    lead.streetOrder=null;
-    lead.pos={...stationRoad};
-    lead.inVehicle=true;
-    clearDestination(lead);
-    setDestination(w,lead,curbSpot);
-    if(!lead.path.length){
-      lead.dest={...curbSpot};
-      lead.path=[{...curbSpot}];
-    }
-    fireCrew.forEach((f,idx)=>{
-      const sideSlot=idx===0?-1.1:1.1;
-      const target:Vec2={x:pavement.x+ny*sideSlot+nx*.55,y:pavement.y-nx*sideSlot+ny*.55};
-      f.buildingId=null;
-      f.orderId=null;
-      f.streetOrder=null;
-      f.emergencyResponse={
-        week:w.week,
-        buildingId:b.id,
-        startMinute,
-        untilMinute:startMinute+secs(300),
-        kind:'fire',
-        stage:'approaching',
-        vehicle:true,
-        vehicleKind:'fireEngine',
-        leadResponderId:lead.id,
-        curbSpot:{...curbSpot},
-        stationRoad:{...stationRoad},
-        parkedFacing,
-        homeBuildingId:station?.id,
-        home:{...stationRoad},
-        target,
-        lookAt:{...lot.center},
-      };
-      if(f!==lead){
-        f.pos={...lead.pos};
-        f.inVehicle=true;
-        f.dest=lead.dest?{...lead.dest}:{...curbSpot};
-        f.path=lead.path.map(pt=>({...pt}));
-      }
-    });
+  if (kind === 'fire') {
+    activeFireSet(w).add(b.id);
   }
+  assignFireEngineCrew(
+    w,
+    b,
+    fireCrew,
+    station,
+    firehouse,
+    pavement,
+    lot.center,
+    nx,
+    ny,
+    startMinute,
+    startMinute + secs(300),
+  );
 
   addMessage(w,'police',`Police, the fire brigade and the press are responding to the ${kind==='fire'?'fire':'bombing'}.`,pavement);
   return residents;
@@ -277,9 +331,12 @@ function finishFireEngineReturn(w: WorldState, lead: Person): void {
   }
 }
 
-function beginFireEngineReturn(w: WorldState, lead: Person): void {
+function beginFireEngineReturn(w: WorldState, lead: Person, extinguished = false): void {
   const res = lead.emergencyResponse;
   if (!res) return;
+  if (extinguished && res.buildingId != null) {
+    unextinguishedFires.get(w)?.delete(res.buildingId);
+  }
   const boardAt = res.curbSpot ?? lead.pos;
   const returnTo = res.stationRoad ?? res.home;
   res.stage = 'returning';
@@ -347,7 +404,7 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
       if(w.minute<response.startMinute)continue;
       if(response.stage==='working'){
         if(w.minute-(response.arrivedMinute??0)>=secs(53)||w.minute>response.untilMinute){
-          beginFireEngineReturn(w,p);
+          beginFireEngineReturn(w,p,true);
         }
         continue;
       }
@@ -365,13 +422,14 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
             clearDestination(m);
             mr.stage='working';
             mr.arrivedMinute=w.minute;
+            mr.untilMinute=Math.max(mr.untilMinute,w.minute+secs(55));
             mr.parkedFacing=heading;
           }
         }
       }else{
         syncFireCrewToLead(w,p);
         if(w.minute>response.untilMinute&&response.stage!=='returning'){
-          beginFireEngineReturn(w,p);
+          beginFireEngineReturn(w,p,false);
         }
       }
       continue;
@@ -404,6 +462,85 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
       response.stage='returning';
       if(response.vehicle)p.inVehicle=false;
       setDestination(w,p,response.home);
+    }
+  }
+
+  // Dispatch freed or replacement Fire Engine crews to any remaining unextinguished fires.
+  const pendingFires = unextinguishedFires.get(w);
+  if (pendingFires && pendingFires.size > 0) {
+    for (const fireBuildingId of [...pendingFires]) {
+      const site = w.buildings[fireBuildingId];
+      if (!site || (site.state === 'trading' && site.fireWeek == null)) {
+        pendingFires.delete(fireBuildingId);
+        continue;
+      }
+      const alreadyAssigned = peopleList(w).some(
+        (q) =>
+          q.status === 'active' &&
+          q.emergencyResponse?.week === w.week &&
+          q.emergencyResponse.kind === 'fire' &&
+          q.emergencyResponse.buildingId === fireBuildingId &&
+          (q.emergencyResponse.stage === 'approaching' || q.emergencyResponse.stage === 'working'),
+      );
+      if (alreadyAssigned) continue;
+
+      const lot = w.lots[site.lotId];
+      const blk = w.blocks[site.blockId];
+      if (!lot || !blk) {
+        pendingFires.delete(fireBuildingId);
+        continue;
+      }
+      const pavement = buildingDoor(w, site);
+      const r = blockRect(blk);
+      const station = findNearestFireStation(w, pavement, site.id);
+      const firehouse = station ? buildingDoor(w, station) : { x: r.x - 1.6, y: r.y - 1.6 };
+
+      const allLivingFiremen = peopleList(w).filter((q) => q.role === 'firefighter' && q.status !== 'dead');
+      const firemen = allLivingFiremen.filter((q) => q.status === 'active');
+      while (firemen.length < 2 && allLivingFiremen.length < 4) {
+        const created = createPerson(w, rng, 'firefighter', firehouse, { female: false });
+        if (station) created.buildingId = station.id;
+        allLivingFiremen.push(created);
+        firemen.push(created);
+      }
+      const available = (q: Person) =>
+        q.status === 'active' &&
+        !q.emergencyResponse &&
+        !q.policeTask &&
+        q.burningEscape?.week !== w.week &&
+        !q.streetOrder &&
+        q.orderId == null &&
+        (!q.inVehicle || (q.role === 'firefighter' && !q.vehicleKey));
+      const crew = firemen
+        .filter(available)
+        .sort((a, c) => dist(a.pos, pavement) - dist(c.pos, pavement))
+        .slice(0, 2);
+      if (crew.length === 0) continue;
+
+      const facing =
+        lot.facing ??
+        (Math.abs(pavement.x - lot.center.x) > Math.abs(pavement.y - lot.center.y)
+          ? pavement.x < lot.center.x
+            ? 'west'
+            : 'east'
+          : pavement.y < lot.center.y
+            ? 'north'
+            : 'south');
+      const nx = facing === 'east' ? 1 : facing === 'west' ? -1 : 0;
+      const ny = facing === 'south' ? 1 : facing === 'north' ? -1 : 0;
+      assignFireEngineCrew(
+        w,
+        site,
+        crew,
+        station,
+        firehouse,
+        pavement,
+        lot.center,
+        nx,
+        ny,
+        w.minute,
+        w.minute + secs(300),
+      );
     }
   }
 }
