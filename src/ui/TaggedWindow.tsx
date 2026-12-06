@@ -1,7 +1,8 @@
 import { previewPosition } from '../sim/movement';
 import { useEffect, useRef, useState } from 'react';
 import { act, useGame } from '../app/store';
-import { cancelOrder, clearStreetOrder, leaveVehicle, returnToBase, setWaiting } from '../sim/api';
+import { cancelOrder, clearStreetOrder, issueOrder, leaveVehicle, returnToBase, setWaiting } from '../sim/api';
+import { crewCanDriveBy, crewDriveBySeatCapacity } from '../sim/orderStaffing';
 import { ORDERS } from '../sim/constants';
 import { cargoActivity, goodsTotal } from '../sim/cargo';
 import { restingStatus } from '../sim/transport';
@@ -77,6 +78,13 @@ export function TaggedWindow({id}: {id: number}) {
   };
 
   const pickingHere = pickMode?.kind === 'streetOrder' && pickMode.personIds.includes(id);
+  const selectedTeamId = useGame(s => s.selectedTeamId);
+  const rivalDriveByTeam =
+    !mine && active
+      ? (selectedTeamId != null && w.teams[selectedTeamId] && crewCanDriveBy(w.teams[selectedTeamId])
+          ? w.teams[selectedTeamId]
+          : sim.playerGang.teamIds.map((tid) => w.teams[tid]).find((t) => !!t && crewCanDriveBy(t))) ?? null
+      : null;
   return <section className="tagged-window" aria-label={`Tagged window: ${person.name}`} data-person-id={id}>
     <header className="tagged-heading interface-window-heading">
       <button className="close" aria-label={`Close tagged window: ${person.name}`} onClick={() => closeTaggedPerson(id)}>×</button>
@@ -140,6 +148,32 @@ export function TaggedWindow({id}: {id: number}) {
       <InterfaceButton label="Go to" caption="Go to" icon="street/goTo" aria-pressed={pickingHere&&pickMode.orderType==='goTo'} onClick={() => command('goTo')}/>
       <InterfaceButton label="Enter building" caption="Enter" glyph="⌂" aria-pressed={pickingHere&&pickMode.orderType==='enterBuilding'} onClick={() => command('enterBuilding')}/>
       <InterfaceButton label="Cancel target selection" caption="Cancel" glyph="×" disabled={!pickingHere} onClick={()=>setPickMode(null)}/>
+      </div>
+    </div>}
+    {!mine && active && rivalDriveByTeam && <div className="paper street-order-box" aria-label="Rival target actions">
+      <div className="street-order-buttons">
+        <InterfaceButton
+          label={`Order Drive-By on ${person.name}`}
+          caption="Drive-By"
+          icon="orders/driveBy"
+          title={`Send ${rivalDriveByTeam.name} in a car to gun down ${person.name} on the street`}
+          onClick={() => {
+            const manpower = Math.max(
+              1,
+              Math.min(4, crewDriveBySeatCapacity(rivalDriveByTeam), rivalDriveByTeam.memberIds.length + 1),
+            );
+            notify(
+              act((s) =>
+                issueOrder(s.world, s.playerGang.id, {
+                  teamId: rivalDriveByTeam.id,
+                  type: 'driveBy',
+                  personId: person.id,
+                  opts: { manpower },
+                }),
+              ),
+            );
+          }}
+        />
       </div>
     </div>}
   </section>;

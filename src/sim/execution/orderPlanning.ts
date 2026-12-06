@@ -2,6 +2,7 @@ import { FULL_WEEK_MINUTES, weekDuration } from '../calendar';
 import { ORDERS, VEHICLES } from '../constants';
 import { nearestExportTerminal } from '../exportGoods';
 import { crewOrderSkill } from '../orderSkills';
+import { personMapPosition } from '../mapIntel';
 import { crewPeople, crewWeaponLoadout, orderStaffing, readyForPlanning } from '../orderStaffing';
 import { expandTargets, isValidAreaTarget, orderExtortionStops, standingBlocks } from '../orderTargets';
 import { plannedTravelSpeed, transportPlan } from '../transport';
@@ -75,9 +76,12 @@ export function estimateMinutes(w: WorldState, team: Team, order: Order): number
     if (terminal) travel += dist(cur, buildingDoor(w, terminal)) * (trips * 2 - 1);
     work *= trips;
   }
-  if (def.target === 'person' && order.targetPersonId != null) {
+  if ((def.target === 'person' || order.type === 'driveBy') && order.targetPersonId != null) {
     const p = w.people[order.targetPersonId];
-    if (p && cur) travel += dist(cur, p.pos) * 1.6;
+    if (p && cur) {
+      const targetAt = order.type === 'driveBy' ? personMapPosition(w, order.gangId, p) : p.pos;
+      if (targetAt) travel += dist(cur, targetAt) * 1.6;
+    }
   }
   if (def.target === 'point' && order.targetPos && cur) travel += dist(cur, order.targetPos);
   let hunt = 0;

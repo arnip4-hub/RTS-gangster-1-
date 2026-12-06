@@ -111,7 +111,8 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
   const def = ORDERS[input.type];
   const opts = defaultOptions(input.opts);
   const blockIds = [...new Set((input.blockIds ?? []).map(id => w.blocks[id]?.layout?.mergedInto ?? id))];
-  const buildingIds = [...new Set(input.buildingIds ?? [])];
+  const isPersonDriveBy = input.type === 'driveBy' && input.personId != null;
+  const buildingIds = isPersonDriveBy ? [] : [...new Set(input.buildingIds ?? [])];
   const targetBuildingIds = expandTargets(w, gangId, input.type, blockIds, buildingIds, opts)
     .filter(id => input.type !== 'extort' || buildingIds.includes(id) ||
       !siteAlreadyOrdered(w, gangId, input.type, id, input.replacingOrderId));
@@ -137,7 +138,7 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
     isStreetOrder: false,
     completedTargets: 0,
   };
-  if (def.target === 'person' && order.targetPersonId != null) {
+  if ((def.target === 'person' || isPersonDriveBy) && order.targetPersonId != null) {
     const target = w.people[order.targetPersonId];
     if (target && (input.forceHunt || whereaboutsUnknown(gang, target))) {
       order.hunting = true;
@@ -186,26 +187,28 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
   if (opts.amount != null && (!Number.isFinite(opts.amount) || opts.amount < 0)) return fail('Choose a valid amount.');
   if (input.type === 'donate' && opts.amount === 0) return fail('A donation must be greater than zero.');
   if (opts.protectionLevel != null && (!Number.isFinite(opts.protectionLevel) || opts.protectionLevel < 0 || opts.protectionLevel > 2)) return fail('Choose a protection rate between zero and double.');
-  const buildingIds = [...new Set(input.buildingIds ?? [])];
+  const isPersonDriveBy = input.type === 'driveBy' && input.personId != null;
+  const buildingIds = isPersonDriveBy ? [] : [...new Set(input.buildingIds ?? [])];
   const blockIds = [...new Set((input.blockIds ?? []).map(id => w.blocks[id]?.layout?.mergedInto ?? id))];
   if (blockIds.some((id) => !w.blocks[id])) return fail('No such block.');
   if (buildingIds.some((id) => !w.buildings[id])) return fail('No such site.');
-  if (def.target === 'building' && (buildingIds.length !== 1 || !validBuildingTarget(w, gangId, input.type, w.buildings[buildingIds[0]], opts))) {
+  if (def.target === 'building' && !isPersonDriveBy && (buildingIds.length !== 1 || !validBuildingTarget(w, gangId, input.type, w.buildings[buildingIds[0]], opts))) {
     const site = buildingIds.length === 1 ? w.buildings[buildingIds[0]] : null;
     if (input.type === 'buyPremises' && site && site.ownerGangId == null && purchasablePremisesType(site) && centreLotNeedsFront(w, gangId, site))
       return fail(CENTRE_LOT_NEEDS_FRONT);
-    return fail('Choose a valid site for that order.');
+    return fail(input.type === 'driveBy' ? 'Choose a rival building or outdoor target for a Drive-By.' : 'Choose a valid site for that order.');
   }
-  if (def.target === 'building' && siteAlreadyOrdered(w, gangId, input.type, buildingIds[0], input.replacingOrderId))
+  if (def.target === 'building' && !isPersonDriveBy && siteAlreadyOrdered(w, gangId, input.type, buildingIds[0], input.replacingOrderId))
     return fail(`Another ${def.name} order already has that site this week.`);
   if (def.target === 'area' && buildingIds.some((id) => !isValidAreaTarget(w, gangId, input.type, w.buildings[id], opts))) {
     return fail('That site is not valid for this order.');
   }
   if (input.type === 'extort' && buildingIds.some(id => siteAlreadyOrdered(w, gangId, input.type, id, input.replacingOrderId)))
     return fail('An Extort order already targets that business. Wait for it to finish or cancel it first.');
-  if (def.target === 'person') {
+  if (def.target === 'person' || isPersonDriveBy) {
     const target = input.personId != null ? w.people[input.personId] : null;
     if (!target || ['dead', 'jailed', 'kidnapped'].includes(target.status)) return fail('Choose an available target.');
+    if (isPersonDriveBy && target.gangId === gangId) return fail('Choose a rival or non-gang street target.');
     if (input.type === 'kidnap' && !kidnappableBy(target, gangId)) return fail('Choose an active rival or civilian.');
     if (input.type === 'pressureWitness' && !Object.values(w.cases).some(c => c.gangId === gangId &&
       ['awaiting', 'onTrial'].includes(c.status) && c.knowsWitnesses && c.witnessIds.includes(target.id) &&

@@ -723,6 +723,8 @@ export interface Order {
   lastMiss?: string;
   /** Its crew walked away from a loaded truck (the load was lost with it). */
   cargoLeft?: boolean;
+  /** Monotonic campaign minute deadline while a street drive-by car lurks waiting for an indoor target to step out. */
+  driveByLurkUntil?: number;
 }
 
 export interface Team {
@@ -1420,6 +1422,37 @@ export interface WorldState {
   auditRecords?: Record<string, AuditRecord>;
   /** Live 24-hour turf ultimatums and negotiated truce offers between gangs. */
   diplomacyOffers?: DiplomacyOffer[];
+  /** Bounded archive (max 8) of weekly Sunday broadsheet editions of The City Chronicle. */
+  weeklyEditions?: WeeklyEdition[];
+  /** Previous Sunday's public storefront + protection counts per gang for Chronicle turf tracking. */
+  turfSnapshot?: Record<ID, { storefronts: number; rackets: number }>;
+}
+
+export interface ChronicleWireItem {
+  category: 'crime' | 'court' | 'civic';
+  headline: string;
+  body: string;
+}
+
+export interface WeeklyEdition {
+  week: number;
+  editionNumber: number;
+  dateLabel: string;
+  bannerHeadline: string;
+  leadDeck: string;
+  leadBody: string;
+  leadPhotoSection: NewsItem['section'];
+  crimeBeat: ChronicleWireItem[];
+  obituaries: string[];
+  publicEnemy: {
+    bossName: string;
+    gangName: string;
+    heatSummary: string;
+  } | null;
+  marketDesk: {
+    prohibitionNote: string;
+    turfNotes: string[];
+  };
 }
 
 export interface AuditRecord {

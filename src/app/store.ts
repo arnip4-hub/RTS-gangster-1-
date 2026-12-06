@@ -135,6 +135,7 @@ export type OrganizerSheet =
 export type PickMode =
   | null
   | { kind: 'order' }
+  | { kind: 'driveBy'; teamId: ID }
   | { kind: 'lieutenantArea'; teamId: ID }
   | { kind: 'policeArea' }
   | { kind: 'specialist' }

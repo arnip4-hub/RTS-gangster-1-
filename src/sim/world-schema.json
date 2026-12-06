@@ -451,6 +451,26 @@
               }
             ]
           }
+        },
+        "weeklyEditions": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T147"
+              }
+            ]
+          }
+        },
+        "turfSnapshot": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T153"
+              }
+            ]
+          }
         }
       }
     },
@@ -6387,6 +6407,16 @@
               }
             ]
           }
+        },
+        "driveByLurkUntil": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -9219,6 +9249,210 @@
                 "literal": "expired"
               }
             ]
+          }
+        }
+      }
+    },
+    "T147": {
+      "array": {
+        "ref": "T148"
+      }
+    },
+    "T148": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "editionNumber": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "dateLabel": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "bannerHeadline": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "leadDeck": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "leadBody": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "leadPhotoSection": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "charity"
+              },
+              {
+                "literal": "business"
+              },
+              {
+                "literal": "front"
+              },
+              {
+                "literal": "law"
+              },
+              {
+                "literal": "crime"
+              },
+              {
+                "literal": "deaths"
+              },
+              {
+                "literal": "politics"
+              },
+              {
+                "literal": "city"
+              }
+            ]
+          }
+        },
+        "crimeBeat": {
+          "optional": false,
+          "shape": {
+            "ref": "T149"
+          }
+        },
+        "obituaries": {
+          "optional": false,
+          "shape": {
+            "ref": "T24"
+          }
+        },
+        "publicEnemy": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "ref": "T151"
+              }
+            ]
+          }
+        },
+        "marketDesk": {
+          "optional": false,
+          "shape": {
+            "ref": "T152"
+          }
+        }
+      }
+    },
+    "T149": {
+      "array": {
+        "ref": "T150"
+      }
+    },
+    "T150": {
+      "object": {
+        "category": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "civic"
+              },
+              {
+                "literal": "crime"
+              },
+              {
+                "literal": "court"
+              }
+            ]
+          }
+        },
+        "headline": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "T151": {
+      "object": {
+        "bossName": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "gangName": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "heatSummary": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "T152": {
+      "object": {
+        "prohibitionNote": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "turfNotes": {
+          "optional": false,
+          "shape": {
+            "ref": "T24"
+          }
+        }
+      }
+    },
+    "T153": {
+      "object": {},
+      "values": {
+        "ref": "T154"
+      }
+    },
+    "T154": {
+      "object": {
+        "storefronts": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "rackets": {
+          "optional": false,
+          "shape": {
+            "type": "number"
           }
         }
       }

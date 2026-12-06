@@ -75,6 +75,7 @@ export function finishOrder(w: WorldState, order: Order, failReason: string | nu
   delete order.dispatchWaitReason;
   delete order.ambushTargetId;
   delete order.targetPaid;
+  delete order.driveByLurkUntil;
   if (failReason) {
     reportToGang(w, order.gangId, 'failed', `${partly ? 'Order cut short' : 'Order failed'}: ${ORDERS[order.type].name} — ${failReason}`);
   }

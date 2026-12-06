@@ -1,6 +1,7 @@
 import { act, useGame } from '../app/store';
 import type { PickResult } from '../render/scene';
-import { BUY_REACH_BLOCKS, CENTRE_LOT_NEEDS_FRONT, allocateBlocks, issueStreetOrder, nearTerritory } from '../sim/api';
+import { BUY_REACH_BLOCKS, CENTRE_LOT_NEEDS_FRONT, allocateBlocks, issueOrder, issueStreetOrder, nearTerritory } from '../sim/api';
+import { crewDriveBySeatCapacity } from '../sim/orderStaffing';
 import { centreLotNeedsFront, purchasablePremisesType, siteBuilding } from '../sim/premises';
 import { ORDERS } from '../sim/constants';
 import { VIEW_ZOOM } from '../render/viewModes';
@@ -116,6 +117,22 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
   // ---- picking targets for a job card
   if (mode?.kind === 'order' && state.jobCard) {
     const def = ORDERS[state.jobCard.type];
+    if (state.jobCard.type === 'driveBy') {
+      if (hit.personId != null) {
+        const person = s.world.people[hit.personId];
+        if (person && selectableOrderPerson(s.world, s.playerGang.id, 'driveBy', person)) {
+          state.updateJobCard({ personId: person.id, buildingIds: [] });
+          if (onMap) state.updateJobCard({ pos: hit.point });
+          return;
+        }
+      }
+      if (hit.buildingId != null && s.world.buildings[hit.buildingId] &&
+        selectableOrderSite(s.world, s.playerGang.id, state.jobCard, s.world.buildings[hit.buildingId])) {
+        state.updateJobCard({ buildingIds: [hit.buildingId], personId: null });
+        if (onMap) state.updateJobCard({ pos: hit.point });
+        return;
+      }
+    }
     switch (def.target) {
       case 'person': {
         const site = hit.buildingId != null ? s.world.buildings[hit.buildingId] : null;
@@ -183,6 +200,53 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
   // ---- the lawyer's tour: blocks toggle in and out
   if (mode?.kind === 'policeArea') {
     if (hit.blockId != null) state.togglePoliceAreaBlock(hit.blockId);
+    return;
+  }
+
+  // ---- direct live RTS Drive-By target pick (building OR outdoor rival person)
+  if (mode?.kind === 'driveBy') {
+    const team = s.world.teams[mode.teamId];
+    if (!team) {
+      state.setPickMode(null);
+      state.notify('That crew is no longer available.');
+      return;
+    }
+    const manpower = Math.max(
+      1,
+      Math.min(4, crewDriveBySeatCapacity(team), team.memberIds.length + 1),
+    );
+    if (hit.personId != null) {
+      const target = s.world.people[hit.personId];
+      if (!target || !selectableOrderPerson(s.world, s.playerGang.id, 'driveBy', target)) {
+        state.notify({ ok: false, error: 'Click an active rival character or rival building for a Drive-By.' });
+        return;
+      }
+      const res = act((sim) =>
+        issueOrder(sim.world, sim.playerGang.id, {
+          teamId: mode.teamId,
+          type: 'driveBy',
+          personId: target.id,
+          opts: { manpower },
+        }),
+      );
+      if (res?.ok) state.setPickMode(null);
+      if (res) state.notify(res);
+      return;
+    }
+    if (hit.buildingId != null) {
+      const res = act((sim) =>
+        issueOrder(sim.world, sim.playerGang.id, {
+          teamId: mode.teamId,
+          type: 'driveBy',
+          buildingIds: [hit.buildingId!],
+          opts: { manpower },
+        }),
+      );
+      if (res?.ok) state.setPickMode(null);
+      if (res) state.notify(res);
+      return;
+    }
+    state.notify('Click a rival storefront or an outdoor rival target for the Drive-By.');
     return;
   }
 

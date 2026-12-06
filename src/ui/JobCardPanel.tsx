@@ -54,6 +54,11 @@ export function JobCardPanel() {
   const person = jc.personId != null ? w.people[jc.personId] : null;
 
   const prompt = (() => {
+    if (jc.type === 'driveBy') {
+      if (person) return `Street Drive-By Target: ${person.name}`;
+      if (jc.buildingIds.length) return `Storefront Target: ${buildingName(w, jc.buildingIds[0])}`;
+      return 'Click a rival storefront OR an outdoor rival character on the map or Clipboard.';
+    }
     switch (def.target) {
       case 'person':
         return person ? `Target: ${person.name}` : 'Click their highlighted building, or choose a person from the Clipboard.';
@@ -110,6 +115,10 @@ export function JobCardPanel() {
     if (!team || staffing?.reason || driveByIssue) return false;
     if (shortBy > 0) return false;
     if(jc.type==='export'&&!team?.vehicles.truck)return false;
+    if (jc.type === 'driveBy') {
+      if (person != null) return selectableOrderPerson(w, gang.id, 'driveBy', person);
+      return !!land && selectableOrderSite(w, gang.id, jc, land);
+    }
     if (def.target === 'person') return person != null && selectableOrderPerson(w, gang.id, jc.type, person);
     if (def.target === 'building') return !!land && selectableOrderSite(w, gang.id, jc, land) &&
       (jc.type !== 'setUpBusiness' || !!chosenType && (!isCentreLot || !!chosenFront) &&

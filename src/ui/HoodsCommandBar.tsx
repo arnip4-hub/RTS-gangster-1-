@@ -4,6 +4,7 @@ import { VEHICLES, WEAPONS } from '../sim/constants';
 import { Icon } from './common';
 import { act, useGame } from '../app/store';
 import { clearStreetOrder, returnToBase } from '../sim/api';
+import { crewCanDriveBy } from '../sim/orderStaffing';
 import type { Person } from '../sim/types';
 import { openLiveBook } from './weekQuickNavigation';
 import { VIEW_ZOOM } from '../render/viewModes';
@@ -73,6 +74,13 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   const single = ownSelected.length === 1 ? ownSelected[0] : null;
   const singleCar = single?.vehicleKey ? w.vehicleFleet?.[single.vehicleKey] : undefined;
   const singleWeapon = single ? loadout.get(single.id) : undefined;
+  const driveByTeam =
+    (team && crewCanDriveBy(team) ? team : null) ??
+    (single?.teamId != null && w.teams[single.teamId] && crewCanDriveBy(w.teams[single.teamId])
+      ? w.teams[single.teamId]
+      : null) ??
+    gang.teamIds.map((id) => w.teams[id]).find((t) => !!t && crewCanDriveBy(t)) ??
+    null;
 
   const showGroup = (key: string) => {
     setGroup(key); setPage(0); setAnchor(null);
@@ -186,6 +194,32 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
                   kind === 'tail' ? 'Follow a person selected on the street' :
                   kind === 'enterBuilding' ? 'Enter a gang-owned building and stay until given another command' :
                   kind === 'goTo' ? 'Move selected people to a location' : `${label} a selected target`}>{label}</button>)}
+            {driveByTeam && (
+              <button
+                type="button"
+                className="hood-action"
+                aria-pressed={activePick?.kind === 'driveBy'}
+                onClick={() => {
+                  if (activePick?.kind === 'driveBy') {
+                    game().setPickMode(null);
+                    return;
+                  }
+                  if (weekPlanOpen) {
+                    game().setWeekPlanOpen(false);
+                    cameraApi.ref?.setZoom(VIEW_ZOOM.roof);
+                  }
+                  game().setPickMode({ kind: 'driveBy', teamId: driveByTeam.id });
+                  game().notify(`Click a rival building or outdoor rival target for ${driveByTeam.name}'s Drive-By.`);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  game().setPickMode(null);
+                }}
+                title="Sweep past a rival storefront OR gun down an outdoor rival target from a car without stepping onto the sidewalk"
+              >
+                Drive-By
+              </button>
+            )}
             <button className="hood-action" onClick={() => openPanel('vehicles')}>Vehicle</button>
             <button className="hood-action hood-action-retreat" disabled={!movable.length} onClick={flee}
               title="Break off assignments and retreat to the nearest gang office">Flee / HQ</button>

@@ -67,6 +67,7 @@ export function buildingActions(w: WorldState, gangId: ID, buildingId: ID, selec
     ['assault', 'Assault proprietor', 'crime'],
     ['kidnap', 'Kidnap proprietor', 'crime'],
     ['kill', 'Kill proprietor', 'crime'],
+    ...(driveByEligible ? ([['driveBy', 'Drive-by proprietor', 'crime']] as const) : []),
   ] as const) {
     if (selectableOrderPerson(w, gangId, type, shopkeeper))
       actions.push({ type, label, group, personId: shopkeeper.id });

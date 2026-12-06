@@ -40,6 +40,7 @@ import { dispatchFbi, normalizeFbiInvestigations, tickFbi, weeklyFbi } from './s
 import { tickLaw, weeklyLaw } from './systems/law';
 import { tickPrison } from './prison';
 import { dailyNews } from './systems/news';
+import { publishWeeklyChronicleEdition } from './newspaper';
 import { territoryGoodwill, weeklyOpinion } from './systems/opinion';
 import { weeklyPolitics } from './systems/politics';
 import { replenishRecruitPool } from './recruitPool';
@@ -199,6 +200,9 @@ export class Sim {
     }
     w.messages = [];
     w.weekLog = [];
+    if (!w.weeklyEditions?.length) {
+      publishWeeklyChronicleEdition(w, w.week, w.week);
+    }
     this.accumulator = 0;
     for (const gang of Object.values(w.gangs)) {
       const report = currentFinances(w, gang);
@@ -514,6 +518,7 @@ export class Sim {
           if (job.week === w.week - 1 && job.type !== 'investigateCrime' && ['queued', 'travelling', 'working'].includes(job.state)) job.week = w.week;
         w.weekLog = [];
         w.messages = [];
+        publishWeeklyChronicleEdition(w, oldWeek, w.week);
         beginSpecialistJobs(w);
         break;
       }

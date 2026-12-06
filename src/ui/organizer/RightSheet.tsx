@@ -728,7 +728,7 @@ function ClipboardSheet() {
   const w = sim.world;
   const gang = sim.playerGang;
   const def = jobCard ? ORDERS[jobCard.type] : null;
-  const pickingPerson = !!jobCard && def?.target === 'person';
+  const pickingPerson = !!jobCard && (def?.target === 'person' || jobCard.type === 'driveBy');
   const pickingSite = !!jobCard && (def?.target === 'building' || def?.target === 'area');
   const selected = new Set(jobCard ? selectedOrderSites(w, gang.id, jobCard) : []);
   const eligiblePerson = (p: Person) => !pickingPerson || selectableOrderPerson(w, gang.id, jobCard!.type, p);

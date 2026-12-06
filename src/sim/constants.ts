@@ -428,7 +428,7 @@ export const ORDERS: Record<OrderType, OrderDef> = {
     maxManpower: 4,
     group: 'violent',
     name: 'Drive-By Shooting',
-    desc: 'Sweep past a rival storefront or venue in a car, rake the facade with gunfire to terrify customers for five days (-42% revenue) and hit outside guards, then speed away.',
+    desc: 'Sweep past a rival storefront OR an outdoor target in a car without stepping onto the pavement — raking a venue to terrify customers for five days (-42% revenue) or cutting down a street target and nearby crewmates, then speeding away.',
     minutesPerTarget: 15,
     target: 'building',
     skills: ['firearms', 'driving'],

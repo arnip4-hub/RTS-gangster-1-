@@ -14,6 +14,7 @@ import {
 import { hasActiveTruce, truceRemainingMinutes } from '../src/sim/ai/diplomacyWarfare';
 import { estimateOwnedBuildingWeeklyProfit } from '../src/sim/ai/cfo';
 import { campaignMinute } from '../src/sim/calendar';
+import { getChronicleEditions, publishWeeklyChronicleEdition } from '../src/sim/newspaper';
 import { placeInPrison, weeklyOmertaAndInformants } from '../src/sim/prison';
 import { Rng } from '../src/sim/rng';
 import { validateSaveWorld } from '../src/sim/saveSchema';
@@ -315,5 +316,183 @@ describe('Batch A — Omertà & State\'s Witnesses, Tommy-Gun Drive-Bys, and Sit
     expect(restoredAfter.playerGang.sitDownBetrayer).toBe(true);
     expect(restoredAfter.playerGang.underworldInfamy).toBe(100);
     expect(canHoldSitDown(restoredAfter.world, player.id, aiC.id).ok).toBe(false);
+  });
+
+  it('executes Mode B Street Drive-By hits from inside a car with collateral suppression, and lurks/aborts cleanly if the target stays indoors', () => {
+    const sim = createBatchASim(8104, 10);
+    const w = sim.world;
+    const player = sim.playerGang;
+    const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
+
+    clearGangOrders(sim, player.id);
+    clearGangOrders(sim, rival.id);
+
+    const team = w.teams[player.teamIds[0]!]!;
+    team.vehicles.speedster = 1;
+    team.weapons.tommy = 2;
+    for (const pid of [team.lieutenantId, ...team.memberIds]) {
+      const p = w.people[pid];
+      if (!p) continue;
+      p.skills.firearms = 5;
+      p.skills.driving = 5;
+    }
+
+    const rivalTeam = w.teams[rival.teamIds[0]!]!;
+    const rivalLt = w.people[rivalTeam.lieutenantId]!;
+    const rivalMate = w.people[rivalTeam.memberIds[0] ?? rival.poolIds[0]!]!;
+
+    // 1. Indoor lurk & clean abort test: put `rivalLt` inside a known rival office and keep him indoors!
+    const rivalHq = allBuildings(w).find((b) => b.ownerGangId === rival.id && b.isHQ)!;
+    rivalHq.knowledge[player.id] = 3;
+    if (!player.knownPeople.includes(rivalLt.id)) player.knownPeople.push(rivalLt.id);
+    rivalLt.buildingId = rivalHq.id;
+    rivalLt.pos = { ...w.lots[rivalHq.lotId].center };
+    rivalLt.dest = null;
+    rivalLt.path = [];
+
+    const indoorRes = issueOrder(w, player.id, {
+      teamId: team.id,
+      type: 'driveBy',
+      personId: rivalLt.id,
+      opts: { manpower: 2 },
+    });
+    expect(indoorRes.ok).toBe(true);
+    const indoorOrder = w.orders[team.orderIds.at(-1)!]!;
+
+    for (let step = 0; step < 180 && indoorOrder.state !== 'done' && indoorOrder.state !== 'failed'; step++) {
+      // Keep `rivalLt` strictly indoors so the hit car must lurk and then break off cleanly!
+      rivalLt.buildingId = rivalHq.id;
+      rivalLt.dest = null;
+      rivalLt.path = [];
+      sim.advance(1, 1);
+      for (const aid of indoorOrder.assignedIds) {
+        // Shooters never disembark onto foot or enter the building while lurking!
+        expect(w.people[aid]!.buildingId).toBeNull();
+      }
+    }
+    expect(indoorOrder.state).toBe('failed');
+    expect(indoorOrder.failReason).toContain('stayed indoors');
+    expect(rivalLt.status).toBe('active');
+
+    // Let crew finish returning or reset order slot cleanly for outdoor street intercept test:
+    for (let step = 0; step < 60; step++) sim.advance(1, 1);
+
+    // 2. Outdoor street intercept with adjacent crewmate collateral damage:
+    const playerHq = allBuildings(w).find((b) => b.ownerGangId === player.id && b.isHQ)!;
+    const hqCenter = w.lots[playerHq.lotId].center;
+    rivalLt.buildingId = null;
+    rivalLt.pos = { x: hqCenter.x + 28, y: hqCenter.y };
+    rivalLt.dest = null;
+    rivalLt.path = [];
+    rivalLt.hp = 85;
+
+    rivalMate.buildingId = null;
+    rivalMate.status = 'active';
+    rivalMate.pos = { x: rivalLt.pos.x + 3, y: rivalLt.pos.y };
+    rivalMate.dest = null;
+    rivalMate.path = [];
+
+    const streetRes = issueOrder(w, player.id, {
+      teamId: team.id,
+      type: 'driveBy',
+      personId: rivalLt.id,
+      opts: { manpower: 2 },
+    });
+    expect(streetRes.ok).toBe(true);
+    const streetOrder = w.orders[team.orderIds.at(-1)!]!;
+
+    let sawInVehicleVolley = false;
+    for (let step = 0; step < 180 && streetOrder.state !== 'done' && streetOrder.state !== 'failed'; step++) {
+      // Hold rivalLt & rivalMate standing outdoors on the street near player turf
+      if (rivalLt.status === 'active') {
+        rivalLt.buildingId = null;
+        rivalLt.dest = null;
+        rivalLt.path = [];
+      }
+      if (rivalMate.status === 'active') {
+        rivalMate.buildingId = null;
+        rivalMate.pos = { x: rivalLt.pos.x + 3, y: rivalLt.pos.y };
+        rivalMate.dest = null;
+        rivalMate.path = [];
+      }
+      sim.advance(1, 1);
+      if (streetOrder.state === 'executing') {
+        for (const aid of streetOrder.assignedIds) {
+          expect(w.people[aid]!.inVehicle).toBe(true);
+        }
+        sawInVehicleVolley = true;
+      }
+    }
+
+    expect(sawInVehicleVolley).toBe(true);
+    expect(streetOrder.state).toBe('done');
+    expect(rivalLt.status === 'dead' || rivalLt.status === 'beaten' || rivalLt.hp < 85).toBe(true);
+    expect((rivalMate.underFireUntil ?? 0) > 0 || rivalMate.hp < 100 || rivalMate.status !== 'active').toBe(true);
+    expect(w.crimes.some((c) => c.kind === 'driveBy' && c.victimId === rivalLt.id)).toBe(true);
+    expect(() => validateSaveWorld(w)).not.toThrow();
+  });
+
+  it('publishes pure-Prohibition City Chronicle broadsheet editions without leaking secret centre-lot rackets and round-trips through Sim.fromSave', () => {
+    const sim = createBatchASim(8105, 10);
+    const w = sim.world;
+    const player = sim.playerGang;
+    const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
+
+    // Give rival a secret undiscovered centre-lot speakeasy -> must NEVER leak in Chronicle!
+    const secretSite = Object.values(w.buildings).find(
+      (b) => w.lots[b.lotId]?.index === CENTRE_LOT && b.cls === 'empty' && b.ownerGangId == null,
+    )!;
+    secretSite.ownerGangId = rival.id;
+    secretSite.typeId = 'speakeasy';
+    secretSite.cls = 'illegal';
+    secretSite.state = 'trading';
+    secretSite.discovered = false;
+
+    // Slay rival Lieutenant in a street drive-by & boost public infamy
+    const rivalLt = w.people[w.teams[rival.teamIds[0]!]!.lieutenantId]!;
+    rivalLt.status = 'dead';
+    rivalLt.diedWeek = 1;
+    rival.underworldInfamy = 70;
+    rival.sitDownBetrayer = true;
+
+    w.crimes.push({
+      id: w.sequences.crime++,
+      kind: 'driveBy',
+      perpetratorId: player.bossId,
+      gangId: player.id,
+      buildingId: null,
+      victimId: rivalLt.id,
+      week: 1,
+      reported: true,
+      witnesses: [],
+      arrestRisk: 0.4,
+    });
+
+    const ed2 = publishWeeklyChronicleEdition(w, 1, 2);
+    expect(ed2.editionNumber).toBe(2);
+    expect(ed2.bannerHeadline).toContain('DRIVE-BY VOLLEY MOWS DOWN');
+    expect(ed2.bannerHeadline).toContain(rivalLt.name.toUpperCase());
+    expect(ed2.obituaries.some((o) => o.includes(rivalLt.name))).toBe(true);
+    expect(ed2.publicEnemy).not.toBeNull();
+    expect(ed2.publicEnemy!.gangName).toBe(rival.name);
+    expect(ed2.marketDesk.prohibitionNote).toContain('Volstead Enforcement');
+
+    // Secret undiscovered speakeasy is never named or counted in public turf notes!
+    const fullText = JSON.stringify(ed2);
+    expect(fullText).not.toContain('Speakeasy');
+
+    // Bounded archive cap (max 8 editions) + valid save round-trip
+    for (let wk = 3; wk <= 12; wk++) {
+      w.week = wk;
+      publishWeeklyChronicleEdition(w, wk - 1, wk);
+    }
+    const archive = getChronicleEditions(w);
+    expect(archive.length).toBe(8);
+    expect(archive[0]!.week).toBe(5);
+    expect(archive[7]!.week).toBe(12);
+
+    expect(() => validateSaveWorld(w)).not.toThrow();
+    const restored = Sim.fromSave(snapshotWorld(sim));
+    expect(restored.world.weeklyEditions?.length).toBe(8);
   });
 });

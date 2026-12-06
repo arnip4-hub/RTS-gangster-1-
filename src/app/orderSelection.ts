@@ -21,7 +21,8 @@ export function selectableOrderSite(w: WorldState, gangId: ID, card: Pick<JobCar
 }
 
 export function selectableOrderPerson(w: WorldState, gangId: ID, type: OrderType, p: Person): boolean {
-  if (ORDERS[type].target !== 'person' || ['dead', 'jailed', 'kidnapped'].includes(p.status)) return false;
+  if ((ORDERS[type].target !== 'person' && type !== 'driveBy') || ['dead', 'jailed', 'kidnapped'].includes(p.status)) return false;
+  if (type === 'driveBy' && p.gangId === gangId) return false;
   if (type === 'kidnap' && !kidnappableBy(p, gangId)) return false;
   if (type === 'pressureWitness' && !Object.values(w.cases).some(c => c.gangId === gangId &&
     ['awaiting', 'onTrial'].includes(c.status) && c.knowsWitnesses && c.witnessIds.includes(p.id) &&

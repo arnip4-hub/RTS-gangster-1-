@@ -999,7 +999,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
           o.gangId === gang.id &&
           !o.isStreetOrder &&
           openOrder(o.state) &&
-          o.type === 'kill' &&
+          (o.type === 'kill' || o.type === 'driveBy') &&
           o.targetPersonId === quarry.id,
       );
       if (alreadyHunted) continue;
@@ -1007,6 +1007,23 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       const blkId = blockAtPos(w, anchorPos) ?? homeOffice?.blockId ?? 0;
       const feudBonus = v.reason === 'killedLieutenant' ? 52 : 34;
       const needsHunt = mapPos == null && !streetSpotted;
+      if (
+        anyCrewCanDriveBy &&
+        (doctrine === 'enforcer' || doctrine === 'bootlegger') &&
+        quarry.buildingId == null
+      ) {
+        jobs.push({
+          input: {
+            teamId: -1,
+            type: 'driveBy',
+            personId: quarry.id,
+            opts: { manpower: Math.min(3, maxCrewSize) },
+            ...(needsHunt ? { forceHunt: true } : {}),
+          },
+          blockId: blkId,
+          base: 148 + feudBonus + (anyCrewHasTommy ? 20 : 8) + (needsHunt ? 0 : 18),
+        });
+      }
       jobs.push({
         input: {
           teamId: -1,
@@ -1043,6 +1060,17 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
         (doctrine === 'syndicate' ? 14 : 0) +
         vendettaBoost +
         hijackerHuntBoost;
+      if (
+        anyCrewCanDriveBy &&
+        (doctrine === 'enforcer' || doctrine === 'bootlegger') &&
+        (target.role === 'lieutenant' || vendettaBoost > 0)
+      ) {
+        jobs.push({
+          input: { teamId: -1, type: 'driveBy', personId: target.id, opts: { manpower: 2 } },
+          blockId: blkId,
+          base: 112 + aggBoost + (target.role === 'lieutenant' ? 24 : 8) + (anyCrewHasTommy ? 18 : 6),
+        });
+      }
       jobs.push({
         input: { teamId: -1, type: 'kill', personId: target.id, opts: { manpower: 2 } },
         blockId: blkId, base: 102 + aggBoost,

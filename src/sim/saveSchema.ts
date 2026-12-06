@@ -535,6 +535,8 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid order crew count.');
     if (o.refusals?.some(r => !Number.isSafeInteger(r.line) || r.line < 0 || r.line >= o.results.length || !w.buildings[r.buildingId]))
       throw Error('Save has an invalid order refusal.');
+    if (o.driveByLurkUntil != null && (!Number.isFinite(o.driveByLurkUntil) || o.driveByLurkUntil < 0))
+      throw Error('Save has an invalid drive-by lurk deadline.');
   }
   for (const o of Object.values(w.orders)) {
     if (!w.teams[o.teamId] || !w.gangs[o.gangId]) throw Error('Save has an order for a missing crew.');
@@ -615,6 +617,27 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
   for (const records of [w.messages, w.crimes]) {
     if (records.some(r => !Number.isSafeInteger(r.id) || r.id < 1) || new Set(records.map(r => r.id)).size !== records.length)
       throw Error('Save has invalid or repeated event IDs.');
+  }
+  if (w.weeklyEditions != null) {
+    if (!Array.isArray(w.weeklyEditions) || w.weeklyEditions.length > 8) {
+      throw Error('Save has an oversized or invalid Chronicle archive.');
+    }
+    for (const ed of w.weeklyEditions) {
+      if (!Number.isInteger(ed.week) || ed.week < 1 || ed.week > w.week + 1 ||
+        !Number.isInteger(ed.editionNumber) || ed.editionNumber < 1 ||
+        !ed.bannerHeadline || !ed.leadBody || !Array.isArray(ed.crimeBeat) || !Array.isArray(ed.obituaries) ||
+        !Array.isArray(ed.marketDesk?.turfNotes)) {
+        throw Error('Save has an invalid Chronicle edition.');
+      }
+    }
+  }
+  if (w.turfSnapshot != null) {
+    for (const [id, counts] of Object.entries(w.turfSnapshot)) {
+      if (!w.gangs[Number(id)] || !Number.isSafeInteger(counts.storefronts) || counts.storefronts < 0 ||
+        !Number.isSafeInteger(counts.rackets) || counts.rackets < 0) {
+        throw Error('Save has an invalid Chronicle turf snapshot.');
+      }
+    }
   }
   if (w.phase === 'gameOver' && !w.outcome) throw Error('Finished save is missing its outcome.');
   validateLawReferences(w);
