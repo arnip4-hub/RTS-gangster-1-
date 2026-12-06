@@ -34,7 +34,9 @@ export interface SceneCameraHost {
   picks: InstancePool;
   signs: InstancePool;
   awnings: InstancePool;
+  awningStripes?: InstancePool;
   hydrants: InstancePool;
+  trashCans?: InstancePool;
   trees: InstancePool;
   treeModels?: SculptTrees;
   fireEscapes: InstancePool;
@@ -94,11 +96,14 @@ export function updateSceneCamera(host: SceneCameraHost): void {
   cam.bottom = -s;
   cam.updateProjectionMatrix();
 
+  const streetDetail = host.zoom > 0.42;
   const near = host.zoom > 0.95;
   const close = host.zoom > 1.6;
-  host.signs.mesh.visible = near;
-  host.awnings.mesh.visible = near;
-  host.hydrants.mesh.visible = near;
+  host.signs.mesh.visible = streetDetail;
+  host.awnings.mesh.visible = streetDetail;
+  if (host.awningStripes) host.awningStripes.mesh.visible = streetDetail;
+  host.hydrants.mesh.visible = streetDetail;
+  if (host.trashCans) host.trashCans.mesh.visible = streetDetail;
   host.trees.mesh.visible = host.zoom > 0.7;
   if (host.treeModels) host.treeModels.group.visible = host.zoom > 0.7;
   host.fireEscapes.mesh.visible = near;

@@ -191,6 +191,7 @@ export class CityRenderer implements
   signs!: InstancePool;
   banners!: InstancePool;
   awnings!: InstancePool;
+  awningStripes!: InstancePool;
   marquees!: InstancePool;
   bladeSigns!: InstancePool;
   pilasters!: InstancePool;

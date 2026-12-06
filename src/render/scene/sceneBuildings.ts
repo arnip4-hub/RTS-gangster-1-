@@ -39,6 +39,7 @@ import { FireDamageDecor } from '../fireDamageDecor';
 import { fireEscapeLevels } from '../fireEscapeLayout';
 import {
   awningGeometry,
+  awningStripeGeometry,
   bulkheadGeometry,
   chimneyGeometry,
   columnGeometry,
@@ -143,6 +144,7 @@ export interface SceneBuildingsHost {
   signs: InstancePool;
   banners: InstancePool;
   awnings: InstancePool;
+  awningStripes?: InstancePool;
   marquees: InstancePool;
   bladeSigns: InstancePool;
   pilasters: InstancePool;
@@ -366,7 +368,9 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
 
   const awnMat = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide, vertexColors: true });
   host.awnMat = awnMat;
-  host.awnings = new InstancePool(awningGeometry(), awnMat, nB, { color: true, castShadow: true });
+  host.awnings = new InstancePool(awningGeometry(), awnMat, nB * 2, { color: true, castShadow: true });
+  const awnStripeMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide, vertexColors: true });
+  host.awningStripes = new InstancePool(awningStripeGeometry(), awnStripeMat, nB * 2, { castShadow: false, receiveShadow: true });
   const marqueeGeo = new THREE.BoxGeometry(1, 0.18, 0.6);
   const bladeGeo = new THREE.BoxGeometry(0.12, 1.2, 0.35);
   const pilasterGeo = new THREE.BoxGeometry(0.22, 1, 0.18);
@@ -428,7 +432,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     host.plinthBase,
     host.signs,
     host.banners,
-    host.awnings, host.marquees, host.bladeSigns, host.pilasters, host.stoops, host.skylights,
+    host.awnings, host.awningStripes, host.marquees, host.bladeSigns, host.pilasters, host.stoops, host.skylights,
     host.fireEscapes,
     host.sawteeth,
     host.smokestacks,
@@ -470,8 +474,8 @@ export function buildSceneStreet(host: SceneBuildingsHost): void {
   host.lamps = new InstancePool(lampPostGeometry(), ironMat, nBlocks * 5, { castShadow: true });
   host.lampGlow = new InstancePool(lampGlowGeometry(), host.glowMat, nBlocks * 5, {});
   const propMat = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true });
-  host.hydrants = new InstancePool(hydrantGeometry(), propMat, nBlocks * 2, { castShadow: true });
-  host.trashCans = new InstancePool(trashCanGeometry(), propMat, nBlocks * 2, { castShadow: true });
+  host.hydrants = new InstancePool(hydrantGeometry(), propMat, nBlocks * 4, { castShadow: true });
+  host.trashCans = new InstancePool(trashCanGeometry(), propMat, nBlocks * 10, { castShadow: true });
   host.trees = new InstancePool(treeGeometry(), propMat, nBlocks * 3, { castShadow: true });
 
   for (const p of [host.lamps, host.lampGlow, host.hydrants, host.trashCans, host.trees]) host.scene.add(p.mesh);
@@ -854,31 +858,57 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         host.signs.push(host.dummy.matrix, undefined, host.uvScratch);
       }
 
-      if (prof.awning && !frontCut && !fireStage) {
-        const awningFront = frontOf(m0, 0.56);
-        const [ax, az] = local(awningFront.x, awningFront.z);
-        host.dummy.position.set(ax, KERB_H + Math.max(1.9, bh - 1.3), az);
-        host.dummy.rotation.set(0, yaw, 0);
-        host.dummy.scale.set(Math.min(4.8, m0.w * 0.48), 0.75, 1.25);
-        host.dummy.updateMatrix();
-        const aw = rpickColor(b.id, 51);
-        host.awnings.push(host.dummy.matrix, aw);
-      }
-
+      let hasMarquee = false;
+      const style = storefrontStyle(b.typeId, b.id);
       if (!frontCut && !fireStage && !prof.ruin) {
-        const style = storefrontStyle(b.typeId, b.id);
         if (prof.base === 'shop' && style === 'nightlifeLobby' && r01(b.id, 44) < 0.7 && host.marquees) {
           const mf = frontOf(m0, 0.7);
           const [mx, mz] = local(mf.x, mf.z);
           host.dummy.position.set(mx, KERB_H + Math.min(bh - 0.95, m0.h - 0.3), mz);
+          host.dummy.rotation.set(0, yaw, 0);
           host.dummy.scale.set(Math.min(5, m0.w * 0.6), 1, 1);
           host.dummy.updateMatrix();
           host.marquees.push(host.dummy.matrix);
+          hasMarquee = true;
+        }
+        if (
+          prof.base === 'shop' &&
+          prof.awning &&
+          !hasMarquee &&
+          style !== 'financialStone' &&
+          style !== 'fireEngineBay' &&
+          style !== 'serviceBay' &&
+          style !== 'hotelCanopy'
+        ) {
+          const awningFront = frontOf(m0, 0.045);
+          const hingeY = KERB_H + (tile != null ? Math.max(2.55, bh - 0.68) : Math.max(2.65, bh - 0.42));
+          const aw = rpickColor(b.id, 51);
+          if (m0.w >= 9.8) {
+            const bayWidth = m0.w * 0.39;
+            for (const baySide of [-1, 1] as const) {
+              const [ax, az] = local(awningFront.x + baySide * (m0.w * 0.25), awningFront.z);
+              host.dummy.position.set(ax, hingeY, az);
+              host.dummy.rotation.set(0, yaw, 0);
+              host.dummy.scale.set(bayWidth, 0.85, 1.25);
+              host.dummy.updateMatrix();
+              host.awnings.push(host.dummy.matrix, aw);
+              host.awningStripes?.push(host.dummy.matrix);
+            }
+          } else {
+            const [ax, az] = local(awningFront.x, awningFront.z);
+            host.dummy.position.set(ax, hingeY, az);
+            host.dummy.rotation.set(0, yaw, 0);
+            host.dummy.scale.set(Math.min(7.6, m0.w * 0.82), 0.85, 1.25);
+            host.dummy.updateMatrix();
+            host.awnings.push(host.dummy.matrix, aw);
+            host.awningStripes?.push(host.dummy.matrix);
+          }
         }
         if (prof.base === 'shop' && (style === 'classicDisplay' || style === 'artDecoGlazed' || style === 'nightlifeLobby') && r01(b.id, 45) < 0.5 && host.bladeSigns) {
           const bf = frontOf(m0, 0.15);
           const [bx2, bz2] = local(bf.x, bf.z);
           host.dummy.position.set(bx2, KERB_H + Math.min(bh - 0.7, m0.h - 0.7), bz2);
+          host.dummy.rotation.set(0, yaw, 0);
           host.dummy.scale.set(1, 1, 1);
           host.dummy.updateMatrix();
           host.bladeSigns.push(host.dummy.matrix);
@@ -888,6 +918,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             const pf = frontOf(m0, 0.06);
             const [px2, pz2] = local(pf.x + side * (m0.w * 0.5 - 0.11), pf.z);
             host.dummy.position.set(px2, KERB_H + bh * 0.5, pz2);
+            host.dummy.rotation.set(0, yaw, 0);
             host.dummy.scale.set(1, bh, 1);
             host.dummy.updateMatrix();
             host.tintScratch.copy(host.colorScratch).multiply(STONE);
@@ -898,6 +929,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           const sf = frontOf(m0, 0.2);
           const [sx2, sz2] = local(sf.x, sf.z);
           host.dummy.position.set(sx2, KERB_H, sz2);
+          host.dummy.rotation.set(0, yaw, 0);
           host.dummy.scale.set(1, 1, 1);
           host.dummy.updateMatrix();
           host.stoops.push(host.dummy.matrix);
@@ -1255,8 +1287,15 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
       host.lamps.push(host.dummy.matrix);
       host.lampGlow.push(host.dummy.matrix);
     }
+    let midLampSide = -1;
+    let midLampSign = 0;
     if (blk.district !== 'residential' || r01(blk.id, 18) < 0.32) {
-      const lampSide = rint(blk.id, 19, 4), lampAlong = (r01(blk.id, 20) < 0.5 ? -1 : 1) * BLOCK_SIZE * 0.27;
+      const lampSide = rint(blk.id, 19, 4);
+      const lampSign = r01(blk.id, 20) < 0.5 ? -1 : 1;
+      midLampSide = lampSide;
+      midLampSign = lampSign;
+      const lampSpan = lampSide < 2 ? rect.w : rect.h;
+      const lampAlong = lampSign * Math.min(BLOCK_SIZE * 0.27, Math.max(2.0, lampSpan * 0.5 - 1.8));
       const lx = lampSide < 2 ? cx + lampAlong : cx + (lampSide === 2 ? corner : -corner);
       const lz = lampSide < 2 ? cz + (lampSide === 0 ? cornerZ : -cornerZ) : cz + lampAlong;
       host.dummy.position.set(lx, KERB_H, lz);
@@ -1266,30 +1305,51 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
       host.lampGlow.push(host.dummy.matrix);
     }
 
-    const side = rint(blk.id, 21, 4);
-    const along = (r01(blk.id, 22) - 0.5) * BLOCK_SIZE * 0.6;
-    const hx = side < 2 ? cx + along : cx + (side === 2 ? corner : -corner);
-    const hz = side < 2 ? cz + (side === 0 ? cornerZ : -cornerZ) : cz + along;
-    host.dummy.position.set(hx, KERB_H, hz);
-    host.dummy.rotation.set(0, r01(blk.id, 23) * Math.PI, 0);
-    host.dummy.updateMatrix();
-    host.hydrants.push(host.dummy.matrix);
-
-    const canCount = blk.district === 'industrial' || blk.district === 'commercial'
-      ? 1 + rint(blk.id, 64, 2)
-      : r01(blk.id, 64) < 0.55
-        ? 1
-        : 0;
-    for (let k = 0; k < canCount; k++) {
-      const canSide = rint(blk.id, 65 + k, 4);
-      const canAlong = (r01(blk.id, 68 + k) < 0.5 ? -1 : 1) * (BLOCK_SIZE * (0.27 + r01(blk.id, 72 + k) * 0.12));
-      const inset = 1.05;
-      const bx = canSide < 2 ? cx + canAlong : cx + (canSide === 2 ? corner - inset : -corner + inset);
-      const bz = canSide < 2 ? cz + (canSide === 0 ? cornerZ - inset : -cornerZ + inset) : cz + canAlong;
-      host.dummy.position.set(bx, KERB_H, bz);
-      host.dummy.rotation.set(0, r01(blk.id, 76 + k) * Math.PI * 2, 0);
+    const baseHydrantSide = rint(blk.id, 21, 4);
+    for (let hIdx = 0; hIdx < 2; hIdx++) {
+      const side = hIdx === 0 ? baseHydrantSide : (baseHydrantSide ^ 1);
+      const spanAlong = side < 2 ? rect.w : rect.h;
+      const wallHalf = side < 2 ? rect.h / 2 : rect.w / 2;
+      const kerbHydrant = wallHalf + pave - 0.52;
+      let alongSign = r01(blk.id, 22 + hIdx * 3) < 0.5 ? -1 : 1;
+      if (side === midLampSide && alongSign === midLampSign) alongSign = -alongSign;
+      const rawAlong = spanAlong * (0.28 + r01(blk.id, 23 + hIdx * 3) * 0.10);
+      const along = alongSign * Math.min(rawAlong, Math.max(2.0, spanAlong * 0.5 - 1.8));
+      const hx = side < 2 ? cx + along : cx + (side === 2 ? kerbHydrant : -kerbHydrant);
+      const hz = side < 2 ? cz + (side === 0 ? kerbHydrant : -kerbHydrant) : cz + along;
+      host.dummy.position.set(hx, KERB_H, hz);
+      host.dummy.rotation.set(0, side < 2 ? Math.PI / 2 : 0, 0);
       host.dummy.updateMatrix();
-      host.trashCans.push(host.dummy.matrix);
+      host.hydrants.push(host.dummy.matrix);
+    }
+
+    if (blk.layout?.use !== 'park') {
+      const clusterCount = blk.district === 'civic' ? 1 : 2 + rint(blk.id, 64, 2);
+      const baseCanSide = rint(blk.id, 65, 4);
+      for (let cIdx = 0; cIdx < clusterCount; cIdx++) {
+        const canSide = (baseCanSide + cIdx) % 4;
+        const spanAlong = canSide < 2 ? rect.w : rect.h;
+        const wallHalf = canSide < 2 ? rect.h / 2 : rect.w / 2;
+        const groupSize = cIdx === clusterCount - 1 && blk.district !== 'civic'
+          ? 2 + rint(blk.id, 66 + cIdx, 2)
+          : 2;
+        const kerbPickup = cIdx === 2 || (cIdx === 1 && r01(blk.id, 71) < 0.35);
+        const crossBase = kerbPickup ? pave - 0.60 : 0.62;
+        const seamSign = r01(blk.id, 72 + cIdx) < 0.5 ? -1 : 1;
+        const baseAlong = seamSign * (spanAlong / 6) + (r01(blk.id, 76 + cIdx) - 0.5) * 0.45;
+        const maxCanAlong = Math.max(1.2, spanAlong * 0.5 - 1.0);
+        for (let m = 0; m < groupSize; m++) {
+          const alongPos = Math.max(-maxCanAlong, Math.min(maxCanAlong, baseAlong + (m - (groupSize - 1) * 0.5) * 0.64));
+          const crossPos = crossBase + (r01(blk.id, 80 + cIdx * 4 + m) - 0.5) * 0.05;
+          const outDist = wallHalf + crossPos;
+          const bx = canSide < 2 ? cx + alongPos : cx + (canSide === 2 ? outDist : -outDist);
+          const bz = canSide < 2 ? cz + (canSide === 0 ? outDist : -outDist) : cz + alongPos;
+          host.dummy.position.set(bx, KERB_H, bz);
+          host.dummy.rotation.set(0, r01(blk.id, 92 + cIdx * 4 + m) * Math.PI * 2, 0);
+          host.dummy.updateMatrix();
+          host.trashCans.push(host.dummy.matrix);
+        }
+      }
     }
 
     if (

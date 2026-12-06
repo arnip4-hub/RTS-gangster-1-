@@ -349,29 +349,51 @@ export function lampGlowGeometry(): THREE.BufferGeometry {
 }
 
 export function hydrantGeometry(): THREE.BufferGeometry {
-  const red: [number, number, number] = [0.62, 0.19, 0.14];
+  const darkIron: [number, number, number] = [0.20, 0.21, 0.22];
+  const vermilion: [number, number, number] = [0.74, 0.18, 0.13];
+  const silverIron: [number, number, number] = [0.74, 0.75, 0.73];
   return merge([
-    { geo: new THREE.CylinderGeometry(.15, .20, .60, 10), color: red, matrix: place(0, .30, 0) },
-    { geo: new THREE.SphereGeometry(.15, 10, 8), color: red, matrix: place(0, .63, 0) },
-    { geo: new THREE.CylinderGeometry(.075, .075, .46, 8), color: [0.4, 0.12, 0.1], matrix: place(0, .42, 0, Math.PI / 2, 0, 0) },
+    // Cast-iron kerb base flange (x in [-0.20, +0.20], y in [0, 0.05])
+    { geo: new THREE.CylinderGeometry(0.185, 0.20, 0.05, 10), color: darkIron, matrix: place(0, 0.025, 0) },
+    // Fire-plug vermilion standpipe barrel
+    { geo: new THREE.CylinderGeometry(0.145, 0.175, 0.53, 10), color: vermilion, matrix: place(0, 0.315, 0) },
+    // Contrasting weathered-iron upper flange & bonnet dome + operating nut (max.y = 0.7800 exact)
+    { geo: new THREE.CylinderGeometry(0.165, 0.165, 0.045, 10), color: silverIron, matrix: place(0, 0.595, 0) },
+    { geo: new THREE.SphereGeometry(0.145, 10, 8), color: silverIron, matrix: place(0, 0.615, 0) },
+    { geo: new THREE.CylinderGeometry(0.038, 0.045, 0.04, 6), color: silverIron, matrix: place(0, 0.76, 0) },
+    // Side hose-nozzle bosses & silver caps along local Z (size.x stays <= 0.40)
+    { geo: new THREE.CylinderGeometry(0.072, 0.072, 0.38, 8), color: vermilion, matrix: place(0, 0.43, 0, Math.PI / 2, 0, 0) },
+    { geo: new THREE.CylinderGeometry(0.082, 0.082, 0.05, 8), color: silverIron, matrix: place(0, 0.43, -0.205, Math.PI / 2, 0, 0) },
+    { geo: new THREE.CylinderGeometry(0.082, 0.082, 0.05, 8), color: silverIron, matrix: place(0, 0.43, 0.205, Math.PI / 2, 0, 0) },
   ]);
 }
 
 /** Galvanised municipal refuse can, common beside shopfronts and tenements.
- * The shallow lid and vertical ribs keep it readable from the isometric view
- * without spending a separate draw call on details. */
+ * Brightened zinc body, crisp dark corrugation ribs, side wire handles, and a
+ * domed lid keep it readable against grey pavement from isometric height. */
 export function trashCanGeometry(): THREE.BufferGeometry {
-  const zinc: [number, number, number] = [0.34, 0.36, 0.35];
-  const dark: [number, number, number] = [0.20, 0.21, 0.20];
+  const zinc: [number, number, number] = [0.52, 0.54, 0.53];
+  const ribDark: [number, number, number] = [0.26, 0.28, 0.27];
+  const lidBright: [number, number, number] = [0.60, 0.62, 0.60];
   const parts: Part[] = [
-    { geo: new THREE.CylinderGeometry(.27, .23, .72, 10), color: zinc, matrix: place(0, .36, 0) },
-    { geo: new THREE.CylinderGeometry(.31, .28, .07, 10), color: dark, matrix: place(0, .755, 0) },
-    { geo: new THREE.CylinderGeometry(.08, .08, .08, 8), color: dark, matrix: place(0, .83, 0) },
+    // Bottom ring & tapered galvanized barrel
+    { geo: new THREE.CylinderGeometry(0.235, 0.24, 0.04, 12), color: ribDark, matrix: place(0, 0.02, 0) },
+    { geo: new THREE.CylinderGeometry(0.27, 0.23, 0.70, 12), color: zinc, matrix: place(0, 0.37, 0) },
+    // Side wire handles (size.x = 0.61 < 0.70)
+    { geo: new THREE.BoxGeometry(0.03, 0.11, 0.08), color: ribDark, matrix: place(-0.285, 0.58, 0) },
+    { geo: new THREE.BoxGeometry(0.03, 0.11, 0.08), color: ribDark, matrix: place(0.285, 0.58, 0) },
+    // Domed galvanized lid & top handle (max.y = 0.87 exact)
+    { geo: new THREE.CylinderGeometry(0.295, 0.305, 0.045, 12), color: lidBright, matrix: place(0, 0.7425, 0) },
+    { geo: new THREE.CylinderGeometry(0.14, 0.29, 0.055, 12), color: lidBright, matrix: place(0, 0.7925, 0) },
+    { geo: new THREE.BoxGeometry(0.13, 0.05, 0.035), color: ribDark, matrix: place(0, 0.845, 0) },
   ];
-  for (let i = 0; i < 5; i++) {
-    const a = i * Math.PI * 2 / 5;
-    parts.push({ geo: new THREE.BoxGeometry(.035, .56, .035), color: dark,
-      matrix: place(Math.cos(a) * .245, .37, Math.sin(a) * .245, 0, -a, 0) });
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI * 2) / 8;
+    parts.push({
+      geo: new THREE.BoxGeometry(0.026, 0.58, 0.026),
+      color: ribDark,
+      matrix: place(Math.cos(a) * 0.252, 0.38, Math.sin(a) * 0.252, 0, -a, 0),
+    });
   }
   return merge(parts);
 }
@@ -607,12 +629,116 @@ export function domeGeometry(): THREE.BufferGeometry {
   return result;
 }
 
-/** A striped canvas awning over a shopfront, hinged along -Z, sloping out. */
+function singleTriGeometry(
+  a: [number, number, number],
+  b: [number, number, number],
+  c: [number, number, number],
+): THREE.BufferGeometry {
+  const va = new THREE.Vector3(...a);
+  const vb = new THREE.Vector3(...b);
+  const vc = new THREE.Vector3(...c);
+  const n = vb.clone().sub(va).cross(vc.clone().sub(va)).normalize();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+  return g;
+}
+
+/**
+ * Tailored 1930s canvas shopfront awning in unit local space:
+ * - `x in [-0.5, +0.5]`
+ * - Wall header bar flush at `z = 0, y = 0`
+ * - Slopes DOWNWARD (`rx ≈ +0.415 rad`) to the front roller bar at `(y = -0.44, z = 1.0)`
+ * - Closed triangular side cheeks and a 9-tab scalloped front valance down to `y = -0.66`.
+ */
 export function awningGeometry(): THREE.BufferGeometry {
-  const canvas = new THREE.BoxGeometry(1, 0.08, 1);
-  return merge([
-    { geo: canvas, color: [1, 1, 1], matrix: place(0, 0.22, 0.06, -0.42, 0, 0) },
-    // Valance hanging from the leading edge.
-    { geo: new THREE.BoxGeometry(1, 0.28, 0.05), color: [0.86, 0.86, 0.86], matrix: place(0, -0.06, 0.48) },
-  ]);
+  const drop = 0.44;
+  const slopeLen = Math.hypot(1.0, drop);
+  const slopeRx = Math.atan2(drop, 1.0); // +0.4145 rad tilts +Z downward
+  const parts: Part[] = [
+    // Wall header batten seated flush at z = 0..0.036, y ≈ 0
+    { geo: new THREE.BoxGeometry(1.0, 0.04, 0.036), color: [0.80, 0.78, 0.74], matrix: place(0, -0.012, 0.018) },
+    // Sloped canvas canopy from (y = 0, z = 0) down to (y = -0.44, z = 1.0)
+    {
+      geo: new THREE.BoxGeometry(1.0, 0.024, slopeLen),
+      color: [1, 1, 1],
+      matrix: place(0, -drop * 0.5 - 0.01, 0.5, slopeRx, 0, 0),
+    },
+    // Closed triangular side cheeks (outer & inner faces for crisp silhouettes)
+    { geo: singleTriGeometry([-0.5, -drop, 0.0], [-0.5, -drop, 1.0], [-0.5, 0.0, 0.0]), color: [0.85, 0.85, 0.85] },
+    { geo: singleTriGeometry([-0.49, 0.0, 0.0], [-0.49, -drop, 1.0], [-0.49, -drop, 0.0]), color: [0.72, 0.72, 0.72] },
+    { geo: singleTriGeometry([0.5, -drop, 1.0], [0.5, -drop, 0.0], [0.5, 0.0, 0.0]), color: [0.85, 0.85, 0.85] },
+    { geo: singleTriGeometry([0.49, 0.0, 0.0], [0.49, -drop, 0.0], [0.49, -drop, 1.0]), color: [0.72, 0.72, 0.72] },
+    // Continuous upper front valance joined directly at (y = -0.44, z = 1.0) with zero air gap
+    { geo: new THREE.BoxGeometry(1.0, 0.125, 0.026), color: [0.92, 0.92, 0.92], matrix: place(0, -0.50, 0.987) },
+  ];
+
+  // 9 scalloped / tabbed valance drops reaching y = -0.66
+  const bays = 9;
+  const bayW = 1.0 / bays;
+  for (let i = 0; i < bays; i++) {
+    const cx = -0.5 + (i + 0.5) * bayW;
+    parts.push({
+      geo: new THREE.BoxGeometry(bayW * 0.82, 0.10, 0.024),
+      color: [0.90, 0.90, 0.90],
+      matrix: place(cx, -0.61, 0.988),
+    });
+  }
+  return merge(parts);
+}
+
+/**
+ * Untinted companion mesh for `awningGeometry()`:
+ * - Alternating aged-cream woven canvas stripes (`#e4dac6`) seated `+0.006m` proud of the dyed slope & valance tabs
+ * - Two wrought-iron diagonal stay arms (`#222426`) from `(±0.46, -0.72, 0.01)` to `(±0.46, -0.45, 0.96)`.
+ */
+export function awningStripeGeometry(): THREE.BufferGeometry {
+  const drop = 0.44;
+  const slopeLen = Math.hypot(1.0, drop);
+  const slopeRx = Math.atan2(drop, 1.0);
+  // Normal of the sloped deck (+0, +1/slopeLen, +drop/slopeLen) for +0.006m proud offset
+  const ny = 1.0 / slopeLen;
+  const nz = drop / slopeLen;
+  const cream: [number, number, number] = [0.86, 0.80, 0.68]; // #e4dac6 aged cream
+  const iron: [number, number, number] = [0.13, 0.14, 0.15]; // #222426 wrought iron
+
+  const parts: Part[] = [];
+  const bays = 9;
+  const bayW = 1.0 / bays;
+  const stripeW = bayW * 0.84;
+
+  // Alternating cream stripes on bays 1, 3, 5, 7 (aligned 1:1 with scalloped valance tabs)
+  for (const idx of [1, 3, 5, 7]) {
+    const cx = -0.5 + (idx + 0.5) * bayW;
+    parts.push({
+      geo: new THREE.BoxGeometry(stripeW, 0.01, slopeLen - 0.012),
+      color: cream,
+      matrix: place(cx, -drop * 0.5 + ny * 0.006, 0.5 + nz * 0.006, slopeRx, 0, 0),
+    });
+    parts.push({
+      geo: new THREE.BoxGeometry(stripeW * 0.96, 0.215, 0.008),
+      color: cream,
+      matrix: place(cx, -0.548, 1.005),
+    });
+  }
+
+  // Two wrought-iron diagonal stay rods + wall brackets
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const xSide of [-0.46, 0.46]) {
+    const start = new THREE.Vector3(xSide, -0.72, 0.01);
+    const end = new THREE.Vector3(xSide, -0.45, 0.96);
+    const delta = end.clone().sub(start);
+    const len = delta.length();
+    const mid = start.clone().add(end).multiplyScalar(0.5);
+    const rodMat = M().compose(
+      mid,
+      new THREE.Quaternion().setFromUnitVectors(up, delta.normalize()),
+      new THREE.Vector3(1, 1, 1),
+    );
+    parts.push({ geo: new THREE.CylinderGeometry(0.014, 0.014, len, 6), color: iron, matrix: rodMat });
+    parts.push({ geo: new THREE.BoxGeometry(0.032, 0.065, 0.02), color: iron, matrix: place(xSide, -0.72, 0.01) });
+  }
+
+  return merge(parts);
 }
