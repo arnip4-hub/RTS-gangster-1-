@@ -195,6 +195,18 @@ describe('physical RTS investigations and arrest', () => {
     expect(s.officer.dest).not.toBeNull();
   });
 
+  it('does not revive an expired direct observation when a file has a recent shot', () => {
+    const s = scene(); s.officer.pos = { x: 132, y: 3 };
+    s.file.statements.push({ witnessId: s.officer.id, observation: 'direct', confidence: 95, reliability: 95,
+      suspectId: s.suspect.id, observedAt: s.now - 16, reportedAt: s.now - 16, interviewedAt: s.now - 16 });
+    s.crime.lastShotAt = s.now;
+    s.file.nextReviewAt = s.now + 30;
+    tickPoliceCases(s.w, new Rng(1));
+    expect(s.suspect.status).toBe('active');
+    expect(s.officer.policeTask).toBeUndefined();
+    expect(s.file.warrantAt).toBeUndefined();
+  });
+
   it('does not erase a legal wanted notice during a retry cooldown', () => {
     const s = scene(); s.identify(); s.file.stage = 'wanted'; s.file.warrantAt = s.now; s.file.arrestAttemptAfter = s.now + 20;
     refreshPoliceWanted(s.w); expect(caseHasWarrant(s.w, s.crime)).toBe(true); expect(s.suspect.wanted).toBeGreaterThan(0);
