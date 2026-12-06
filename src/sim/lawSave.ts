@@ -51,6 +51,7 @@ export function validateLawReferences(w: WorldState): void {
       throw Error('Save has invalid police custody.');
   }
   for (const c of Object.values(w.cases)) {
+    if (!person(c.statesWitnessId)) throw Error('Save has an invalid State\'s Witness.');
     if (c.openedAt != null && !time(c.openedAt) || c.trialAt != null && !time(c.trialAt) ||
         c.reviewAt != null && !time(c.reviewAt)) throw Error('Save has an invalid court deadline.');
   }

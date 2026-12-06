@@ -142,6 +142,7 @@ export function destroyBuilding(w: WorldState, b: Building): void {
   if (b.cls === 'municipal') return;
   delete b.repairCompleteWeek;
   delete b.resumeTradingWeek; delete b.fbiRaidWeek;
+  delete b.driveBySuppressedUntil;
   releaseManager(w, b);
   if (b.hidesId != null) {
     const hidden = w.buildings[b.hidesId];

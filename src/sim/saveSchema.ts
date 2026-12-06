@@ -330,6 +330,9 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     ) {
       throw Error('Save has an invalid underworld infamy score.');
     }
+    if (g.sitDownBetrayer != null && typeof g.sitDownBetrayer !== 'boolean') {
+      throw Error('Save has an invalid sit-down betrayer flag.');
+    }
     if (
       g.rivalMemory &&
       Object.entries(g.rivalMemory).some(
@@ -414,6 +417,14 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
         (o.contestedBlockId != null && !w.blocks[o.contestedBlockId]) ||
         (o.captivePersonId != null && !w.people[o.captivePersonId]) ||
         (o.kind === 'ransomDemand' && o.captivePersonId == null) ||
+        (o.venueBuildingId != null && !w.buildings[o.venueBuildingId]) ||
+        (o.fromEnvoyId != null && !w.people[o.fromEnvoyId]) ||
+        (o.toEnvoyId != null && !w.people[o.toEnvoyId]) ||
+        (o.sitDownAt != null && (!Number.isFinite(o.sitDownAt) || o.sitDownAt < o.createdAt)) ||
+        (o.ambushByGangIds != null &&
+          (o.ambushByGangIds.length > 2 ||
+            o.ambushByGangIds.some((gid) => gid !== o.fromGangId && gid !== o.toGangId))) ||
+        (o.status === 'scheduled' && o.kind !== 'sitDown') ||
         !Number.isFinite(o.cashDemand) ||
         o.cashDemand < 0 ||
         !Number.isFinite(o.createdAt) ||
@@ -438,6 +449,8 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     if (b.uncollectedWeeks != null && (!Number.isSafeInteger(b.uncollectedWeeks) || b.uncollectedWeeks < 0 || b.uncollectedWeeks > 100))
       throw Error('Save has an invalid uncollected protection week count.');
     if (b.acquisitionCost != null && b.acquisitionCost < 0) throw Error('Save has an invalid property cost basis.');
+    if (b.driveBySuppressedUntil != null && (!Number.isFinite(b.driveBySuppressedUntil) || b.driveBySuppressedUntil < 0))
+      throw Error('Save has an invalid drive-by suppression timer.');
     for (const week of [b.ceasedWeek,b.fbiDiscoveredWeek,b.fbiClosedWeek,b.fbiSearchedWeek,b.launderingWeek]) {
       if (week != null && (!Number.isInteger(week) || week < 1 || week > w.week)) throw Error('Save has an invalid business history week.');
     }
@@ -470,6 +483,16 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid prison task.');
     if (p.prisonSince != null && (p.prisonSince < 0 || p.prisonSince > campaignMinute(w) || p.prisonId == null))
       throw Error('Save has an invalid prison placement.');
+    if (p.commissaryEnabled != null && typeof p.commissaryEnabled !== 'boolean')
+      throw Error('Save has an invalid commissary flag.');
+    if (p.daPressure != null && (!Number.isFinite(p.daPressure) || p.daPressure < 0 || p.daPressure > 100))
+      throw Error('Save has an invalid DA pressure score.');
+    if (p.waveringAlerted != null && typeof p.waveringAlerted !== 'boolean')
+      throw Error('Save has an invalid wavering flag.');
+    if (p.lawyerVisitedWeek != null && (!Number.isInteger(p.lawyerVisitedWeek) || p.lawyerVisitedWeek < 1 || p.lawyerVisitedWeek > w.week))
+      throw Error('Save has an invalid lawyer prison visit week.');
+    if (p.statesWitnessForGangId != null && !w.gangs[p.statesWitnessForGangId])
+      throw Error('Save has an invalid State\'s Witness gang reference.');
     const hold=p.captivity;
     if (hold && (p.status!=='kidnapped' || p.capturedBy==null || !w.gangs[p.capturedBy] ||
       !w.buildings[hold.officeId] || hold.searchProgress<0 || !Number.isFinite(hold.searchProgress) ||

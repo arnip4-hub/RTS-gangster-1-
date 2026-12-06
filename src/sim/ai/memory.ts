@@ -144,6 +144,7 @@ export function isRivalTemperamentRevealed(w: WorldState, viewerGangId: ID, riva
   const viewer = w.gangs[viewerGangId];
   const rival = w.gangs[rivalGangId];
   if (!viewer || !rival) return false;
+  if (rival.sitDownBetrayer) return true;
   const mem = viewer.rivalMemory?.[rivalGangId];
   if (mem?.snitchIntelUnlocked) return true;
   return (mem?.interactions ?? 0) >= 2;
@@ -178,11 +179,13 @@ export function rivalTemperamentDisplay(
   const docKnown = isRivalDoctrineRevealed(w, viewerGangId, rivalGangId);
   const doc = gangDoctrine(w, rival);
 
-  if (infamy >= 35 || trust <= -35) {
+  if (rival.sitDownBetrayer || infamy >= 35 || trust <= -35) {
     return {
       revealed: true,
       label: 'Word-Breaker',
-      summary: 'Notorious across the underworld for breaking truces or betraying ransom deals.',
+      summary: rival.sitDownBetrayer
+        ? 'Pariah across the underworld for ambushing a neutral-ground Sit-Down summit.'
+        : 'Notorious across the underworld for breaking truces or betraying ransom deals.',
     };
   }
   if (trust >= 25 && infamy < 15) {
@@ -257,6 +260,47 @@ export function recordRansomBetrayal(w: WorldState, betrayerId: ID, victimId: ID
     m.trust = clampInt(-100, 100, m.trust - 25);
   }
   bumpRivalInteractions(w, betrayerId, victimId, 1);
+}
+
+/**
+ * Peaceful completion of a neutral-venue Sit-Down significantly raises bilateral trust.
+ */
+export function recordSitDownHonoured(w: WorldState, gangAId: ID, gangBId: ID): void {
+  if (gangAId === gangBId) return;
+  const a = w.gangs[gangAId];
+  const b = w.gangs[gangBId];
+  if (!a || !b) return;
+  const memA = ensureRivalMemory(a, gangBId);
+  const memB = ensureRivalMemory(b, gangAId);
+  memA.trust = clampInt(-100, 100, memA.trust + 28);
+  memB.trust = clampInt(-100, 100, memB.trust + 28);
+  bumpRivalInteractions(w, gangAId, gangBId, 1);
+}
+
+/**
+ * Turning a neutral-ground Sit-Down into a bloodbath brands `betrayerId` across the
+ * entire underworld (`underworldInfamy = 100`, permanent `sitDownBetrayer = true`).
+ */
+export function recordSitDownBetrayal(w: WorldState, betrayerId: ID, victimId: ID): void {
+  if (betrayerId === victimId) return;
+  const betrayer = w.gangs[betrayerId];
+  const victim = w.gangs[victimId];
+  if (!betrayer || !victim) return;
+
+  betrayer.underworldInfamy = 100;
+  betrayer.sitDownBetrayer = true;
+
+  const victimMem = ensureRivalMemory(victim, betrayerId);
+  victimMem.trust = -100;
+  victimMem.submissiveness = 0;
+
+  for (const other of Object.values(w.gangs)) {
+    if (other.id === betrayerId || other.id === victimId || other.eliminated) continue;
+    const m = ensureRivalMemory(other, betrayerId);
+    m.trust = clampInt(-100, 100, m.trust - 65);
+    m.interactions = clampInt(0, 1000, (m.interactions ?? 0) + 2);
+  }
+  bumpRivalInteractions(w, betrayerId, victimId, 2);
 }
 
 /**

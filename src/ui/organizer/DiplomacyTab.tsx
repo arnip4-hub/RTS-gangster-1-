@@ -2,8 +2,12 @@ import { useState } from 'react';
 import { act, useGame } from '../../app/store';
 import { selectableOrderPerson } from '../../app/orderSelection';
 import {
+  activeSitDownsForGang,
+  ambushSitDown,
   buySnitchInfo,
+  canHoldSitDown,
   proposePaidTruce,
+  proposeSitDown,
   quoteTruceTerms,
   respondDiplomacyOffer,
   setDiplomacy,
@@ -78,6 +82,7 @@ export function DiplomacyTab() {
     (id) => id === 0 || (w.gangs[id] && !w.gangs[id].eliminated),
   );
   const pendingOffers = pendingOffersForGang(w, gang.id);
+  const scheduledSitDowns = activeSitDownsForGang(w, gang.id);
   const snitches = w.snitchIds.map((id) => w.people[id]).filter(Boolean);
   const usedThisWeek = gang.snitchUsedWeek === w.week;
   const price = activeSnitchTargets.length ? snitchPrice(w, gang.id, activeSnitchTargets) : 0;
@@ -113,16 +118,89 @@ export function DiplomacyTab() {
 
   return (
     <div>
+      {scheduledSitDowns.length > 0 && (
+        <Panel title="Scheduled Neutral-Venue Sit-Downs">
+          {scheduledSitDowns.map((sd) => {
+            const otherId = sd.fromGangId === gang.id ? sd.toGangId : sd.fromGangId;
+            const other = w.gangs[otherId];
+            if (!other) return null;
+            const venue = sd.venueBuildingId != null ? w.buildings[sd.venueBuildingId] : undefined;
+            const minsUntil = Math.max(0, (sd.sitDownAt ?? sd.expiresAt) - nowMin);
+            const playerArmedAmbush = !!sd.ambushByGangIds?.includes(gang.id);
+            return (
+              <div
+                key={sd.id}
+                style={{
+                  border: `1px solid ${playerArmedAmbush ? '#9c3a2d' : '#8a7242'}`,
+                  background: playerArmedAmbush ? 'rgba(130, 34, 24, 0.14)' : 'rgba(110, 88, 38, 0.12)',
+                  borderRadius: 4,
+                  padding: '8px 10px',
+                  marginBottom: 8,
+                }}
+              >
+                <div className="row between wrap" style={{ gap: 6, marginBottom: 4 }}>
+                  <div className="row wrap" style={{ gap: 7 }}>
+                    <img className="crest" src={crestUrl(other.color)} alt="" draggable={false} />
+                    <b>{other.name}</b>
+                    <Pill kind={playerArmedAmbush ? 'bad' : 'good'}>
+                      {playerArmedAmbush ? 'Sit-Down Ambush Armed' : 'Scheduled Sit-Down'}
+                    </Pill>
+                  </div>
+                  <span className="tiny mono">
+                    <b>Meets in {formatCountdown(minsUntil)}</b>
+                  </span>
+                </div>
+                <div className="tiny" style={{ marginBottom: 6 }}>
+                  Neutral venue: <b>{venue ? placeName(w, venue) : 'Neutral Restaurant'}</b>
+                  {venue ? ` (${describeDiplomacyBlock(w, venue.blockId)})` : ''} · Peaceful summit establishes a{' '}
+                  <b>14-Day Peace &amp; Turf Pact</b>.
+                </div>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {venue && (
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        selectBuilding(venue.id);
+                        requestCamera({
+                          x: w.lots[venue.lotId].center.x,
+                          y: w.lots[venue.lotId].center.y,
+                        });
+                      }}
+                    >
+                      Locate Venue
+                    </button>
+                  )}
+                  {!playerArmedAmbush && minsUntil > 0 && (
+                    <button
+                      className="btn sm danger"
+                      title="WARNING: Gun down their envoy at the table! Spikes your Underworld Infamy to 100/100 and permanently bars every family in the city from ever sitting down with you again."
+                      onClick={() =>
+                        notify(act((s) => ambushSitDown(s.world, s.rng, gang.id, sd.id))!)
+                      }
+                    >
+                      Turn Sit-Down Into Ambush
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </Panel>
+      )}
+
       {pendingOffers.length > 0 && (
-        <Panel title="Pending Ultimatums, Ransom Demands & Truce Offers">
+        <Panel title="Pending Ultimatums, Ransom Demands, Truce Offers & Sit-Downs">
           {pendingOffers.map((offer) => {
             const sender = w.gangs[offer.fromGangId];
             if (!sender) return null;
             const remainingMin = Math.max(0, offer.expiresAt - nowMin);
             const isUltimatum = offer.kind === 'ultimatum';
             const isRansom = offer.kind === 'ransomDemand';
+            const isSitDown = offer.kind === 'sitDown';
             const isHostileDemand = isUltimatum || isRansom;
             const canAfford = !isHostileDemand || gang.cash >= offer.cashDemand;
+            const sitDownVenue =
+              isSitDown && offer.venueBuildingId != null ? w.buildings[offer.venueBuildingId] : undefined;
             const captive =
               isRansom && offer.captivePersonId != null ? w.people[offer.captivePersonId] : undefined;
             const knownSafeHouse =
@@ -150,7 +228,9 @@ export function DiplomacyTab() {
                         ? '24h Ultimatum'
                         : isRansom
                           ? 'Ransom Demand'
-                          : '7-Day Truce Offer'}
+                          : isSitDown
+                            ? 'Sit-Down Invitation'
+                            : '7-Day Truce Offer'}
                     </Pill>
                   </div>
                   <span className="tiny mono">
@@ -182,6 +262,12 @@ export function DiplomacyTab() {
                           : 'Safe house unknown — scout rival turf or buy snitch intel'}
                       </div>
                     </>
+                  ) : isSitDown ? (
+                    <>
+                      <b>{sender.name}</b> invites your envoy to a neutral-ground Sit-Down at{' '}
+                      <b>{sitDownVenue ? placeName(w, sitDownVenue) : 'a neutral restaurant'}</b> to negotiate a{' '}
+                      <b>14-day Peace &amp; Turf Pact</b> (watch out for treacherous blood-feud rivals!).
+                    </>
                   ) : (
                     <>
                       <b>{sender.name}</b> offers to pay you <b>{money(offer.cashDemand)}</b> in exchange for a
@@ -202,7 +288,9 @@ export function DiplomacyTab() {
                       ? `Pay Ransom (${money(offer.cashDemand)})`
                       : isUltimatum
                         ? `Accept (${money(offer.cashDemand)})`
-                        : `Accept (+${money(offer.cashDemand)})`}
+                        : isSitDown
+                          ? 'Accept Sit-Down'
+                          : `Accept (+${money(offer.cashDemand)})`}
                   </button>
                   <button
                     className={`btn sm${isHostileDemand ? ' danger' : ''}`}
@@ -210,8 +298,19 @@ export function DiplomacyTab() {
                       notify(act((s) => respondDiplomacyOffer(s.world, gang.id, offer.id, false, s.rng))!)
                     }
                   >
-                    {isUltimatum ? 'Refuse (Go to War)' : 'Refuse'}
+                    {isUltimatum ? 'Refuse (Go to War)' : isSitDown ? 'Decline' : 'Refuse'}
                   </button>
+                  {isSitDown && (
+                    <button
+                      className="btn sm danger"
+                      title="WARNING: Accept the Sit-Down and gun down their envoy! Permanently marks you a Sit-Down traitor across the entire city."
+                      onClick={() =>
+                        notify(act((s) => ambushSitDown(s.world, s.rng, gang.id, offer.id))!)
+                      }
+                    >
+                      Accept &amp; Ambush
+                    </button>
+                  )}
                   {isRansom && knownSafeHouse && (
                     <>
                       <button
@@ -261,6 +360,7 @@ export function DiplomacyTab() {
             r.offered[gang.id] === 'war' ||
             r.offered[gang.id] === 'aggression');
         const truceQuote = atHostility ? quoteTruceTerms(w, gang.id, r.id) : null;
+        const sitDownCheck = !r.eliminated && !inTruce ? canHoldSitDown(w, gang.id, r.id) : null;
         return (
           <Panel key={r.id}>
             <div className="row between wrap" style={{ marginBottom: 7, gap: 6 }}>
@@ -334,6 +434,21 @@ export function DiplomacyTab() {
                       {truceQuote.accepted
                         ? `Buy 7-Day Truce (${money(truceQuote.cost)})`
                         : 'Buy 7-Day Truce (Refused)'}
+                    </button>
+                  </div>
+                )}
+                {sitDownCheck && (
+                  <div className="row between wrap" style={{ marginTop: 6, gap: 6 }}>
+                    <span className="muted tiny">{sitDownCheck.reason}</span>
+                    <button
+                      className="btn sm"
+                      disabled={!sitDownCheck.ok}
+                      title={sitDownCheck.reason}
+                      onClick={() =>
+                        notify(act((s) => proposeSitDown(s.world, s.rng, gang.id, r.id))!)
+                      }
+                    >
+                      Request Sit-Down (14d Pact)
                     </button>
                   </div>
                 )}

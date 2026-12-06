@@ -156,7 +156,7 @@ function reserve(w:WorldState,key:string,v:FleetVehicle,people:Person[],to:Vec2,
 export function transportPlan(w:WorldState,team:Team,people:Person[],type:OrderType) {
   const remaining=[...people];
   const cars:{key:string;kind:VehicleId;slot:number;riders:Person[]}[]=[];
-  const preference=type==='export'||type==='raid'?['truck','coupe','speedster'] as VehicleId[]:kinds;
+  const preference=type==='driveBy'?(['speedster','coupe'] as VehicleId[]):type==='export'||type==='raid'?['truck','coupe','speedster'] as VehicleId[]:kinds;
   for(const kind of preference){
     let free=(team.vehicles[kind]??0)-Object.values(w.vehicleFleet??{}).filter(v=>v.teamId===team.id&&v.kind===kind&&busy(v)).length;
     for(let slot=0;slot<(team.vehicles[kind]??0)&&remaining.length;slot++){
@@ -173,8 +173,8 @@ export function transportPlan(w:WorldState,team:Team,people:Person[],type:OrderT
 /** Each car is reserved once, including parked cars retained by an active job. */
 export function allocateTransport(w:WorldState,team:Team,people:Person[],to:Vec2,orderId:ID,type:OrderType):void {
   reconcileTransport(w);
-  // Only men going far enough to drive take a car (exports and raids carry goods, so always do).
-  const drivers=type==='export'||type==='raid'?people:people.filter(p=>dist(p.pos,to)>DRIVE_MIN_DISTANCE);
+  // Only men going far enough to drive take a car (exports, raids, and drive-bys always use vehicles).
+  const drivers=type==='export'||type==='raid'||type==='driveBy'?people:people.filter(p=>dist(p.pos,to)>DRIVE_MIN_DISTANCE);
   const plan=transportPlan(w,team,drivers,type);
   for(const {key,kind,slot,riders} of plan.cars)reserve(w,key,makeVehicle(w,key,kind,team.gangId,team.id,null,slot,to),riders,to,orderId);
   for(const p of [...plan.walkers,...people.filter(p=>!drivers.includes(p))]){p.inVehicle=false;delete p.vehicleKey;setDestination(w,p,to);}

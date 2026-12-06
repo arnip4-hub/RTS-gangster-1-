@@ -15,12 +15,13 @@ import type { Building, Gang, ID, Person, WorldState } from '../types';
 import { disbandTeam, finishOrder, orderActors, releaseGuardPost } from '../execution';
 import { recoverExportGoods } from '../exportGoods';
 import { clearDestination } from '../movement';
+import { prisonCommissaryWeeklyCost } from '../prison';
 import { cancelSpecialistVisits } from '../specialistJobs';
 import { leaveStreetBuilding } from '../streetBuilding';
 import { cancelTramTrip } from '../tramCommute';
 import { alight } from '../transport';
 import { allBuildings, buildingDoor, gangMembers, ownedBuildings, teamsOf } from '../world';
-import { FULL_DAY_MINUTES, weekDuration } from '../calendar';
+import { campaignMinute, FULL_DAY_MINUTES, weekDuration } from '../calendar';
 
 /** Bank a conservative share of each day's takings; Sunday's remainder is
  * closed in the ordinary weekly ledger. This keeps the longer RTS week funded. */
@@ -76,6 +77,13 @@ export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
     if (mgr) {
       profit *= 0.45 + mgr.skills.business * 0.16 + mgr.skills.organization * 0.05;
     }
+  }
+  const nowMin = campaignMinute(w);
+  const suppressed =
+    (b.driveBySuppressedUntil ?? 0) > nowMin ||
+    (b.frontId != null && (w.buildings[b.frontId]?.driveBySuppressedUntil ?? 0) > nowMin);
+  if (suppressed && profit > 0) {
+    profit *= 0.58;
   }
   // A manager recalled to base takes the week's takings with him.
   if (b.ownerGangId != null && b.managerRecalledWeek === w.week) return 0;
@@ -197,15 +205,19 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     if (gang.eliminated) continue;
 
     let wages = 0;
+    let commissaryUpkeep = 0;
     for (const p of gangMembers(w, gang)) {
       if (p.role === 'boss') continue;
       wages += p.pay;
+      if (p.status === 'jailed' && p.commissaryEnabled) {
+        commissaryUpkeep += prisonCommissaryWeeklyCost(p);
+      }
     }
     // Loss-making businesses already deducted their operating result above.
     // Charging the catalogue's negative profit here would bill it twice.
     const closedSites = ownedBuildings(w,gang.id).filter(b=>b.state==='ceased')
       .reduce((total,b)=>total+businessCarryingCost(b),0);
-    gang.lastWeekCosts.upkeep += closedSites;
+    gang.lastWeekCosts.upkeep += closedSites + commissaryUpkeep;
     gang.lastWeekCosts.upkeep += ownedBuildings(w, gang.id).reduce((n,b) => n + (b.freightTrucks ?? 0) * 150, 0);
     // Original city: officials are paid by their own ladder after wages
     // (0x75DA90), not with the rest of the upkeep.
@@ -344,6 +356,8 @@ function applyLoyalty(w: WorldState, gang: Gang, paidFraction: number): void {
     }
     if (paidFraction < 1) {
       // (applied above)
+    } else if (p.status === 'jailed') {
+      // Jailed loyalty is governed by Omertà / commissary stipends / DA pressure in `weeklyOmertaAndInformants`.
     } else if (p.pay >= p.payDemand) {
       p.loyalty = Math.min(100, p.loyalty + 3);
     } else {
@@ -356,9 +370,9 @@ function applyLoyalty(w: WorldState, gang: Gang, paidFraction: number): void {
     p.loyalty = Math.max(0, Math.min(100, p.loyalty));
   }
 
-  // Desertions.
+  // Desertions (imprisoned members cannot walk out on foot; they risk flipping State's Witness instead).
   for (const p of gangMembers(w, gang)) {
-    if (p.role === 'boss' || p.loyalty > (w.cityLayout?.original ? ORIGINAL_DESERTION_LOYALTY : 14)) continue;
+    if (p.role === 'boss' || p.status === 'jailed' || p.loyalty > (w.cityLayout?.original ? ORIGINAL_DESERTION_LOYALTY : 14)) continue;
     defect(w, gang, p.id);
     if (gang.isPlayer) w.weekLog.push(`${p.name} walked out on ${gang.name}.`);
     if (gang.isPlayer) addMessage(w, 'failed', `${p.name} has deserted you.`);

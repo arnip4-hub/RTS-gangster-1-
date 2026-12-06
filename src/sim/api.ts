@@ -78,18 +78,29 @@ export {
 } from './api/specialistsApi';
 
 export {
+  activeSitDownsForGang,
+  ambushSitDown,
   assaultPrisoner,
   buySnitchInfo,
+  canHoldSitDown,
   interrogatePrisoner,
+  isInmateWavering,
   issueTurfUltimatum,
   killPrisoner,
+  orderLawyerPrisonVisit,
+  orderPrisonHit,
   payCaptiveRansom,
+  prisonCommissaryWeeklyCost,
+  prisonHitCost,
   proposePaidTruce,
+  proposeSitDown,
   quoteTruceTerms,
   releasePrisoner,
   respondDiplomacyOffer,
   setDiplomacy,
+  SIT_DOWN_TRUCE_MINUTES,
   snitchPrice,
+  togglePrisonCommissary,
   type TruceQuote,
 } from './api/prisonersDiplomacyApi';
 

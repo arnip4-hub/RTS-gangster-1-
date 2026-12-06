@@ -41,7 +41,7 @@ import { goodsRoom, isStorageSite } from '../goodsStorage';
 import { clearDestination, setDestination, stepPerson } from '../movement';
 import { ensureOwnerRelative, kidnappableBy } from '../officialFamilies';
 import { crewOrderSkill } from '../orderSkills';
-import { orderStaffing } from '../orderStaffing';
+import { crewDriveBySeatCapacity, crewHasFirearm, orderStaffing } from '../orderStaffing';
 import { rememberPersonalEvent } from '../personalHistory';
 import { centreLotNeedsFront, protectionFee, purchasablePremisesType } from '../premises';
 import { presentAttack, presentBuildingEffect, presentThrow, THROW_TIMING } from '../presentationEvents';
@@ -221,10 +221,32 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
     if (!team.vehicles.truck) { finishOrder(w, order, 'Export needs a truck allocated to this crew.'); return false; }
     if (!availableVehicle(w, team, 'truck')) return waitForDispatch(w, order, 'Waiting for an available truck.');
   }
+  if (order.type === 'driveBy') {
+    if (crewDriveBySeatCapacity(team) <= 0) { finishOrder(w, order, 'Drive-By needs a coupe or speedster allocated to this crew.'); return false; }
+    if (!crewHasFirearm(team)) { finishOrder(w, order, 'Drive-By requires firearms on the crew.'); return false; }
+  }
   const { chosen, reason, impossible } = orderStaffing(w, team, order);
   if (reason) {
     if (impossible) { finishOrder(w, order, reason); return false; }
     return waitForDispatch(w, order, reason);
+  }
+  if (order.type === 'driveBy') {
+    const chosenSet = new Set(chosen.map((p) => p.id));
+    let seats = 0;
+    for (const kind of ['speedster', 'coupe'] as const) {
+      for (let slot = 0; slot < (team.vehicles[kind] ?? 0); slot++) {
+        const car = w.vehicleFleet?.[`team:${team.id}:${kind}:${slot}`];
+        const carFreeForChosen =
+          !car ||
+          (!car.cargo &&
+            !car.unloading &&
+            car.orderId == null &&
+            car.occupantIds.every((id) => chosenSet.has(id)) &&
+            (!chosen[0] || dist(car.pos, chosen[0].pos) <= DRIVE_MIN_DISTANCE));
+        if (carFreeForChosen) seats += VEHICLES[kind].capacity;
+      }
+    }
+    if (seats < chosen.length) return waitForDispatch(w, order, 'Waiting for an available car.');
   }
 
   order.assignedIds = chosen.map((p) => p.id);
@@ -316,6 +338,7 @@ const awaitingStreetCrew = (w: WorldState, order: Order) =>
 function workForTarget(w: WorldState, order: Order, actors: Person[], loadout: Loadout): number {
   if (order.raidDelivery) return 10;
   if (order.kidnapDelivery) return 10;
+  if (order.type === 'driveBy') return Math.max(1, actors.length * 2);
   const def = ORDERS[order.type];
   const skill = starFactor(orderCrewSkill(actors, order.type, loadout));
   void w;
@@ -1337,6 +1360,131 @@ function resolveTarget(
       break;
     }
 
+    case 'driveBy': {
+      if (!building) return;
+      if (building.state === 'destroyed') return finishOrder(w, order, 'The site is gone.');
+      const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
+      const hasTommy =
+        (team.weapons.tommy ?? 0) > 0 || actors.some((a) => loadout.get(a.id) === 'tommy');
+      const difficulty = Math.max(
+        0.04,
+        0.16 + Math.min(0.16, standingGuards(w, building) * 0.04) - (hasTommy ? 0.12 : 0),
+      );
+      const success = rng.chance(orderChance(actors, 'driveBy', loadout, difficulty));
+
+      const exposedGuards = building.guardIds
+        .filter((id) => id >= 0)
+        .map((id) => w.people[id])
+        .filter((g): g is Person => !!g && g.status === 'active');
+      if (exposedGuards[0]) {
+        presentAttack(w, lead, exposedGuards[0], hasTommy ? 'tommy' : 'pistol', success);
+      }
+
+      recordCrime(w, rng, {
+        gangId: gang.id,
+        perpetratorId: lead.id,
+        type: 'driveBy',
+        pos: lead.pos,
+        buildingId: building.id,
+        severity: 7,
+        isPublic: true,
+      });
+
+      if (defGangId != null && defGangId !== gang.id) {
+        const defGang = w.gangs[defGangId];
+        const attributed =
+          !!defGang && evaluateHonestAttribution(w, defGang, gang.id, here, lead.id).attributed;
+        if (attributed) {
+          breakTruceIfActive(w, gang.id, defGangId);
+        }
+        if (success) {
+          recordPremisesAttacked(w, defGangId, attributed ? gang.id : null, 18);
+        }
+        provoke(w, defGangId, gang.id, INCIDENT_HOSTILITY.attacked);
+        notifyAiIncident(
+          w,
+          {
+            victimGangId: defGangId,
+            kind: 'gunfire',
+            pos: here,
+            buildingId: building.id,
+            attackerGangId: gang.id,
+            attackerPersonId: lead.id,
+          },
+          rng,
+        );
+      }
+
+      if (success) {
+        const nowMin = campaignMinute(w);
+        const suppressUntil = nowMin + 7200; // 5 days of customer terror
+        building.driveBySuppressedUntil = Math.max(building.driveBySuppressedUntil ?? 0, suppressUntil);
+        building.repairCost = Math.min(
+          3500,
+          building.repairCost + (hasTommy ? rng.int(260, 520) : rng.int(130, 280)),
+        );
+        if (building.hidesId != null && w.buildings[building.hidesId]) {
+          w.buildings[building.hidesId].driveBySuppressedUntil = Math.max(
+            w.buildings[building.hidesId].driveBySuppressedUntil ?? 0,
+            suppressUntil,
+          );
+        }
+        if (building.frontId != null && w.buildings[building.frontId]) {
+          w.buildings[building.frontId].driveBySuppressedUntil = Math.max(
+            w.buildings[building.frontId].driveBySuppressedUntil ?? 0,
+            suppressUntil,
+          );
+        }
+
+        let guardsHit = 0;
+        for (const g of exposedGuards) {
+          g.underFireUntil = nowMin + 30;
+          if (rng.chance(hasTommy ? 0.78 : 0.52)) {
+            guardsHit++;
+            g.hp -= hasTommy ? rng.int(40, 82) : rng.int(22, 48);
+            if (g.hp <= 0) {
+              killPerson(w, g, `cut down in a drive-by outside ${placeName(w, building)}`, gang.id, lead.id);
+            } else if (rng.chance(hasTommy ? 0.65 : 0.35)) {
+              knockDown(w, g);
+            }
+          }
+        }
+
+        if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.smashUp);
+        shiftLocalOpinion(w, here, 65, gang.id, -4);
+        say(
+          `Raked ${placeName(w, building)} with ${hasTommy ? 'Tommy-gun ' : ''}drive-by fire${
+            guardsHit > 0 ? `, hitting ${guardsHit} guard${guardsHit === 1 ? '' : 's'}` : ''
+          } — customers terrified for 5 days.`,
+        );
+        if (defGangId != null && defGangId !== gang.id) {
+          reportToGang(
+            w,
+            defGangId,
+            'combat',
+            `${placeName(w, building)} was raked in a ${hasTommy ? 'Tommy-gun ' : ''}drive-by shooting! Customers are staying away.`,
+            here,
+            lead.id,
+            'gunshot',
+            building.id,
+            'buildingAttack',
+            building.blockId,
+          );
+        }
+        if (hasTommy) {
+          addNews(w, {
+            section: 'crime',
+            headline: 'TOMMY-GUN CAR RAKES STOREFRONT',
+            body: `Gunmen in a speeding sedan sprayed ${placeName(w, building)} with submachine-gun fire before roaring off into traffic.`,
+            gangId: gang.id,
+          });
+        }
+      } else {
+        miss(`Traffic spoiled the firing angle outside ${placeName(w, building)}.`);
+      }
+      break;
+    }
+
     case 'assault': {
       if (!victim) return finishOrder(w, order, 'The target could not be found.');
       const victimGangId = victim.gangId;
@@ -1698,12 +1846,17 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             actors.some(a => dist(a.pos, tp) > DRIVE_MIN_DISTANCE) && transportPlan(w, orderTeam, actors, order.type).cars.length)
           allocateTransport(w, orderTeam, actors, tp, order.id, order.type);
         let arrived = 0;
-        for (const a of actors) {
+        const steppingActors = [...actors].sort(
+          (a, b) =>
+            Number(w.vehicleFleet?.[b.vehicleKey ?? '']?.driverId === b.id) -
+            Number(w.vehicleFleet?.[a.vehicleKey ?? '']?.driverId === a.id),
+        );
+        for (const a of steppingActors) {
           const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
           const boarding = !!car?.boarding;
           const asked = (a.inVehicle ? car?.destination : null) ?? (a.tramTrip ? a.tramTrip.finalDest : a.dest);
           if (!boarding && def.target === 'person' && (!a.dest || !asked || dist(asked, tp) > 12)) replanPursuit(w, a, tp);
-          else if (!boarding && !a.dest && !a.tramTrip && dist(a.pos, tp) > 6) setDestination(w, a, tp);
+          else if (!boarding && !a.dest && !a.tramTrip && dist(a.pos, tp) > (a.inVehicle ? 16 : 6)) setDestination(w, a, tp);
           else if (boarding && !a.inVehicle && !a.dest && car) {
             if (dist(a.pos, car.pos) > 3) setDestination(w, a, car.pos);
             else afterTransportStep(w, a, true);
@@ -1713,7 +1866,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             arriveAtTramPlatformIfClose(w, a);
             continue;
           }
-          if (stepped || !boarding && !a.inVehicle && dist(a.pos, tp) <= 6) arrived++;
+          if (stepped || !boarding && dist(a.pos, tp) <= (a.inVehicle ? 16 : 6) && !a.dest) arrived++;
         }
         if (order.kidnapDelivery) {
           const captive = w.people[order.kidnapDelivery.victimId];

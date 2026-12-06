@@ -9,7 +9,7 @@ import { BUILDING_BY_ID, ILLEGAL_TYPES, ESTABLISHABLE_TYPES, coverQuality } from
 import { premisesAskingPrice, expandTargets, fitsWeek, weekCharge } from '../sim/execution';
 import { SKILLS, SKILL_LABELS } from '../sim/types';
 import { donationAmount } from '../sim/charity';
-import { crewHasFirearm, crewPeople, crewWeaponLoadout, orderStaffing, readyForPlanning } from '../sim/orderStaffing';
+import { crewDriveBySeatCapacity, crewHasFirearm, crewPeople, crewWeaponLoadout, orderStaffing, readyForPlanning } from '../sim/orderStaffing';
 import { orderSkill, orderSkillText } from '../sim/orderSkills';
 import { buildingName, buildingsOfBlock, money, placeName } from '../sim/world';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
@@ -95,8 +95,19 @@ export function JobCardPanel() {
   const skillNote = (p: (typeof people)[number]) => [...new Set([...def.skills, ...(def.armedSkills ?? [])])]
     .map((k) => `${SKILL_LABELS[k]} ${p.skills[k]}★`).join(' · ');
 
+  const driveBySeats = team ? crewDriveBySeatCapacity(team) : 0;
+  const driveByIssue = jc.type === 'driveBy'
+    ? driveBySeats <= 0
+      ? 'Allocate a coupe or speedster to this crew before ordering a Drive-By.'
+      : !armedCrew
+        ? 'Arm this crew with firearms before ordering a Drive-By.'
+        : (jc.opts.manpower ?? 1) > driveBySeats
+          ? `This crew's cars only seat ${driveBySeats} shooter${driveBySeats === 1 ? '' : 's'}.`
+          : null
+    : null;
+
   const canConfirm = (() => {
-    if (!team || staffing?.reason) return false;
+    if (!team || staffing?.reason || driveByIssue) return false;
     if (shortBy > 0) return false;
     if(jc.type==='export'&&!team?.vehicles.truck)return false;
     if (def.target === 'person') return person != null && selectableOrderPerson(w, gang.id, jc.type, person);
@@ -115,7 +126,7 @@ export function JobCardPanel() {
   const opts = jc.type === 'donate' && land && previous?.targetBuildingIds[0] !== land.id
     ? { ...jc.opts, amount: donationAmount(w, land) } : jc.opts;
   const draft = previewOrder(w, gang.id, { ...jc, opts });
-  const dispatchIssue = staffing?.reason ?? (jc.type==='export'&&!team?.vehicles.truck ? 'Allocate a truck to this crew to export goods.' : null);
+  const dispatchIssue = staffing?.reason ?? driveByIssue ?? (jc.type==='export'&&!team?.vehicles.truck ? 'Allocate a truck to this crew to export goods.' : null);
   const estimate = draft ? (draft.estimatedMinutes / 60).toFixed(1) + 'h estimated crew time' : 'Choose a crew';
   // The crew's week is its people's time: a job for one man of five takes a fifth of what it would with all five on it.
   const committed = Math.max(0, (team?.timeUsed ?? 0) - (team && previous ? weekCharge(w, team, previous) : 0));

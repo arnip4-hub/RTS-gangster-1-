@@ -23,9 +23,9 @@ export function BuildingOrders({ buildingId }: { buildingId: ID }) {
   );
   useGame(s => s.version);
   const w = sim.world, gang = sim.playerGang;
-  const actions = buildingActions(w, gang.id, buildingId);
   const teamId = teamChoice != null && gang.teamIds.includes(teamChoice)
     ? teamChoice : gang.teamIds[0] ?? null;
+  const actions = buildingActions(w, gang.id, buildingId, teamId);
 
   return <section className="building-order-panel" aria-label="Building orders">
     <div className="building-section-heading">

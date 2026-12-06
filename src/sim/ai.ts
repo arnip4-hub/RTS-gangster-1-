@@ -28,7 +28,13 @@ import { BUILDING_BY_ID } from './data/buildings';
 import { blockAtPos } from './events';
 import { nearestOffice, replaceLieutenant } from './execution';
 import { isStorageSite } from './goodsStorage';
-import { crewHasFirearm, crewWeaponLoadout, freeForDispatch } from './orderStaffing';
+import {
+  crewCanDriveBy,
+  crewDriveBySeatCapacity,
+  crewHasFirearm,
+  crewWeaponLoadout,
+  freeForDispatch,
+} from './orderStaffing';
 import { alight } from './transport';
 import { buildingMapIntel, personMapPosition } from './mapIntel';
 import type { Rng } from './rng';
@@ -157,6 +163,7 @@ export function aiDayNightOrderBias(type: OrderType, phase: AiTimePhase): number
       case 'torch':
       case 'bomb':
       case 'smashUp':
+      case 'driveBy':
       case 'raid':
       case 'hijack':
       case 'kidnap':
@@ -168,6 +175,7 @@ export function aiDayNightOrderBias(type: OrderType, phase: AiTimePhase): number
     switch (type) {
       case 'torch': return 52;
       case 'bomb': return 56;
+      case 'driveBy': return 48;
       case 'hijack': return 50;
       case 'raid': return 46;
       case 'kill': return 45;
@@ -433,7 +441,7 @@ function recentThreat(w: WorldState, gang: Gang) {
 }
 
 const DESTRUCTIVE_RIVAL_ORDERS: ReadonlySet<OrderType> = new Set([
-  'smashUp', 'torch', 'bomb', 'raid', 'hijack', 'kill', 'kidnap',
+  'smashUp', 'driveBy', 'torch', 'bomb', 'raid', 'hijack', 'kill', 'kidnap',
 ]);
 
 function uncollectedProtectionSites(w: WorldState, gangId: ID): Building[] {
@@ -820,6 +828,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   const hijackQueued = ordered.has('hijack');
   const visibleKingpinId = evaluateVisibleKingpin(w, gang.id);
   const marketSignals = doctrine === 'bootlegger' ? evaluateHonestCityMarket(w, gang) : null;
+  const anyCrewCanDriveBy = teams.some((t) => crewCanDriveBy(t));
+  const anyCrewHasTommy = teams.some((t) => crewCanDriveBy(t) && (t.weapons.tommy ?? 0) > 0);
   if (hostileRivals.size > 0 && nightStrikeReady) {
     for (const b of allBuildings(w)) {
       if (b.state !== 'trading' || b.isHQ) continue;
@@ -881,6 +891,33 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
               aggBoost +
               (goal.kind === 'income' ? 14 : 0) +
               sabotageDoctrineOrderBias(doctrine, 'raid', b.typeId),
+          });
+        }
+        if (
+          anyCrewCanDriveBy &&
+          (doctrine === 'enforcer' || doctrine === 'bootlegger') &&
+          (b.driveBySuppressedUntil ?? 0) <= now &&
+          !ordered.get('driveBy')?.has(b.id)
+        ) {
+          const garrisonedBoost = b.guardIds.length > 0 ? 34 : 0;
+          const highEarnerBoost = ['casino', 'speakeasy', 'whorehouse', 'bookmaker', 'jazzClub', 'gamblingDen'].includes(b.typeId)
+            ? 22
+            : (BUILDING_BY_ID[b.typeId]?.profit ?? 0) >= 650
+              ? 14
+              : 0;
+          const tommyBoost = anyCrewHasTommy ? 18 : 0;
+          jobs.push({
+            input: { teamId: -1, type: 'driveBy', buildingIds: [b.id], opts: { manpower: 2 } },
+            siteId: b.id,
+            blockId: b.blockId,
+            base:
+              96 +
+              aggBoost +
+              retBoost +
+              garrisonedBoost +
+              highEarnerBoost +
+              tommyBoost +
+              sabotageDoctrineOrderBias(doctrine, 'driveBy', b.typeId),
           });
         }
       } else if (rivalProtector != null) {
@@ -1095,7 +1132,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       ? Math.min(rawTravel, 4) + Math.max(0, rawTravel - 4) * 0.25
       : rawTravel;
     const nominalProfit = job.siteId == null ? 0 : BUILDING_BY_ID[w.buildings[job.siteId].typeId]?.profit ?? 0;
-    const violent = ['extort', 'smashUp', 'torch', 'bomb', 'raid', 'hijack', 'kidnap', 'kill'].includes(job.input.type);
+    const violent = ['extort', 'smashUp', 'driveBy', 'torch', 'bomb', 'raid', 'hijack', 'kidnap', 'kill'].includes(job.input.type);
     const risk = violent
       ? law.filter(p => dist(p.pos, pos) <= LAW_SIGHT_RADIUS).length * (timePhase === 'night' ? 55 : 95)
       : 0;
@@ -1126,6 +1163,12 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
         const candidateType = jobs[i].input.type;
         if ((jobs[i].input.opts?.manpower ?? 1) > team.memberIds.length + 1) continue;
         if (candidateType === 'export' && (team.vehicles.truck ?? 0) <= 0) continue;
+        if (
+          candidateType === 'driveBy' &&
+          (!crewCanDriveBy(team) || (jobs[i].input.opts?.manpower ?? 1) > crewDriveBySeatCapacity(team))
+        ) {
+          continue;
+        }
         if (candidateType === 'bomb' && (team.weapons.explosives ?? 0) <= 0 && (gang.weapons.explosives ?? 0) <= 0) continue;
         if (candidateType === 'kill' && !crewHasFirearm(team) && crewWeaponLoadout(w, team).size === 0) continue;
         if (goal.kind === 'layLow' && jobs[i].base < 240) {

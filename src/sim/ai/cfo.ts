@@ -9,13 +9,14 @@ import {
 } from '../api';
 import { premisesAskingPrice } from '../execution';
 import { businessCarryingCost } from '../businessState';
-import { FULL_DAY_MINUTES } from '../calendar';
+import { campaignMinute, FULL_DAY_MINUTES } from '../calendar';
 import { ECONOMY_MULT } from '../constants';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { peopleList } from '../entityLists';
 import { currentFinances, skimRate } from '../finances';
 import { goodsRetailer } from '../goodsStorage';
 import { originalSkimFraction } from '../originalWages';
+import { prisonCommissaryWeeklyCost } from '../prison';
 import { specialistJobActive } from '../specialistJobs';
 import { campaignWeeklyCost } from '../systems/politics';
 import type { Building, Gang, ID, Team, VehicleId, WeaponId, WorldState } from '../types';
@@ -182,6 +183,15 @@ export function estimateOwnedBuildingWeeklyProfit(w: WorldState, gang: Gang, b: 
     profit *= 0.55;
   }
 
+  const nowMin = campaignMinute(w);
+  if (
+    profit > 0 &&
+    ((b.driveBySuppressedUntil ?? 0) > nowMin ||
+      (b.frontId != null && (w.buildings[b.frontId]?.driveBySuppressedUntil ?? 0) > nowMin))
+  ) {
+    profit *= 0.58;
+  }
+
   return Math.round(profit);
 }
 
@@ -250,9 +260,13 @@ export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSn
   const realisticWeeklyRevenue = Math.max(0, expectedBusinessProfit + expectedProtectionRevenue);
 
   let weeklyWageBill = 0;
+  let commissaryUpkeep = 0;
   for (const p of gangMembers(w, gang)) {
     if (p.role === 'boss') continue;
     weeklyWageBill += p.pay;
+    if (p.status === 'jailed' && p.commissaryEnabled) {
+      commissaryUpkeep += prisonCommissaryWeeklyCost(p);
+    }
   }
 
   let policeRetainerBill = 0;
@@ -263,7 +277,7 @@ export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSn
 
   const campaignUpkeep = gang.runningForOffice ? campaignWeeklyCost(w, gang.id) : 0;
   const fixedWeeklyOverhead =
-    weeklyWageBill + policeRetainerBill + freightUpkeep + closedSiteUpkeep + campaignUpkeep;
+    weeklyWageBill + policeRetainerBill + freightUpkeep + closedSiteUpkeep + campaignUpkeep + commissaryUpkeep;
 
   const taxRate = w.cityLayout?.original ? 0.2 : 0.24;
   const report = currentFinances(w, gang);

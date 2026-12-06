@@ -1,4 +1,4 @@
-import { ORDERS } from './constants';
+import { ORDERS, VEHICLES } from './constants';
 import type { Order, Person, Team, WorldState } from './types';
 import { skillAvg } from './world';
 import { orderSkill } from './orderSkills';
@@ -7,6 +7,19 @@ import { allocateWeapons, type Loadout } from './weapons';
 /** Explosives do not unlock firearm alternatives. */
 export function crewHasFirearm(team: Team | null | undefined): boolean {
   return !!team && Object.entries(team.weapons).some(([weapon, count]) => weapon !== 'explosives' && count > 0);
+}
+
+/** Passenger car seats (`coupe` + `speedster`) available on a crew's roster for a Drive-By. */
+export function crewDriveBySeatCapacity(team: Team | null | undefined): number {
+  if (!team) return 0;
+  return (
+    (team.vehicles.coupe ?? 0) * VEHICLES.coupe.capacity +
+    (team.vehicles.speedster ?? 0) * VEHICLES.speedster.capacity
+  );
+}
+
+export function crewCanDriveBy(team: Team | null | undefined): boolean {
+  return crewDriveBySeatCapacity(team) > 0 && crewHasFirearm(team);
 }
 
 /** Finite reservations, including guns already held by busy or priority hoods. */

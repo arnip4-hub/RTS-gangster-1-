@@ -28,7 +28,20 @@ import { personListIds, togglePersonList } from '../../sim/personLists';
 import { reportedSquealers } from '../../sim/squealers';
 import type { OrderType } from '../../sim/types';
 import { CRIME_INQUIRY_REQUIRED_MINUTES, queueCrimeInquiry, specialistJobActive } from '../../sim/specialistJobs';
-import { knownPrisonRivals, PRISON_NAMES, prisonOf, requestPrisonAttack, requestPrisonContact, requestPrisonProtection } from '../../sim/prison';
+import {
+  isInmateWavering,
+  knownPrisonRivals,
+  orderLawyerPrisonVisit,
+  orderPrisonHit,
+  PRISON_NAMES,
+  prisonCommissaryWeeklyCost,
+  prisonHitCost,
+  prisonOf,
+  requestPrisonAttack,
+  requestPrisonContact,
+  requestPrisonProtection,
+  togglePrisonCommissary,
+} from '../../sim/prison';
 import { specialistAskingWage } from '../../sim/originalWages';
 import { campaignMinute } from '../../sim/calendar';
 import { PoliceCaseFiles } from '../PoliceCasePanel';
@@ -376,24 +389,72 @@ export function LawyerTab() {
         </Panel>
       )}
 
-      <Panel title="Prison Contacts">
-        {imprisoned.length === 0 ? <Empty>None of your people are serving a sentence.</Empty> : imprisoned.map(inmate => (
-          <div key={inmate.id} style={{ padding: '5px 0', borderBottom: '1px dotted #bdb094' }}>
-            <div className="row between tiny"><b>{inmate.name}</b><span>{PRISON_NAMES[prisonOf(w, inmate)]} · {inmate.jailWeeks} week(s)</span></div>
+      <Panel title="Prison & Omertà">
+        {imprisoned.length === 0 ? <Empty>None of your people are serving a sentence.</Empty> : imprisoned.map(inmate => {
+          const wavering = isInmateWavering(inmate);
+          const stipendCost = prisonCommissaryWeeklyCost(inmate);
+          const hitCost = prisonHitCost(inmate);
+          return (
+            <div key={inmate.id} style={{ padding: '6px 0', borderBottom: '1px dotted #bdb094' }}>
+              <div className="row between wrap tiny" style={{ gap: 6 }}>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <b>{inmate.name}</b>
+                  <span className="muted">({inmate.role})</span>
+                  {inmate.role !== 'boss' && (
+                    <Pill kind={wavering ? 'bad' : inmate.commissaryEnabled ? 'good' : undefined}>
+                      {wavering ? "Wavering · State's Witness Risk" : inmate.commissaryEnabled ? 'Stipend Active' : 'Holding Omertà'}
+                    </Pill>
+                  )}
+                </div>
+                <span>{PRISON_NAMES[prisonOf(w, inmate)]} · {inmate.jailWeeks >= 999 ? 'Life' : `${inmate.jailWeeks} wk(s)`}</span>
+              </div>
+              {inmate.role !== 'boss' && (
+                <div className="muted tiny" style={{ marginTop: 2 }}>
+                  Loyalty {Math.round(inmate.loyalty)}% · DA pressure {Math.round(inmate.daPressure ?? 0)}%
+                  {inmate.lawyerVisitedWeek === w.week ? ' · Counselled this week' : ''}
+                </div>
+              )}
               {(inmate.prisonProtectedUntil ?? 0) > campaignMinute(w) && <div className="muted tiny">Protected until {lawDeadline(w, inmate.prisonProtectedUntil!)}</div>}
-            <div className="row wrap" style={{ gap: 5, marginTop: 4 }}>
-              <button className="btn sm" disabled={!!inmate.prisonOperation} onClick={() => notify(act(s => requestPrisonContact(s.world, gang.id, inmate.id)))}>Ask around · $150</button>
-              <button className="btn sm" onClick={() => notify(act(s => requestPrisonProtection(s.world, gang.id, inmate.id)))}>Protection · $500</button>
-              {inmate.prisonOperation && <span className="muted tiny">{inmate.prisonOperation.kind} pending</span>}
+              <div className="row wrap" style={{ gap: 5, marginTop: 4 }}>
+                {inmate.role !== 'boss' && (
+                  <button
+                    className={`btn sm${inmate.commissaryEnabled ? ' on' : ''}`}
+                    onClick={() => notify(act(s => togglePrisonCommissary(s.world, gang.id, inmate.id)))}
+                  >
+                    {inmate.commissaryEnabled ? `Stop Stipend ($${stipendCost}/wk)` : `Family Stipend · $${stipendCost}/wk`}
+                  </button>
+                )}
+                {inmate.role !== 'boss' && lawyer && inmate.lawyerVisitedWeek !== w.week && (
+                  <button
+                    className="btn sm"
+                    onClick={() => notify(act(s => orderLawyerPrisonVisit(s.world, gang.id, inmate.id)))}
+                  >
+                    Lawyer Visit
+                  </button>
+                )}
+                <button className="btn sm" disabled={!!inmate.prisonOperation} onClick={() => notify(act(s => requestPrisonContact(s.world, gang.id, inmate.id)))}>Ask around · $150</button>
+                <button className="btn sm" onClick={() => notify(act(s => requestPrisonProtection(s.world, gang.id, inmate.id)))}>Protection · $500</button>
+                {inmate.role !== 'boss' && (
+                  <button
+                    className="btn sm danger"
+                    disabled={gang.cash < hitCost}
+                    title="Order an underworld contract hit inside prison to silence a wavering informant (carries suspicion/infamy risk if traced)."
+                    onClick={() => notify(act(s => orderPrisonHit(s.world, s.rng, gang.id, inmate.id)))}
+                  >
+                    Order Prison Hit · ${hitCost.toLocaleString('en-US')}
+                  </button>
+                )}
+                {inmate.prisonOperation && <span className="muted tiny">{inmate.prisonOperation.kind} pending</span>}
+              </div>
+              {knownPrisonRivals(w, gang.id, inmate).map(target => <div key={target.id} className="row wrap tiny" style={{ gap: 5, marginTop: 4 }}>
+                <span style={{ flex: 1 }}>Known inmate: {target.name} · {PRISON_NAMES[prisonOf(w, target)]}</span>
+                <button className="btn sm danger" disabled={!!inmate.prisonOperation}
+                  onClick={() => notify(act(s => requestPrisonAttack(s.world, gang.id, inmate.id, target.id)))}>Arrange attack · ${target.role === 'boss' ? '2,500' : '650'}</button>
+              </div>)}
             </div>
-            {knownPrisonRivals(w, gang.id, inmate).map(target => <div key={target.id} className="row wrap tiny" style={{ gap: 5, marginTop: 4 }}>
-              <span style={{ flex: 1 }}>Known inmate: {target.name} · {PRISON_NAMES[prisonOf(w, target)]}</span>
-              <button className="btn sm danger" disabled={!!inmate.prisonOperation}
-                onClick={() => notify(act(s => requestPrisonAttack(s.world, gang.id, inmate.id, target.id)))}>Arrange attack · ${target.role === 'boss' ? '2,500' : '650'}</button>
-            </div>)}
-          </div>
-        ))}
-        <Hint>Inmates learn only about people they share a prison with. Contacts and attacks resolve at morning roll call; an attack can extend a sentence and draw police attention.</Hint>
+          );
+        })}
+        <Hint>Neglected inmates serving long sentences face DA interrogation each Sunday and may break Omertà to turn State&apos;s Witness. Pay a weekly family stipend, send your lawyer, or order a prison contract hit before they flip.</Hint>
       </Panel>
 
       {continuous ? <PoliceCaseFiles world={w} viewer={gang.id} crimes={investigations}

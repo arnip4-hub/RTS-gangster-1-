@@ -18,10 +18,15 @@ const THICKENED = new Set<string>(thickenedIcons);
 /** At or below this size a thin glyph uses its thickened small variant. */
 export const SMALL_ICON_PX = 20;
 
+const ICON_ALIASES: Record<string, string> = {
+  'orders/driveBy': 'orders/hijack',
+};
+
 /** One of the engraved glyphs in public/art/icons, by "group/name". Thin glyphs
  * have a thickened variant for small sizes. */
 export function iconUrl(name: string, size = Infinity): string {
-  return size <= SMALL_ICON_PX && THICKENED.has(name) ? art(`icons-small/${name}.png`) : art(`icons/${name}.png`);
+  const resolved = ICON_ALIASES[name] ?? name;
+  return size <= SMALL_ICON_PX && THICKENED.has(resolved) ? art(`icons-small/${resolved}.png`) : art(`icons/${resolved}.png`);
 }
 
 const MALE_PORTRAITS = 64;

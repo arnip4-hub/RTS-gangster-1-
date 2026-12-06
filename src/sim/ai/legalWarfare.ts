@@ -16,6 +16,14 @@ import { blockAtPos } from '../events';
 import { buildingMapIntel, personMapPosition } from '../mapIntel';
 import { isBribableOfficial, officialLeverage } from '../officials';
 import { quitGangPayroll } from '../payrollMark';
+import {
+  isInmateWavering,
+  orderLawyerPrisonVisit,
+  orderPrisonHit,
+  prisonCommissaryWeeklyCost,
+  prisonHitCost,
+  togglePrisonCommissary,
+} from '../prison';
 import type { Rng } from '../rng';
 import { availableSpecialist } from '../specialists';
 import { specialistJobActive, specialistTargetEligible } from '../specialistJobs';
@@ -161,6 +169,64 @@ export function scoreHonestCrimeStakes(w: WorldState, gang: Gang, crime: CrimeRe
  * Bosses, specialists, managers, and high-value veterans when Lawyer + cash
  * reserves permit.
  */
+export function manageAiPrisonOmerta(w: WorldState, rng: Rng | undefined, gang: Gang): void {
+  const fin = evaluateGangFinances(w, gang);
+  const solventFloor = fin.committedCash + fin.operatingReserve;
+  const doctrine = resolveGangDoctrine(w, gang);
+  const jailed = peopleList(w).filter(
+    (p) => p.status === 'jailed' && p.gangId === gang.id && p.role !== 'boss' && p.jailWeeks > 0,
+  );
+  if (!jailed.length) return;
+
+  for (const inmate of jailed) {
+    const val = memberLegalValue(w, gang, inmate);
+    const weeklyFee = prisonCommissaryWeeklyCost(inmate);
+    const wavering = isInmateWavering(inmate);
+    const highValueInsider =
+      inmate.role === 'lieutenant' ||
+      inmate.role === 'lawyer' ||
+      inmate.role === 'accountant' ||
+      val >= 58 ||
+      (inmate.jailWeeks >= 4 && inmate.loyalty >= 45 && doctrine === 'syndicate');
+
+    // Never bleed payroll reserves if insolvent.
+    if (gang.cash < solventFloor) {
+      if (inmate.commissaryEnabled && !wavering && val < 80) {
+        togglePrisonCommissary(w, gang.id, inmate.id, false);
+      }
+      continue;
+    }
+
+    if (wavering && inmate.lawyerVisitedWeek !== w.week) {
+      orderLawyerPrisonVisit(w, gang.id, inmate.id);
+    }
+
+    if ((highValueInsider || (wavering && inmate.loyalty > 24)) && !inmate.commissaryEnabled) {
+      if (
+        canAffordPayrollExpansion(fin, weeklyFee, wavering ? 'lawyerCrisis' : 'hood') ||
+        gang.cash - weeklyFee * 2 >= solventFloor
+      ) {
+        togglePrisonCommissary(w, gang.id, inmate.id, true);
+      }
+    }
+
+    // Ruthless Prison Hit if a wavering insider is on the verge of flipping and indicting the Boss/LT!
+    if (
+      rng &&
+      isInmateWavering(inmate) &&
+      !inmate.commissaryEnabled &&
+      inmate.loyalty <= 26 &&
+      (inmate.daPressure ?? 0) >= 60 &&
+      (gang.personality === 'aggressive' || doctrine === 'enforcer' || gang.lawyerId == null)
+    ) {
+      const hitFee = prisonHitCost(inmate);
+      if (gang.cash - hitFee >= solventFloor) {
+        orderPrisonHit(w, rng, gang.id, inmate.id);
+      }
+    }
+  }
+}
+
 export function tryFileGangAppeals(w: WorldState, gang: Gang): boolean {
   if (!availableSpecialist(w, gang, 'lawyer')) return false;
   const reserve = gangOperatingReserve(w, gang);
@@ -194,6 +260,9 @@ export function tryFileGangAppeals(w: WorldState, gang: Gang): boolean {
  */
 export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Gang, includePayroll = false): boolean {
   if (gang.eliminated) return false;
+
+  // 0. Omertà & Prison Commissary management (runs even without a hired lawyer!).
+  manageAiPrisonOmerta(w, rng, gang);
 
   // 1. Appeals are instant paperwork ($1,250) and highest priority for jailed key members.
   tryFileGangAppeals(w, gang);

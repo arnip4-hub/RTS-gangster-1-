@@ -1,9 +1,14 @@
 import {
+  activeSitDownsForGang,
+  ambushSitDown,
   breakTruceIfActive,
+  canHoldSitDown,
   issueTurfUltimatumOffer,
   proposePaidTruceOffer,
+  proposeSitDown,
   quoteTruceTerms,
   respondToDiplomacyOffer,
+  SIT_DOWN_TRUCE_MINUTES,
   type TruceQuote,
 } from '../ai/diplomacyWarfare';
 import { payCaptiveRansomByPerson } from '../ai/hostageWarfare';
@@ -19,6 +24,15 @@ import { peopleList } from '../entityLists';
 import { killPerson, nearestOffice } from '../execution';
 import { payCash } from '../finances';
 import { clearDestination } from '../movement';
+import {
+  clearInmatePrisonState,
+  isInmateWavering,
+  orderLawyerPrisonVisit,
+  orderPrisonHit,
+  prisonCommissaryWeeklyCost,
+  prisonHitCost,
+  togglePrisonCommissary,
+} from '../prison';
 import type { Rng } from '../rng';
 import type { DiplomacyLevel, Gang, ID, Person, WorldState } from '../types';
 import { allBuildings, buildingDoor } from '../world';
@@ -152,7 +166,22 @@ export function setDiplomacy(
   return ok();
 }
 
-export { quoteTruceTerms, type TruceQuote };
+export {
+  activeSitDownsForGang,
+  ambushSitDown,
+  canHoldSitDown,
+  clearInmatePrisonState,
+  isInmateWavering,
+  orderLawyerPrisonVisit,
+  orderPrisonHit,
+  prisonCommissaryWeeklyCost,
+  prisonHitCost,
+  proposeSitDown,
+  quoteTruceTerms,
+  SIT_DOWN_TRUCE_MINUTES,
+  togglePrisonCommissary,
+  type TruceQuote,
+};
 
 export function respondDiplomacyOffer(
   w: WorldState,

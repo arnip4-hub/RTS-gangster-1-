@@ -21,7 +21,7 @@ import { recoverExportGoods } from '../exportGoods';
 import { isStorageSite } from '../goodsStorage';
 import { clearDestination } from '../movement';
 import { kidnappableBy } from '../officialFamilies';
-import { orderStaffing } from '../orderStaffing';
+import { crewDriveBySeatCapacity, crewHasFirearm, orderStaffing } from '../orderStaffing';
 import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
 import { cancelTramTrip } from '../tramCommute';
 import { alight, releaseTransportOrder, sendHome } from '../transport';
@@ -60,7 +60,7 @@ export interface IssueOrderInput {
 /** Orders that cannot be active twice at the same site. A new attempt is
  * allowed once the first order has finished, failed or been cancelled. */
 const ONE_PER_SITE: ReadonlySet<OrderType> = new Set<OrderType>([
-  'extort', 'raid', 'smashUp', 'torch', 'bomb', 'buyPremises', 'setUpBusiness', 'runBusiness',
+  'extort', 'raid', 'smashUp', 'driveBy', 'torch', 'bomb', 'buyPremises', 'setUpBusiness', 'runBusiness',
 ]);
 
 /** This gang already has an order of this kind on the books for the site. */
@@ -93,6 +93,13 @@ export function validBuildingTarget(w: WorldState, gangId: ID, type: OrderType, 
     case 'runBusiness': return b.ownerGangId === gangId && b.cls !== 'empty' && b.fbiClosedWeek == null;
     case 'guardBusiness': return b.cls !== 'empty' && (b.ownerGangId === gangId || b.protection?.gangId === gangId);
     case 'donate': return donationTarget(b);
+    case 'driveBy':
+      return (
+        b.cls !== 'empty' &&
+        b.cls !== 'municipal' &&
+        b.ownerGangId !== gangId &&
+        b.protection?.gangId !== gangId
+      );
     default: return b.cls !== 'empty';
   }
 }
@@ -162,6 +169,12 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
   if (input.type === 'export' && !team.vehicles.truck) return fail('Allocate a truck to this crew before ordering Export.');
   if (input.type === 'bomb' && !(team.weapons.explosives ?? 0) && !(gang.weapons.explosives ?? 0)) return fail('Buy explosives before ordering a Bomb.');
   const opts = defaultOptions(input.opts);
+  if (input.type === 'driveBy') {
+    const seats = crewDriveBySeatCapacity(team);
+    if (seats <= 0) return fail('Allocate a coupe or speedster to this crew before ordering a Drive-By.');
+    if (!crewHasFirearm(team)) return fail('Arm this crew with firearms before ordering a Drive-By.');
+    if (opts.manpower > seats) return fail(`This crew's cars only seat ${seats} shooter${seats === 1 ? '' : 's'} for a Drive-By.`);
+  }
   if (!Number.isInteger(opts.manpower) || opts.manpower < 1) return fail('Choose a positive whole number of people.');
   if (opts.manpower > team.memberIds.length + 1) return fail(`${lt.name} has only ${team.memberIds.length + 1} people.`);
   if (opts.manpower > def.maxManpower) return fail(`${def.name} takes at most ${def.maxManpower} ${def.maxManpower === 1 ? 'person' : 'people'}.`);

@@ -514,6 +514,8 @@ export function sabotageDoctrineOrderBias(
   const isVice = HIGH_MARGIN_VICE_TYPES.has(targetTypeId);
   if (doctrine === 'enforcer') {
     switch (orderType) {
+      case 'driveBy':
+        return isVice ? 24 : 18;
       case 'torch':
       case 'bomb':
         return 16;
@@ -529,6 +531,8 @@ export function sabotageDoctrineOrderBias(
     switch (orderType) {
       case 'hijack':
         return 26;
+      case 'driveBy':
+        return isVice ? 20 : 12;
       case 'raid':
         return isSupplyHub ? 22 : 14;
       case 'torch':
@@ -544,6 +548,8 @@ export function sabotageDoctrineOrderBias(
   switch (orderType) {
     case 'raid':
       return isVice ? 18 : 10;
+    case 'driveBy':
+      return -8;
     case 'torch':
       return isVice ? 10 : 0;
     case 'smashUp':

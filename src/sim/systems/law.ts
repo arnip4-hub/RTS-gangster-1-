@@ -11,6 +11,7 @@ import { peopleList } from '../entityLists';
 import { recordSqueal } from '../squealers';
 import { leavePoliceCustody, tickPoliceCases } from '../policeCases';
 import { caseHasWarrant, refreshPoliceWanted } from '../caseEvidence';
+import { clearInmatePrisonState, weeklyOmertaAndInformants } from '../prison';
 import { recordTaxDisclosures, tickRtsCourts } from '../rtsCourts';
 
 /**
@@ -20,6 +21,7 @@ import { recordTaxDisclosures, tickRtsCourts } from '../rtsCourts';
  */
 export function weeklyLaw(w: WorldState, rng: Rng): void {
   ensureCourtOfficials(w, rng);
+  weeklyOmertaAndInformants(w, rng);
   releasePrisoners(w);
   recordTaxDisclosures(w, exposeTaxRecords(w));
   handleSquealers(w, rng);
@@ -119,10 +121,7 @@ export function releasePrisoners(w: WorldState): void {
     if (p.jailWeeks <= 0) {
       p.status = 'active';
       leavePoliceCustody(w, p);
-      delete p.prisonId;
-      delete p.prisonSince;
-      delete p.prisonOperation;
-      delete p.prisonProtectedUntil;
+      clearInmatePrisonState(p);
       p.wanted = Math.max(0, p.wanted - 40);
       w.weekLog.push(`${p.name} was released from prison.`);
     }
@@ -158,6 +157,10 @@ export function describeCrime(kind: string): string {
       return 'kidnapping';
     case 'smashUp':
       return 'criminal damage';
+    case 'driveBy':
+      return 'drive-by shooting';
+    case 'conspiracy':
+      return 'conspiracy and racketeering';
     case 'extort':
     case 'intimidate':
     case 'pressureWitness':

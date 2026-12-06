@@ -104,6 +104,7 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   delete b.ceasedWeek; delete b.resumeTradingWeek;
   delete b.fireWeek;
   delete b.repairCompleteWeek;
+  delete b.driveBySuppressedUntil;
   b.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
   delete b.legalStock; delete b.legalProduction; delete b.freightTrucks; delete b.freightPolicy;
   const ownerGang = w.gangs[gangId];
@@ -152,6 +153,7 @@ export function sellBuilding(w: WorldState, gangId: ID, buildingId: ID, accepted
   b.ownerGangId = null;
   delete b.freightTrucks; delete b.freightPolicy;
   delete b.resumeTradingWeek;
+  delete b.driveBySuppressedUntil;
   stopBusinessGuards(w, b, 'The business was sold.');
   receiveAssetCash(w, gang, value, b.acquisitionCost ?? value);
   delete b.acquisitionCost;

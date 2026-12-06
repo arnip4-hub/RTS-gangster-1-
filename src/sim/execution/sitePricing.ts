@@ -51,6 +51,7 @@ export function releaseGangHoldings(w: WorldState, gangId: ID): void {
     b.isHQ = false;
     delete b.freightTrucks;
     delete b.freightPolicy;
+    delete b.driveBySuppressedUntil;
     if (b.cls === 'illegal') {
       b.typeId = 'emptyLand';
       b.cls = 'empty';

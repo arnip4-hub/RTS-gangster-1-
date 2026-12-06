@@ -2,7 +2,7 @@ import { campaignMinute, FULL_DAY_MINUTES } from './calendar';
 import { caseEvidenceStrength, ensurePoliceFile, addCaseEvidence, refreshCaseIdentity, refreshPoliceWanted } from './caseEvidence';
 import { availableOfficial, ensureCourtOfficials } from './courtOfficials';
 import { addMessage, addNews } from './events';
-import { placeInPrison } from './prison';
+import { clearInmatePrisonState, placeInPrison } from './prison';
 import { leavePoliceCustody } from './policeCases';
 import type { Rng } from './rng';
 import { availableSpecialist } from './specialists';
@@ -224,8 +224,7 @@ function closeCase(w: WorldState, court: CourtCase, status: CourtCase['status'])
       defendant.status = 'active';
       leavePoliceCustody(w, defendant);
       defendant.jailWeeks = 0;
-      delete defendant.prisonId; delete defendant.prisonSince; delete defendant.prisonOperation;
-      delete defendant.prisonProtectedUntil;
+      clearInmatePrisonState(defendant);
     }
   }
 }

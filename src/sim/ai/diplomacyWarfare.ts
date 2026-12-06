@@ -3,13 +3,14 @@ import { fail, ok, type ApiResult } from '../api/types';
 import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES, hourOfDay } from '../calendar';
 import { newId } from '../citygen';
 import { peopleList } from '../entityLists';
-import { addMessage } from '../events';
-import { nearestOffice } from '../execution/teamLifecycle';
+import { addMessage, addNews, recordCrime } from '../events';
+import { killPerson, knockDown, nearestOffice } from '../execution/teamLifecycle';
 import { payCash, receiveCash } from '../finances';
 import { buildingMapIntel } from '../mapIntel';
 import type { Rng } from '../rng';
-import { alight, sendHome } from '../transport';
+import { alight, allocateStreetOrderTransport, sendHome } from '../transport';
 import type {
+  Building,
   DiplomacyOffer,
   Gang,
   ID,
@@ -20,7 +21,7 @@ import type {
   VendettaReason,
   WorldState,
 } from '../types';
-import { allBuildings, buildingDoor, buildingsOfBlock, dist, gangManpower, ownedBuildings, powerRating, teamsOf } from '../world';
+import { allBuildings, buildingDoor, buildingsOfBlock, dist, gangManpower, ownedBuildings, placeName, powerRating, teamsOf } from '../world';
 import { evaluateGangFinances, releaseVentureEscrowForEmergency } from './cfo';
 import { gangDoctrine, gangOperatingReserve } from './doctrines';
 import {
@@ -35,6 +36,8 @@ import {
   evaluateVisibleKingpin,
   recordMemberKidnapped,
   recordRetaliatoryDamage,
+  recordSitDownBetrayal,
+  recordSitDownHonoured,
   recordTruceBetrayal,
   recordTruceHonoured,
   recordUltimatumPaid,
@@ -45,11 +48,13 @@ export const ULTIMATUM_DURATION_MINUTES = FULL_DAY_MINUTES; // 24h (1,440 min)
 export const ULTIMATUM_COOLDOWN_MINUTES = 4 * FULL_DAY_MINUTES; // 4 days (5,760 min)
 export const ULTIMATUM_TRUCE_MINUTES = 4 * FULL_DAY_MINUTES; // 4 days (5,760 min)
 export const PAID_TRUCE_MINUTES = 7 * FULL_DAY_MINUTES; // 7 days (10,080 min)
+export const SIT_DOWN_TRUCE_MINUTES = 14 * FULL_DAY_MINUTES; // 14 days (20,160 min)
 export const LT_VENDETTA_MINUTES = 14 * FULL_DAY_MINUTES; // 14 days (20,160 min)
 export const MEMBER_VENDETTA_MINUTES = 7 * FULL_DAY_MINUTES; // 7 days (10,080 min)
 
 const HOSTILE_ORDER_TYPES: ReadonlySet<OrderType> = new Set([
   'smashUp',
+  'driveBy',
   'torch',
   'bomb',
   'raid',
@@ -136,7 +141,7 @@ export function pendingOffersBetween(w: WorldState, gangAId: ID, gangBId: ID): D
   const now = campaignMinute(w);
   return (w.diplomacyOffers ?? []).filter(
     (o) =>
-      o.status === 'pending' &&
+      (o.status === 'pending' || o.status === 'scheduled') &&
       now < o.expiresAt &&
       ((o.fromGangId === gangAId && o.toGangId === gangBId) ||
         (o.fromGangId === gangBId && o.toGangId === gangAId)),
@@ -147,6 +152,17 @@ export function pendingOffersForGang(w: WorldState, gangId: ID): DiplomacyOffer[
   const now = campaignMinute(w);
   return (w.diplomacyOffers ?? []).filter(
     (o) => o.status === 'pending' && o.toGangId === gangId && now < o.expiresAt,
+  );
+}
+
+export function activeSitDownsForGang(w: WorldState, gangId: ID): DiplomacyOffer[] {
+  const now = campaignMinute(w);
+  return (w.diplomacyOffers ?? []).filter(
+    (o) =>
+      o.kind === 'sitDown' &&
+      o.status === 'scheduled' &&
+      now < o.expiresAt &&
+      (o.fromGangId === gangId || o.toGangId === gangId),
   );
 }
 
@@ -829,6 +845,238 @@ export function quoteTruceTerms(w: WorldState, fromGangId: ID, toGangId: ID): Tr
   };
 }
 
+function pickNeutralSitDownVenue(w: WorldState, gangA: Gang, gangB: Gang): Building | null {
+  const posA = gangAlertAnchorPos(w, gangA.id) ?? { x: 0, y: 0 };
+  const posB = gangAlertAnchorPos(w, gangB.id) ?? { x: 0, y: 0 };
+  const mid = { x: (posA.x + posB.x) * 0.5, y: (posA.y + posB.y) * 0.5 };
+
+  const preferred = allBuildings(w).filter(
+    (b) =>
+      b.ownerGangId == null &&
+      b.state === 'trading' &&
+      (b.typeId === 'restaurant' || b.typeId === 'cafe'),
+  );
+  const pool =
+    preferred.length > 0
+      ? preferred
+      : allBuildings(w).filter(
+          (b) => b.ownerGangId == null && b.state === 'trading' && b.cls === 'commercial',
+        );
+  if (!pool.length) return null;
+  pool.sort(
+    (a, b) =>
+      dist(w.lots[a.lotId].center, mid) - dist(w.lots[b.lotId].center, mid) || a.id - b.id,
+  );
+  return pool[0];
+}
+
+function pickSitDownEnvoy(w: WorldState, gang: Gang): Person | null {
+  for (const tid of gang.teamIds) {
+    const t = w.teams[tid];
+    const lt = t ? w.people[t.lieutenantId] : undefined;
+    if (lt && lt.status === 'active') return lt;
+  }
+  const hood = peopleList(w).find(
+    (p) => p.gangId === gang.id && p.role === 'hood' && p.status === 'active',
+  );
+  if (hood) return hood;
+  const boss = w.people[gang.bossId];
+  return boss && boss.status === 'active' ? boss : null;
+}
+
+export function canHoldSitDown(
+  w: WorldState,
+  fromGangId: ID,
+  toGangId: ID,
+): { ok: boolean; reason: string } {
+  const fromGang = w.gangs[fromGangId];
+  const toGang = w.gangs[toGangId];
+  if (!fromGang || !toGang || fromGang.eliminated || toGang.eliminated || fromGangId === toGangId) {
+    return { ok: false, reason: 'Choose an active rival family.' };
+  }
+  if (fromGang.sitDownBetrayer) {
+    return {
+      ok: false,
+      reason: 'Your outfit betrayed a neutral-ground Sit-Down — no family in the city will meet your envoys!',
+    };
+  }
+  if (toGang.sitDownBetrayer) {
+    return {
+      ok: false,
+      reason: `${toGang.name} betrayed a Sit-Down — nobody in the underworld trusts their parley.`,
+    };
+  }
+  if ((fromGang.underworldInfamy ?? 0) >= 65) {
+    return {
+      ok: false,
+      reason: `${toGang.name} refuses an unguarded Sit-Down due to your notorious Word-Breaker infamy.`,
+    };
+  }
+  if ((toGang.underworldInfamy ?? 0) >= 65) {
+    return {
+      ok: false,
+      reason: `${toGang.name}'s extreme Word-Breaker infamy makes a neutral Sit-Down impossible.`,
+    };
+  }
+  if (hasActiveTruce(w, fromGangId, toGangId)) {
+    return { ok: false, reason: `A truce with ${toGang.name} is already in force.` };
+  }
+  if (pendingOffersBetween(w, fromGangId, toGangId).length > 0) {
+    return { ok: false, reason: `A diplomatic offer or Sit-Down with ${toGang.name} is already active.` };
+  }
+  if (!pickNeutralSitDownVenue(w, fromGang, toGang)) {
+    return { ok: false, reason: 'No neutral public restaurant or cafe is open for a Sit-Down.' };
+  }
+  if (!pickSitDownEnvoy(w, fromGang) || !pickSitDownEnvoy(w, toGang)) {
+    return { ok: false, reason: 'Both families need an active representative envoy.' };
+  }
+  return {
+    ok: true,
+    reason: 'Propose a physical Sit-Down at a neutral restaurant (12–18h out) for a 14-day Peace & Turf Pact.',
+  };
+}
+
+function shouldAiAcceptSitDown(w: WorldState, sender: Gang, receiver: Gang): boolean {
+  if (receiver.sitDownBetrayer || sender.sitDownBetrayer) return false;
+  if ((sender.underworldInfamy ?? 0) >= 65) return false;
+  const trust = receiver.rivalMemory?.[sender.id]?.trust ?? 0;
+  if (trust <= -60 && receiver.personality !== 'aggressive') return false;
+  const bloodGrudge = activeVendettas(w, receiver, sender.id).some(
+    (v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce',
+  );
+  const myPower = Math.max(1, powerRating(w, receiver));
+  const theirPower = Math.max(1, powerRating(w, sender));
+  if (bloodGrudge && myPower > theirPower * 1.45 && receiver.personality === 'aggressive') {
+    return false;
+  }
+  return true;
+}
+
+function shouldAiSecretlyAmbushSitDown(w: WorldState, rng: Rng, aiGang: Gang, opponentId: ID): boolean {
+  if (aiGang.isPlayer || aiGang.sitDownBetrayer || aiGang.personality !== 'aggressive') return false;
+  const severeGrudge = activeVendettas(w, aiGang, opponentId).some(
+    (v) => v.reason === 'killedLieutenant' || v.reason === 'brokenTruce',
+  );
+  const trust = aiGang.rivalMemory?.[opponentId]?.trust ?? 0;
+  if (!severeGrudge || trust > -20) return false;
+  return rng.chance(0.28);
+}
+
+export function proposeSitDown(
+  w: WorldState,
+  rng: Rng,
+  fromGangId: ID,
+  toGangId: ID,
+): ApiResult {
+  const check = canHoldSitDown(w, fromGangId, toGangId);
+  if (!check.ok) return fail(check.reason);
+  const fromGang = w.gangs[fromGangId]!;
+  const toGang = w.gangs[toGangId]!;
+  const venue = pickNeutralSitDownVenue(w, fromGang, toGang)!;
+  const fromEnvoy = pickSitDownEnvoy(w, fromGang)!;
+  const toEnvoy = pickSitDownEnvoy(w, toGang)!;
+  const now = campaignMinute(w);
+
+  if (!toGang.isPlayer) {
+    if (!shouldAiAcceptSitDown(w, fromGang, toGang)) {
+      return fail(`${toGang.name} refused to send an envoy to a Sit-Down right now.`);
+    }
+    const leadMinutes = rng.int(720, 1080); // 12–18 hours out
+    const sitDownAt = now + leadMinutes;
+    const aiAmbushes = shouldAiSecretlyAmbushSitDown(w, rng, toGang, fromGangId);
+    const offer: DiplomacyOffer = {
+      id: newId(w),
+      fromGangId,
+      toGangId,
+      kind: 'sitDown',
+      cashDemand: 0,
+      venueBuildingId: venue.id,
+      sitDownAt,
+      fromEnvoyId: fromEnvoy.id,
+      toEnvoyId: toEnvoy.id,
+      ...(aiAmbushes ? { ambushByGangIds: [toGang.id] } : {}),
+      createdAt: now,
+      expiresAt: sitDownAt + 180,
+      status: 'scheduled',
+    };
+    (w.diplomacyOffers ??= []).push(offer);
+    if (fromGang.isPlayer) {
+      addMessage(
+        w,
+        'waiting',
+        `${toGang.name} agreed to a Sit-Down at ${placeName(w, venue)} in ${Math.round(leadMinutes / 60)}h.`,
+        w.lots[venue.lotId].center,
+        toEnvoy.id,
+        undefined,
+        venue.id,
+        'diplomacy',
+      );
+    }
+    return ok(
+      `Sit-Down scheduled with ${toGang.name} at ${placeName(w, venue)} in ${Math.round(leadMinutes / 60)} hours.`,
+    );
+  }
+
+  const offer: DiplomacyOffer = {
+    id: newId(w),
+    fromGangId,
+    toGangId,
+    kind: 'sitDown',
+    cashDemand: 0,
+    venueBuildingId: venue.id,
+    fromEnvoyId: fromEnvoy.id,
+    createdAt: now,
+    expiresAt: now + 720,
+    status: 'pending',
+  };
+  (w.diplomacyOffers ??= []).push(offer);
+  addMessage(
+    w,
+    'waiting',
+    `${fromGang.name} requests a neutral-venue Sit-Down at ${placeName(w, venue)} for a 14-day Peace & Turf Pact.`,
+    w.lots[venue.lotId].center,
+    fromGang.bossId,
+    undefined,
+    venue.id,
+    'diplomacy',
+  );
+  return ok(`Requested a Sit-Down with ${toGang.name} at ${placeName(w, venue)}.`);
+}
+
+export function ambushSitDown(w: WorldState, rng: Rng, gangId: ID, offerId: ID): ApiResult {
+  const gang = w.gangs[gangId];
+  const offer = (w.diplomacyOffers ?? []).find((o) => o.id === offerId);
+  if (!gang || !offer || offer.kind !== 'sitDown') {
+    return fail('No such Sit-Down summit.');
+  }
+  if (offer.fromGangId !== gangId && offer.toGangId !== gangId) {
+    return fail('Your family is not a party to that Sit-Down.');
+  }
+  const now = campaignMinute(w);
+  if (offer.status === 'pending' && offer.toGangId === gangId) {
+    // Accept the incoming invitation AND secretly arm the ambush!
+    const sender = w.gangs[offer.fromGangId];
+    if (!sender || sender.eliminated) return fail('That gang is no longer active.');
+    const toEnvoy = pickSitDownEnvoy(w, gang);
+    if (!toEnvoy) return fail('You need an active envoy to stage the Sit-Down.');
+    const leadMinutes = rng.int(720, 1080);
+    offer.sitDownAt = now + leadMinutes;
+    offer.expiresAt = offer.sitDownAt + 180;
+    offer.toEnvoyId = toEnvoy.id;
+    offer.status = 'scheduled';
+  }
+  if (offer.status !== 'scheduled' || offer.sitDownAt == null || now >= offer.sitDownAt) {
+    return fail('The Sit-Down envoys have already met or the summit has expired.');
+  }
+  const list = new Set(offer.ambushByGangIds ?? []);
+  list.add(gangId);
+  offer.ambushByGangIds = [...list];
+  const venue = offer.venueBuildingId != null ? w.buildings[offer.venueBuildingId] : undefined;
+  return ok(
+    `Double-cross armed at ${venue ? placeName(w, venue) : 'the restaurant'} — your hit squad will open fire when the rival envoy arrives. Every family in the city will brand you a traitor!`,
+  );
+}
+
 export function proposePaidTruceOffer(w: WorldState, fromGangId: ID, toGangId: ID): ApiResult {
   const fromGang = w.gangs[fromGangId];
   const toGang = w.gangs[toGangId];
@@ -904,6 +1152,33 @@ export function respondToDiplomacyOffer(
 
   if (offer.kind === 'ransomDemand') {
     return settleRansomDemandOffer(w, responder, offer, accept, rng);
+  }
+
+  if (offer.kind === 'sitDown') {
+    if (!accept) {
+      offer.status = 'refused';
+      bumpRivalInteractions(w, sender.id, responder.id, 1);
+      return ok(`Declined ${sender.name}'s Sit-Down invitation.`);
+    }
+    const checkEnvoy = pickSitDownEnvoy(w, responder);
+    if (!checkEnvoy) return fail('You need an active lieutenant or crewman to attend the Sit-Down.');
+    const venue =
+      (offer.venueBuildingId != null ? w.buildings[offer.venueBuildingId] : null) ??
+      pickNeutralSitDownVenue(w, sender, responder);
+    if (!venue || venue.state === 'destroyed') {
+      offer.status = 'expired';
+      return fail('The neutral venue is no longer standing.');
+    }
+    const leadMinutes = rng ? rng.int(720, 1080) : 840;
+    offer.venueBuildingId = venue.id;
+    offer.sitDownAt = now + leadMinutes;
+    offer.expiresAt = offer.sitDownAt + 180;
+    offer.fromEnvoyId = offer.fromEnvoyId ?? pickSitDownEnvoy(w, sender)?.id;
+    offer.toEnvoyId = checkEnvoy.id;
+    offer.status = 'scheduled';
+    return ok(
+      `Accepted Sit-Down with ${sender.name} at ${placeName(w, venue)} in ${Math.round(leadMinutes / 60)} hours.`,
+    );
   }
 
   if (offer.kind === 'ultimatum') {
@@ -1117,14 +1392,201 @@ function evaluateAiIncomingOffer(w: WorldState, rng: Rng, receiver: Gang, offer:
     return;
   }
 
+  if (offer.kind === 'sitDown') {
+    const accept = shouldAiAcceptSitDown(w, sender, receiver);
+    respondToDiplomacyOffer(w, receiver.id, offer.id, accept, rng);
+    if (accept && offer.status === 'scheduled' && shouldAiSecretlyAmbushSitDown(w, rng, receiver, sender.id)) {
+      offer.ambushByGangIds = [...new Set([...(offer.ambushByGangIds ?? []), receiver.id])];
+    }
+    return;
+  }
+
   // Incoming `truceOffer` to AI `receiver`:
   const quote = quoteTruceTerms(w, sender.id, receiver.id);
   const accept = quote.accepted && offer.cashDemand >= quote.cost * 0.85;
   respondToDiplomacyOffer(w, receiver.id, offer.id, accept, rng);
 }
 
+function dispatchSitDownEnvoy(w: WorldState, gang: Gang, envoyId: ID | undefined, venue: Building): Person | null {
+  let envoy = envoyId != null ? w.people[envoyId] : null;
+  if (!envoy || envoy.status !== 'active' || envoy.gangId !== gang.id) {
+    envoy = pickSitDownEnvoy(w, gang);
+  }
+  if (!envoy) return null;
+  const door = buildingDoor(w, venue);
+  envoy.buildingId = null;
+  envoy.streetOrder = {
+    type: 'goTo',
+    targetPersonId: null,
+    pos: { ...door },
+    untilMinute: w.minute + 150,
+  };
+  allocateStreetOrderTransport(w, gang.id, [envoy], door);
+  return envoy;
+}
+
+function resolveScheduledSitDown(w: WorldState, rng: Rng, offer: DiplomacyOffer): void {
+  const sender = w.gangs[offer.fromGangId];
+  const receiver = w.gangs[offer.toGangId];
+  if (!sender || sender.eliminated || !receiver || receiver.eliminated) {
+    offer.status = 'expired';
+    return;
+  }
+  let venue = offer.venueBuildingId != null ? w.buildings[offer.venueBuildingId] : null;
+  if (!venue || venue.state === 'destroyed') {
+    venue = pickNeutralSitDownVenue(w, sender, receiver);
+    if (!venue) {
+      offer.status = 'expired';
+      return;
+    }
+    offer.venueBuildingId = venue.id;
+  }
+  const now = campaignMinute(w);
+  const sitDownAt = offer.sitDownAt ?? offer.expiresAt;
+
+  if (!offer.envoysDispatched && now >= sitDownAt - 90) {
+    offer.envoysDispatched = true;
+    const fEnv = dispatchSitDownEnvoy(w, sender, offer.fromEnvoyId, venue);
+    const tEnv = dispatchSitDownEnvoy(w, receiver, offer.toEnvoyId, venue);
+    if (fEnv) offer.fromEnvoyId = fEnv.id;
+    if (tEnv) offer.toEnvoyId = tEnv.id;
+  }
+
+  if (now < sitDownAt) return;
+
+  const fromEnvoy =
+    (offer.fromEnvoyId != null ? w.people[offer.fromEnvoyId] : null) ?? pickSitDownEnvoy(w, sender);
+  const toEnvoy =
+    (offer.toEnvoyId != null ? w.people[offer.toEnvoyId] : null) ?? pickSitDownEnvoy(w, receiver);
+  const door = buildingDoor(w, venue);
+
+  for (const env of [fromEnvoy, toEnvoy]) {
+    if (!env || env.status !== 'active') continue;
+    if (env.streetOrder?.type === 'goTo') env.streetOrder = null;
+    if (dist(env.pos, door) > 10) {
+      alight(w, env);
+      env.pos = { ...door };
+      env.dest = null;
+      env.path = [];
+    }
+  }
+
+  const traitors = (offer.ambushByGangIds ?? []).filter(
+    (gid) => gid === sender.id || gid === receiver.id,
+  );
+
+  // Peaceful Sit-Down Resolution -> 14-day Peace & Turf Pact!
+  if (traitors.length === 0) {
+    offer.status = 'accepted';
+    establishTruce(w, sender.id, receiver.id, SIT_DOWN_TRUCE_MINUTES);
+    sender.offered[receiver.id] = 'peace';
+    receiver.offered[sender.id] = 'peace';
+    sender.known[receiver.id] = 'peace';
+    receiver.known[sender.id] = 'peace';
+    if (sender.vendettas) {
+      sender.vendettas = sender.vendettas.filter((v) => v.targetGangId !== receiver.id);
+      if (!sender.vendettas.length) delete sender.vendettas;
+    }
+    if (receiver.vendettas) {
+      receiver.vendettas = receiver.vendettas.filter((v) => v.targetGangId !== sender.id);
+      if (!receiver.vendettas.length) delete receiver.vendettas;
+    }
+    if (sender.ultimatumCooldownUntil) delete sender.ultimatumCooldownUntil[receiver.id];
+    if (receiver.ultimatumCooldownUntil) delete receiver.ultimatumCooldownUntil[sender.id];
+    recordSitDownHonoured(w, sender.id, receiver.id);
+
+    for (const env of [fromEnvoy, toEnvoy]) {
+      if (env && env.status === 'active') sendHome(w, env);
+    }
+
+    if (sender.isPlayer || receiver.isPlayer) {
+      const other = sender.isPlayer ? receiver : sender;
+      addMessage(
+        w,
+        'waiting',
+        `Sit-Down at ${placeName(w, venue)} concluded peacefully — a 14-day Peace & Turf Pact with ${other.name} is now in force!`,
+        door,
+        other.bossId,
+        undefined,
+        venue.id,
+        'diplomacy',
+      );
+    }
+    addNews(w, {
+      section: 'city',
+      headline: 'UNDERWORLD SUMMIT BRINGS QUIET STREETS',
+      body: `Rumours from ${placeName(w, venue)} suggest rival organisations ${sender.name} and ${receiver.name} shook hands on a fortnight truce.`,
+      gangId: null,
+    });
+    return;
+  }
+
+  // Double-Cross Ambush Resolution!
+  offer.status = 'refused';
+  for (const traitorId of traitors) {
+    const traitor = w.gangs[traitorId]!;
+    const victimGang = traitorId === sender.id ? receiver : sender;
+    const victimEnvoy = traitorId === sender.id ? toEnvoy : fromEnvoy;
+    const hitLead =
+      (traitorId === sender.id ? fromEnvoy : toEnvoy) ?? w.people[traitor.bossId]!;
+
+    recordSitDownBetrayal(w, traitor.id, victimGang.id);
+    addOrRefreshVendetta(w, victimGang, {
+      targetGangId: traitor.id,
+      targetPersonId: hitLead?.id,
+      victimName: victimEnvoy?.name,
+      reason: 'brokenTruce',
+      durationMinutes: 365 * FULL_DAY_MINUTES,
+    });
+
+    if (victimEnvoy && victimEnvoy.status === 'active') {
+      recordCrime(w, rng, {
+        gangId: traitor.id,
+        perpetratorId: hitLead.id,
+        type: 'kill',
+        pos: door,
+        buildingId: venue.id,
+        victimId: victimEnvoy.id,
+        severity: 9,
+        isPublic: true,
+      });
+      victimEnvoy.hp -= rng.int(88, 138);
+      if (victimEnvoy.hp <= 0) {
+        killPerson(
+          w,
+          victimEnvoy,
+          `gunned down in ${traitor.name}'s treacherous Sit-Down ambush at ${placeName(w, venue)}`,
+          traitor.id,
+          hitLead.id,
+        );
+      } else {
+        knockDown(w, victimEnvoy);
+      }
+    }
+
+    escalatePairToWar(
+      w,
+      traitor.id,
+      victimGang.id,
+      `${traitor.isPlayer ? 'Your hitmen ambushed' : `${traitor.name} ambushed`} the Sit-Down at ${placeName(w, venue)} — permanent blood war!`,
+      venue.blockId,
+    );
+
+    addNews(w, {
+      section: 'front',
+      headline: 'BLOODBATH AT RESTAURANT SIT-DOWN',
+      body: `Machine-gun fire shattered a peace parley at ${placeName(w, venue)} when ${traitor.name} double-crossed ${victimGang.name}'s envoy!`,
+      gangId: traitor.id,
+    });
+  }
+
+  for (const env of [fromEnvoy, toEnvoy]) {
+    if (env && env.status === 'active') sendHome(w, env);
+  }
+}
+
 /**
- * Tick pending 24-hour Ultimatums, 36–48h Ransom Demands & Truce Offers,
+ * Tick pending 24-hour Ultimatums, 36–48h Ransom Demands, Truce Offers & Scheduled Sit-Downs,
  * expire elapsed truces/vendettas, and let AI bosses respond.
  */
 export function tickDiplomacyOffers(w: WorldState, rng: Rng): void {
@@ -1133,6 +1595,10 @@ export function tickDiplomacyOffers(w: WorldState, rng: Rng): void {
 
   if (w.diplomacyOffers?.length) {
     for (const offer of w.diplomacyOffers) {
+      if (offer.status === 'scheduled' && offer.kind === 'sitDown') {
+        resolveScheduledSitDown(w, rng, offer);
+        continue;
+      }
       if (offer.status !== 'pending') continue;
       const sender = w.gangs[offer.fromGangId];
       const receiver = w.gangs[offer.toGangId];
@@ -1191,7 +1657,10 @@ export function pruneDiplomacyState(w: WorldState): void {
   const now = campaignMinute(w);
   if (w.diplomacyOffers) {
     w.diplomacyOffers = w.diplomacyOffers.filter(
-      (o) => o.status === 'pending' || now - o.expiresAt <= FULL_WEEK_MINUTES,
+      (o) =>
+        o.status === 'pending' ||
+        o.status === 'scheduled' ||
+        now - o.expiresAt <= FULL_WEEK_MINUTES,
     );
     if (!w.diplomacyOffers.length) delete w.diplomacyOffers;
   }

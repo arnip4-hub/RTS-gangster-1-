@@ -1954,6 +1954,16 @@
               }
             ]
           }
+        },
+        "driveBySuppressedUntil": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -2592,6 +2602,62 @@
             "union": [
               {
                 "ref": "T50"
+              }
+            ]
+          }
+        },
+        "commissaryEnabled": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "daPressure": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "waveringAlerted": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "lawyerVisitedWeek": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "statesWitnessForGangId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
               }
             ]
           }
@@ -4729,6 +4795,19 @@
             ]
           }
         },
+        "sitDownBetrayer": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
         "tacticalMo": {
           "optional": true,
           "shape": {
@@ -5922,6 +6001,9 @@
               },
               {
                 "literal": "smashUp"
+              },
+              {
+                "literal": "driveBy"
               },
               {
                 "literal": "torch"
@@ -7553,6 +7635,16 @@
             "type": "number"
           }
         },
+        "statesWitnessId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "openedAt": {
           "optional": true,
           "shape": {
@@ -8999,6 +9091,9 @@
               },
               {
                 "literal": "ransomDemand"
+              },
+              {
+                "literal": "sitDown"
               }
             ]
           }
@@ -9029,6 +9124,69 @@
             ]
           }
         },
+        "venueBuildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "sitDownAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "fromEnvoyId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "toEnvoyId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "envoysDispatched": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "ambushByGangIds": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T3"
+              }
+            ]
+          }
+        },
         "createdAt": {
           "optional": false,
           "shape": {
@@ -9047,6 +9205,9 @@
             "union": [
               {
                 "literal": "pending"
+              },
+              {
+                "literal": "scheduled"
               },
               {
                 "literal": "accepted"

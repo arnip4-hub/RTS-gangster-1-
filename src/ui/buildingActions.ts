@@ -2,6 +2,7 @@ import { selectableOrderPerson, selectableOrderSite } from '../app/orderSelectio
 import { defaultOptions } from '../sim/api';
 import { ORDERS } from '../sim/constants';
 import { knownShopkeeper, buildingMapIntel } from '../sim/mapIntel';
+import { crewCanDriveBy } from '../sim/orderStaffing';
 import type { ID, OrderOptions, OrderType, WorldState } from '../sim/types';
 
 export type BuildingActionGroup = 'property' | 'protection' | 'people' | 'crime';
@@ -32,6 +33,7 @@ const SITE_ACTIONS: readonly BuildingAction[] = [
   { type: 'recruit', label: 'Recruit accountant', group: 'people', opts: { recruitKind: 'accountant' } },
   { type: 'recruit', label: 'Recruit lawyer', group: 'people', opts: { recruitKind: 'lawyer' } },
   { type: 'raid', label: 'Raid', group: 'crime' },
+  { type: 'driveBy', label: 'Drive-by', group: 'crime' },
   { type: 'smashUp', label: 'Smash up', group: 'crime' },
   { type: 'torch', label: 'Torch', group: 'crime' },
   { type: 'bomb', label: 'Bomb', group: 'crime' },
@@ -40,12 +42,18 @@ const SITE_ACTIONS: readonly BuildingAction[] = [
 
 /** Action availability comes from the same target rules as the Organizer/map,
  * never from extra knowledge of a rival's hidden owner or illegal premises. */
-export function buildingActions(w: WorldState, gangId: ID, buildingId: ID): BuildingAction[] {
+export function buildingActions(w: WorldState, gangId: ID, buildingId: ID, selectedTeamId?: ID | null): BuildingAction[] {
   const building = w.buildings[buildingId];
-  if (!building || !w.gangs[gangId] || !buildingMapIntel(building, gangId).siteKnown) return [];
+  const gang = w.gangs[gangId];
+  if (!building || !gang || !buildingMapIntel(building, gangId).siteKnown) return [];
   const mine = building.ownerGangId === gangId;
+  const chosenTeam = selectedTeamId != null ? w.teams[selectedTeamId] : undefined;
+  const driveByEligible = chosenTeam
+    ? crewCanDriveBy(chosenTeam)
+    : gang.teamIds.some((tid) => crewCanDriveBy(w.teams[tid]));
   const actions = SITE_ACTIONS.filter(action => {
     if (mine && action.group === 'crime') return false;
+    if (action.type === 'driveBy' && !driveByEligible) return false;
     // Do not advertise purchase/ownership information about unknown rivals.
     if (action.type === 'buyPremises' && (building.knowledge[gangId] ?? 0) < 2) return false;
     if (action.type === 'setUpBusiness' && (building.discovered || building.fbiClosedWeek != null)) return false;

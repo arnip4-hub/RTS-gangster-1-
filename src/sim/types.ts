@@ -178,6 +178,16 @@ export interface Person {
   prisonSince?: number;
   prisonProtectedUntil?: number;
   prisonOperation?: { kind: 'contact' | 'attack'; dueAt: number; targetId?: ID };
+  /** Weekly prison commissary / family stipend enabled to preserve Omertà under DA pressure. */
+  commissaryEnabled?: boolean;
+  /** Cumulative DA interrogation pressure [0, 100] accumulated while serving a sentence without support. */
+  daPressure?: number;
+  /** True once a wavering State's Witness warning has been issued during the current prison term. */
+  waveringAlerted?: boolean;
+  /** Week index when the gang's Lawyer counselled/visited this jailed member. */
+  lawyerVisitedWeek?: number;
+  /** Former gang ID after flipping State's Witness into protective custody. */
+  statesWitnessForGangId?: ID;
   /** Bribe/retainer bookkeeping. */
   bribedBy: ID | null;
   employedBy: ID | null;
@@ -542,6 +552,8 @@ export interface Building {
   isHQ: boolean;
   /** Gross daily advances, before the manager's skim; interimIncome is the net amount paid. */
   interimGross?: number;
+  /** Monotonic `campaignMinute(w)` until which Tommy-gun drive-by terror suppresses gross revenue (-42%). */
+  driveBySuppressedUntil?: number;
 }
 
 export type OrderGroup = 'business' | 'personnel' | 'minor' | 'violent';
@@ -570,6 +582,7 @@ export type OrderType =
   | 'kidnap'
   // Violent crimes
   | 'smashUp'
+  | 'driveBy'
   | 'assault'
   | 'torch'
   | 'bomb'
@@ -806,15 +819,27 @@ export interface DiplomacyOffer {
   id: ID;
   fromGangId: ID;
   toGangId: ID;
-  kind: 'ultimatum' | 'truceOffer' | 'ransomDemand';
+  kind: 'ultimatum' | 'truceOffer' | 'ransomDemand' | 'sitDown';
   /** Tribute/ransom demanded from `toGangId`, or payout offered by `fromGangId` (`truceOffer`). */
   cashDemand: number;
   contestedBlockId?: ID;
   /** Kidnapped gang member held for ransom (`kind === 'ransomDemand'`). */
   captivePersonId?: ID;
+  /** Neutral public restaurant/cafe venue hosting a scheduled Sit-Down (`kind === 'sitDown'`). */
+  venueBuildingId?: ID;
+  /** Monotonic `campaignMinute(w)` when envoys meet at `venueBuildingId` (`kind === 'sitDown'`). */
+  sitDownAt?: number;
+  /** Representative envoy from `fromGangId` (`kind === 'sitDown'`). */
+  fromEnvoyId?: ID;
+  /** Representative envoy from `toGangId` (`kind === 'sitDown'`). */
+  toEnvoyId?: ID;
+  /** True once envoys have been physically dispatched toward the neutral venue. */
+  envoysDispatched?: boolean;
+  /** Gang IDs that have covertly armed this Sit-Down into a double-cross ambush. */
+  ambushByGangIds?: ID[];
   createdAt: number;
   expiresAt: number;
-  status: 'pending' | 'accepted' | 'refused' | 'expired';
+  status: 'pending' | 'scheduled' | 'accepted' | 'refused' | 'expired';
 }
 
 export type GangVentureStage = 'acquireFront' | 'acquireCentreLot' | 'setupIllicit' | 'acquireDepot';
@@ -927,6 +952,8 @@ export interface Gang {
   rivalMemory?: Record<ID, RivalMemoryEntry>;
   /** Public underworld notoriety for breaking truces or betraying paid ransoms [0, 100]. */
   underworldInfamy?: number;
+  /** Permanent campaign mark set if this gang betrays a neutral-ground Sit-Down summit. */
+  sitDownBetrayer?: boolean;
   /** Recent hostile modus-operandi counters & defensive trauma timer (decayed weekly). */
   tacticalMo?: GangTacticalMo;
   evadingTax: boolean;
@@ -1170,6 +1197,8 @@ export interface CourtCase {
   knowsJurors: boolean;
   judgeBribed: boolean;
   strength: number; // prosecution strength 0..100
+  /** Flipped former gang member testifying as State's Witness against the defendant. */
+  statesWitnessId?: ID;
   /** Continuous RTS deadlines in absolute campaign minutes. */
   openedAt?: number;
   trialAt?: number;
