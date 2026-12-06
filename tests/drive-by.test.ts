@@ -55,8 +55,9 @@ describe('attacking from cars', () => {
     const target = rivalHood(s.w, s.gang.id);
     s.w.phase = 'week';
     expect(issueStreetOrder(s.w, s.gang.id, [a, b], 'kill', target.id, null).ok).toBe(true);
-    clearStreetOrder(s.w, [car.driverId!]);
-    const passenger = s.w.people[car.driverId === a ? b : a];
+    const driverId = car.driverId!;
+    clearStreetOrder(s.w, [driverId]);
+    const passenger = s.w.people[driverId === a ? b : a];
     expect(passenger.inVehicle).toBe(false);
     expect(passenger.streetOrder?.type).toBe('kill');
     expect(onRoad(s.w, passenger.pos)).toBe(false);

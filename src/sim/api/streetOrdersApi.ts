@@ -1,5 +1,5 @@
 import { addMessage } from '../events';
-import { nearestOffice, releaseGuardPost } from '../execution';
+import { finishOrder, nearestOffice, releaseGuardPost } from '../execution';
 import { recoverExportGoods } from '../exportGoods';
 import { clearDestination, applyLiveMovement, isApplyingLiveMovement, setDestination } from '../movement';
 import { cancelSpecialistVisits } from '../specialistJobs';
@@ -156,10 +156,17 @@ export function returnToBase(
     const order = w.orders[orderId];
     if (order?.type === 'guardBusiness') releaseGuardPost(w, p.id);
     if (order) order.assignedIds = order.assignedIds.filter((id) => id !== p.id);
-    if (order && !order.assignedIds.length) recoverExportGoods(w, order, false);
     p.orderId = null;
+    delete p.resumeOrderId;
+    if (order && !order.assignedIds.length) {
+      recoverExportGoods(w, order, false);
+      if (order.state !== 'done' && order.state !== 'failed' && order.state !== 'cancelled') {
+        finishOrder(w, order, 'Crew recalled to headquarters.');
+      }
+    }
+  } else {
+    delete p.resumeOrderId;
   }
-  delete p.resumeOrderId;
   leaveStreetBuilding(w, p);
   p.streetOrder = null;
   if (opts?.running) p.sprintLeg = true;
@@ -177,7 +184,8 @@ export function leaveVehicle(w: WorldState, gangId: ID, personId: ID): ApiResult
   if (!p || p.gangId !== gangId) return fail('Not one of yours.');
   if (!p.inVehicle) return fail(`${p.name} is already on foot.`);
   alight(w, p);
-  if (p.dest) setDestination(w, p, p.dest);
+  if (p.orderId != null) clearDestination(p);
+  else if (p.dest) setDestination(w, p, p.dest);
   return ok(`${p.name} is out of the car.`);
 }
 

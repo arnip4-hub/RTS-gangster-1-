@@ -54,7 +54,7 @@ import { originalHuntArrived, originalHuntFinds, startOriginalHunt } from '../sy
 import { observeTargetRace } from '../targetRace';
 import { claimedTerritoryBlocks, distanceToTerritory } from '../territory';
 import { trafficContext } from '../traffic';
-import { arriveAtTramPlatformIfClose } from '../tramCommute';
+import { arriveAtTramPlatformIfClose, cancelTramTrip } from '../tramCommute';
 import {
   afterTransportStep,
   allocateTransport,
@@ -330,7 +330,14 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
   delete order.waitReleased;
   delete order.waitResumeState;
 
-  if (!atWeekStart) for (const p of chosen) { if (p.vehicleKey) alight(w, p); clearDestination(p); }
+  if (!atWeekStart) {
+    for (const p of chosen) {
+      p.streetOrder = null;
+      if (p.tramTrip) cancelTramTrip(w, p);
+      if (p.vehicleKey) alight(w, p);
+      clearDestination(p);
+    }
+  }
 
   orderExtortionStops(w, order);
 
@@ -1814,7 +1821,7 @@ function resolveTarget(
       if (!building) return;
       if (building.state === 'destroyed') return finishOrder(w, order, 'The site is gone.');
       const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
-      stepOut(w, lead, here); presentThrow(w, lead, here, 'molotov');
+      if (lead.inVehicle) stepOut(w, lead, here); presentThrow(w, lead, here, 'molotov');
       const success = rng.chance(orderChance(actors, 'torch', loadout, 0.24 + standingGuards(w, building) * 0.12));
       recordCrime(w, rng, {
         gangId: gang.id,
@@ -1877,7 +1884,7 @@ function resolveTarget(
         breakTruceIfActive(w, gang.id, defGangId);
       }
       const siteLabel = placeName(w, building);
-      stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
+      if (lead.inVehicle) stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
 
       const success = rng.chance(orderChance(actors, 'bomb', loadout, 0.3));
       recordCrime(w, rng, {
@@ -2155,7 +2162,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             (isPersonDriveBy || actors.some(a => dist(a.pos, tp) > DRIVE_MIN_DISTANCE)) && transportPlan(w, orderTeam, actors, order.type).cars.length)
           allocateTransport(w, orderTeam, actors, tp, order.id, order.type);
         let arrived = 0;
-        const reachDist = isPersonDriveBy ? 18 : 16;
+        const reachDist = isPersonDriveBy ? 18 : def.target === 'person' ? 16 : 26;
         const steppingActors = [...actors].sort(
           (a, b) =>
             Number(w.vehicleFleet?.[b.vehicleKey ?? '']?.driverId === b.id) -
@@ -2260,6 +2267,11 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             reportToGang(w, order.gangId, 'waiting', `${actors[0].name} is in position and waiting for the word.`, actors[0].pos, actors[0].id);
           } else {
             order.state = 'executing';
+            if (order.type === 'torch' || order.type === 'bomb') {
+              const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
+              const toward = site ? w.lots[site.lotId].center : tp;
+              for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
+            }
             if (order.type === 'raid') {
               const raidSite = w.buildings[order.targetBuildingIds[order.cursor]];
               if (raidSite && raidSite.ownerGangId != null && raidSite.ownerGangId !== order.gangId && w.gangs[raidSite.ownerGangId]?.isPlayer) {
@@ -2298,6 +2310,11 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           if (order.workedMinutes != null) order.workedMinutes = Math.min(weekDuration(w), order.workedMinutes + minutes);
           tickStandingOrder(w, rng, order, actors, minutes, loadout);
           continue;
+        }
+        if (order.type === 'torch' || order.type === 'bomb') {
+          const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
+          const toward = site ? w.lots[site.lotId].center : actors[0].pos;
+          for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
         }
         if (order.type === 'driveBy' && order.targetPersonId != null) {
           const victim = w.people[order.targetPersonId];

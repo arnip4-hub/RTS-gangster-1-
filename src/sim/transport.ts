@@ -128,9 +128,10 @@ export function syncVehicle(w: WorldState, v: FleetVehicle): void {
 }
 export function tryBoard(w: WorldState, v: FleetVehicle): void {
   if (!v.boarding || !v.occupantIds.length) return;
+  const people = v.occupantIds.map(id => w.people[id]);
+  if (people.some(p => p?.orderId != null && ['executing', 'waiting'].includes(w.orders[p.orderId]?.state))) return;
   if (v.boardAfter != null) { if (absoluteMinute(w) < v.boardAfter) return; delete v.boardAfter; }
-  const people = v.occupantIds.map(id=>w.people[id]);
-  if (people.some(p=>!p || dist(p.pos,v.pos)>3)) return;
+  if (people.some(p => !p || dist(p.pos, v.pos) > 3)) return;
   v.boarding = false;
   for(const p of people){
     p.inVehicle=true;
@@ -162,10 +163,14 @@ export function transportPlan(w:WorldState,team:Team,people:Person[],type:OrderT
     for(let slot=0;slot<(team.vehicles[kind]??0)&&remaining.length;slot++){
       const key=`team:${team.id}:${kind}:${slot}`;
       if(busy(w.vehicleFleet?.[key]))continue;
-      // Left out across town: it is fetched home rather than walked to.
-      const parked=w.vehicleFleet?.[key];if(parked&&remaining[0]&&dist(parked.pos,remaining[0].pos)>DRIVE_MIN_DISTANCE)continue;
-      const seats=type==='export'&&kind==='truck'?Math.min(VEHICLES.truck.capacity,Math.ceil(remaining.length/Math.max(1,free))):VEHICLES[kind].capacity;
-      cars.push({key,kind,slot,riders:remaining.splice(0,seats)});free--;
+      // Left out across town: only crew members near that parked car take it; faraway members skip it.
+      const parked=w.vehicleFleet?.[key];
+      const eligible=parked?remaining.filter(p=>dist(parked.pos,p.pos)<=DRIVE_MIN_DISTANCE):remaining;
+      if(!eligible.length)continue;
+      const seats=type==='export'&&kind==='truck'?Math.min(VEHICLES.truck.capacity,Math.ceil(eligible.length/Math.max(1,free))):VEHICLES[kind].capacity;
+      const riders=eligible.slice(0,seats);
+      for(const r of riders){const idx=remaining.indexOf(r);if(idx>=0)remaining.splice(idx,1);}
+      cars.push({key,kind,slot,riders});free--;
     }
   }
   return {cars,walkers:remaining};
@@ -315,7 +320,11 @@ export function dismount(w:WorldState,p:Person):void {
     if(v.driverId===p.id&&p.inVehicle)v.pos={...p.pos};
     v.occupantIds=v.occupantIds.filter(id=>id!==p.id);
     if(v.driverId===p.id)v.driverId=bestDriver(w,v.occupantIds);
-    if(!v.occupantIds.length){v.boarding=false;v.destination=null;v.returning=false;}
+    if(!v.occupantIds.length){
+      v.boarding=false;v.destination=null;v.returning=false;
+      delete v.boardAfter;
+      if(!v.cargo)v.orderId=null;
+    }
     else if(v.boarding)tryBoard(w,v);
   }
   delete p.vehicleKey;p.inVehicle=false;
@@ -347,7 +356,11 @@ export function stepOut(w:WorldState,p:Person,toward:Vec2):void {
   const v=vehicleOf(w,p);
   if(!v||!p.inVehicle)return;
   const d=dist(v.pos,toward),k=d>0?Math.min(2,d)/d:0;
-  p.inVehicle=false;p.pos={x:v.pos.x+(toward.x-v.pos.x)*k,y:v.pos.y+(toward.y-v.pos.y)*k};
+  const idx=Math.max(0,v.occupantIds.indexOf(p.id));
+  const spread=v.occupantIds.length>1?(idx-(v.occupantIds.length-1)*0.5)*0.7:0;
+  const tx=d>0?-(toward.y-v.pos.y)/d:1,ty=d>0?(toward.x-v.pos.x)/d:0;
+  p.inVehicle=false;
+  p.pos={x:v.pos.x+(toward.x-v.pos.x)*k+tx*spread,y:v.pos.y+(toward.y-v.pos.y)*k+ty*spread};
   clearDestination(p);v.boarding=true;v.destination=null;
   // Out long enough to be seen to throw (he was back in the car the same minute).
   v.boardAfter=absoluteMinute(w)+STEP_OUT_MINUTES;
@@ -359,23 +372,73 @@ export function sendHome(w:WorldState,p:Person):void {
   const destination=base(w,p.gangId,p.pos),v=vehicleOf(w,p);
   p.buildingId=null;
   // Back into the waiting car after stepping out for the job.
-  if(v&&!p.inVehicle&&v.boarding)tryBoard(w,v);
+  if(v&&!p.inVehicle&&v.boarding&&!p.sprintLeg){
+    delete v.boardAfter;
+    v.returning=true;
+    if(!v.cargo)v.orderId=null;
+    v.destination=parkingSpot(w,destination,parkedSpots(w,p.vehicleKey!));
+    if(dist(p.pos,v.pos)<=8){p.pos={...v.pos};clearDestination(p);}
+    else setDestination(w,p,v.pos);
+    tryBoard(w,v);
+    return;
+  }
   if(v?.cargo?.purpose==='return'){routeCargoReturn(w,v);return;}
   // Home to a parking spot of its own by the office (not the one point every car stopped on).
-  if(v&&p.inVehicle){v.returning=true;setDestination(w,vehicleDriver(w,p),parkingSpot(w,destination,parkedSpots(w,p.vehicleKey!)));}
+  if(v&&p.inVehicle){
+    delete v.boardAfter;
+    v.returning=true;
+    if(!v.cargo)v.orderId=null;
+    setDestination(w,vehicleDriver(w,p),parkingSpot(w,destination,parkedSpots(w,p.vehicleKey!)));
+  }
   else if(p.role==='lawyer'||p.role==='accountant'){
     startStaffJourney(w,p,destination);const car=vehicleOf(w,p);if(car)car.returning=true;
   }else {
     if(v)dismount(w,p);
-    // If a hood stepped out of an idle crew/cache car parked right nearby and is far from HQ, drive it back home.
-    if((p.role==='hood'||p.role==='lieutenant')&&!p.runMode&&!p.sprintLeg&&dist(p.pos,destination)>DRIVE_MIN_DISTANCE){
-      const nearbyIdle=Object.entries(w.vehicleFleet??{}).find(([,car])=>
-        car.gangId===p.gangId&&car.staffId==null&&(car.teamId==null||car.teamId===p.teamId)&&
-        !busy(car)&&!car.boarding&&dist(p.pos,car.pos)<=STRANDED_DISTANCE&&fasterViaCar(p,car.pos,destination,car.kind));
+    if((p.role==='hood'||p.role==='lieutenant')&&!p.sprintLeg&&dist(p.pos,destination)>STRANDED_DISTANCE){
+      // 1. Share a nearby crew/cache car already returning to HQ with open seats so partners ride home together.
+      const sharedReturn=Object.entries(w.vehicleFleet??{})
+        .filter(([,car])=>
+          car.gangId===p.gangId&&car.staffId==null&&(car.teamId==null||car.teamId===p.teamId)&&
+          car.returning&&!car.cargo&&!car.unloading&&car.orderId==null&&
+          car.occupantIds.length<VEHICLES[car.kind].capacity&&
+          dist(p.pos,car.pos)<=STRANDED_DISTANCE&&(car.boarding||dist(p.pos,car.pos)<=12))
+        .sort(([,a],[,b])=>Number(b.teamId===p.teamId)-Number(a.teamId===p.teamId)||dist(p.pos,a.pos)-dist(p.pos,b.pos))[0];
+      if(sharedReturn){
+        const [carKey,car]=sharedReturn;
+        if(!car.occupantIds.includes(p.id))car.occupantIds.push(p.id);
+        p.vehicleKey=carKey;
+        car.driverId=bestDriver(w,car.occupantIds);
+        delete car.boardAfter;
+        car.destination??=parkingSpot(w,destination,parkedSpots(w,carKey));
+        if(dist(p.pos,car.pos)<=10&&car.occupantIds.every(id=>id===p.id||!!w.people[id]?.inVehicle)){
+          p.inVehicle=true;p.pos={...car.pos};clearDestination(p);
+          const drv=w.people[car.driverId!];
+          if(drv&&car.destination)setDestination(w,drv,car.destination);
+          syncVehicle(w,car);
+        }else{
+          for(const id of car.occupantIds){
+            const r=w.people[id];if(!r)continue;
+            r.inVehicle=false;
+            if(dist(r.pos,car.pos)<=10){r.pos={...car.pos};clearDestination(r);}
+            else setDestination(w,r,car.pos);
+          }
+          car.boarding=true;
+          tryBoard(w,car);
+        }
+        return;
+      }
+      // 2. Reclaim the nearest idle crew/cache car parked nearby (always drive a stranded car home rather than abandoning it).
+      const nearbyIdle=Object.entries(w.vehicleFleet??{})
+        .filter(([,car])=>
+          car.gangId===p.gangId&&car.staffId==null&&(car.teamId==null||car.teamId===p.teamId)&&
+          !busy(car)&&!car.boarding&&dist(p.pos,car.pos)<=STRANDED_DISTANCE&&
+          (stranded(w,car)||(!p.runMode&&dist(p.pos,destination)>DRIVE_MIN_DISTANCE&&fasterViaCar(p,car.pos,destination,car.kind))))
+        .sort(([,a],[,b])=>Number(b.teamId===p.teamId)-Number(a.teamId===p.teamId)||dist(p.pos,a.pos)-dist(p.pos,b.pos))[0];
       if(nearbyIdle){
         const [carKey,car]=nearbyIdle;
         reserve(w,carKey,car,[p],parkingSpot(w,destination,parkedSpots(w,carKey)),null);
         car.returning=true;
+        if(dist(p.pos,car.pos)<=10){p.pos={...car.pos};clearDestination(p);tryBoard(w,car);}
         return;
       }
     }
