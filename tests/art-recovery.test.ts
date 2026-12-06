@@ -1,7 +1,16 @@
 /// <reference types="node" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { crestUrl, portraitUrl } from '../src/ui/art';
+import { existsSync, readFileSync } from 'node:fs';
+import {
+  bossPortraitUrl,
+  crestUrl,
+  FBI_FEMALE_PORTRAITS,
+  FBI_MALE_PORTRAITS,
+  POLICE_FEMALE_PORTRAITS,
+  POLICE_MALE_PORTRAITS,
+  portraitUrl,
+  specialistPortraitUrl,
+} from '../src/ui/art';
 
 class ImageStub {
   static requests: ImageStub[] = [];
@@ -124,4 +133,44 @@ it('ships all 96 painted portraits, four colour crests and both bearing icons at
     expect(png.readUInt32BE(16), path).toBeGreaterThanOrEqual(64);
     expect(png.readUInt32BE(20), path).toBeGreaterThanOrEqual(64);
   }
+});
+
+it('ships all 18 studio Police & FBI 512x512 portraits, wires civic/boss studio portraits, and removes legacy portraits/illustrated', () => {
+  expect(existsSync('public/art/portraits/illustrated')).toBe(false);
+
+  const lawPaths = [
+    portraitUrl({ portrait: 0, female: false, role: 'policeChief' }),
+    portraitUrl({ portrait: 0, female: true, role: 'policeChief' }),
+    ...Array.from({ length: POLICE_MALE_PORTRAITS }, (_, portrait) =>
+      portraitUrl({ portrait, female: false, role: 'police' }),
+    ),
+    ...Array.from({ length: POLICE_FEMALE_PORTRAITS }, (_, portrait) =>
+      portraitUrl({ portrait, female: true, role: 'police' }),
+    ),
+    portraitUrl({ portrait: 0, female: false, role: 'fbiHead' }),
+    ...Array.from({ length: FBI_MALE_PORTRAITS }, (_, portrait) =>
+      portraitUrl({ portrait, female: false, role: 'fbi' }),
+    ),
+    ...Array.from({ length: FBI_FEMALE_PORTRAITS }, (_, portrait) =>
+      portraitUrl({ portrait, female: true, role: 'fbi' }),
+    ),
+  ];
+  expect(new Set(lawPaths).size).toBe(18);
+
+  for (const path of lawPaths) {
+    const png = readFileSync(`public${path}`);
+    expect(png.subarray(0, 8).toString('hex'), path).toBe('89504e470d0a1a0a');
+    expect(png.readUInt32BE(16), path).toBe(512);
+    expect(png.readUInt32BE(20), path).toBe(512);
+  }
+
+  for (const role of ['accountant', 'lawyer', 'judge', 'da', 'mayor'] as const) {
+    const civicPath = specialistPortraitUrl({ name: 'Patrick O\'Malley', portrait: 3, female: false, role });
+    expect(civicPath).toBeTruthy();
+    expect(existsSync(`public${civicPath}`), civicPath).toBe(true);
+  }
+
+  const bossPath = bossPortraitUrl('italian/m-01');
+  expect(bossPath).toBe('/art/portraits/nationality/italian/m-01.png');
+  expect(existsSync(`public${bossPath}`)).toBe(true);
 });

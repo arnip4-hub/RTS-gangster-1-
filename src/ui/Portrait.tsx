@@ -1,30 +1,26 @@
 import { useState } from 'react';
 import { GANG_COLORS } from '../sim/constants';
 import type { Gang, Person } from '../sim/types';
-import { portraitUrl, specialistPortraitUrl } from './art';
+import { bossPortraitUrl, portraitUrl, specialistPortraitUrl } from './art';
 import { useArtStatus } from './useArtStatus';
 import { appearanceIndex, personSkinGroup } from '../render/personAppearance';
 import { resolveCharacterWardrobe } from '../render/characterWardrobe';
 
 /**
- * Studio portrait for everybody in the city. Illustrated civilians and
- * rank-and-file officers use a layered drawing derived from their stable ID;
- * crew and senior officers keep the commissioned painted pool. Detailed mode
- * uses the existing portrait library. The gang strip and death tint are UI.
+ * Studio portrait for everybody in the city. Bosses use their painted heritage
+ * portrait (`person.face`), specialists and court/civic officials use surname-matched
+ * nationality studio portraits, police and FBI use dedicated 1930s uniform/badge
+ * studio portraits, and everyone else uses the 96-face painted studio pool.
+ * `PortraitDrawn` serves solely as an instant stand-in if an image fails to load.
  */
 export function Portrait({ person, gang, size = 30 }: { person: Person; gang?: Gang; size?: number }) {
-  // Citizens and rank-and-file officers use a stable layered drawing. The
-  // commissioned paintings remain for the crew and agency leadership.
-  const specialist = specialistPortraitUrl(person);
-  const composed = !specialist && !['boss', 'lieutenant', 'hood', 'policeChief', 'fbiHead'].includes(person.role);
-  // A boss's own painting when it has been delivered; the pool face otherwise.
-  const boss = specialist;
-  const bossStatus = useArtStatus(boss);
-  const pool = composed ? undefined : portraitUrl(person);
+  const custom = bossPortraitUrl(person.face) ?? specialistPortraitUrl(person);
+  const customStatus = useArtStatus(custom);
+  const pool = portraitUrl(person);
   const poolStatus = useArtStatus(pool);
-  const useBoss = !!boss && bossStatus !== 'failed';
-  const src = useBoss ? boss! : pool;
-  const status = useBoss ? bossStatus : poolStatus;
+  const useCustom = !!custom && customStatus !== 'failed';
+  const src = useCustom ? custom! : pool;
+  const status = useCustom ? customStatus : poolStatus;
   // Keep the last painting up while the next one loads. Even a cached file
   // reports 'loading' for one paint, and the drawn stand-in flashed between
   // every step while the player chose a leader.
