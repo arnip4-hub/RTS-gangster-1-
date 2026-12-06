@@ -3,10 +3,11 @@ import { defaultGameOptions } from '../src/app/newGame';
 import { planGang, planIdleCrews } from '../src/sim/ai';
 import { committedOrderCash, evaluateGangFinances } from '../src/sim/ai/cfo';
 import { selectDoctrineVenture } from '../src/sim/ai/venturePlanner';
-import { cancelOrder, issueOrder, sackPerson, sellBuilding, setDiplomacy, shutdownBuilding } from '../src/sim/api';
+import { cancelOrder, hireRecruit, issueOrder, sackPerson, sellBuilding, setDiplomacy, shutdownBuilding } from '../src/sim/api';
 import { campaignMinute, FULL_DAY_MINUTES } from '../src/sim/calendar';
 import { BUILDING_BY_ID } from '../src/sim/data/buildings';
 import { damageBuilding, premisesAskingPrice } from '../src/sim/execution';
+import { receiveCash } from '../src/sim/finances';
 import { validateSaveWorld } from '../src/sim/saveSchema';
 import { Sim } from '../src/sim/sim';
 import { weeklyEconomy } from '../src/sim/systems/economy';
@@ -259,7 +260,7 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     expect(['bookmaker', 'gamblingDen', 'loanShark']).toContain(selectDoctrineVenture(w, syndicate)?.targetTypeId);
 
     // Step live simulation so both gangs execute their multi-step venture chains.
-    for (let step = 0; step < 140; step++) {
+    for (let step = 0; step < 190; step++) {
       if (step % 15 === 0) {
         planGang(w, sim.rng, bootlegger);
         planGang(w, sim.rng, syndicate);
@@ -432,6 +433,120 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     expect(doomedGang.eliminated).toBe(true);
     expect(doomedRacket.protection).toBeNull();
     expect(w.news.some((n) => n.headline === 'SYNDICATE FOLDS IN INSOLVENCY')).toBe(true);
+    w.rngState = sim.rng.state;
+    expect(() => validateSaveWorld(structuredClone(w))).not.toThrow();
+    expect(() => Sim.fromSave(structuredClone(w))).not.toThrow();
+  });
+
+  it('ratchets ventureEscrow >= 80% across repeated daily planGang calls with discretionary temptations and saves past $8,500 for a speakeasy', () => {
+    const sim = new Sim({
+      ...defaultGameOptions(),
+      seed: 1935,
+      citySize: 10,
+      startHoods: 6,
+      startBusinesses: 3,
+      continuousTime: true,
+    });
+    sim.launchWeek();
+    makeAllRivalsPeaceful(sim);
+    const w = sim.world;
+    const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
+    rival.doctrine = 'bootlegger';
+    delete rival.activeVenture;
+    rival.ventureEscrow = 0;
+    rival.weeklyDiscretionarySpent = 0;
+    clearCrewOrders(sim, rival.id);
+
+    // Give `rival` an owned `cafe` front + owned `emptyLand` centre lot on a nearby block so `activeVenture` is `setupIllicit` ('speakeasy', $8,000).
+    const hq = ownedBuildings(w, rival.id).find((b) => b.isHQ)!;
+    const hqBlk = w.blocks[hq.blockId];
+    const front = allBuildings(w).find((b) => {
+      const blk = w.blocks[b.blockId];
+      const centreLotId = blk.lotIds.find((lid) => w.lots[lid].index === CENTRE_LOT);
+      const centreBld = centreLotId != null ? w.buildings[w.lots[centreLotId].buildingId] : undefined;
+      return (
+        b.ownerGangId == null &&
+        b.cls === 'commercial' &&
+        w.lots[b.lotId].index !== CENTRE_LOT &&
+        !!centreBld &&
+        centreBld.cls === 'empty' &&
+        centreBld.ownerGangId == null &&
+        Math.abs(blk.gx - hqBlk.gx) + Math.abs(blk.gy - hqBlk.gy) <= 2
+      );
+    })!;
+    front.ownerGangId = rival.id;
+    front.typeId = 'cafe';
+    front.cls = 'commercial';
+    front.state = 'trading';
+    front.knowledge[rival.id] = 4;
+    const freePoolOrCrewHood = rival.poolIds[0] ?? w.teams[rival.teamIds[0]].memberIds.pop()!;
+    rival.poolIds = rival.poolIds.filter((id) => id !== freePoolOrCrewHood);
+    w.people[freePoolOrCrewHood].teamId = null;
+    w.people[freePoolOrCrewHood].buildingId = front.id;
+    front.managerId = freePoolOrCrewHood;
+    const blk = w.blocks[front.blockId];
+    const centreLotId = blk.lotIds.find((lid) => w.lots[lid].index === CENTRE_LOT)!;
+    const centre = w.buildings[w.lots[centreLotId].buildingId];
+    centre.typeId = 'emptyLand';
+    centre.cls = 'empty';
+    centre.state = 'empty';
+    centre.ownerGangId = rival.id;
+
+    // Create maximum daily discretionary temptations: unarmed crew, idle lawyer, hostile Mayor/Chief, un-bribed beat cops, eager recruits!
+    const team = w.teams[rival.teamIds[0]];
+    team.weapons = emptyWeapons();
+    rival.weapons = emptyWeapons();
+    rival.vehicles = emptyVehicles();
+    team.vehicles = { ...emptyVehicles(), coupe: 1 };
+    const freeLawyer = Object.values(w.people).find((p) => p.gangId == null && p.role === 'lawyer' && p.status === 'active');
+    if (freeLawyer) hireRecruit(w, rival.id, freeLawyer.id, 'pool');
+    if (w.people[w.mayorId]) w.people[w.mayorId].opinion[rival.id] = -20;
+    if (w.people[w.policeChiefId]) w.people[w.policeChiefId].opinion[rival.id] = -20;
+
+    // Keep the crew temporarily occupied on a patrol order during the savings phase so we test pure multi-day `planGang` accumulation!
+    const holdOrder = issueOrder(w, rival.id, {
+      teamId: team.id,
+      type: 'patrol',
+      blockIds: [front.blockId],
+      opts: { manpower: 1 },
+    });
+    expect(holdOrder.ok).toBe(true);
+
+    rival.cash = 3600;
+    let peakFreeCash = 0;
+    let prevEscrow = 0;
+
+    // Simulate 8 daily morning `planGang` calls with +$950/day street income (~$6,650/wk gross).
+    for (let d = 0; d < 8; d++) {
+      w.minute = ((d % 6) * FULL_DAY_MINUTES) + 360;
+      receiveCash(w, rival, 'protection', 950);
+
+      const preSnap = evaluateGangFinances(w, rival);
+      peakFreeCash = Math.max(peakFreeCash, preSnap.freeCashAboveReserve);
+      const expectedDayEscrow = preSnap.ventureEscrow;
+
+      planGang(w, sim.rng, rival);
+
+      expect(w.gangs[rival.id].activeVenture?.targetTypeId).toBe('speakeasy');
+      expect(w.gangs[rival.id].activeVenture?.stage).toBe('setupIllicit');
+
+      const expectedFloor = Math.min(8000, Math.floor(peakFreeCash * 0.8));
+      expect(rival.ventureEscrow ?? 0).toBe(expectedDayEscrow);
+      expect(rival.ventureEscrow ?? 0).toBeGreaterThanOrEqual(prevEscrow);
+      expect(rival.ventureEscrow ?? 0).toBeGreaterThanOrEqual(expectedFloor);
+      prevEscrow = rival.ventureEscrow ?? 0;
+    }
+
+    // Despite 8 consecutive days of guns/bribe/cop/recruit temptations, cash cleanly crosses > $8,500!
+    expect(rival.cash).toBeGreaterThan(8500);
+    expect(rival.ventureEscrow).toBe(8000);
+
+    // Free the crew and verify `planIdleCrews` immediately dispatches `setUpBusiness` ('speakeasy') and releases escrow on spend!
+    clearCrewOrders(sim, rival.id);
+    planIdleCrews(w, rival, false, sim.rng);
+    const setupOrder = team.orderIds.map((id) => w.orders[id]).find((o) => o?.type === 'setUpBusiness');
+    expect(setupOrder?.opts.businessTypeId).toBe('speakeasy');
+
     w.rngState = sim.rng.state;
     expect(() => validateSaveWorld(structuredClone(w))).not.toThrow();
     expect(() => Sim.fromSave(structuredClone(w))).not.toThrow();

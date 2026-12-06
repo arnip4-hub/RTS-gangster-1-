@@ -48,10 +48,15 @@ export interface GangFinancialSnapshot {
   estimatedSundayTaxAccruedSoFar: number;
   projectedFullWeekTax: number;
   committedCash: number;
+  committedCapitalCash: number;
   availableLiquidCash: number;
   operatingReserve: number;
   freeCashAboveReserve: number;
+  ventureTarget: number;
+  ventureEscrow: number;
   ventureSavings: number;
+  weeklyDiscretionaryCap: number;
+  weeklyDiscretionarySpent: number;
   discretionaryCash: number;
   ventureReadyCash: number;
 }
@@ -70,13 +75,9 @@ export function crewHasVehicle(team: Team): boolean {
   );
 }
 
-/**
- * Total cash already committed to in-flight orders (`buyPremises`, `setUpBusiness`,
- * `donate`, `bribe`), active `specialistJobs`, and outgoing `truceOffer` escrows.
- * Subtracted BEFORE any downstream AI system checks `gang.cash` affordability.
- */
-export function committedOrderCash(w: WorldState, gang: Gang): number {
-  let committed = 0;
+function splitCommittedCash(w: WorldState, gang: Gang): { capital: number; operating: number } {
+  let capital = 0;
+  let operating = 0;
 
   for (const o of Object.values(w.orders)) {
     if (o.gangId !== gang.id || o.isStreetOrder || !OPEN_ORDER_STATES.has(o.state)) continue;
@@ -84,16 +85,16 @@ export function committedOrderCash(w: WorldState, gang: Gang): number {
       const siteId = o.targetBuildingIds[0];
       const site = siteId != null ? w.buildings[siteId] : undefined;
       if (site && site.ownerGangId == null && site.state !== 'destroyed') {
-        committed += premisesAskingPrice(w, site);
+        capital += premisesAskingPrice(w, site);
       }
     } else if (o.type === 'setUpBusiness') {
       const def = o.opts.businessTypeId ? BUILDING_BY_ID[o.opts.businessTypeId] : undefined;
-      if (def) committed += def.cost;
+      if (def) capital += def.cost;
     } else if (o.type === 'donate') {
-      committed += Math.max(0, o.opts.amount ?? 0);
+      operating += Math.max(0, o.opts.amount ?? 0);
     } else if (o.type === 'bribe' && o.targetPersonId != null) {
       const target = w.people[o.targetPersonId];
-      if (target) committed += Math.max(0, bribePrice(w, target, gang.id));
+      if (target) operating += Math.max(0, bribePrice(w, target, gang.id));
     }
   }
 
@@ -101,22 +102,32 @@ export function committedOrderCash(w: WorldState, gang: Gang): number {
     if (j.gangId !== gang.id || !specialistJobActive(j)) continue;
     if (j.type === 'bribeOfficials') {
       if (j.quotedPrice > 0) {
-        committed += j.quotedPrice;
+        operating += j.quotedPrice;
       } else if (j.targetPersonId != null && w.people[j.targetPersonId]) {
-        committed += Math.max(0, bribePrice(w, w.people[j.targetPersonId], gang.id));
+        operating += Math.max(0, bribePrice(w, w.people[j.targetPersonId], gang.id));
       }
     } else if (j.type === 'employPolice') {
-      committed += j.targetPersonId != null ? 220 : Math.max(1, j.blockIds.length) * 300;
+      operating += j.targetPersonId != null ? 220 : Math.max(1, j.blockIds.length) * 300;
     }
   }
 
   for (const offer of w.diplomacyOffers ?? []) {
     if (offer.status === 'pending' && offer.kind === 'truceOffer' && offer.fromGangId === gang.id) {
-      committed += Math.max(0, offer.cashDemand);
+      operating += Math.max(0, offer.cashDemand);
     }
   }
 
-  return Math.round(committed);
+  return { capital: Math.round(capital), operating: Math.round(operating) };
+}
+
+/**
+ * Total cash already committed to in-flight orders (`buyPremises`, `setUpBusiness`,
+ * `donate`, `bribe`), active `specialistJobs`, and outgoing `truceOffer` escrows.
+ * Subtracted BEFORE any downstream AI system checks `gang.cash` affordability.
+ */
+export function committedOrderCash(w: WorldState, gang: Gang): number {
+  const { capital, operating } = splitCommittedCash(w, gang);
+  return capital + operating;
 }
 
 /**
@@ -266,40 +277,69 @@ export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSn
     Math.max(0, realisticWeeklyRevenue - fixedWeeklyOverhead) * taxRate,
   );
 
-  const committedCash = committedOrderCash(w, gang);
+  const { capital: committedCapitalCash, operating: committedOperatingCash } = splitCommittedCash(w, gang);
+  const committedCash = committedCapitalCash + committedOperatingCash;
   const availableLiquidCash = Math.max(0, gang.cash - committedCash);
   const operatingReserve = Math.round(1.15 * weeklyWageBill + estimatedSundayTaxAccruedSoFar);
   const freeCashAboveReserve = Math.max(0, gang.cash - committedCash - operatingReserve);
+  const preCapitalFreeCash = Math.max(0, gang.cash - committedOperatingCash - operatingReserve);
 
   const hasTradingIllicit = owned.some(
     (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
   );
-  const fallbackSeedTarget = hasTradingIllicit ? 6000 : 8500;
+  const fallbackSeedTarget = hasTradingIllicit ? 11000 : 8500;
   let ventureTarget = fallbackSeedTarget;
   if (gang.activeVenture) {
     const v = gang.activeVenture;
     const defCost = v.stage === 'acquireDepot' ? 0 : (BUILDING_BY_ID[v.targetTypeId]?.cost ?? 0);
-    if (v.targetCash > 0) {
-      ventureTarget =
-        v.stage === 'acquireFront'
-          ? v.targetCash + 1400 + defCost
-          : v.stage === 'acquireCentreLot'
-            ? v.targetCash + defCost
-            : v.targetCash;
+    if (v.stage === 'acquireDepot') {
+      const depotStep = v.targetCash > 0 ? v.targetCash : committedCapitalCash;
+      ventureTarget = Math.max(depotStep, fallbackSeedTarget);
+    } else if (v.stage === 'acquireFront') {
+      const frontStep = v.targetCash > 0 ? v.targetCash : committedCapitalCash;
+      const centreSite = v.centreBuildingId != null ? w.buildings[v.centreBuildingId] : undefined;
+      const centreEst =
+        centreSite && centreSite.ownerGangId == null ? premisesAskingPrice(w, centreSite) : 1400;
+      ventureTarget = frontStep + centreEst + Math.min(4500, Math.round(defCost * 0.55));
+    } else if (v.stage === 'acquireCentreLot') {
+      const centreStep = v.targetCash > 0 ? v.targetCash : committedCapitalCash;
+      ventureTarget = centreStep + defCost;
     } else {
-      ventureTarget =
-        v.stage === 'acquireFront'
-          ? 1400 + defCost
-          : v.stage === 'acquireCentreLot'
-            ? defCost
-            : 0;
+      ventureTarget = v.targetCash > 0 ? v.targetCash : Math.max(defCost, committedCapitalCash);
     }
   }
-  const ventureSavings =
+
+  // Strictly monotonic ratcheting escrow: locks >= 80% of peak `preCapitalFreeCash` up to
+  // `ventureTarget` and NEVER shrinks downward when stages transition or orders enter flight!
+  const newlyLocked =
     ventureTarget > 0
-      ? Math.min(ventureTarget, Math.round(freeCashAboveReserve * 0.7))
+      ? preCapitalFreeCash >= ventureTarget
+        ? ventureTarget
+        : Math.min(ventureTarget, Math.floor(preCapitalFreeCash * 0.8))
       : 0;
-  const discretionaryCash = Math.max(0, freeCashAboveReserve - ventureSavings);
+  const ventureEscrow = Math.max(gang.ventureEscrow ?? 0, newlyLocked);
+  const ventureSavings = Math.max(0, ventureEscrow - committedCapitalCash);
+  const rawDiscretionary = Math.max(0, freeCashAboveReserve - ventureSavings);
+
+  const lastRep = gang.lastFinanceReport;
+  const realizedLastWeekNet = lastRep
+    ? Math.max(
+        0,
+        lastRep.income.legal +
+          lastRep.income.illegal +
+          lastRep.income.protection -
+          lastRep.costs.wages -
+          lastRep.costs.upkeep -
+          lastRep.costs.tax,
+      )
+    : Math.max(0, realisticWeeklyRevenue - fixedWeeklyOverhead - projectedFullWeekTax);
+  const weeklyDiscretionaryCap = Math.round(0.22 * Math.max(realizedLastWeekNet, 1600));
+  const weeklyDiscretionarySpent = gang.weeklyDiscretionarySpent ?? 0;
+  const stillSavingForVenture =
+    ventureTarget > 0 && preCapitalFreeCash < ventureTarget + 2000;
+  const discretionaryCash = stillSavingForVenture
+    ? Math.min(rawDiscretionary, Math.max(0, weeklyDiscretionaryCap - weeklyDiscretionarySpent))
+    : rawDiscretionary;
   const ventureReadyCash = freeCashAboveReserve;
 
   const leadershipIds = new Set<ID>([
@@ -344,13 +384,49 @@ export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSn
     estimatedSundayTaxAccruedSoFar,
     projectedFullWeekTax,
     committedCash,
+    committedCapitalCash,
     availableLiquidCash,
     operatingReserve,
     freeCashAboveReserve,
+    ventureTarget,
+    ventureEscrow,
     ventureSavings,
+    weeklyDiscretionaryCap,
+    weeklyDiscretionarySpent,
     discretionaryCash,
     ventureReadyCash,
   };
+}
+
+/**
+ * Persist the ratcheted `ventureEscrow` watermark onto `gang` so subsequent days
+ * never re-expose already-locked venture capital as discretionary cash.
+ */
+export function ratchetVentureEscrow(w: WorldState, gang: Gang): GangFinancialSnapshot {
+  const fin = evaluateGangFinances(w, gang);
+  gang.ventureEscrow = fin.ventureEscrow;
+  return fin;
+}
+
+/**
+ * Authorized emergency release from `ventureEscrow` ONLY for genuine leadership
+ * felony trial/detention/captivity emergencies (while still protecting `operatingReserve`).
+ */
+export function releaseVentureEscrowForEmergency(
+  w: WorldState,
+  gang: Gang,
+  neededAmount: number,
+): boolean {
+  const fin = evaluateGangFinances(w, gang);
+  if (fin.freeCashAboveReserve < neededAmount) return false;
+  const maxRemainingEscrow = Math.max(
+    0,
+    fin.freeCashAboveReserve - neededAmount + fin.committedCapitalCash,
+  );
+  if ((gang.ventureEscrow ?? 0) > maxRemainingEscrow) {
+    gang.ventureEscrow = maxRemainingEscrow;
+  }
+  return true;
 }
 
 export function canAffordPayrollExpansion(
@@ -398,6 +474,11 @@ export function rebalanceSolvency(w: WorldState, gang: Gang): void {
 
   const targetLiquid = crewlessRebuildNeeded ? 900 : sundayObligation;
   const liquidNow = () => Math.max(0, gang.cash - committedOrderCash(w, gang));
+
+  // Release `ventureEscrow` down to remaining free cash above the weekend/rebuild obligation.
+  if (gang.ventureEscrow != null) {
+    gang.ventureEscrow = Math.min(gang.ventureEscrow, Math.max(0, liquidNow() - targetLiquid));
+  }
 
   // 1. Trim non-essential payroll cops first (reduces Sunday upkeep bill immediately).
   if (gang.employedPoliceIds.length > 0) {
@@ -516,6 +597,8 @@ export const SyndicateCFO = {
   estimateOwnedBuildingWeeklyProfit,
   racketCollectionCapacity,
   evaluateGangFinances,
+  ratchetVentureEscrow,
+  releaseVentureEscrowForEmergency,
   canAffordPayrollExpansion,
   rebalanceSolvency,
 };

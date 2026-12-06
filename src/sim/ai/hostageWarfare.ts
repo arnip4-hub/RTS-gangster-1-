@@ -40,6 +40,7 @@ import {
   teamsOf,
 } from '../world';
 import type { AiTimePhase } from '../ai';
+import { evaluateGangFinances, releaseVentureEscrowForEmergency } from './cfo';
 import { gangDoctrine, gangOperatingReserve, type LiveJob } from './doctrines';
 
 export { invalidateRansomOffersForCaptive };
@@ -447,7 +448,10 @@ export function evaluateAiIncomingRansomOffer(
   ).length;
   const doctrine = gangDoctrine(w, receiver);
   const highValue = isHighValueMember(w, captive);
-  const reserve = highValue ? 800 : gangOperatingReserve(w, receiver);
+  const fin = evaluateGangFinances(w, receiver);
+  const reserve = highValue
+    ? fin.committedCash + fin.operatingReserve
+    : gangOperatingReserve(w, receiver);
   const canAfford = receiver.cash - offer.cashDemand >= reserve;
 
   if (!canAfford) {
@@ -470,6 +474,7 @@ export function evaluateAiIncomingRansomOffer(
   if (knowsSafeHouse && activeCrews >= 1) payChance -= 0.35;
 
   if (rng.chance(Math.max(0.05, Math.min(0.95, payChance)))) {
+    if (highValue) releaseVentureEscrowForEmergency(w, receiver, offer.cashDemand);
     settleRansomDemandOffer(w, receiver, offer, true, rng);
   } else if (campaignMinute(w) >= offer.expiresAt - 180) {
     settleRansomDemandOffer(w, receiver, offer, false, rng);
@@ -541,8 +546,14 @@ export function maybeTraceCaptiveViaSnitch(w: WorldState, rng: Rng | undefined, 
   const priorityCaptive = heldMembers.sort(
     (a, b) => Number(isHighValueMember(w, b)) - Number(isHighValueMember(w, a)),
   )[0];
-  const fee = isHighValueMember(w, priorityCaptive) ? 750 : 500;
-  if (gang.cash - fee < 1400) return;
+  const highVal = isHighValueMember(w, priorityCaptive);
+  const fee = highVal ? 750 : 500;
+  const fin = evaluateGangFinances(w, gang);
+  if (highVal) {
+    if (!releaseVentureEscrowForEmergency(w, gang, fee)) return;
+  } else if (fin.discretionaryCash < fee) {
+    return;
+  }
 
   payCash(w, gang, 'purchases', fee);
   gang.snitchUsedWeek = w.week;

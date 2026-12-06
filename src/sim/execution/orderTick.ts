@@ -138,7 +138,7 @@ function roll(rng: Rng, actors: Person[], skills: (keyof Skills)[], difficulty: 
 
 function spend(w: WorldState, gang: Gang, amount: number, treatment: 'operating' | 'capital' = 'operating'): boolean {
   if (gang.cash < amount) return false;
-  payCash(w, gang, 'purchases', amount, treatment);
+  payCash(w, gang, 'purchases', amount, treatment, treatment === 'capital');
   return true;
 }
 

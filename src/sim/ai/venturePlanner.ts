@@ -14,7 +14,7 @@ import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
 import type { Rng } from '../rng';
 import type { Block, Building, Gang, GangVenture, ID, Person, Team, WorldState } from '../types';
 import { buildingsOfBlock, CENTRE_LOT, ownedBuildings, teamsOf, territoryBlocks } from '../world';
-import { evaluateGangFinances } from './cfo';
+import { evaluateGangFinances, ratchetVentureEscrow } from './cfo';
 import { gangDoctrine } from './doctrines';
 import { analyzeGangSupplyChain, scorePremisesAcquisitionForGang } from './supplyChain';
 
@@ -420,7 +420,7 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | 
   // so it never commits $18k to a luxury front before opening a fast-payback starter operation!
   const firstVentureBudgetCap =
     totalIllicitCount === 0 && fin.ventureReadyCash < 14000
-      ? Math.max(8200, fin.ventureReadyCash + 2600)
+      ? Math.max(8800, fin.ventureReadyCash + 2600)
       : undefined;
   let chosen: Omit<GangVenture, 'startedAt'> | null = null;
 
@@ -522,9 +522,9 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang): GangVenture | 
     }
   }
 
-  // Fallback ONLY once the gang already has >= 1 illicit venue (or zero unscouted venture blocks remain and cash >= $15k):
-  // NEVER blow Week-1 seed capital on a random `tenementPoor` before scouting adjacent commercial blocks!
-  if (!chosen && (totalIllicitCount >= 1 || (noUnscoutedVentureBlocks && gang.cash >= 15000))) {
+  // Fallback ONLY when zero unscouted venture blocks remain within BUY_REACH_BLOCKS and cash >= $7.5k:
+  // buying a profitable edge premise expands territory reach (+2 blocks) to unlock fresh centre lots!
+  if (!chosen && noUnscoutedVentureBlocks && gang.cash >= 7500) {
     let bestFallback: { b: Building; score: number } | null = null;
     for (const blk of buyBlocks) {
       for (const b of buildingsOfBlock(w, blk)) {
@@ -698,6 +698,7 @@ export function syncActiveVenture(w: WorldState, gang: Gang): GangVenture | null
     }
   }
 
+  ratchetVentureEscrow(w, gang);
   return v ?? null;
 }
 

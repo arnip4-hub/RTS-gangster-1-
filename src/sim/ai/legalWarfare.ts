@@ -21,7 +21,12 @@ import { availableSpecialist } from '../specialists';
 import { specialistJobActive, specialistTargetEligible } from '../specialistJobs';
 import { reportedSquealers } from '../squealers';
 import type { CourtCase, CrimeRecord, Gang, ID, OrderType, Person, WorldState } from '../types';
-import { allBuildings } from '../world';
+import { allBuildings, ownedBuildings } from '../world';
+import {
+  canAffordPayrollExpansion,
+  evaluateGangFinances,
+  releaseVentureEscrowForEmergency,
+} from './cfo';
 import {
   gangOperatingReserve,
   memberLegalValue,
@@ -159,7 +164,6 @@ export function scoreHonestCrimeStakes(w: WorldState, gang: Gang, crime: CrimeRe
 export function tryFileGangAppeals(w: WorldState, gang: Gang): boolean {
   if (!availableSpecialist(w, gang, 'lawyer')) return false;
   const reserve = gangOperatingReserve(w, gang);
-  if (gang.cash - COURT_APPEAL_COST < reserve) return false;
 
   const candidates = Object.values(w.cases)
     .filter(
@@ -173,8 +177,11 @@ export function tryFileGangAppeals(w: WorldState, gang: Gang): boolean {
     .filter((entry) => entry.val >= 60)
     .sort((a, b) => b.val - a.val || a.court.id - b.court.id);
 
-  for (const { court } of candidates) {
-    if (gang.cash - COURT_APPEAL_COST < reserve) break;
+  for (const { court, val } of candidates) {
+    const canSpendDiscretionary = gang.cash - COURT_APPEAL_COST >= reserve;
+    if (!canSpendDiscretionary) {
+      if (val < 95 || !releaseVentureEscrowForEmergency(w, gang, COURT_APPEAL_COST)) continue;
+    }
     if (fileCourtAppeal(w, gang.id, court.id).ok) return true;
   }
   return false;
@@ -196,6 +203,8 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
 
   const now = campaignMinute(w);
   const reserve = gangOperatingReserve(w, gang);
+  const fin = evaluateGangFinances(w, gang);
+  const leadershipReserve = fin.committedCash + fin.operatingReserve;
   const doctrine = resolveGangDoctrine(w, gang);
 
   // 2. Defend currently detained gang members before charges are filed.
@@ -223,11 +232,15 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
       }
       continue;
     }
+    const effReserve = val >= 95 ? Math.min(reserve, leadershipReserve) : reserve;
     const prosecutorId = crime.police?.prosecutorId;
     const prosecutor = prosecutorId != null ? w.people[prosecutorId] : undefined;
     if (prosecutor && isBribableOfficial(prosecutor) && prosecutor.bribedBy !== gang.id) {
       const price = bribePrice(w, prosecutor, gang.id);
-      if (gang.cash - price >= reserve && bribeOfficial(w, gang.id, prosecutor.id).ok) return true;
+      if (gang.cash - price >= effReserve) {
+        if (val >= 95 && gang.cash - price < reserve) releaseVentureEscrowForEmergency(w, gang, price);
+        if (bribeOfficial(w, gang.id, prosecutor.id).ok) return true;
+      }
     }
     const inv = crime.investigatorId != null ? w.people[crime.investigatorId] : undefined;
     if (
@@ -238,7 +251,10 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
       inv.employedBy !== gang.id
     ) {
       const price = bribePrice(w, inv, gang.id);
-      if (gang.cash - price >= reserve && bribeOfficial(w, gang.id, inv.id).ok) return true;
+      if (gang.cash - price >= effReserve) {
+        if (val >= 95 && gang.cash - price < reserve) releaseVentureEscrowForEmergency(w, gang, price);
+        if (bribeOfficial(w, gang.id, inv.id).ok) return true;
+      }
     }
   }
 
@@ -276,7 +292,8 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
       }
     }
 
-    const officialCandidates: { official: Person; score: number }[] = [];
+    const caseReserve = val >= 95 ? Math.min(reserve, leadershipReserve) : reserve;
+    const officialCandidates: { official: Person; score: number; price: number }[] = [];
     const da = w.people[court.daId];
     const wantsDaWitnesses = !court.knowsWitnesses && court.witnessIds.length > 0;
     const wantsDaJurors =
@@ -286,11 +303,12 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
       (doctrine === 'syndicate' || (doctrine === 'bootlegger' && val >= 85));
     if (da && isBribableOfficial(da) && (wantsDaWitnesses || wantsDaJurors)) {
       const price = bribePrice(w, da, gang.id);
-      if (gang.cash - price >= reserve) {
+      if (gang.cash - price >= caseReserve) {
         const levBoost = officialLeverage(w, da, gang.id) ? 48 : 0;
         const docBoost = doctrine === 'syndicate' ? 18 : doctrine === 'bootlegger' ? 8 : -6;
         officialCandidates.push({
           official: da,
+          price,
           score: (wantsDaWitnesses ? 84 : 68) + levBoost + docBoost - price / 350,
         });
       }
@@ -299,11 +317,12 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
     const judge = w.people[court.judgeId];
     if (!court.judgeBribed && judge && isBribableOfficial(judge) && (court.strength >= 48 || val >= 85)) {
       const price = bribePrice(w, judge, gang.id);
-      if (gang.cash - price >= reserve) {
+      if (gang.cash - price >= caseReserve) {
         const levBoost = officialLeverage(w, judge, gang.id) ? 48 : 0;
         const docBoost = doctrine === 'syndicate' ? 16 : doctrine === 'bootlegger' ? 6 : 0;
         officialCandidates.push({
           official: judge,
+          price,
           score: 76 + levBoost + docBoost - price / 350,
         });
       }
@@ -319,10 +338,11 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
         inv.employedBy !== gang.id
       ) {
         const price = bribePrice(w, inv, gang.id);
-        if (gang.cash - price >= reserve) {
+        if (gang.cash - price >= caseReserve) {
           const levBoost = officialLeverage(w, inv, gang.id) ? 35 : 0;
           officialCandidates.push({
             official: inv,
+            price,
             score: 80 + levBoost - price / 350,
           });
         }
@@ -331,6 +351,9 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
 
     officialCandidates.sort((a, b) => b.score - a.score || a.official.id - b.official.id);
     if (officialCandidates.length && officialCandidates[0].score >= 52) {
+      if (val >= 95 && gang.cash - officialCandidates[0].price < reserve) {
+        releaseVentureEscrowForEmergency(w, gang, officialCandidates[0].price);
+      }
       if (bribeOfficial(w, gang.id, officialCandidates[0].official.id).ok) return true;
     }
 
@@ -379,6 +402,11 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
     }
   }
 
+  const illicitCount = ownedBuildings(w, gang.id).filter(
+    (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
+  ).length;
+  const maxBeatCops = Math.min(5, 1 + illicitCount);
+
   for (const { crime, disclosed, stakes } of activeFiles) {
     if (!disclosed || stakes < 55) continue;
     const officer = crime.investigatorId != null ? w.people[crime.investigatorId] : undefined;
@@ -392,7 +420,8 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
       if (
         officer.employedBy == null &&
         !quitGangPayroll(officer, gang.id) &&
-        gang.employedPoliceIds.length < 5 &&
+        gang.employedPoliceIds.length < maxBeatCops &&
+        canAffordPayrollExpansion(fin, officer.weeklyRetainer, 'policeRetainer') &&
         gang.cash >= reserve + 1500 &&
         employPoliceOfficer(w, gang.id, officer.id).ok
       ) {
@@ -446,8 +475,19 @@ export function managePrecinctPayroll(w: WorldState, rng: Rng | undefined, gang:
   if (!lawyer) return false;
   const doctrine = resolveGangDoctrine(w, gang);
   const reserve = gangOperatingReserve(w, gang);
-  const targetPayroll = doctrine === 'syndicate' ? 5 : doctrine === 'bootlegger' ? 4 : 3;
-  if (gang.employedPoliceIds.length >= targetPayroll || gang.cash < reserve + 3000) return false;
+  const fin = evaluateGangFinances(w, gang);
+  const illicitCount = ownedBuildings(w, gang.id).filter(
+    (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
+  ).length;
+  const maxDoctrinePayroll = doctrine === 'syndicate' ? 5 : doctrine === 'bootlegger' ? 4 : 3;
+  const targetPayroll = Math.min(maxDoctrinePayroll, 1 + illicitCount);
+  if (
+    gang.employedPoliceIds.length >= targetPayroll ||
+    !canAffordPayrollExpansion(fin, 200, 'policeRetainer') ||
+    gang.cash < reserve + 3000
+  ) {
+    return false;
+  }
   if (rng && !rng.chance(0.55)) return false;
 
   const blockScores = new Map<ID, number>();
@@ -554,7 +594,11 @@ export function buildLegalCrewJobs(
 
         const blkId = blockAtPos(w, knownPos) ?? 0;
         const bribeQuote = Math.round(300 + witness.skills.intelligence * 260);
-        const canAffordBribe = gang.cash - bribeQuote >= reserve;
+        const effWitnessReserve =
+          val >= 95
+            ? Math.min(reserve, evaluateGangFinances(w, gang).committedCash + evaluateGangFinances(w, gang).operatingReserve)
+            : reserve;
+        const canAffordBribe = gang.cash - bribeQuote >= effWitnessReserve;
         const hostileWitness = (witness.opinion[gang.id] ?? 0) <= -45;
 
         if (doctrine === 'syndicate') {

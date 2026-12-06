@@ -75,6 +75,8 @@ export function releaseGangHoldings(w: WorldState, gangId: ID): void {
     delete gang.vendettas;
     delete gang.prisonIntel;
     delete gang.activeVenture;
+    delete gang.ventureEscrow;
+    delete gang.weeklyDiscretionarySpent;
     delete gang.insolventWeeks;
     for (const tid of [...gang.teamIds]) {
       disbandTeam(w, gang, tid, false);

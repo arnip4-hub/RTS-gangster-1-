@@ -4561,6 +4561,26 @@
             ]
           }
         },
+        "ventureEscrow": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "weeklyDiscretionarySpent": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "insolventWeeks": {
           "optional": true,
           "shape": {

@@ -21,6 +21,7 @@ import type {
   WorldState,
 } from '../types';
 import { allBuildings, buildingDoor, buildingsOfBlock, dist, gangManpower, powerRating, teamsOf } from '../world';
+import { evaluateGangFinances, releaseVentureEscrowForEmergency } from './cfo';
 import { gangDoctrine, gangOperatingReserve } from './doctrines';
 import {
   evaluateAiIncomingRansomOffer,
@@ -936,12 +937,24 @@ export function maybeSendAiTruceOffer(w: WorldState, rng: Rng, gang: Gang, oppon
   );
   if (hasLtGrudge && manpower > 2) return false;
 
+  const fin = evaluateGangFinances(w, gang);
+  const existentialCrisis = activeCrews === 0 || manpower <= 2;
+  const maxTruceSpend = existentialCrisis ? fin.freeCashAboveReserve : fin.discretionaryCash;
+  if (maxTruceSpend < 1200) return false;
+
   const offerAmount = Math.max(
     1200,
-    Math.min(3500, Math.round(Math.min(gang.cash * 0.3, 1400 + (oppPower - myPower) * 0.6) / 50) * 50),
+    Math.min(
+      3500,
+      maxTruceSpend,
+      Math.round(Math.min(gang.cash * 0.3, 1400 + (oppPower - myPower) * 0.6) / 50) * 50,
+    ),
   );
-  if (gang.cash - offerAmount < 1800) return false;
+  if (offerAmount > maxTruceSpend) return false;
   if (!rng.chance(0.45)) return false;
+  if (existentialCrisis && offerAmount > fin.discretionaryCash) {
+    releaseVentureEscrowForEmergency(w, gang, offerAmount);
+  }
 
   const now = campaignMinute(w);
   const offer: DiplomacyOffer = {
@@ -991,7 +1004,11 @@ function evaluateAiIncomingOffer(w: WorldState, rng: Rng, receiver: Gang, offer:
 
   if (offer.kind === 'ultimatum') {
     const hasVendetta = activeVendettas(w, receiver, sender.id).length > 0;
-    const canAfford = receiver.cash - offer.cashDemand >= Math.min(reserve, 1200);
+    const fin = evaluateGangFinances(w, receiver);
+    const canAfford =
+      fin.activeCrews === 0
+        ? fin.freeCashAboveReserve >= offer.cashDemand
+        : receiver.cash - offer.cashDemand >= reserve;
     const wantsToYield =
       canAfford &&
       !hasVendetta &&

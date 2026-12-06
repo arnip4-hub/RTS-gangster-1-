@@ -868,6 +868,10 @@ export interface Gang {
   aiNextKidnapAt?: number;
   /** Active multi-step empire-building venture managed by VenturePlanner + SyndicateCFO. */
   activeVenture?: GangVenture;
+  /** Ratcheting venture capital escrow locked toward the active venture's next step (`>= 0`). */
+  ventureEscrow?: number;
+  /** Cumulative non-capital discretionary purchases spent during the current week (`>= 0`, reset Sundays). */
+  weeklyDiscretionarySpent?: number;
   /** Consecutive Sunday settlements with 0 active crews, <= 0 business profit, and no liquidatable non-HQ assets. */
   insolventWeeks?: number;
   cash: number;

@@ -63,7 +63,9 @@ import {
   canAffordPayrollExpansion,
   evaluateGangFinances,
   isCrewOperational,
+  ratchetVentureEscrow,
   rebalanceSolvency,
+  releaseVentureEscrowForEmergency,
 } from './ai/cfo';
 import {
   advanceGangVenture,
@@ -919,7 +921,12 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       (b.knowledge[gang.id] ?? 0) < 2).length;
     if (unknown) {
       localExploreCount++;
-      const ventureBoost = ventureScoutBlocks.has(block.id) && !hasEstablishedIllicitVenue ? 42 : 0;
+      const ventureBoost =
+        ventureScoutBlocks.has(block.id) && gang.activeVenture == null
+          ? 156
+          : ventureScoutBlocks.has(block.id) && !hasEstablishedIllicitVenue
+            ? 56
+            : 0;
       jobs.push({ input: { teamId: -1, type: 'explore', blockIds: [block.id], opts: { manpower: 1 } },
         blockId: block.id, base: (goal.kind === 'expand' ? 75 : 42) + ventureBoost + Math.min(unknown, 8) });
     }
@@ -1076,6 +1083,7 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false)
   manageRepairs(w, gang);
   actOnAuditFindings(w, gang);
   syncActiveVenture(w, gang);
+  ratchetVentureEscrow(w, gang);
 
   // Prioritize revenue-generating premises & illegal back-lot setups before
   // discretionary payroll/specialist/vehicle spending.
@@ -1110,12 +1118,27 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false)
 /** Mend what was smashed or burned, and open again what was shut, while the
  *  operating reserve is covered: a torched shop otherwise stood idle for good. */
 function manageRepairs(w: WorldState, gang: Gang): void {
-  for (const b of ownedBuildings(w, gang.id)) {
-    if (b.state === 'damaged' && b.repairCompleteWeek == null) {
-      const fin = evaluateGangFinances(w, gang);
-      if (fin.availableLiquidCash - b.repairCost >= fin.operatingReserve) {
-        repairBuilding(w, gang.id, b.id);
-      }
+  const damaged = ownedBuildings(w, gang.id)
+    .filter((b) => b.state === 'damaged' && b.repairCompleteWeek == null)
+    .sort(
+      (a, b) =>
+        Number(b.isHQ || b.cls === 'illegal' || b.hidesId != null || isStorageSite(b)) -
+        Number(a.isHQ || a.cls === 'illegal' || a.hidesId != null || isStorageSite(b)),
+    );
+  for (const b of damaged) {
+    const fin = evaluateGangFinances(w, gang);
+    const isEssential =
+      b.isHQ ||
+      b.cls === 'illegal' ||
+      b.hidesId != null ||
+      isStorageSite(b) ||
+      gang.activeVenture?.frontBuildingId === b.id ||
+      gang.activeVenture?.centreBuildingId === b.id;
+    if (fin.discretionaryCash >= b.repairCost) {
+      repairBuilding(w, gang.id, b.id);
+    } else if (isEssential && fin.availableLiquidCash - b.repairCost >= fin.operatingReserve) {
+      releaseVentureEscrowForEmergency(w, gang, b.repairCost);
+      repairBuilding(w, gang.id, b.id);
     }
   }
   // Fronts first: a hidden business opens only behind a trading front.
@@ -1183,22 +1206,25 @@ function manageStaff(w: WorldState, rng: Rng, gang: Gang): void {
   const finForPromo = evaluateGangFinances(w, gang);
   const totalManpower = gangManpower(w, gang);
   const needEmergencyFirstCrew = finForPromo.activeCrews === 0 && gang.teamIds.length < MAX_TEAMS;
+  const canSustainParallelCrews = hasIllicit || finForPromo.realisticWeeklyRevenue >= 3400;
   const wantSecondCrew =
     finForPromo.activeCrews === 1 &&
     gang.teamIds.length < 2 &&
     totalManpower >= 5 &&
-    (hasIllicit || doctrine === 'enforcer') &&
+    canSustainParallelCrews &&
     canAffordPayrollExpansion(finForPromo, 100, 'hood') &&
     finForPromo.availableLiquidCash >= finForPromo.operatingReserve + 600;
   const wantThirdCrew =
     gang.teamIds.length === 2 &&
     totalManpower >= (doctrine === 'enforcer' ? 7 : 8) &&
-    finForPromo.realisticWeeklyRevenue >= 3200 &&
+    hasIllicit &&
+    finForPromo.realisticWeeklyRevenue >= 4200 &&
     canAffordPayrollExpansion(finForPromo, 100, 'hood') &&
     finForPromo.discretionaryCash >= 1200;
   const wantSparePoolCrew =
     gang.teamIds.length < MAX_TEAMS &&
     gang.poolIds.length >= 4 &&
+    canSustainParallelCrews &&
     canAffordPayrollExpansion(finForPromo, 100, 'hood') &&
     finForPromo.discretionaryCash >= 1500;
 
@@ -1341,10 +1367,15 @@ function manageSpecialists(w: WorldState, rng: Rng, gang: Gang): void {
         break;
       }
     }
-    // Employ payroll beat cops only when the 55% payroll cap & discretionary cash allow it.
+    // Employ payroll beat cops only when the 55% payroll cap & discretionary cash allow it
+    // (capped at 1 core cop until illicit operations are running).
     const finCop = evaluateGangFinances(w, gang);
+    const illicitRunningCount = ownedBuildings(w, gang.id).filter(
+      (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
+    ).length;
+    const maxRoutineCops = Math.min(3, 1 + illicitRunningCount);
     if (
-      gang.employedPoliceIds.length < 3 &&
+      gang.employedPoliceIds.length < maxRoutineCops &&
       canAffordPayrollExpansion(finCop, 200, 'policeRetainer') &&
       finCop.discretionaryCash > 3500 &&
       rng.chance(0.35)
@@ -1491,18 +1522,22 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
         ? rng.chance(0.45) ? 'speedster' : 'coupe'
         : rng.chance(0.75) ? 'coupe' : 'truck';
   const carCost = VEHICLES[carKind].cost;
-  const hasIllicit = hasEstablishedIllicitVenueOf(w, gang.id);
+  const illicitVenueCount = ownedBuildings(w, gang.id).filter(
+    (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
+  ).length;
+  const hasIllicit = illicitVenueCount >= 1;
   const enforcerFirstCarReady =
     cars === 0 &&
     doctrine === 'enforcer' &&
     (hasIllicit || gang.cash >= 14000) &&
     finCar.freeCashAboveReserve >= carCost + 400;
+  const maxDesiredCrewCars = illicitVenueCount < 2 ? 1 : teams.length;
   const hasSpecialistNeedingCar =
     (gang.lawyerId != null && !gang.staffVehicles?.lawyer) ||
     (gang.accountantId != null && !gang.staffVehicles?.accountant);
   const discretionaryCarReady =
-    (cars < teams.length && finCar.discretionaryCash >= carCost) ||
-    (hasIllicit && hasSpecialistNeedingCar && cars < teams.length + 1 && finCar.discretionaryCash >= carCost + 5500);
+    (cars < maxDesiredCrewCars && finCar.discretionaryCash >= carCost) ||
+    (illicitVenueCount >= 2 && hasSpecialistNeedingCar && cars < teams.length + 1 && finCar.discretionaryCash >= carCost + 5500);
   if (enforcerFirstCarReady || discretionaryCarReady) {
     buyVehicle(w, gang.id, carKind);
   }

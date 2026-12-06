@@ -312,6 +312,18 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     ) {
       throw Error('Save has an invalid AI insolvency counter.');
     }
+    if (
+      g.ventureEscrow != null &&
+      (!Number.isFinite(g.ventureEscrow) || g.ventureEscrow < 0)
+    ) {
+      throw Error('Save has an invalid venture escrow.');
+    }
+    if (
+      g.weeklyDiscretionarySpent != null &&
+      (!Number.isFinite(g.weeklyDiscretionarySpent) || g.weeklyDiscretionarySpent < 0)
+    ) {
+      throw Error('Save has an invalid weekly discretionary spend.');
+    }
     const venture = g.activeVenture;
     if (
       venture &&

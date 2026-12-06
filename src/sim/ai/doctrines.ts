@@ -126,7 +126,7 @@ export const resolveGangDoctrine = gangDoctrine;
  */
 export function gangOperatingReserve(w: WorldState, gang: Gang): number {
   const fin = evaluateGangFinances(w, gang);
-  return fin.committedCash + fin.operatingReserve + fin.ventureSavings;
+  return Math.max(0, gang.cash - fin.discretionaryCash);
 }
 
 /**

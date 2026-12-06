@@ -35,6 +35,7 @@ export function receiveOrderCash(w: WorldState, gang: Gang, order: Order, kind: 
 }
 
 export function openFinances(w: WorldState, gang: Gang, partial = false): FinanceReport {
+  if (!partial) gang.weeklyDiscretionarySpent = 0;
   return gang.finances = {
     week: w.week, openingCash: gang.cash, closingCash: gang.cash, partial,
     income: { legal: 0, illegal: 0, protection: 0, other: 0 },
@@ -83,7 +84,14 @@ export function receiveAssetCash(w: WorldState, gang: Gang, proceeds: number, ba
   observeTargetRace(w, [gang.id]);
 }
 
-export function payCash(w: WorldState, gang: Gang, kind: keyof FinanceReport['costs'], amount: number, treatment: 'operating' | 'capital' = 'operating'): void {
+export function payCash(
+  w: WorldState,
+  gang: Gang,
+  kind: keyof FinanceReport['costs'],
+  amount: number,
+  treatment: 'operating' | 'capital' = 'operating',
+  ventureCapital = false,
+): void {
   const report = currentFinances(w, gang);
   recordCashPeak(w, gang);
   gang.cash -= amount;
@@ -91,6 +99,13 @@ export function payCash(w: WorldState, gang: Gang, kind: keyof FinanceReport['co
   if (kind !== 'tax' && treatment !== 'capital') report.taxableProfit! -= amount;
   report.closingCash = gang.cash;
   if (kind !== 'tax') gang.lastWeekCosts[kind] += amount;
+  if (ventureCapital) {
+    if (gang.ventureEscrow != null && amount > 0) {
+      gang.ventureEscrow = Math.max(0, gang.ventureEscrow - amount);
+    }
+  } else if (kind === 'purchases' && amount > 0) {
+    gang.weeklyDiscretionarySpent = (gang.weeklyDiscretionarySpent ?? 0) + amount;
+  }
 }
 
 export function financeNet(report: FinanceReport): number {
