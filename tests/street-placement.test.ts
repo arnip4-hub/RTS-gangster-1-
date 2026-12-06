@@ -74,7 +74,7 @@ describe('street NPC placement', () => {
     const { w, block, officer, snitch } = legacyFixture();
     const protectedStates: Partial<Person>[] = [
       { dest: { x: 100, y: 100 }, path: [{ x: 100, y: 100 }] },
-      { orderId: Object.values(w.orders)[0].id },
+      { orderId: Object.values(w.orders)[0]?.id ?? 999 },
       { streetOrder: { type: 'goTo', pos: { x: 100, y: 100 }, targetPersonId: null } },
       { buildingId: w.lots[block.lotIds[0]].buildingId },
       { gangId: Object.values(w.gangs)[0].id },

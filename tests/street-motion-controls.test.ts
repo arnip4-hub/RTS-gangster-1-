@@ -99,7 +99,23 @@ describe('visible street-order movement', () => {
     const { sim, person, w } = fixture(); person.inVehicle = true;
     // Use a real open road: the old fixture drove through a building at 100,100.
     person.pos = { x:10, y:1.95 }; person.dest = { x:200, y:1.95 }; person.path = [{...person.dest}];
-    const speed = personSpeed(person);
+    const carKey = `test:${person.id}`;
+    (w.vehicleFleet ??= {})[carKey] = {
+      kind: 'coupe',
+      gangId: sim.playerGang.id,
+      teamId: person.teamId ?? null,
+      staffId: null,
+      slot: 0,
+      pos: { ...person.pos },
+      driverId: person.id,
+      occupantIds: [person.id],
+      orderId: null,
+      destination: { ...person.dest },
+      boarding: false,
+      returning: false,
+    };
+    person.vehicleKey = carKey;
+    const speed = personSpeed(person, w);
     sim.advance(.6 / RTS_MINUTES_PER_SECOND, 1);
     const shown = preview(person, sim.subMinute);
     applyLiveMovement(w, sim.subMinute, () => issueStreetOrder(w, sim.playerGang.id,

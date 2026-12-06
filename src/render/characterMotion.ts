@@ -11,11 +11,17 @@ import {attackClip,CLOSE_DURATION,ENDS_IN_POSTURE,postureHold,reactionClip} from
 import type {CloseMotionName} from './combatMotions';
 import type {CombatPosture} from '../sim/types';
 import {hitDuration,shootingTime,SHOOT_DURATION,PUNCH_DURATION} from './combatMotionTiming';
+import type {ArmCarryMode,GaitArchetype} from './gaitArchetypes';
 
 export interface CharacterFrame {clock:number;delta:number;action?:CharacterAction;previewActions?:boolean;
   /** Replaces the walk cycle while moving (a pursuer runs). */gait?:DailyGait;
   /** Replaces the idle stance while standing (a meeting, a search). */gesture?:DailyGesture;
-  /** Close combat: a kneeling or fallen fighter holds that pose between blows. */posture?:CombatPosture}
+  /** Close combat: a kneeling or fallen fighter holds that pose between blows. */posture?:CombatPosture;
+  /** Optional 1930s role posture & gait archetype (omitted in review/asset calibration). */archetype?:GaitArchetype;
+  /** Optional arm-carry poise (coat pocket, lapel holster, duty belt, handbag, panic guard). */armCarry?:ArmCarryMode;
+  /** Smooth corner banking lean [-0.09..+0.09] rad. */turnLean?:number;
+  /** Per-character deterministic phase for observation scans. */idlePhase?:number;
+  /** Suppresses casual arm carry while operating a fire hose. */firefighting?:boolean}
 type MotionName=CombatMotionName|DailyMotionName|CloseMotionName|'fleeBurning'|'throw'|'pistolDraw'|'pistolDualDraw'|'rifleDraw'|'rifleHolster';
 const upperBody=(track:THREE.KeyframeTrack)=>/^(Spine\d*|Neck|Head|(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand))\./.test(track.name);
 /** Small reactions use the body's own neutral pose, avoiding donor T-pose flails. */
@@ -150,9 +156,37 @@ export class CharacterMotion {
    * pose there would freeze it. */
   private shown:{position:THREE.Vector3;quaternion:THREE.Quaternion}[]=[];
   private fadeTime=INTERRUPTION_FADE;
+  private rigBones:{
+    hips?:THREE.Bone;spine?:THREE.Bone;spine1?:THREE.Bone;neck?:THREE.Bone;head?:THREE.Bone;
+    leftArm?:THREE.Bone;rightArm?:THREE.Bone;leftForeArm?:THREE.Bone;rightForeArm?:THREE.Bone;
+    leftHand?:THREE.Bone;rightHand?:THREE.Bone;
+  }={};
+  private sEuler=new THREE.Euler();
+  private sQuat=new THREE.Quaternion();
+  private sQuat2=new THREE.Quaternion();
+  private sParentInv=new THREE.Quaternion();
+  private sInvRoot=new THREE.Matrix4();
+  private sOrigin=new THREE.Vector3();
+  private sFrom=new THREE.Vector3();
+  private sTo=new THREE.Vector3();
+  private sTop=new THREE.Vector3();
+  private sHip=new THREE.Vector3();
   constructor(private mixer:THREE.AnimationMixer,walk:THREE.AnimationClip,clips:Map<MotionName,THREE.AnimationClip>){
-    (mixer.getRoot() as THREE.Object3D).traverse(o=>{if(o instanceof THREE.Bone)
-      this.pose.push({bone:o,position:o.position.clone(),quaternion:o.quaternion.clone(),scale:o.scale.clone()});});
+    (mixer.getRoot() as THREE.Object3D).traverse(o=>{
+      if(!(o instanceof THREE.Bone))return;
+      this.pose.push({bone:o,position:o.position.clone(),quaternion:o.quaternion.clone(),scale:o.scale.clone()});
+      if(o.name==='Hips')this.rigBones.hips=o;
+      else if(o.name==='Spine')this.rigBones.spine=o;
+      else if(o.name==='Spine1')this.rigBones.spine1=o;
+      else if(o.name==='Neck')this.rigBones.neck=o;
+      else if(o.name==='Head')this.rigBones.head=o;
+      else if(o.name==='LeftArm')this.rigBones.leftArm=o;
+      else if(o.name==='RightArm')this.rigBones.rightArm=o;
+      else if(o.name==='LeftForeArm')this.rigBones.leftForeArm=o;
+      else if(o.name==='RightForeArm')this.rigBones.rightForeArm=o;
+      else if(o.name==='LeftHand')this.rigBones.leftHand=o;
+      else if(o.name==='RightHand')this.rigBones.rightHand=o;
+    });
     this.shown=this.pose.map(p=>({position:p.position.clone(),quaternion:p.quaternion.clone()}));
     this.fadeFrom=this.pose.map(p=>({position:p.position.clone(),quaternion:p.quaternion.clone()}));
     mixer.stopAllAction();
@@ -275,10 +309,164 @@ export class CharacterMotion {
       this.pose.forEach((p,i)=>{p.bone.quaternion.slerpQuaternions(this.fadeFrom[i].quaternion,p.quaternion,t);
         p.bone.position.lerpVectors(this.fadeFrom[i].position,p.position,t);});
     }
+    if(frame.archetype)this.applyRoleStyle(phase,frame,event,eventWeight,gun);
     if(event?.kind==='fleeBurning')this.panicArms(event.time,1);
     // Blend the final raised-arm run into the donor's first collapse frame.
     if(event?.kind==='burnDeath'&&event.time<.24)this.panicArms(event.time+4.2,1-THREE.MathUtils.smoothstep(event.time,0,.24));
     if(event?.kind==='shock')this.panicArms(event.time,actionEnvelope(event.time,14,.3,.8),true);
+  }
+
+  private applyRoleStyle(
+    phase:number,
+    frame:CharacterFrame,
+    event:CharacterAction|undefined,
+    eventWeight:number,
+    gun:boolean,
+  ):void{
+    const arch=frame.archetype!;
+    if(
+      event?.kind==='death'||
+      event?.kind==='burnDeath'||
+      event?.kind==='fleeBurning'||
+      (frame.posture!=null&&frame.posture!=='standing')
+    )return;
+
+    const postureWeight=(1-eventWeight)*(gun?0.35:1.0);
+    if(postureWeight<=0.02)return;
+
+    const isRun=frame.gait==='run';
+    const wWalk=this.walkWeight;
+    const wIdle=1-wWalk;
+    const clock=frame.clock??0;
+    const idlePhase=frame.idlePhase??0;
+    const turnLean=(frame.turnLean??0)*wWalk;
+
+    // 1. Spine pitch, swagger counter-twist & corner banking
+    const basePitch=
+      arch==='boss'?-0.028:
+      arch==='beatCop'?-0.032:
+      arch==='fbi'?0.015:
+      arch==='gangster'?0.032:
+      arch==='worker'?0.055:
+      arch==='lady'?-0.012:
+      arch==='snitch'?0.068:
+      arch==='panicked'?0.200:
+      0.008;
+    const swaggerYawAmp=
+      arch==='gangster'?0.072:
+      arch==='worker'?0.044:
+      arch==='boss'?0.036:
+      arch==='lady'?-0.032:
+      arch==='beatCop'?0.022:
+      arch==='fbi'?0.028:
+      0.030;
+    const spinePitch=basePitch*postureWeight+(arch==='panicked'&&isRun?0.08*wWalk*postureWeight:0);
+    const spineYaw=swaggerYawAmp*Math.cos(phase)*wWalk*postureWeight;
+    const idleHipCant=arch==='gangster'&&!frame.gesture?0.022*wIdle*postureWeight:0;
+    const spineRoll=(-turnLean*0.65+idleHipCant)*postureWeight;
+
+    const {hips,spine,spine1,head,neck}=this.rigBones;
+    if(hips&&wWalk>0.01){
+      const swayRoll=(arch==='lady'?0.028:arch==='gangster'?0.022:arch==='beatCop'?0.008:0.014)*Math.sin(phase)*wWalk*postureWeight;
+      this.sEuler.set(0,0,swayRoll);
+      hips.quaternion.multiply(this.sQuat.setFromEuler(this.sEuler));
+    }
+    if(spine){
+      this.sEuler.set(spinePitch*(spine1?0.6:1),spineYaw*(spine1?0.55:1),spineRoll);
+      spine.quaternion.multiply(this.sQuat.setFromEuler(this.sEuler));
+    }
+    if(spine1){
+      this.sEuler.set(spinePitch*0.4,spineYaw*0.45,0);
+      spine1.quaternion.multiply(this.sQuat.setFromEuler(this.sEuler));
+    }
+
+    // 2. Head counter-stabilization & role observation scan (beatCop, snitch, fbi, gangster)
+    const scanRate=arch==='snitch'?3.1:arch==='beatCop'?2.5:2.1;
+    const scanWave=Math.sin(clock*scanRate+idlePhase);
+    const scanAmp=
+      arch==='beatCop'?0.14*(1-0.6* (isRun?wWalk:0)):
+      arch==='snitch'?0.19*(1-0.5*(isRun?wWalk:0)):
+      arch==='fbi'?0.10*(1-0.6*(isRun?wWalk:0)):
+      arch==='gangster'?0.09*wIdle+0.04*wWalk:
+      0;
+    const chinLift=arch==='boss'?-0.028:arch==='snitch'?0.035:0;
+    const headBone=head??neck;
+    if(headBone&&!frame.gesture){
+      this.sEuler.set((-0.50*spinePitch+chinLift)*postureWeight,(-0.70*spineYaw+scanAmp*scanWave)*postureWeight,0);
+      headBone.quaternion.multiply(this.sQuat.setFromEuler(this.sEuler));
+    }
+
+    // 3. Root-space shoulder/elbow flare & signature arm carries (pocket, lapel holster, duty belt, handbag, panic)
+    const handsBusy=gun||frame.gait==='carry'||frame.firefighting||!!frame.gesture||(event!=null&&event.kind!=='shock');
+    if(handsBusy)return;
+    const carry=frame.armCarry??'normal';
+    const carryWeight=(1-eventWeight)*(isRun&&carry!=='panicGuard'?0:1);
+    const needShoulderFlare=(arch==='gangster'||arch==='beatCop')&&postureWeight>0.05;
+    if(carry==='normal'&&!needShoulderFlare)return;
+
+    const root=this.mixer.getRoot() as THREE.Object3D;
+    root.updateMatrixWorld(true);
+    this.sInvRoot.copy(root.matrixWorld).invert();
+    if(!headBone||!hips)return;
+    headBone.getWorldPosition(this.sTop).applyMatrix4(this.sInvRoot);
+    hips.getWorldPosition(this.sHip).applyMatrix4(this.sInvRoot);
+    const h=Math.abs(this.sTop.y-this.sHip.y)||0.75;
+
+    const aimBone=(bone:THREE.Bone|undefined,child:THREE.Bone|undefined,tx:number,ty:number,tz:number,blend:number)=>{
+      if(!bone||!child||!bone.parent||blend<=0.01)return;
+      bone.getWorldPosition(this.sOrigin);
+      child.getWorldPosition(this.sFrom).sub(this.sOrigin).normalize();
+      this.sTo.set(tx,ty,tz).applyMatrix4(root.matrixWorld).sub(this.sOrigin).normalize();
+      this.sQuat.setFromUnitVectors(this.sFrom,this.sTo);
+      bone.getWorldQuaternion(this.sQuat2);
+      this.sQuat.multiply(this.sQuat2);
+      bone.parent.getWorldQuaternion(this.sParentInv).invert();
+      this.sQuat.premultiply(this.sParentInv);
+      bone.quaternion.slerp(this.sQuat,Math.min(1,blend));
+      bone.updateWorldMatrix(false,true);
+    };
+
+    const {leftArm,rightArm,leftForeArm,rightForeArm,leftHand,rightHand}=this.rigBones;
+
+    // Subtle outward elbow/shoulder carry for broad-shouldered gangsters & duty-belt beat cops
+    if(needShoulderFlare){
+      const flareOut=arch==='beatCop'?0.44:0.41;
+      const flareBlend=(arch==='beatCop'?0.34:0.26)*postureWeight*(1-0.5*(isRun?wWalk:0));
+      if(carry!=='leftPocket'){
+        aimBone(leftArm,leftForeArm,this.sHip.x+h*flareOut,this.sHip.y+h*0.30,this.sHip.z+h*0.02*Math.cos(phase)*wWalk,flareBlend);
+      }
+      if(carry!=='rightLapelHolster'){
+        aimBone(rightArm,rightForeArm,this.sHip.x-h*flareOut,this.sHip.y+h*0.30,this.sHip.z-h*0.02*Math.cos(phase)*wWalk,flareBlend);
+      }
+      if(carry==='dutyBelt'&&carryWeight>0.05){
+        // Slight forearm bend clearing Sam Browne belt & nightstick
+        const rSwing=-Math.cos(phase)*0.12*wWalk;
+        const lSwing=Math.cos(phase)*0.12*wWalk;
+        aimBone(leftForeArm,leftHand,this.sHip.x+h*0.38,this.sHip.y+h*0.06,this.sHip.z+h*(0.16+lSwing),0.36*carryWeight);
+        aimBone(rightForeArm,rightHand,this.sHip.x-h*0.38,this.sHip.y+h*0.06,this.sHip.z+h*(0.16+rSwing),0.36*carryWeight);
+      }
+    }
+
+    if(carry==='leftPocket'&&carryWeight>0.05){
+      // Boss / routine gangster: left hand tucked into overcoat pocket
+      aimBone(leftArm,leftForeArm,this.sHip.x+h*0.34,this.sHip.y+h*0.26,this.sHip.z-h*0.09,0.86*carryWeight);
+      aimBone(leftForeArm,leftHand,this.sHip.x+h*0.21,this.sHip.y+h*0.02,this.sHip.z+h*0.16,0.90*carryWeight);
+    }else if(carry==='rightLapelHolster'&&carryWeight>0.05){
+      // Hostile gangster: right hand poised high inside coat lapel / shoulder-waistband holster
+      aimBone(rightArm,rightForeArm,this.sHip.x-h*0.38,this.sHip.y+h*0.28,this.sHip.z-h*0.04,0.84*carryWeight);
+      aimBone(rightForeArm,rightHand,this.sHip.x-h*0.07,this.sHip.y+h*0.44,this.sHip.z+h*0.21,0.88*carryWeight);
+    }else if(carry==='handbagLeft'&&carryWeight>0.05){
+      // 1930s lady carrying handbag on left forearm
+      aimBone(leftArm,leftForeArm,this.sHip.x+h*0.27,this.sHip.y+h*0.25,this.sHip.z-h*0.02,0.72*carryWeight);
+      aimBone(leftForeArm,leftHand,this.sHip.x+h*0.24,this.sHip.y+h*0.16,this.sHip.z+h*0.22,0.78*carryWeight);
+    }else if(carry==='panicGuard'&&carryWeight>0.05){
+      // Panicked civilian fleeing gunfire: hunched defensive forearm guard
+      const scramble=Math.sin(phase)*0.08*wWalk;
+      aimBone(leftArm,leftForeArm,this.sHip.x+h*0.34,this.sHip.y+h*0.36,this.sHip.z+h*(0.16+scramble),0.78*carryWeight);
+      aimBone(leftForeArm,leftHand,this.sHip.x+h*0.14,this.sHip.y+h*0.64,this.sHip.z+h*0.28,0.82*carryWeight);
+      aimBone(rightArm,rightForeArm,this.sHip.x-h*0.34,this.sHip.y+h*0.36,this.sHip.z+h*(0.16-scramble),0.78*carryWeight);
+      aimBone(rightForeArm,rightHand,this.sHip.x-h*0.14,this.sHip.y+h*0.64,this.sHip.z+h*0.28,0.82*carryWeight);
+    }
   }
 
   private panicArms(time:number,blend:number,shock=false):void{

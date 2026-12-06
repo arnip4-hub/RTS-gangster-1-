@@ -32,8 +32,10 @@ import { heldCorpseAction, streetCorpseStage } from '../corpsePresentation';
 import { dailyMotion, deliveryDriver, isRunningFootMotion, loadingShuttle } from '../dailyMotion';
 import { CHARACTER_SCALE } from '../detailedCharacters';
 import { EmergencyHoses } from '../emergencyHoses';
+import { packGaitAux, resolveGaitProfile } from '../gaitArchetypes';
 import { LIGHT_DETAILED_STREET_CHARACTERS, type GraphicsQuality } from '../graphicsQuality';
 import { drawBars, drawHand, markerTexture } from '../markerTextures';
+import { PedestrianFlow, type PedestrianFlowInput } from '../pedestrianFlow';
 import { InstancePool } from '../pool';
 import { previewActorMotion, previewStreetPosition, type PreviewActorMotion } from '../previewActorMotion';
 import { SculptReviewLayer } from '../sculptReviewLayer';
@@ -102,6 +104,7 @@ export interface SceneActorsHost {
   emergencyHoses?: EmergencyHoses;
   actors: ActorLayer;
   actorMotion: ActorMotion;
+  pedestrianFlow?: PedestrianFlow;
   characterActions: CharacterActions;
   sculptModels: SculptReviewLayer | null;
   sculptModelsActive: boolean;
@@ -278,6 +281,66 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   });
   host.sculptModels?.retainCharacters(hdIds);
 
+  // Pre-compute visual sidewalk flow, rear-approach overtaking & 1930s gang squad unstacking
+  let flowPositions: Map<ID, { x: number; z: number; offsetX: number; offsetZ: number }> | undefined;
+  if (host.pedestrianFlow) {
+    const flowInputs: PedestrianFlowInput[] = [];
+    for (const p of people) {
+      if (flowInputs.length >= MAX_AGENTS) break;
+      if (!near(p)) continue;
+      const shuttle = loadingShuttle(w, p, host.simClock);
+      const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
+      const rawPos = shuttle
+        ? shuttle.pos
+        : fell
+          ? fell
+          : previewStreetPosition(p, w, host.subMinute, host.taggedPreview);
+      const inTagged = host.tagged.contains(rawPos.x, rawPos.y);
+      if (!inTagged && (Math.abs(rawPos.x - cx) > reach || Math.abs(rawPos.y - cz) > reach)) continue;
+
+      const preview = previewActorMotion(p, host.subMinute, host.actorPreview, w);
+      if (p.emergencyResponse && w.minute + host.subMinute < p.emergencyResponse.startMinute) {
+        preview.x = p.pos.x;
+        preview.y = p.pos.y;
+        preview.moving = false;
+      }
+      const escape = burning(p);
+      const burn = escape && escapeSample(escape, w.minute + host.subMinute);
+      const shock = p.shockReaction?.week === w.week ? p.shockReaction : undefined;
+      const shockTime = shock ? (w.minute + host.subMinute - shock.startMinute) / MINUTES_PER_SECOND : -1;
+      const driving = p.inVehicle && !shuttle;
+      const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
+      const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
+      const running = walking && !shuttle && (!!burn?.fleeing || isRunningFootMotion(w, p));
+      const baseFacing = shuttle
+        ? shuttle.facing
+        : preview.moving
+          ? preview.facing
+          : driving
+            ? roadHeading(w, rawPos)
+            : r01(p.id, 3) * Math.PI * 2;
+      const exempt =
+        driving ||
+        ownCorpse ||
+        !!burn ||
+        !!shuttle ||
+        (shock != null && shockTime >= 0) ||
+        p.emergencyResponse?.stage === 'working' ||
+        p.closeCombat != null;
+      flowInputs.push({
+        id: p.id,
+        person: p,
+        x: rawPos.x,
+        z: rawPos.y,
+        facing: baseFacing,
+        moving: walking,
+        running,
+        exempt,
+      });
+    }
+    flowPositions = host.pedestrianFlow.update(w, flowInputs, host.actionDelta);
+  }
+
   for (const p of people) {
     if (i >= MAX_AGENTS) break;
     if (!near(p)) continue;
@@ -292,7 +355,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (shuttle) host.shuttleSeen.set(p.id, { ...shuttle.pos });
     else if (p.status !== 'dead') host.shuttleSeen.delete(p.id);
     const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
-    const pos = shuttle?.pos ?? (fell ? { ...fell } : previewStreetPosition(p, w, host.subMinute, host.taggedPreview));
+    const rawPos = shuttle?.pos ?? (fell ? { ...fell } : previewStreetPosition(p, w, host.subMinute, host.taggedPreview));
     if (p.inVehicle && !shuttle) {
       const fireCoRider =
         p.emergencyResponse?.vehicleKind === 'fireEngine' &&
@@ -305,12 +368,14 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         p.emergencyResponse?.vehicleKind === 'fireEngine'
           ? `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`
           : p.vehicleKey ?? `p${p.id}`;
-      host.pullIn(pullKey, pos, !driver.dest, driver === p);
+      host.pullIn(pullKey, rawPos, !driver.dest, driver === p);
     }
-    const inTaggedView = host.tagged.contains(pos.x, pos.y);
-    if (!inTaggedView && (Math.abs(pos.x - cx) > reach || Math.abs(pos.y - cz) > reach)) continue;
+    const inTaggedView = host.tagged.contains(rawPos.x, rawPos.y);
+    if (!inTaggedView && (Math.abs(rawPos.x - cx) > reach || Math.abs(rawPos.y - cz) > reach)) continue;
 
     const driving = p.inVehicle && !shuttle;
+    const flowed = !driving ? flowPositions?.get(p.id) : undefined;
+    const pos = flowed ? { x: flowed.x, y: flowed.z } : rawPos;
     const vehicle = vehicleForPerson(w, p);
     const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
     const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
@@ -331,14 +396,34 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
             ? { kind: 'photo', time: ((w.minute + host.subMinute - (response.arrivedMinute ?? w.minute)) / MINUTES_PER_SECOND) % 4 }
             : liveCharacterAction(cue, host.actionsEnabled);
     const action = ownCorpse ? heldCorpseAction(p, incidentAction) : incidentAction;
+    const carriedProp = shuttle?.carrying
+      ? 'crate'
+      : !burn && action?.kind !== 'throw' && carriesExplosives(w, p)
+        ? 'explosives'
+        : undefined;
+    const heldWeapon =
+      ownCorpse || burn || response || action?.kind === 'strike' || action?.kind === 'throw'
+        ? undefined
+        : host.characterActions.heldWeapon(p.id);
+    const gaitProfile = !driving && !ownCorpse
+      ? resolveGaitProfile(w, p, {
+          carrying: !!carriedProp,
+          weaponDrawn: !!heldWeapon,
+          firefighting: action?.kind === 'firefight',
+        })
+      : undefined;
+
     let facing = shuttle ? shuttle.facing : preview.moving ? preview.facing : driving ? roadHeading(w, pos) : r01(p.id, 3) * Math.PI * 2;
+    const smoothTurnDt = !driving && !shuttle && !burn && !ownCorpse ? host.actionDelta : 0;
     const motion = host.actorMotion.sample(
       p.id,
       pos.x,
       pos.y,
-      !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : preview.moving),
+      !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : preview.moving && !driving),
       facing,
       running,
+      smoothTurnDt,
+      gaitProfile?.strideScale ?? 1,
     );
     if (!shuttle && (!driving || preview.moving || p.dest)) facing = motion.facing;
     if (burn) facing = burn.facing;
@@ -399,8 +484,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           wardrobe: host.wardrobeFor(p),
           firefighting: action?.kind === 'firefight',
           charred: burn && escape!.fatal ? Math.min(1, 0.25 + burn.time / (BURNING_TIMING.flee + 2)) : ownCorpse && p.burningEscape?.fatal ? 1 : 0,
-          weapon: ownCorpse || burn || response || action?.kind === 'strike' || action?.kind === 'throw' ? undefined : host.characterActions.heldWeapon(p.id),
-          carriedProp: shuttle?.carrying ? 'crate' : !burn && action?.kind !== 'throw' && carriesExplosives(w, p) ? 'explosives' : undefined,
+          weapon: heldWeapon,
+          carriedProp,
           throwable: action?.kind === 'throw' ? action.throwable : undefined,
         },
         {
@@ -409,10 +494,23 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           action,
           previewActions: host.actionsEnabled || action?.kind === 'shoot',
           posture: p.closeCombat?.posture,
+          archetype: gaitProfile?.archetype,
+          armCarry: gaitProfile?.armCarry,
+          turnLean: motion.turnLean,
+          idlePhase: gaitProfile?.idlePhase,
+          firefighting: action?.kind === 'firefight',
           ...(shuttle ? (shuttle.carrying ? { gait: 'carry' as const } : {}) : dailyMotion(w, p)),
         },
       );
-      if (!detailed)
+      if (!detailed) {
+        const gaitVec = gaitProfile
+          ? {
+              x: gaitProfile.archetypeCode,
+              y: gaitProfile.armCarryCode,
+              z: gaitProfile.swaggerMod,
+              w: packGaitAux(host.simClock, gaitProfile.idlePhase, motion.turnLean, gaitProfile.archetype),
+            }
+          : undefined;
         host.actors.push(
           p,
           host.dummy.matrix,
@@ -421,7 +519,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           walking ? (running ? 1.65 : 1) : 0,
           action,
           host.wardrobeFor(p),
+          gaitVec,
         );
+      }
       if (burn && escape!.fatal) host.burningPeople?.push(
         pos.x,
         surface,
@@ -614,7 +714,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   host.agentMesh.count = i;
   host.actors.commit();
   host.sculptModels?.commitCharacters();
-  host.actorMotion.retain(new Set(host.agentIds));
+  const retainedAgents = new Set(host.agentIds);
+  host.actorMotion.retain(retainedAgents);
+  host.pedestrianFlow?.retain(retainedAgents);
   host.personHalo.visible = haloShown;
   host.footRings.commit();
   host.waitMarks.commit();

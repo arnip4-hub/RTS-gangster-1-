@@ -24,6 +24,7 @@ import { EmergencyHoses } from './emergencyHoses';
 import { FireDamageDecor } from './fireDamageDecor';
 import { graphicsPixelRatio, readGraphicsQuality, type GraphicsQuality } from './graphicsQuality';
 import { patchInstancedUv } from './materialUv';
+import { PedestrianFlow } from './pedestrianFlow';
 import { InstancePool, PoolView, type PoolSnapshot } from './pool';
 import { prepareScene } from './prepareScene';
 import { previewStreetPosition, type PreviewActorMotion } from './previewActorMotion';
@@ -233,6 +234,7 @@ export class CityRenderer implements
   private indoorsAudio = false;
   actors!: ActorLayer;
   actorMotion = new ActorMotion();
+  pedestrianFlow = new PedestrianFlow();
   characterActions: CharacterActions;
   cityEffects?: CityEffects;
   burningPeople?: BurningPeople;
@@ -757,6 +759,7 @@ export class CityRenderer implements
   setWorld(world: WorldState): void {
     if (world !== this.world) {
       this.actorMotion.clear();
+      this.pedestrianFlow.clear();
       this.corpseFacings?.clear();
       this.lastVehicleYaw?.clear();
     }
@@ -1292,6 +1295,7 @@ export class CityRenderer implements
     this.agentMesh?.dispose();
     this.actors?.dispose();
     this.actorMotion.clear();
+    this.pedestrianFlow.clear();
     this.agentMesh?.geometry.dispose();
     (this.agentMesh?.material as THREE.Material | undefined)?.dispose();
     this.ground?.geometry.dispose();

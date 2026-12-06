@@ -209,12 +209,13 @@ export function actorGeometry(style: ActorStyle): THREE.BufferGeometry {
 }
 
 // Identical deformation is injected into lit and shadow programs. The gait
-// relies only on aWalk, so pause/resume/save frame interpolation is caller-owned.
+// relies only on aWalk and aGait, so pause/resume/save frame interpolation is caller-owned.
 const ACTOR_GLSL = /* glsl */`
 attribute float aPart;
 attribute float aTint;
 attribute float aSkin;
 attribute vec2 aWalk;
+attribute vec4 aGait;
 #ifdef USE_INSTANCING
 attribute vec3 aSkinColor;
 #endif
@@ -222,26 +223,56 @@ mat3 actorRx(float a) {
   float c = cos(a), s = sin(a);
   return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c);
 }
+mat3 actorRy(float a) {
+  float c = cos(a), s = sin(a);
+  return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
+}
+mat3 actorRz(float a) {
+  float c = cos(a), s = sin(a);
+  return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0);
+}
+float actorIs(float code, float target) {
+  return step(abs(code - target), 0.25);
+}
+float actorRolePitch(float arch) {
+  if (actorIs(arch, 1.0) > 0.5) return -0.026; // boss: proud upright chest
+  if (actorIs(arch, 2.0) > 0.5) return 0.030;  // gangster: forward prowl
+  if (actorIs(arch, 3.0) > 0.5) return -0.030; // beatCop: squared upright chest
+  if (actorIs(arch, 4.0) > 0.5) return 0.015;  // fbi: taut athletic lean
+  if (actorIs(arch, 5.0) > 0.5) return 0.055;  // worker: heavy forward trudge
+  if (actorIs(arch, 6.0) > 0.5) return -0.010; // lady: poised carriage
+  if (actorIs(arch, 7.0) > 0.5) return 0.068;  // snitch: cautious hunch
+  if (actorIs(arch, 8.0) > 0.5) return 0.200;  // panicked: defensive crouch
+  return 0.008;
+}
+float actorElbowAbduct(float arch) {
+  if (actorIs(arch, 1.0) > 0.5) return 0.034;
+  if (actorIs(arch, 2.0) > 0.5) return 0.058;  // gangster: wide coat-shoulder swagger
+  if (actorIs(arch, 3.0) > 0.5) return 0.068;  // beatCop: elbows clear duty belt & nightstick
+  if (actorIs(arch, 5.0) > 0.5) return 0.032;
+  if (actorIs(arch, 6.0) > 0.5) return -0.028; // lady: tucked elbows
+  if (actorIs(arch, 7.0) > 0.5) return -0.022; // snitch: pulled-in shoulders
+  return 0.012;
+}
+float actorHeadScan(float arch, float scanWave) {
+  if (actorIs(arch, 3.0) > 0.5) return 0.14 * scanWave; // beatCop patrol scan
+  if (actorIs(arch, 7.0) > 0.5) return 0.19 * scanWave; // snitch furtive glances
+  if (actorIs(arch, 4.0) > 0.5) return 0.10 * scanWave; // fbi alert scan
+  if (actorIs(arch, 2.0) > 0.5) return 0.07 * scanWave; // gangster street watch
+  return 0.0;
+}
 void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
-  float amplitude = clamp(aWalk.y, 0.0, 1.0);
-  float runBlend = clamp((aWalk.y - 1.0) / 0.65, 0.0, 1.0);
-  float phase = aWalk.x;
-  float bodyY = amplitude * (-0.085 + mix(0.015, 0.028, runBlend) * cos(phase * 2.0));
-  posedP = bindP + vec3(0.0, bodyY, 0.0);
-  posedN = bindN;
-  // Idle is the authored bind pose. Bypass the fully extended IK GPU path;
-  // negative amplitudes still select the driving pose below.
-  if (aWalk.y == 0.0) return;
-  if (aWalk.y > 0.0 && aPart < 0.5 && runBlend > 0.0 && bindP.y > 0.86) {
-    vec3 pivot = vec3(0.0, ${HIP.toFixed(3)} + bodyY, 0.0);
-    mat3 lean = actorRx(0.14 * runBlend);
-    posedP = pivot + lean * (posedP - pivot);
-    posedN = lean * bindN;
-    return;
-  }
+  float arch = aGait.x;
+  float carry = aGait.y;
+  float swagger = aGait.z > 0.01 ? aGait.z : 1.0;
+  float turnLean = aGait.w == 0.0 ? 0.0 : (fract(aGait.w) - 0.5) * 0.30;
+  float scanWave = aGait.w == 0.0 ? 0.0 : (floor(aGait.w) / 125.0 - 1.0);
+
   // Negative amplitude selects a stable driving pose. Root/seat translation
   // is caller-owned; the phase does not move a seated person's joints.
   if (aWalk.y < 0.0) {
+    posedP = bindP;
+    posedN = bindN;
     if (aPart > 0.5 && aPart < 6.5) {
       bool right = aPart > 3.5;
       float section = aPart - (right ? 4.0 : 1.0);
@@ -268,6 +299,100 @@ void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
     }
     return;
   }
+
+  float basePitch = actorRolePitch(arch);
+  float abduct = actorElbowAbduct(arch);
+
+  // Standing idle: grounded feet (y=0 untouched) with role posture, pocket/belt carry & observation scan.
+  if (aWalk.y == 0.0) {
+    posedP = bindP;
+    posedN = bindN;
+    if (aGait.z <= 0.01 && arch < 0.5 && carry < 0.5) return;
+    float breath = 0.004 * scanWave;
+    vec3 hipPivot = vec3(0.0, ${HIP.toFixed(3)}, 0.0);
+    float hipShiftZ = actorIs(arch, 2.0) > 0.5 ? 0.018 : 0.0;
+    mat3 spineMat = actorRz(hipShiftZ) * actorRx(basePitch);
+    if (aPart < 0.5 && bindP.y > 0.86) {
+      vec3 p = hipPivot + spineMat * (bindP - hipPivot) + vec3(0.0, bindP.y > 1.15 ? breath : 0.0, 0.0);
+      mat3 nMat = spineMat;
+      if (bindP.y > 1.54) {
+        vec3 neckPivot = hipPivot + spineMat * vec3(0.0, 1.54 - ${HIP.toFixed(3)}, 0.0) + vec3(0.0, breath, 0.0);
+        mat3 headRot = actorRy(actorHeadScan(arch, scanWave)) * actorRx(-0.45 * basePitch);
+        p = neckPivot + headRot * (p - neckPivot);
+        nMat = headRot * nMat;
+      }
+      posedP = p;
+      posedN = nMat * bindN;
+    } else if (aPart > 6.5) {
+      bool right = aPart > 9.5;
+      float section = aPart - (right ? 10.0 : 7.0);
+      float outSign = right ? 1.0 : -1.0;
+      float x = right ? 0.258 : -0.258;
+      vec3 shoulder = hipPivot + spineMat * vec3(x, ${SHOULDER.toFixed(3)} - ${HIP.toFixed(3)}, 0.0) + vec3(0.0, breath, 0.0);
+      float uRx = 0.0, lRx = -0.06, lRy = 0.0, armAbduct = abduct;
+      if (!right && actorIs(carry, 1.0) > 0.5) {
+        // Left hand tucked into overcoat / trouser pocket
+        uRx = 0.14; lRx = -0.58; lRy = -0.28; armAbduct = -0.025;
+      } else if (right && actorIs(carry, 2.0) > 0.5) {
+        // Right hand poised inside coat lapel / holster
+        uRx = -0.26; lRx = -1.04; lRy = 0.42; armAbduct = 0.045;
+      } else if (actorIs(carry, 3.0) > 0.5) {
+        // Beat cop duty-belt clearance
+        uRx = 0.03; lRx = -0.22; armAbduct = 0.072;
+      } else if (!right && actorIs(carry, 4.0) > 0.5) {
+        // Lady handbag poise
+        uRx = -0.06; lRx = -0.68; lRy = -0.14; armAbduct = -0.02;
+      } else if (actorIs(carry, 5.0) > 0.5) {
+        // Panicked civilian defensive guard
+        uRx = -0.55; lRx = -1.32; lRy = outSign * -0.22; armAbduct = 0.05;
+      }
+      mat3 upperRot = spineMat * actorRz(outSign * armAbduct) * actorRx(uRx);
+      mat3 lowerRot = spineMat * actorRy(lRy) * actorRz(outSign * armAbduct * 0.6) * actorRx(lRx);
+      vec3 elbow = shoulder + upperRot * vec3(0.0, -${(SHOULDER - ELBOW).toFixed(3)}, 0.0);
+      posedP = section < 0.5
+        ? shoulder + upperRot * (bindP - vec3(x, ${SHOULDER.toFixed(3)}, 0.0))
+        : elbow + lowerRot * (bindP - vec3(x, ${ELBOW.toFixed(3)}, 0.0));
+      posedN = (section < 0.5 ? upperRot : lowerRot) * bindN;
+    }
+    return;
+  }
+
+  float amplitude = clamp(aWalk.y, 0.0, 1.0);
+  float runBlend = clamp((aWalk.y - 1.0) / 0.65, 0.0, 1.0);
+  float phase = aWalk.x;
+  float bobScale = actorIs(arch, 5.0) > 0.5 ? 1.25 : actorIs(arch, 6.0) > 0.5 ? 0.72 : actorIs(arch, 1.0) > 0.5 ? 0.82 : 1.0;
+  float bodyY = amplitude * (-0.082 + bobScale * mix(0.015, 0.029, runBlend) * cos(phase * 2.0));
+  float swayAmp = (actorIs(arch, 6.0) > 0.5 ? 0.021 : actorIs(arch, 2.0) > 0.5 ? 0.017 : actorIs(arch, 3.0) > 0.5 ? 0.008 : 0.012)
+    * amplitude * (1.0 - 0.35 * runBlend);
+  float hipSwayX = swayAmp * sin(phase);
+
+  float totalPitch = basePitch * (1.0 - 0.35 * runBlend) + (actorIs(arch, 8.0) > 0.5 ? 0.22 : 0.14) * runBlend;
+  float twistAmp = 0.058 * swagger * amplitude * mix(1.0, 1.22, runBlend);
+  float chestTwist = twistAmp * cos(phase);
+  vec3 hipCenter = vec3(hipSwayX, ${HIP.toFixed(3)} + bodyY, 0.0);
+  mat3 torsoMat = actorRz(-turnLean) * actorRy(chestTwist) * actorRx(totalPitch);
+
+  posedP = bindP + vec3(hipSwayX, bodyY, 0.0);
+  posedN = bindN;
+
+  if (aPart < 0.5 && bindP.y > 0.86) {
+    float upperFactor = smoothstep(0.86, 1.32, bindP.y);
+    mat3 localTorso = actorRz(-turnLean * upperFactor) * actorRy(chestTwist * upperFactor) * actorRx(totalPitch);
+    vec3 p = hipCenter + localTorso * (bindP - vec3(0.0, ${HIP.toFixed(3)}, 0.0));
+    mat3 nMat = localTorso;
+    if (bindP.y > 1.54) {
+      // Counter-stabilize head against shoulder swagger + add role observation scan
+      vec3 neckPivot = hipCenter + torsoMat * vec3(0.0, 1.54 - ${HIP.toFixed(3)}, 0.0);
+      float scanYaw = actorHeadScan(arch, scanWave) * (1.0 - 0.65 * runBlend);
+      mat3 headStabilize = actorRy(-0.75 * chestTwist + scanYaw) * actorRx(-0.52 * totalPitch);
+      p = neckPivot + headStabilize * (p - neckPivot);
+      nMat = headStabilize * nMat;
+    }
+    posedP = p;
+    posedN = nMat * bindN;
+    return;
+  }
+
   if (aPart > 0.5 && aPart < 6.5) {
     bool right = aPart > 3.5;
     float section = aPart - (right ? 4.0 : 1.0);
@@ -275,17 +400,30 @@ void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
     float stepZ, lift = 0.0, footAngle = 0.0;
     float strideScale = mix(1.0, 1.28, runBlend);
     if (t < 0.62) {
-      // Linear reverse travel exactly cancels forward root travel in stance.
+      // Stance phase with heel-strike (0..0.12), flat plant (0.12..0.45), and toe push-off (0.45..0.62).
       stepZ = ${ACTOR_STRIDE_METRES.toFixed(3)} * strideScale * (0.31 - t);
+      if (t < 0.12) {
+        float strike = 1.0 - smoothstep(0.0, 0.12, t);
+        footAngle = -0.15 * strike;
+        lift = 0.014 * strike;
+      } else if (t > 0.45) {
+        float push = smoothstep(0.45, 0.62, t);
+        footAngle = 0.22 * push;
+        lift = 0.038 * push;
+      }
     } else {
+      // Swing phase: arc from toe-off (+0.22) through mid-swing clearance (-0.22) to heel-strike prep (-0.15).
       float u = (t - 0.62) / 0.38;
       stepZ = mix(-0.3255, 0.3255, u * u * (3.0 - 2.0 * u)) * strideScale;
-      lift = mix(0.105, 0.165, runBlend) * sin(u * 3.14159265359);
-      footAngle = mix(-0.20, -0.32, runBlend) * sin(u * 3.14159265359);
+      float arc = sin(u * 3.14159265359);
+      lift = mix(0.108, 0.168, runBlend) * arc + 0.022 * (1.0 - arc);
+      float swingFoot = mix(0.20, -0.22, smoothstep(0.0, 0.48, u));
+      swingFoot = mix(swingFoot, -0.15, smoothstep(0.68, 1.0, u));
+      footAngle = swingFoot * mix(1.0, 1.22, runBlend);
     }
     float x = right ? 0.095 : -0.095;
-    vec3 hip = vec3(x, ${HIP.toFixed(3)} + bodyY, 0.0);
-    vec3 ankle = vec3(x, ${ANKLE.toFixed(3)} + amplitude * lift, amplitude * stepZ);
+    vec3 hip = vec3(x + hipSwayX, ${HIP.toFixed(3)} + bodyY, 0.0);
+    vec3 ankle = vec3(x + hipSwayX * 0.25, ${ANKLE.toFixed(3)} + amplitude * lift, amplitude * stepZ);
     vec2 delta = ankle.yz - hip.yz;
     float lengthToFoot = clamp(length(delta), 0.001, 0.82);
     float bend = acos(clamp(lengthToFoot / 0.82, -1.0, 1.0));
@@ -307,18 +445,53 @@ void actorDeform(vec3 bindP, vec3 bindN, out vec3 posedP, out vec3 posedN) {
   } else if (aPart > 6.5) {
     bool right = aPart > 9.5;
     float section = aPart - (right ? 10.0 : 7.0);
+    float outSign = right ? 1.0 : -1.0;
     float armPhase = phase + (right ? 3.14159265359 : 0.0);
-    float upperAngle = amplitude * mix(0.30, 0.56, runBlend) * cos(armPhase) - 0.10 * runBlend;
-    float lowerAngle = upperAngle - amplitude * (mix(0.10, 0.48, runBlend) + mix(0.07, 0.15, runBlend) * sin(armPhase));
-    float leanShiftZ = 0.14 * runBlend * (${SHOULDER.toFixed(3)} - ${HIP.toFixed(3)});
+    float swingMod = mix(swagger, 1.05, runBlend);
+    float upperAngle = amplitude * mix(0.28 * swingMod, 0.56, runBlend) * cos(armPhase) - 0.10 * runBlend;
+    float lowerAngle = upperAngle - amplitude * (mix(0.11, 0.48, runBlend) + mix(0.07 * swingMod, 0.15, runBlend) * sin(armPhase));
+    float foreYaw = 0.0;
+    float armAbduct = abduct * (1.0 - 0.3 * runBlend);
+    float carryBlend = 1.0 - smoothstep(0.10, 0.45, runBlend);
+
+    if (!right && actorIs(carry, 1.0) > 0.5 && carryBlend > 0.01) {
+      // Boss / Gangster left hand resting in coat pocket while right arm swings
+      upperAngle = mix(upperAngle, 0.15 + 0.03 * cos(armPhase), carryBlend);
+      lowerAngle = mix(lowerAngle, -0.60, carryBlend);
+      foreYaw = -0.28 * carryBlend;
+      armAbduct = mix(armAbduct, -0.02, carryBlend);
+    } else if (right && actorIs(carry, 2.0) > 0.5 && carryBlend > 0.01) {
+      // Hostile gangster right hand poised at coat lapel / holster
+      upperAngle = mix(upperAngle, -0.26 + 0.04 * cos(armPhase), carryBlend);
+      lowerAngle = mix(lowerAngle, -1.02 + 0.04 * cos(armPhase), carryBlend);
+      foreYaw = 0.40 * carryBlend;
+      armAbduct = mix(armAbduct, 0.045, carryBlend);
+    } else if (actorIs(carry, 3.0) > 0.5 && carryBlend > 0.01) {
+      // Beat cop controlled swing clearing duty belt
+      lowerAngle -= 0.12 * carryBlend;
+      armAbduct = max(armAbduct, 0.068 * carryBlend);
+    } else if (!right && actorIs(carry, 4.0) > 0.5 && carryBlend > 0.01) {
+      // Lady handbag carry on left arm
+      upperAngle = mix(upperAngle, -0.05 + 0.07 * cos(armPhase), carryBlend);
+      lowerAngle = mix(lowerAngle, -0.68 + 0.05 * cos(armPhase), carryBlend);
+      foreYaw = -0.14 * carryBlend;
+    } else if (actorIs(carry, 5.0) > 0.5) {
+      // Panicked civilian hunched scramble with raised protective forearms
+      upperAngle = -0.58 + 0.24 * cos(armPhase);
+      lowerAngle = -1.36 + 0.16 * sin(armPhase);
+      foreYaw = outSign * -0.22;
+      armAbduct = 0.055;
+    }
+
     float x = right ? 0.258 : -0.258;
-    vec3 shoulder = vec3(x, ${SHOULDER.toFixed(3)} + bodyY, leanShiftZ);
-    vec3 elbow = shoulder + actorRx(upperAngle) * vec3(0.0, -${(SHOULDER - ELBOW).toFixed(3)}, 0.0);
-    mat3 rotation = actorRx(section < 0.5 ? upperAngle : lowerAngle);
+    vec3 shoulder = hipCenter + torsoMat * vec3(x, ${SHOULDER.toFixed(3)} - ${HIP.toFixed(3)}, 0.0);
+    mat3 upperRot = torsoMat * actorRz(outSign * armAbduct) * actorRx(upperAngle);
+    mat3 lowerRot = torsoMat * actorRy(foreYaw) * actorRz(outSign * armAbduct * 0.6) * actorRx(lowerAngle);
+    vec3 elbow = shoulder + upperRot * vec3(0.0, -${(SHOULDER - ELBOW).toFixed(3)}, 0.0);
     posedP = section < 0.5
-      ? shoulder + rotation * (bindP - vec3(x, ${SHOULDER.toFixed(3)}, 0.0))
-      : elbow + rotation * (bindP - vec3(x, ${ELBOW.toFixed(3)}, 0.0));
-    posedN = rotation * bindN;
+      ? shoulder + upperRot * (bindP - vec3(x, ${SHOULDER.toFixed(3)}, 0.0))
+      : elbow + lowerRot * (bindP - vec3(x, ${ELBOW.toFixed(3)}, 0.0));
+    posedN = (section < 0.5 ? upperRot : lowerRot) * bindN;
   }
 }
 `;
@@ -347,7 +520,7 @@ function patchActorMaterial(material: THREE.Material, lit: boolean): void {
           #endif`);
     }
   };
-  material.customProgramCacheKey = () => `og-actor-joints-v4-${lit ? 'lit' : 'depth'}`;
+  material.customProgramCacheKey = () => `og-actor-joints-v5-${lit ? 'lit' : 'depth'}`;
 }
 
 export function createActorMaterial(): THREE.MeshStandardMaterial {

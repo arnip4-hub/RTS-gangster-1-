@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Person } from '../src/sim/types';
 import { previewPosition, stepPerson } from '../src/sim/movement';
 import { previewActorMotion, previewStreetPosition } from '../src/render/previewActorMotion';
-import { MINUTES_PER_SECOND, WALK_SPEED } from '../src/sim/constants';
+import { MINUTES_PER_SECOND, WALK_SPEED, movementScale } from '../src/sim/constants';
 
 /** Minutes for a walker to cover `metres`, and on-screen seconds in minutes. */
-const m = (metres: number) => metres / WALK_SPEED;
+const m = (metres: number) => metres / (WALK_SPEED * movementScale());
 const secs = (seconds: number) => seconds * MINUTES_PER_SECOND;
 
 function walker() {
