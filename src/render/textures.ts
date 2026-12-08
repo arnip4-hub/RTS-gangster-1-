@@ -270,12 +270,12 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'church',
     kind: 'stone',
-    wall: '#b5a180',
-    wallDark: '#89755c',
-    joint: '#827057',
-    trim: '#ccb999',
-    sill: '#bba98a',
-    reveal: '#3b3428',
+    wall: '#8c887f',
+    wallDark: '#646058',
+    joint: '#4d4a44',
+    trim: '#bab4a6',
+    sill: '#a6a092',
+    reveal: '#262421',
   },
   // 6..11: Rebuilt non-mossy, distinct 1930s urban facades
   {
@@ -716,59 +716,192 @@ function makeChurchFacade(pal: FacadePalette): Omit<FacadeTextureSet, 'palette'>
   const lit = makeCanvas(S, S);
   const bump = makeCanvas(S, S);
   const rough = makeCanvas(S, S);
-  paintStone(ctx, bump.ctx, pal, mulberry32(5703), S, S);
+  const rng = mulberry32(5703);
+  paintStone(ctx, bump.ctx, pal, rng, S, S);
   lit.ctx.fillStyle = '#000000';
   lit.ctx.fillRect(0, 0, S, S);
-  rough.ctx.fillStyle = '#e0e0e0';
+  rough.ctx.fillStyle = '#dcdcdc';
   rough.ctx.fillRect(0, 0, S, S);
+
+  // Urban coal-soot raking under stringcourses & cornice bands
+  for (const bandY of [14, 246, 258, 496]) {
+    ctx.fillStyle = pal.trim;
+    ctx.fillRect(0, bandY, S, 7);
+    ctx.fillStyle = 'rgba(22,20,18,0.34)';
+    ctx.fillRect(0, bandY + 7, S, 5);
+    bump.ctx.fillStyle = '#ececec';
+    bump.ctx.fillRect(0, bandY, S, 6);
+    bump.ctx.fillStyle = '#585858';
+    bump.ctx.fillRect(0, bandY + 6, S, 3);
+  }
 
   const lancet = (g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => {
     g.beginPath();
     g.moveTo(x, y + h);
-    g.lineTo(x, y + w * 0.55);
-    g.quadraticCurveTo(x + w * 0.04, y + w * 0.18, x + w / 2, y);
-    g.quadraticCurveTo(x + w * 0.96, y + w * 0.18, x + w, y + w * 0.55);
+    g.lineTo(x, y + w * 0.62);
+    g.quadraticCurveTo(x + w * 0.05, y + w * 0.18, x + w / 2, y);
+    g.quadraticCurveTo(x + w * 0.95, y + w * 0.18, x + w, y + w * 0.62);
     g.lineTo(x + w, y + h);
     g.closePath();
   };
-  for (const row of [0, 1]) {
-    for (let bay = 0; bay < TILE_BAYS; bay += 2) {
-      const x = bay * 128 + 37, y = row * 256 + 55, w = 54, h = 155;
-      ctx.fillStyle = pal.trim;
-      lancet(ctx, x - 8, y - 8, w + 16, h + 17);
-      ctx.fill();
-      ctx.fillStyle = pal.reveal;
-      lancet(ctx, x - 3, y - 3, w + 6, h + 6);
-      ctx.fill();
-      const glass = ctx.createLinearGradient(x, y, x + w, y + h);
-      glass.addColorStop(0, '#786545');
-      glass.addColorStop(0.42, '#342f28');
-      glass.addColorStop(1, '#171d20');
-      ctx.fillStyle = glass;
-      lancet(ctx, x, y, w, h);
-      ctx.fill();
-      rough.ctx.fillStyle = '#383838';
-      lancet(rough.ctx, x, y, w, h);
-      rough.ctx.fill();
-      ctx.save();
-      lancet(ctx, x, y, w, h);
-      ctx.clip();
-      ctx.strokeStyle = '#a58c5f';
-      ctx.lineWidth = 2.4;
-      for (const fraction of [1 / 3, 2 / 3]) {
-        ctx.beginPath(); ctx.moveTo(x + w * fraction, y); ctx.lineTo(x + w * fraction, y + h); ctx.stroke();
+
+  const jewelColors = ['#9c2d38', '#2b4f91', '#cc8f32', '#2b6b53'];
+  const jewelLit = ['#d9534f', '#4e80d6', '#f2b857', '#49a07c'];
+
+  const drawLancetWindow = (x: number, y: number, w: number, h: number, seedIdx: number) => {
+    // Chamfered limestone hood-mould & deep Gothic reveal
+    ctx.fillStyle = pal.trim;
+    lancet(ctx, x - 8, y - 9, w + 16, h + 16);
+    ctx.fill();
+    bump.ctx.fillStyle = '#eaeaea';
+    lancet(bump.ctx, x - 8, y - 9, w + 16, h + 16);
+    bump.ctx.fill();
+
+    ctx.fillStyle = pal.reveal;
+    lancet(ctx, x - 3, y - 3, w + 6, h + 6);
+    ctx.fill();
+    bump.ctx.fillStyle = '#2a2a2a';
+    lancet(bump.ctx, x - 2, y - 2, w + 4, h + 4);
+    bump.ctx.fill();
+
+    // Dark leaded stained-glass base
+    const glass = ctx.createLinearGradient(x, y, x + w, y + h);
+    glass.addColorStop(0, '#2b3342');
+    glass.addColorStop(0.5, '#1d212b');
+    glass.addColorStop(1, '#14171e');
+    ctx.fillStyle = glass;
+    lancet(ctx, x, y, w, h);
+    ctx.fill();
+
+    rough.ctx.fillStyle = '#2e2e2e';
+    lancet(rough.ctx, x, y, w, h);
+    rough.ctx.fill();
+
+    // Jewel-toned stained-glass lancet panels + diamond lead cames + Y-tracery
+    ctx.save();
+    lancet(ctx, x, y, w, h);
+    ctx.clip();
+    const paneW = Math.max(6, (w - 6) / 3);
+    const paneRows = 5;
+    const paneH = (h - w * 0.45) / paneRows;
+    for (let col = 0; col < 3; col++) {
+      for (let pr = 0; pr < paneRows; pr++) {
+        const px = x + 3 + col * paneW;
+        const py = y + w * 0.42 + pr * paneH;
+        const jc = jewelColors[(seedIdx + col + pr * 2) % jewelColors.length];
+        const lc = jewelLit[(seedIdx + col + pr * 2) % jewelLit.length];
+        ctx.fillStyle = jc;
+        ctx.globalAlpha = 0.76;
+        ctx.fillRect(px + 1, py + 1, paneW - 2, paneH - 2);
+        lit.ctx.fillStyle = lc;
+        lit.ctx.globalAlpha = 0.78;
+        lit.ctx.fillRect(px + 1.5, py + 1.5, Math.max(2, paneW - 3), Math.max(2, paneH - 3));
       }
-      for (let yy = y + 58; yy < y + h; yy += 38) {
-        ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke();
-      }
-      ctx.restore();
-      ctx.fillStyle = pal.sill;
-      ctx.fillRect(x - 10, y + h + 2, w + 20, 6);
-      lit.ctx.fillStyle = '#a47b4e';
-      lancet(lit.ctx, x + 2, y + 2, w - 4, h - 4);
-      lit.ctx.fill();
     }
+    // Upper pointed arch jewel rosette
+    const topColor = jewelColors[(seedIdx + 1) % jewelColors.length];
+    ctx.fillStyle = topColor;
+    ctx.globalAlpha = 0.78;
+    ctx.fillRect(x + w * 0.24, y + w * 0.14, w * 0.52, w * 0.28);
+    lit.ctx.fillStyle = jewelLit[(seedIdx + 1) % jewelLit.length];
+    lit.ctx.globalAlpha = 0.82;
+    lit.ctx.fillRect(x + w * 0.26, y + w * 0.16, w * 0.48, w * 0.24);
+    ctx.globalAlpha = 1;
+    lit.ctx.globalAlpha = 1;
+
+    // Fine lead cames & carved stone mullions
+    ctx.strokeStyle = 'rgba(22,22,24,0.86)';
+    ctx.lineWidth = 1.6;
+    for (let yy = y + w * 0.45; yy < y + h; yy += 18) {
+      ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke();
+    }
+    ctx.fillStyle = pal.trim;
+    for (const fraction of [1 / 3, 2 / 3]) {
+      const mx = x + w * fraction - 1.4;
+      ctx.fillRect(mx, y + w * 0.24, 2.8, h - w * 0.24);
+      lit.ctx.fillStyle = '#121212';
+      lit.ctx.fillRect(mx, y + w * 0.24, 2.8, h - w * 0.24);
+    }
+    ctx.restore();
+
+    // Projecting weathered limestone drip-sill
+    ctx.fillStyle = pal.sill;
+    ctx.fillRect(x - 10, y + h + 1, w + 20, 7);
+    ctx.fillStyle = 'rgba(18,16,15,0.42)';
+    ctx.fillRect(x - 9, y + h + 8, w + 18, 3);
+    bump.ctx.fillStyle = '#f2f2f2';
+    bump.ctx.fillRect(x - 10, y + h + 1, w + 20, 6);
+  };
+
+  // Lower storey: 4 rhythmic pointed Gothic lancet bays across all 4 bays
+  for (let bay = 0; bay < TILE_BAYS; bay++) {
+    const x = bay * 128 + 39;
+    drawLancetWindow(x, 300, 50, 166, bay);
   }
+  // Upper outer bays (bay 0 and bay 3): flanking clerestory lancets
+  drawLancetWindow(39, 44, 50, 162, 4);
+  drawLancetWindow(3 * 128 + 39, 44, 50, 162, 7);
+
+  // Upper central register (spanning bays 1 & 2): Grand Gothic Rose Window
+  const rcx = 256, rcy = 122, rr = 56;
+  const drawDisc = (g: CanvasRenderingContext2D, r: number, color: string) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.arc(rcx, rcy, r, 0, Math.PI * 2);
+    g.fill();
+  };
+  drawDisc(ctx, rr + 9, pal.trim);
+  drawDisc(bump.ctx, rr + 9, '#efefef');
+  drawDisc(ctx, rr + 3, pal.reveal);
+  drawDisc(bump.ctx, rr + 2, '#282828');
+  drawDisc(ctx, rr, '#1a1e28');
+  drawDisc(rough.ctx, rr, '#2c2c2c');
+
+  // 12 radial stained-glass petals & stone wheel spokes
+  const petals = 12;
+  for (let i = 0; i < petals; i++) {
+    const ang = (i / petals) * Math.PI * 2;
+    const pr = rr * 0.62;
+    const px = rcx + Math.cos(ang) * pr;
+    const py = rcy + Math.sin(ang) * pr;
+    const jc = jewelColors[i % jewelColors.length];
+    const lc = jewelLit[i % jewelLit.length];
+    ctx.fillStyle = jc;
+    ctx.fillRect(px - 8, py - 8, 16, 16);
+    lit.ctx.fillStyle = lc;
+    lit.ctx.fillRect(px - 7, py - 7, 14, 14);
+
+    const ir = rr * 0.30;
+    const ix = rcx + Math.cos(ang + 0.26) * ir;
+    const iy = rcy + Math.sin(ang + 0.26) * ir;
+    ctx.fillStyle = jewelColors[(i + 2) % jewelColors.length];
+    ctx.fillRect(ix - 5, iy - 5, 10, 10);
+    lit.ctx.fillStyle = jewelLit[(i + 2) % jewelLit.length];
+    lit.ctx.fillRect(ix - 4.5, iy - 4.5, 9, 9);
+  }
+  // Central ruby oculus + radial stone mullions
+  ctx.fillStyle = '#b33642';
+  ctx.fillRect(rcx - 8, rcy - 8, 16, 16);
+  lit.ctx.fillStyle = '#ee6055';
+  lit.ctx.fillRect(rcx - 7, rcy - 7, 14, 14);
+
+  ctx.strokeStyle = pal.trim;
+  ctx.lineWidth = 3;
+  for (let i = 0; i < petals; i++) {
+    const ang = (i / petals) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(rcx + Math.cos(ang) * 10, rcy + Math.sin(ang) * 10);
+    ctx.lineTo(rcx + Math.cos(ang) * rr, rcy + Math.sin(ang) * rr);
+    ctx.stroke();
+  }
+  // Crossbar stone tracery for crisp headless & Canvas2D readability
+  ctx.fillStyle = pal.trim;
+  ctx.fillRect(rcx - rr, rcy - 1.5, rr * 2, 3);
+  ctx.fillRect(rcx - 1.5, rcy - rr, 3, rr * 2);
+  bump.ctx.fillStyle = '#dcdcdc';
+  bump.ctx.fillRect(rcx - rr, rcy - 1.5, rr * 2, 3);
+  bump.ctx.fillRect(rcx - 1.5, rcy - rr, 3, rr * 2);
+
   return {
     map: texture(canvas, true, true),
     lights: texture(lit.canvas, true, true),
@@ -1346,11 +1479,435 @@ function makeKerb(): THREE.Texture {
   return texture(canvas);
 }
 
+// ------------------------------------------------------------------ Rooftop Props & Bulkhead
+
+export interface RooftopPropAtlas {
+  map: THREE.Texture;
+  bump: THREE.Texture;
+  roughness: THREE.Texture;
+  lights: THREE.Texture;
+}
+
+export interface BulkheadTextureSet {
+  map: THREE.Texture;
+  bump: THREE.Texture;
+  roughness: THREE.Texture;
+}
+
+/**
+ * 512x512 4-quadrant procedural PBR atlas for 1930s rooftop props (clamp-to-edge, guttered):
+ * - Quadrant A (top-left,  x: 0..256,   y: 0..256   -> u: 0.00..0.50, v: 0.50..1.00): Cedar water tank staves, iron hoops, shingle cap & steel trestle
+ * - Quadrant B (top-right, x: 256..512, y: 0..256   -> u: 0.50..1.00, v: 0.50..1.00): Cast-iron muntins + dirty green wire-glass skylight & sawtooth glazing
+ * - Quadrant C (bot-left,  x: 0..256,   y: 256..512 -> u: 0.00..0.50, v: 0.00..0.50): Fine weathered chimney brick, coal-soot upper rim & terracotta flue pots
+ * - Quadrant D (bot-right, x: 256..512, y: 256..512 -> u: 0.50..1.00, v: 0.00..0.50): Diamond steeple slate shingles, ashlar belfry stone & verdigris standing-seam copper
+ */
+function makeRooftopPropAtlas(): RooftopPropAtlas {
+  const S = 512;
+  const { canvas, ctx } = makeCanvas(S, S);
+  const bump = makeCanvas(S, S);
+  const rough = makeCanvas(S, S);
+  const lit = makeCanvas(S, S);
+  const rng = mulberry32(193107);
+
+  ctx.fillStyle = '#9a968e';
+  ctx.fillRect(0, 0, S, S);
+  bump.ctx.fillStyle = '#808080';
+  bump.ctx.fillRect(0, 0, S, S);
+  rough.ctx.fillStyle = '#cccccc';
+  rough.ctx.fillRect(0, 0, S, S);
+  lit.ctx.fillStyle = '#000000';
+  lit.ctx.fillRect(0, 0, S, S);
+
+  // ---------------- Quadrant A (x: 0..256, y: 0..256): Cedar Water Tank
+  // Conical shingle cap band (y: 0..42 -> v: 0.918..1.00)
+  ctx.fillStyle = '#b4a592';
+  ctx.fillRect(0, 0, 256, 44);
+  rough.ctx.fillStyle = '#dedede';
+  rough.ctx.fillRect(0, 0, 256, 44);
+  for (let row = 0; row < 5; row++) {
+    const sy = row * 8.5;
+    for (let sx = (row % 2) * 7; sx < 252; sx += 14) {
+      ctx.fillStyle = mixHex('#9a8976', '#cfc1ae', 0.25 + rng() * 0.65);
+      ctx.fillRect(sx, sy, 12.5, 7.2);
+      bump.ctx.fillStyle = '#b8b8b8';
+      bump.ctx.fillRect(sx, sy, 12.5, 6.2);
+    }
+    ctx.fillStyle = '#483e35';
+    ctx.fillRect(0, sy + 7.2, 256, 1.3);
+    bump.ctx.fillStyle = '#404040';
+    bump.ctx.fillRect(0, sy + 7.2, 256, 1.3);
+  }
+
+  // Vertical weathered cedar/redwood staves + iron tension hoops (y: 44..216 -> v: 0.578..0.914)
+  const staveCount = 24;
+  const staveW = 256 / staveCount;
+  for (let i = 0; i < staveCount; i++) {
+    const sx = i * staveW;
+    ctx.fillStyle = mixHex('#a88b6d', '#dec4a6', 0.2 + rng() * 0.72);
+    ctx.fillRect(sx, 44, staveW - 1.4, 172);
+    // Vertical wood-grain streaks & water stains
+    ctx.fillStyle = 'rgba(62,45,31,0.22)';
+    ctx.fillRect(sx + staveW * 0.35, 44, 1.4, 172);
+    ctx.fillStyle = '#413226';
+    ctx.fillRect(sx + staveW - 1.4, 44, 1.4, 172);
+    bump.ctx.fillStyle = '#bcbcbc';
+    bump.ctx.fillRect(sx + 0.6, 44, staveW - 2.0, 172);
+    bump.ctx.fillStyle = '#383838';
+    bump.ctx.fillRect(sx + staveW - 1.5, 44, 1.5, 172);
+    rough.ctx.fillStyle = '#e0e0e0';
+    rough.ctx.fillRect(sx, 44, staveW, 172);
+  }
+  // 4 wrought-iron tension hoops + turnbuckle lugs + rust streaks
+  for (const hy of [64, 106, 150, 192]) {
+    ctx.fillStyle = 'rgba(116,64,34,0.38)';
+    ctx.fillRect(0, hy + 5, 256, 6);
+    ctx.fillStyle = '#343638';
+    ctx.fillRect(0, hy, 256, 5.5);
+    ctx.fillStyle = '#6c7075';
+    ctx.fillRect(0, hy + 0.8, 256, 1.4);
+    bump.ctx.fillStyle = '#f6f6f6';
+    bump.ctx.fillRect(0, hy, 256, 5.5);
+    rough.ctx.fillStyle = '#686868';
+    rough.ctx.fillRect(0, hy, 256, 5.5);
+    for (let bx = 22; bx < 250; bx += 64) {
+      ctx.fillStyle = '#252729';
+      ctx.fillRect(bx, hy - 2, 8, 9.5);
+      ctx.fillStyle = '#8b5332';
+      ctx.fillRect(bx + 2, hy + 7, 4, 8);
+      bump.ctx.fillStyle = '#ffffff';
+      bump.ctx.fillRect(bx, hy - 2, 8, 9.5);
+    }
+  }
+
+  // Bolted steel trestle girder strip (y: 216..256 -> v: 0.50..0.578)
+  ctx.fillStyle = '#787d82';
+  ctx.fillRect(0, 216, 256, 40);
+  rough.ctx.fillStyle = '#8c8c8c';
+  rough.ctx.fillRect(0, 216, 256, 40);
+  bump.ctx.fillStyle = '#9e9e9e';
+  bump.ctx.fillRect(0, 216, 256, 40);
+  for (let rx = 8; rx < 252; rx += 16) {
+    ctx.fillStyle = '#45494d';
+    ctx.fillRect(rx, 222, 4, 4);
+    ctx.fillRect(rx, 244, 4, 4);
+    bump.ctx.fillStyle = '#f0f0f0';
+    bump.ctx.fillRect(rx, 222, 4, 4);
+    bump.ctx.fillRect(rx, 244, 4, 4);
+  }
+
+  // ---------------- Quadrant B (x: 256..512, y: 0..256): Wire-Glass & Cast-Iron Skylight / Sawtooth
+  ctx.fillStyle = '#3b4042';
+  ctx.fillRect(256, 0, 256, 256);
+  bump.ctx.fillStyle = '#eaeaea';
+  bump.ctx.fillRect(256, 0, 256, 256);
+  rough.ctx.fillStyle = '#d8d8d8';
+  rough.ctx.fillRect(256, 0, 256, 256);
+
+  const panes = 5;
+  const paneMargin = 12;
+  const totalPaneW = 256 - paneMargin * 2;
+  const muntinW = 6;
+  const singlePaneW = (totalPaneW - muntinW * (panes - 1)) / panes;
+  for (let p = 0; p < panes; p++) {
+    const px = 256 + paneMargin + p * (singlePaneW + muntinW);
+    const py = 14;
+    const ph = 228;
+    // Dirty green-teal 1930s factory wire-glass
+    ctx.fillStyle = mixHex('#739190', '#a9c4c1', 0.35 + (p % 2) * 0.25);
+    ctx.fillRect(px, py, singlePaneW, ph);
+    // Specular sky reflection band
+    ctx.fillStyle = 'rgba(225,242,240,0.34)';
+    ctx.fillRect(px + 3, py + 8, singlePaneW * 0.42, ph - 20);
+    // Soot accumulation at bottom curb
+    ctx.fillStyle = 'rgba(38,42,40,0.36)';
+    ctx.fillRect(px, py + ph - 26, singlePaneW, 26);
+
+    // Fine chicken-wire safety mesh grid inside glass
+    ctx.fillStyle = 'rgba(54,66,66,0.32)';
+    for (let wy = py + 10; wy < py + ph - 4; wy += 12) {
+      ctx.fillRect(px, wy, singlePaneW, 1);
+    }
+    for (let wx = px + 6; wx < px + singlePaneW - 2; wx += 10) {
+      ctx.fillRect(wx, py, 1, ph);
+    }
+    // Horizontal glazing bar mid-span
+    ctx.fillStyle = '#383d3f';
+    ctx.fillRect(px, py + ph * 0.5 - 2.5, singlePaneW, 5);
+
+    bump.ctx.fillStyle = '#525252';
+    bump.ctx.fillRect(px, py, singlePaneW, ph);
+    bump.ctx.fillStyle = '#eaeaea';
+    bump.ctx.fillRect(px, py + ph * 0.5 - 2.5, singlePaneW, 5);
+
+    // Low roughness (shiny ~0.25) on glass panes vs 0.85 on iron muntins
+    rough.ctx.fillStyle = '#404040';
+    rough.ctx.fillRect(px, py, singlePaneW, ph);
+    rough.ctx.fillStyle = '#d6d6d6';
+    rough.ctx.fillRect(px, py + ph * 0.5 - 2.5, singlePaneW, 5);
+
+    // Warm night interior factory/attic glow
+    lit.ctx.fillStyle = p % 2 === 0 ? '#cfa05e' : '#b38548';
+    lit.ctx.fillRect(px + 2, py + 4, singlePaneW - 4, ph * 0.5 - 8);
+    lit.ctx.fillRect(px + 2, py + ph * 0.5 + 4, singlePaneW - 4, ph * 0.5 - 8);
+  }
+
+  // ---------------- Quadrant C (x: 0..256, y: 256..512): Sooted Chimney Brick & Terracotta Flue
+  // Terracotta flue-pot rim band at top of quadrant (y: 256..288 -> v: 0.437..0.50)
+  ctx.fillStyle = '#c88763';
+  ctx.fillRect(0, 256, 256, 32);
+  ctx.fillStyle = '#332b28';
+  ctx.fillRect(0, 256, 256, 9);
+  bump.ctx.fillStyle = '#c8c8c8';
+  bump.ctx.fillRect(0, 256, 256, 32);
+  rough.ctx.fillStyle = '#b6b6b6';
+  rough.ctx.fillRect(0, 256, 256, 32);
+
+  // Small-scale weathered chimney brick courses (y: 288..512 -> v: 0.00..0.437)
+  ctx.fillStyle = '#bfb3a1'; // mortar bed
+  ctx.fillRect(0, 288, 256, 224);
+  bump.ctx.fillStyle = '#3a3a3a';
+  bump.ctx.fillRect(0, 288, 256, 224);
+  rough.ctx.fillStyle = '#e2e2e2';
+  rough.ctx.fillRect(0, 288, 256, 224);
+
+  const cRows = 16;
+  const cCols = 8;
+  const cH = 224 / cRows;
+  const cW = 256 / cCols;
+  for (let r = 0; r < cRows; r++) {
+    const by = 288 + r * cH;
+    const sootT = Math.max(0, 1 - r / 5.5); // heavy coal-soot charring near upper rim
+    const off = (r % 2) * (cW * 0.5);
+    for (let c = -1; c <= cCols; c++) {
+      const bx = Math.max(0, c * cW + off + 1);
+      const bw = Math.min(256, (c + 1) * cW + off - 1) - bx;
+      if (bw <= 1) continue;
+      const baseBrick = mixHex('#8e4f3e', '#c47b62', 0.2 + rng() * 0.68);
+      ctx.fillStyle = sootT > 0.02 ? mixHex(baseBrick, '#262322', sootT * 0.78) : baseBrick;
+      ctx.fillRect(bx, by + 1, bw, cH - 2);
+      bump.ctx.fillStyle = '#c8c8c8';
+      bump.ctx.fillRect(bx, by + 1, bw, cH - 2);
+    }
+  }
+
+  // ---------------- Quadrant D (x: 256..512, y: 256..512): Slate Shingles, Belfry Stone & Verdigris Copper
+  // Left sub-panel (x: 256..384 -> u: 0.50..0.75):
+  //   Upper (y: 256..420 -> v: 0.18..0.50): Diamond/staggered dark steeple slate shingles
+  ctx.fillStyle = '#8b929c';
+  ctx.fillRect(256, 256, 128, 164);
+  rough.ctx.fillStyle = '#9e9e9e';
+  rough.ctx.fillRect(256, 256, 128, 164);
+  const sRows = 14;
+  const sH = 164 / sRows;
+  for (let r = 0; r < sRows; r++) {
+    const sy = 256 + r * sH;
+    const off = (r % 2) * 8;
+    for (let sx = 256 - off; sx < 382; sx += 16) {
+      const x0 = Math.max(256, sx);
+      const w0 = Math.min(384, sx + 14.5) - x0;
+      if (w0 <= 1) continue;
+      ctx.fillStyle = mixHex('#747c87', '#aeb6c2', 0.2 + rng() * 0.72);
+      ctx.fillRect(x0, sy, w0, sH - 1.4);
+      bump.ctx.fillStyle = '#c4c4c4';
+      bump.ctx.fillRect(x0, sy, w0, sH - 1.6);
+    }
+    ctx.fillStyle = '#3b4048';
+    ctx.fillRect(256, sy + sH - 1.4, 128, 1.4);
+    bump.ctx.fillStyle = '#363636';
+    bump.ctx.fillRect(256, sy + sH - 1.5, 128, 1.5);
+  }
+
+  //   Lower (y: 420..512 -> v: 0.00..0.18): Dressed ashlar belfry limestone courses
+  ctx.fillStyle = '#757168';
+  ctx.fillRect(256, 420, 128, 92);
+  bump.ctx.fillStyle = '#484848';
+  bump.ctx.fillRect(256, 420, 128, 92);
+  rough.ctx.fillStyle = '#d8d8d8';
+  rough.ctx.fillRect(256, 420, 128, 92);
+  for (let r = 0; r < 5; r++) {
+    const ay = 420 + r * 18.4;
+    const off = (r % 2) * 16;
+    for (let ax = 256 - off; ax < 382; ax += 32) {
+      const x0 = Math.max(256, ax + 1);
+      const w0 = Math.min(384, ax + 31) - x0;
+      if (w0 <= 1) continue;
+      ctx.fillStyle = mixHex('#a8a396', '#d2cdc0', 0.25 + rng() * 0.65);
+      ctx.fillRect(x0, ay + 1, w0, 16.4);
+      bump.ctx.fillStyle = '#cccccc';
+      bump.ctx.fillRect(x0, ay + 1, w0, 16.4);
+    }
+  }
+
+  // Right sub-panel (x: 384..512, y: 256..512 -> u: 0.75..1.00, v: 0.00..0.50): Verdigris Standing-Seam Copper
+  ctx.fillStyle = '#86b5a5';
+  ctx.fillRect(384, 256, 128, 256);
+  rough.ctx.fillStyle = '#727272';
+  rough.ctx.fillRect(384, 256, 128, 256);
+  const seamCount = 16;
+  const seamW = 128 / seamCount;
+  for (let i = 0; i < seamCount; i++) {
+    const cx = 384 + i * seamW;
+    ctx.fillStyle = mixHex('#74a595', '#a6d2c3', 0.22 + rng() * 0.68);
+    ctx.fillRect(cx + 1, 256, seamW - 2, 256);
+    // Warm oxidised bronze-patina mottling bands
+    ctx.fillStyle = 'rgba(98,86,66,0.22)';
+    ctx.fillRect(cx + 1, 256 + (i % 3) * 44, seamW - 2, 52);
+    // Standing rib seam + shadow
+    ctx.fillStyle = '#c8ece0';
+    ctx.fillRect(cx, 256, 1.3, 256);
+    ctx.fillStyle = '#3d5c53';
+    ctx.fillRect(cx + seamW - 1.2, 256, 1.2, 256);
+    bump.ctx.fillStyle = '#9a9a9a';
+    bump.ctx.fillRect(cx + 1.3, 256, seamW - 2.5, 256);
+    bump.ctx.fillStyle = '#f4f4f4';
+    bump.ctx.fillRect(cx, 256, 1.5, 256);
+  }
+  // Horizontal copper cross-lock seams
+  for (let cy = 288; cy < 508; cy += 48) {
+    ctx.fillStyle = '#496b61';
+    ctx.fillRect(384, cy, 128, 1.6);
+    bump.ctx.fillStyle = '#dcdcdc';
+    bump.ctx.fillRect(384, cy, 128, 1.6);
+  }
+
+  return {
+    map: texture(canvas, false, true),
+    bump: texture(bump.canvas, false, false),
+    roughness: texture(rough.canvas, false, false),
+    lights: texture(lit.canvas, false, true),
+  };
+}
+
+/**
+ * 256x256 procedural PBR texture set for 1930s rooftop stair/elevator penthouses (`bulkheads`):
+ * - Top half (y: 0..128 -> v: 0.50..1.00):
+ *     - Left (x: 0..128 -> u: 0.00..0.50): Small-scale weathered common brick + tar base flashing skirt
+ *     - Right (x: 128..256 -> u: 0.50..1.00): Brick wall with recessed Kalamine metal access door & louvered vent grille
+ * - Bottom half (y: 128..256 -> v: 0.00..0.50): Seamed tarred sheet-metal penthouse roof cap
+ */
+function makeBulkheadTextures(): BulkheadTextureSet {
+  const S = 256;
+  const { canvas, ctx } = makeCanvas(S, S);
+  const bump = makeCanvas(S, S);
+  const rough = makeCanvas(S, S);
+  const rng = mulberry32(193319);
+
+  // Top half (y: 0..128): Weathered common brick + tar base flashing
+  ctx.fillStyle = '#a89c8a';
+  ctx.fillRect(0, 0, S, 128);
+  bump.ctx.fillStyle = '#3c3c3c';
+  bump.ctx.fillRect(0, 0, S, 128);
+  rough.ctx.fillStyle = '#e0e0e0';
+  rough.ctx.fillRect(0, 0, S, 128);
+
+  const rows = 14;
+  const cols = 12;
+  const bh = 128 / rows;
+  const bw = S / cols;
+  for (let r = 0; r < rows; r++) {
+    const by = r * bh;
+    const off = (r % 2) * (bw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const x0 = Math.max(0, c * bw + off + 0.9);
+      const w0 = Math.min(S, (c + 1) * bw + off - 0.9) - x0;
+      if (w0 <= 1) continue;
+      ctx.fillStyle = mixHex('#724437', '#a66853', 0.2 + rng() * 0.7);
+      ctx.fillRect(x0, by + 0.8, w0, bh - 1.6);
+      bump.ctx.fillStyle = '#c4c4c4';
+      bump.ctx.fillRect(x0, by + 0.8, w0, bh - 1.6);
+    }
+  }
+  // Black tar base flashing skirt along bottom of walls (y: 110..128 -> v: 0.50..0.57)
+  ctx.fillStyle = '#252628';
+  ctx.fillRect(0, 111, S, 17);
+  ctx.fillStyle = '#3d3f42';
+  ctx.fillRect(0, 110, S, 2);
+  bump.ctx.fillStyle = '#d8d8d8';
+  bump.ctx.fillRect(0, 110, S, 18);
+  rough.ctx.fillStyle = '#888888';
+  rough.ctx.fillRect(0, 110, S, 18);
+
+  // Kalamine sheet-metal rooftop access door on front wall half (x: 150..198, y: 26..124)
+  ctx.fillStyle = '#b9b09f'; // concrete lintel
+  ctx.fillRect(146, 18, 56, 8);
+  bump.ctx.fillStyle = '#eeeeee';
+  bump.ctx.fillRect(146, 18, 56, 8);
+
+  ctx.fillStyle = '#2c3033'; // dark steel door frame
+  ctx.fillRect(149, 26, 50, 98);
+  ctx.fillStyle = '#535b5e'; // painted Kalamine metal door leaf
+  ctx.fillRect(154, 31, 40, 91);
+  bump.ctx.fillStyle = '#686868';
+  bump.ctx.fillRect(154, 31, 40, 91);
+  rough.ctx.fillStyle = '#707070';
+  rough.ctx.fillRect(149, 26, 50, 98);
+
+  // Recessed upper & lower door panels + brass/iron latch
+  for (const [py, ph] of [[37, 34], [78, 36]] as const) {
+    ctx.fillStyle = '#434a4d';
+    ctx.fillRect(160, py, 28, ph);
+    ctx.strokeStyle = '#6b7478';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(160, py, 28, ph);
+    bump.ctx.fillStyle = '#484848';
+    bump.ctx.fillRect(160, py, 28, ph);
+  }
+  ctx.fillStyle = '#202224';
+  ctx.fillRect(188, 72, 4, 7);
+
+  // Louvered cast-iron mechanical vent grille beside door (x: 208..242, y: 34..72)
+  ctx.fillStyle = '#2f3235';
+  ctx.fillRect(208, 34, 34, 38);
+  rough.ctx.fillStyle = '#787878';
+  rough.ctx.fillRect(208, 34, 34, 38);
+  for (let ly = 38; ly < 69; ly += 5) {
+    ctx.fillStyle = '#5f6569';
+    ctx.fillRect(211, ly, 28, 2.2);
+    ctx.fillStyle = '#181a1c';
+    ctx.fillRect(211, ly + 2.2, 28, 2.0);
+    bump.ctx.fillStyle = '#eaeaea';
+    bump.ctx.fillRect(211, ly, 28, 2.2);
+    bump.ctx.fillStyle = '#242424';
+    bump.ctx.fillRect(211, ly + 2.2, 28, 2.0);
+  }
+
+  // Bottom half (y: 128..256 -> v: 0.00..0.50): Tarred standing-seam sheet-metal penthouse roof cap
+  ctx.fillStyle = '#5d6064';
+  ctx.fillRect(0, 128, S, 128);
+  rough.ctx.fillStyle = '#8c8c8c';
+  rough.ctx.fillRect(0, 128, S, 128);
+  bump.ctx.fillStyle = '#989898';
+  bump.ctx.fillRect(0, 128, S, 128);
+
+  for (let sx = 0; sx < S; sx += 24) {
+    ctx.fillStyle = mixHex('#505357', '#71757a', 0.25 + rng() * 0.6);
+    ctx.fillRect(sx + 2, 128, 20, 128);
+    ctx.fillStyle = '#8a8f94';
+    ctx.fillRect(sx, 128, 2, 128);
+    ctx.fillStyle = '#2c2e30';
+    ctx.fillRect(sx + 22, 128, 2, 128);
+    bump.ctx.fillStyle = '#f0f0f0';
+    bump.ctx.fillRect(sx, 128, 2.2, 128);
+  }
+  // Tarred perimeter coping weld
+  ctx.fillStyle = '#2d2f32';
+  ctx.fillRect(0, 130, S, 5);
+  ctx.fillRect(0, 249, S, 7);
+
+  return {
+    map: texture(canvas, false, true),
+    bump: texture(bump.canvas, false, false),
+    roughness: texture(rough.canvas, false, false),
+  };
+}
+
 // ------------------------------------------------------------------ Bundle
 
 export interface CityTextures {
   facades: FacadeTextureSet[];
   roof: THREE.Texture;
+  rooftopProps: RooftopPropAtlas;
+  bulkhead: BulkheadTextureSet;
   storefront: { map: THREE.Texture; lights: THREE.Texture };
   bladeSigns: { map: THREE.Texture; lights: THREE.Texture; cols: number };
   rubble: THREE.Texture;
@@ -1463,6 +2020,8 @@ export function cityTextures(): CityTextures {
       return { ...f, palette: p };
     }),
     roof: makeRoof(),
+    rooftopProps: makeRooftopPropAtlas(),
+    bulkhead: makeBulkheadTextures(),
     storefront: makeStorefront(),
     bladeSigns: makeBladeSignAtlas(),
     rubble: makeRubbleTexture(),

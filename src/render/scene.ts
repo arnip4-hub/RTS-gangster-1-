@@ -127,6 +127,7 @@ export class CityRenderer implements
   plinthMat!: THREE.MeshStandardMaterial;
   signMat!: THREE.MeshStandardMaterial;
   bladeSignMat?: THREE.MeshStandardMaterial;
+  skylightMat?: THREE.MeshStandardMaterial;
   awnMat!: THREE.MeshStandardMaterial;
   sawMat!: THREE.MeshStandardMaterial;
   disposed = false;
@@ -494,7 +495,7 @@ export class CityRenderer implements
       this.awnMat.map = this.ownedTextures.replace(this.awnMat.map, art.awning, 1, 1);
       this.awnMat.needsUpdate = true;
     }
-    if (art.sawtooth && this.sawteeth?.mesh.geometry.getAttribute('uv')) {
+    if (art.sawtooth && !this.sawMat.bumpMap && this.sawteeth?.mesh.geometry.getAttribute('uv')) {
       this.sawMat.map = this.ownedTextures.replace(this.sawMat.map, art.sawtooth, 1, 1);
       this.sawMat.needsUpdate = true;
     }
@@ -758,8 +759,8 @@ export class CityRenderer implements
 
   setWorld(world: WorldState): void {
     if (world !== this.world) {
-      this.actorMotion.clear();
-      this.pedestrianFlow.clear();
+      this.actorMotion?.clear();
+      this.pedestrianFlow?.clear();
       this.corpseFacings?.clear();
       this.lastVehicleYaw?.clear();
     }

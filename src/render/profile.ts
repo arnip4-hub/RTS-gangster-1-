@@ -222,12 +222,19 @@ export function profileForLot(
     }
 
     if (p.spire && !p.ruin) {
-      const nave = p.masses[0], height = p.depth > 30 ? 9 : 8;
-      nave.h = height;
-      const tower = p.masses[1], width = Math.min(6.5, p.width * 0.33);
-      Object.assign(tower, { w: width, d: width, h: height * 1.65, dz: -p.depth / 2 + width / 2 });
-      p.height = height;
-      p.roofHeight = Math.min(3.2, p.width * 0.23);
+      const nave = p.masses[0];
+      const naveH = p.depth > 30 ? 11.2 : 10.2;
+      nave.h = naveH;
+      if (p.masses[2]) p.masses[2].h = naveH * 0.90; // cruciform transept arms
+      if (p.masses[3]) p.masses[3].h = naveH * 0.78; // projecting front narthex portal
+      if (p.masses[4]) p.masses[4].h = naveH * 0.80; // rear chancel / apse
+      p.roofHeight = Math.min(4.1, Math.max(3.6, nave.w * 0.30));
+      const tower = p.masses[1];
+      const tw = Math.min(7.2, Math.min(nave.w * 0.66, p.depth * 0.32));
+      const rearZ = nave.dz - nave.d / 2;
+      const towerH = (naveH + p.roofHeight) * 2.0 - 12.2882;
+      Object.assign(tower, { w: tw, d: tw, h: towerH, dz: rearZ + tw / 2 });
+      p.height = naveH;
     }
 
     // Anti-Borg-Cube & wide-lot articulation: never leave a 1-mass box across large (> 21.3m) or wide (>= 20m) parcels.
@@ -416,9 +423,9 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     d = FULL * 0.94;
     height *= 1.04;
   } else if (special === 'church') {
-    w = FULL * 0.62;
+    w = FULL * 0.86;
     d = FULL * 0.96;
-    height = STOREY_H * 2.1;
+    height = 10.6;
   } else if (LOW_INDUSTRIAL.has(b.typeId)) {
     w = FULL * 1.0;
     d = FULL * 0.98;
@@ -597,10 +604,30 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     });
   }
 
-  // The square bell tower rises behind the entrance gable of a low nave.
+  // Neo-Gothic cruciform urban stone church:
+  // masses[0] = nave, masses[1] = square bell tower (aligned at rear face for ornament layout contract),
+  // masses[2] = perpendicular transept arms, masses[3] = projecting front narthex gable portal,
+  // masses[4] = rear chancel / sanctuary shoulder.
   if (special === 'church') {
-    const towerW = w * 0.56, towerD = w * 0.60;
-    masses.push({ dx: 0, dz: -d / 2 + towerD / 2, y: 0, w: towerW, d: towerD, h: height * 1.23, cap: false });
+    masses.length = 0;
+    const naveW = w * 0.68;
+    const naveD = d * 0.90;
+    const naveDz = -d / 2 + naveD / 2;
+    const towerW = naveW * 0.68;
+    const towerD = towerW;
+    const churchRoofH = 3.2;
+    const towerH = (height + churchRoofH) * 2.0 - 12.2882;
+    const transW = w * 0.98;
+    const transD = d * 0.30;
+    const narthexW = naveW * 0.72;
+    const narthexD = d * 0.18;
+    const apseW = naveW * 0.84;
+    const apseD = d * 0.24;
+    masses.push({ dx: 0, dz: naveDz, y: 0, w: naveW, d: naveD, h: height, cap: true });
+    masses.push({ dx: 0, dz: -d / 2 + towerD / 2, y: 0, w: towerW, d: towerD, h: towerH, cap: false });
+    masses.push({ dx: 0, dz: -d * 0.12, y: 0, w: transW, d: transD, h: height * 0.90, cap: true });
+    masses.push({ dx: 0, dz: d / 2 - narthexD / 2, y: 0, w: narthexW, d: narthexD, h: height * 0.78, cap: true });
+    masses.push({ dx: 0, dz: -d / 2 + apseD / 2, y: 0, w: apseW, d: apseD, h: height * 0.80, cap: true });
   }
 
   const sawtooth = SAWTOOTH.has(b.typeId) ? 4 : 0;
@@ -624,7 +651,10 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
       : 0;
 
   const columns =
-    special === 'bank' ? 4 : special === 'cityHall' || special === 'courthouse' ? 6 : special === 'policeHQ' ? 4
+    special === 'church' ? 2
+    : special === 'bank' ? 4
+    : special === 'cityHall' || special === 'courthouse' ? 6
+    : special === 'policeHQ' ? 4
     : CIVIC_PORTICO[b.typeId] ?? 0;
 
   const commercialFireEscapes =

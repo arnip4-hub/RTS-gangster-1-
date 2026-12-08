@@ -52,6 +52,7 @@ import {
   lampPostGeometry,
   pedimentGeometry,
   sawtoothGeometry,
+  skylightGeometry,
   slabGeometry,
   spireGeometry,
   steppedMarqueeGeometry,
@@ -107,6 +108,7 @@ export interface SceneBuildingsHost {
   plinthMat: THREE.MeshStandardMaterial;
   signMat: THREE.MeshStandardMaterial;
   bladeSignMat?: THREE.MeshStandardMaterial;
+  skylightMat?: THREE.MeshStandardMaterial;
   awnMat: THREE.MeshStandardMaterial;
   sawMat: THREE.MeshStandardMaterial;
   ground: THREE.Mesh;
@@ -385,7 +387,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   const bladeGeo = verticalBladeSignGeometry();
   const pilasterGeo = new THREE.BoxGeometry(0.24, 1, 0.2);
   const stoopGeo = new THREE.BoxGeometry(1.4, 0.18, 0.7);
-  const skylightGeo = new THREE.BoxGeometry(1.6, 0.16, 1.1);
+  const skylightGeo = skylightGeometry();
   host.marquees = new InstancePool(
     marqueeGeo,
     new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.18, vertexColors: true, emissive: 0x2c1e10 }),
@@ -412,21 +414,71 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     uv: !!host.tex.bladeSigns,
     castShadow: true,
   });
-  host.pilasters = new InstancePool(pilasterGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), nB * 3, { color: true, castShadow: true });
+  host.pilasters = new InstancePool(pilasterGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), nB * 3 + 128, { color: true, castShadow: true });
   host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0x6a6058, roughness: 0.9 }), nB, { color: true, castShadow: true });
-  host.skylights = new InstancePool(skylightGeo, new THREE.MeshStandardMaterial({ color: 0x7c8e96, roughness: 0.32, metalness: 0.14, transparent: true, opacity: 0.76 }), nB * 2, { color: true, castShadow: true });
+
+  const propTex = host.tex.rooftopProps;
+  const bulkheadTex = host.tex.bulkhead;
+  const skylightMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.88,
+    metalness: 0.16,
+    vertexColors: true,
+    ...(propTex
+      ? {
+        map: host.ownedTextures.clone(propTex.map),
+        bumpMap: host.ownedTextures.clone(propTex.bump),
+        bumpScale: 0.032,
+        roughnessMap: host.ownedTextures.clone(propTex.roughness),
+        emissiveMap: host.ownedTextures.clone(propTex.lights),
+        emissive: new THREE.Color(0xffca7a),
+        emissiveIntensity: 0.14,
+      }
+      : { color: 0x7c8e96, roughness: 0.32 }),
+  });
+  host.skylightMat = skylightMat;
+  host.skylights = new InstancePool(skylightGeo, skylightMat, nB * 2, { color: true, castShadow: true, receiveShadow: true });
 
   const ironMat = new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.35, vertexColors: true });
   host.fireEscapes = new InstancePool(fireEscapeGeometry(), ironMat, nB, { castShadow: true });
 
-  const roofPropMat = new THREE.MeshStandardMaterial({ color: 0xb6a994, roughness: 0.9, vertexColors: true });
-  host.sawMat = new THREE.MeshStandardMaterial({ roughness: 0.9, vertexColors: true });
+  const roofPropMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.06,
+    vertexColors: true,
+    ...(propTex
+      ? {
+        map: host.ownedTextures.clone(propTex.map),
+        bumpMap: host.ownedTextures.clone(propTex.bump),
+        bumpScale: 0.038,
+        roughnessMap: host.ownedTextures.clone(propTex.roughness),
+      }
+      : { color: 0xb6a994 }),
+  });
+  host.sawMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.10,
+    vertexColors: true,
+    ...(propTex
+      ? {
+        map: host.ownedTextures.clone(propTex.map),
+        bumpMap: host.ownedTextures.clone(propTex.bump),
+        bumpScale: 0.036,
+        roughnessMap: host.ownedTextures.clone(propTex.roughness),
+        emissiveMap: host.ownedTextures.clone(propTex.lights),
+        emissive: new THREE.Color(0xffca7a),
+        emissiveIntensity: 0.12,
+      }
+      : {}),
+  });
   host.sawteeth = new InstancePool(sawtoothGeometry(), host.sawMat, nB * 4, { castShadow: true, receiveShadow: true });
   const worksExteriorMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.12, vertexColors: true });
   host.smokestacks = new InstancePool(smokestackGeometry(), worksExteriorMat, nB * 2, { castShadow: true, receiveShadow: true });
   host.industrialSilos = new InstancePool(industrialSiloGeometry(), worksExteriorMat, nB * 3, { castShadow: true, receiveShadow: true });
   host.loadingCanopies = new InstancePool(loadingCanopyGeometry(), worksExteriorMat, nB, { castShadow: true, receiveShadow: true });
-  host.tanks = new InstancePool(waterTankGeometry(), roofPropMat, nB, { castShadow: true });
+  host.tanks = new InstancePool(waterTankGeometry(), roofPropMat, nB, { castShadow: true, receiveShadow: true });
 
   const landmarkMat = new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.25, vertexColors: true });
   host.dockCranes = new InstancePool(dockCraneGeometry(), landmarkMat, 16, { castShadow: true, receiveShadow: true });
@@ -438,13 +490,41 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   );
   host.stationClocks = new InstancePool(stationClockGeometry(), landmarkMat, 16, {});
   host.chimneys = new InstancePool(chimneyGeometry(), roofPropMat, nB * 3, { castShadow: true, receiveShadow: true });
-  host.bulkheads = new InstancePool(bulkheadGeometry(), roofPropMat, nB * 2, { castShadow: true, receiveShadow: true });
+  const bulkheadMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.08,
+    vertexColors: true,
+    ...(bulkheadTex
+      ? {
+        map: host.ownedTextures.clone(bulkheadTex.map),
+        bumpMap: host.ownedTextures.clone(bulkheadTex.bump),
+        bumpScale: 0.035,
+        roughnessMap: host.ownedTextures.clone(bulkheadTex.roughness),
+      }
+      : { color: 0xb6a994 }),
+  });
+  host.bulkheads = new InstancePool(bulkheadGeometry(), bulkheadMat, nB * 2, { castShadow: true, receiveShadow: true });
 
   const stoneMat = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true });
+  const ornamentCrownMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(1.26, 1.26, 1.26),
+    roughness: 0.90,
+    metalness: 0.12,
+    vertexColors: true,
+    ...(propTex
+      ? {
+        map: host.ownedTextures.clone(propTex.map),
+        bumpMap: host.ownedTextures.clone(propTex.bump),
+        bumpScale: 0.04,
+        roughnessMap: host.ownedTextures.clone(propTex.roughness),
+      }
+      : {}),
+  });
   host.columns = new InstancePool(columnGeometry(), stoneMat, 600, { color: true, castShadow: true });
   host.pediments = new InstancePool(pedimentGeometry(), stoneMat, 160, { color: true, castShadow: true });
-  host.spires = new InstancePool(spireGeometry(), stoneMat, 64, { color: true, castShadow: true });
-  host.domes = new InstancePool(domeGeometry(), stoneMat, 32, { color: true, castShadow: true });
+  host.spires = new InstancePool(spireGeometry(), ornamentCrownMat, 64, { color: true, castShadow: true, receiveShadow: true });
+  host.domes = new InstancePool(domeGeometry(), ornamentCrownMat, 32, { color: true, castShadow: true, receiveShadow: true });
 
   const pickMat = new THREE.MeshBasicMaterial();
   host.picks = new InstancePool(slab, pickMat, nB, {});
@@ -949,10 +1029,11 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         host.uvScratch.set((m0.w + 0.5) / 5.0, bh / 3.2, uOff, 0);
         host.plinthBase.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
       } else if (prof.base === 'entry') {
-        const doorFront = frontOf(m0, 0.08);
+        const entryMass = prof.spire && masses[3] ? masses[3] : m0;
+        const doorFront = frontOf(entryMass, 0.08);
         const [dx, dz] = local(doorFront.x, doorFront.z);
         host.dummy.position.set(dx, KERB_H, dz);
-        host.dummy.scale.set(prof.spire ? 1.35 : 1, 1, 1);
+        host.dummy.scale.set(prof.spire ? 1.45 : 1, prof.spire ? 1.12 : 1, 1);
         host.dummy.updateMatrix();
         (frontCut ? host.cutawayDoors : host.entryDoors).push(host.dummy.matrix, host.colorScratch);
       }
@@ -1080,12 +1161,51 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             }
           }
         }
-        if (prof.base === 'entry' && r01(b.id, 46) < 0.4 && host.stoops) {
-          const sf = frontOf(m0, 0.2);
+        if (prof.spire && host.pilasters) {
+          // Stepped Neo-Gothic limestone wall buttresses along nave flanks & narthex corners
+          host.tintScratch.copy(host.colorScratch).multiply(STONE);
+          const trans = masses[2];
+          for (const zFrac of [-0.39, -0.22, 0.14, 0.34]) {
+            const bz = m0.dz + m0.d * zFrac;
+            if (trans && Math.abs(bz - trans.dz) < trans.d * 0.54) continue;
+            for (const side of [-1, 1]) {
+              const bxLocal = m0.dx + side * (m0.w * 0.5 + 0.11);
+              const [pxUpper, pzUpper] = local(bxLocal, bz);
+              const upperH = m0.h * 0.86;
+              host.dummy.position.set(pxUpper, KERB_H + upperH * 0.5, pzUpper);
+              host.dummy.rotation.set(0, yaw, 0);
+              host.dummy.scale.set(1.5, upperH, 2.0);
+              host.dummy.updateMatrix();
+              host.pilasters.push(host.dummy.matrix, host.tintScratch);
+
+              const [pxLower, pzLower] = local(m0.dx + side * (m0.w * 0.5 + 0.19), bz);
+              const lowerH = m0.h * 0.46;
+              host.dummy.position.set(pxLower, KERB_H + lowerH * 0.5, pzLower);
+              host.dummy.rotation.set(0, yaw, 0);
+              host.dummy.scale.set(1.85, lowerH, 2.4);
+              host.dummy.updateMatrix();
+              host.pilasters.push(host.dummy.matrix, host.tintScratch);
+            }
+          }
+          const portalMass = masses[3] ?? m0;
+          const pf = frontOf(portalMass, 0.08);
+          for (const side of [-1, 1]) {
+            const [pxCorner, pzCorner] = local(portalMass.dx + side * (portalMass.w * 0.5 - 0.05), pf.z);
+            const cornerH = portalMass.h * 0.94;
+            host.dummy.position.set(pxCorner, KERB_H + cornerH * 0.5, pzCorner);
+            host.dummy.rotation.set(0, yaw, 0);
+            host.dummy.scale.set(1.6, cornerH, 2.2);
+            host.dummy.updateMatrix();
+            host.pilasters.push(host.dummy.matrix, host.tintScratch);
+          }
+        }
+        if (prof.base === 'entry' && (prof.spire || r01(b.id, 46) < 0.4) && host.stoops) {
+          const stoopMass = prof.spire && masses[3] ? masses[3] : m0;
+          const sf = frontOf(stoopMass, prof.spire ? 0.38 : 0.2);
           const [sx2, sz2] = local(sf.x, sf.z);
           host.dummy.position.set(sx2, KERB_H, sz2);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(1, 1, 1);
+          host.dummy.scale.set(prof.spire ? Math.min(2.4, stoopMass.w / 1.9) : 1, prof.spire ? 1.35 : 1, prof.spire ? 1.4 : 1);
           host.dummy.updateMatrix();
           host.stoops.push(host.dummy.matrix);
         }
@@ -1134,15 +1254,23 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         host.tintScratch.setRGB(0.9 + r01(b.id, 93) * 0.16, 0.9 + r01(b.id, 94) * 0.14, 0.9 + r01(b.id, 95) * 0.12);
         if (fireStage) host.tintScratch.setRGB(0.19, 0.18, 0.17);
         for (const roofMass of masses.filter(m => m.y === 0 && m.cap)) {
+          const isCrossTransept = prof.spire && roofMass === masses[2];
+          const wingRoofH = prof.spire && roofMass !== m0
+            ? prof.roofHeight * Math.min(1, (roofMass.h / m0.h) * 0.92)
+            : prof.roofHeight;
           const [rx, rz] = local(roofMass.dx, roofMass.dz);
           host.dummy.position.set(rx, KERB_H + roofMass.h, rz);
-          host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(roofMass.w + 0.28, prof.roofHeight, roofMass.d + 0.28);
+          host.dummy.rotation.set(0, isCrossTransept ? yaw + Math.PI / 2 : yaw, 0);
+          host.dummy.scale.set(
+            (isCrossTransept ? roofMass.d : roofMass.w) + 0.28,
+            wingRoofH,
+            (isCrossTransept ? roofMass.w : roofMass.d) + 0.28,
+          );
           host.dummy.updateMatrix();
           const pool = prof.roof === 'gable' ? host.gableRoofs : prof.roof === 'mansard' ? host.mansardRoofs : host.hipRoofs;
           if (pool.push(host.dummy.matrix, host.tintScratch) >= 0)
             host.buildingPickBounds.include(pool.mesh.geometry, host.dummy.matrix);
-          top = Math.max(top, roofMass.h + prof.roofHeight);
+          top = Math.max(top, roofMass.h + wingRoofH);
         }
       }
 
@@ -1173,25 +1301,31 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       }
 
       if (prof.columns > 0) {
+        const porticoMass = prof.spire && masses[3] ? masses[3] : m0;
         const municipalPortico = b.cls === 'municipal';
-        const colH = porticoColumnScale(prof, municipalPortico);
+        const colH = prof.spire ? Math.min(porticoMass.h * 0.68, 5.8) : porticoColumnScale(prof, municipalPortico);
         const porticoTint = host.tintScratch.setHex(CIVIC_STONE).multiply(host.colorScratch);
-        const spread = m0.w * 0.82;
+        const spread = porticoMass.w * (prof.spire ? 0.68 : 0.82);
+        const frontOff = prof.spire ? 0.42 : 0.85;
         for (let k = 0; k < prof.columns; k++) {
-          const fx = -spread / 2 + (spread * k) / (prof.columns - 1);
-          const [cx2, cz2] = local(m0.dx + fx, frontOf(m0, 0.85).z);
+          const fx = prof.columns > 1 ? -spread / 2 + (spread * k) / (prof.columns - 1) : 0;
+          const [cx2, cz2] = local(porticoMass.dx + fx, frontOf(porticoMass, frontOff).z);
           host.dummy.position.set(cx2, KERB_H, cz2);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(1.0, colH, 1.0);
+          host.dummy.scale.set(prof.spire ? 0.72 : 1.0, colH, prof.spire ? 0.72 : 1.0);
           host.dummy.updateMatrix();
           if (host.columns.push(host.dummy.matrix, porticoTint) >= 0)
             host.buildingPickBounds.include(host.columns.mesh.geometry, host.dummy.matrix);
         }
         if (prof.pediment) {
-          const [cx2, cz2] = local(m0.dx, frontOf(m0, 0.85).z);
+          const [cx2, cz2] = local(porticoMass.dx, frontOf(porticoMass, frontOff).z);
           host.dummy.position.set(cx2, KERB_H + colH, cz2);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(spread + 2.4, municipalPortico ? 1.15 : 2.9, 2.6);
+          host.dummy.scale.set(
+            spread + (prof.spire ? 1.2 : 2.4),
+            prof.spire ? 2.2 : municipalPortico ? 1.15 : 2.9,
+            prof.spire ? 1.1 : 2.6,
+          );
           host.dummy.updateMatrix();
           if (host.pediments.push(host.dummy.matrix, porticoTint) >= 0)
             host.buildingPickBounds.include(host.pediments.mesh.geometry, host.dummy.matrix);

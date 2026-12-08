@@ -74,6 +74,7 @@ export class CityLandscape {
     const materials = [
       0x7f9067, 0xb9b29b, 0x416b69, 0x414c43, 0x695847, 0x394b35, 0x526347, 0x7e817a, 0x414c43,
       0x7c746b, 0x75695b, 0xaaa18d, 0x416b69, 0x2c302d, 0xb8b2a2, 0x594536, 0x77736a, 0x343b3b, 0x42403d,
+      0x3e5c3e,
     ].map((color, i) =>
       i === 2
         ? new PondWaterMaterial()
@@ -122,6 +123,7 @@ export class CityLandscape {
       }
     });
     materials[0].map = grassMap;
+    materials[19].map = grassMap;
     this.textures.push(grassMap);
 
     // 9: Dark 1930s wet alley-brick / Belgian cobblestone for commercial & harbor service courts
@@ -336,6 +338,13 @@ export class CityLandscape {
       // Compute occupied building envelopes on civic/plaza blocks for strict >= 2.8m tree clearance
       const occupiedBoxes: { x0: number; z0: number; x1: number; z1: number }[] = [];
       let hasNewspaper = b.layout.landmark === 'newspaper';
+      let churchSite: {
+        id: number;
+        centerX: number;
+        centerZ: number;
+        facing: 'north' | 'south' | 'east' | 'west';
+        env: { x0: number; z0: number; x1: number; z1: number };
+      } | null = null;
       for (const lotId of b.lotIds) {
         const lot = w.lots[lotId];
         if (!lot) continue;
@@ -353,14 +362,30 @@ export class CityLandscape {
           const facing = lotFacing(lot, b.center, bld.id);
           const prof = profileForLot(bld, BUILDING_BY_ID[bld.typeId], lot, facing);
           const turned = facing === 'east' || facing === 'west';
-          const hx = (turned ? prof.depth : prof.width) / 2 + 2.8;
-          const hz = (turned ? prof.width : prof.depth) / 2 + 2.8;
+          const rawHalfX = (turned ? prof.depth : prof.width) / 2;
+          const rawHalfZ = (turned ? prof.width : prof.depth) / 2;
+          const hx = rawHalfX + 2.8;
+          const hz = rawHalfZ + 2.8;
           occupiedBoxes.push({
             x0: lot.center.x - hx,
             z0: lot.center.y - hz,
             x1: lot.center.x + hx,
             z1: lot.center.y + hz,
           });
+          if (!park && !yard && bld.typeId === 'church' && !churchSite) {
+            churchSite = {
+              id: bld.id,
+              centerX: lot.center.x,
+              centerZ: lot.center.y,
+              facing,
+              env: {
+                x0: Math.min(lot.bounds ? lot.bounds.x : Infinity, lot.center.x - rawHalfX),
+                z0: Math.min(lot.bounds ? lot.bounds.y : Infinity, lot.center.y - rawHalfZ),
+                x1: Math.max(lot.bounds ? lot.bounds.x + lot.bounds.w : -Infinity, lot.center.x + rawHalfX),
+                z1: Math.max(lot.bounds ? lot.bounds.y + lot.bounds.h : -Infinity, lot.center.y + rawHalfZ),
+              },
+            };
+          }
         }
       }
       const clearOfBuildings = (x: number, z: number) =>
@@ -369,7 +394,7 @@ export class CityLandscape {
       // Surface material:
       // - `park`: lush lawn (`0`)
       // - `yard` (railroad / docks): dark packed coal-cinder (`18`)
-      // - `civic` or `plaza`: Dressed Civic Plaza Stone (`14`) — NEVER green park grass!
+      // - `civic` or `plaza`: Dressed Civic Plaza Stone (`14`) — NEVER green park grass under buildings!
       const surfaceGeo = park ? parkLawn(r.w, r.h) : new THREE.PlaneGeometry(r.w - 0.6, r.h - 0.6).rotateX(-Math.PI / 2);
       const positions = surfaceGeo.getAttribute('position'), uv = surfaceGeo.getAttribute('uv');
       const tileScale = park ? 9 : yard ? 3 : 4.5;
@@ -409,13 +434,220 @@ export class CityLandscape {
           box(4, x + (i % 2 ? 0.32 : -0.32), ground + 0.9, z, 0.1, 0.6, 2.6);
           for (const dz of [-0.95, 0.95]) box(3, x, ground + 0.25, z + dz, 0.5, 0.5, 0.12);
         }
+      } else if (churchSite) {
+        // 1930s Urban Neo-Gothic Landscaped Churchyard Forecourt:
+        // - Dressed stone sanctuary apron (>= 3.30m clear around church envelope) + central flagged processional walkway
+        // - Trimmed dark-emerald churchyard lawn panels (mat 19) strictly >= 3.30m outside lot.bounds / church walls
+        // - Low dressed-stone kerb & wrought-iron perimeter fence (>= 3.25m clear) with carved limestone front gate piers
+        // - Symmetrical perimeter shade trees strictly >= 3.90m clear of church walls
+        const { env, facing, centerX, centerZ } = churchSite;
+        const apronPad = 3.45;
+        const ax0 = env.x0 - apronPad;
+        const ax1 = env.x1 + apronPad;
+        const az0 = env.z0 - apronPad;
+        const az1 = env.z1 + apronPad;
+
+        // Raised dressed-stone sanctuary apron kerb around the church
+        const clampApronX0 = Math.max(r.x + 0.65, ax0);
+        const clampApronX1 = Math.min(r.x + r.w - 0.65, ax1);
+        const clampApronZ0 = Math.max(r.y + 0.65, az0);
+        const clampApronZ1 = Math.min(r.y + r.h - 0.65, az1);
+        if (clampApronX1 > clampApronX0 + 2 && clampApronZ1 > clampApronZ0 + 2) {
+          box(
+            11,
+            (clampApronX0 + clampApronX1) / 2,
+            ground + 0.014,
+            (clampApronZ0 + clampApronZ1) / 2,
+            clampApronX1 - clampApronX0,
+            0.028,
+            clampApronZ1 - clampApronZ0,
+          );
+        }
+
+        // Flagged stone processional walkway border kerbs from front apron to street sidewalk
+        const procHalf = 3.2;
+        const crossHalf = 1.85;
+        if (facing === 'south' && r.y + r.h - 0.7 > clampApronZ1 + 0.8) {
+          for (const side of [-1, 1]) {
+            line(11, centerX + side * procHalf, clampApronZ1, centerX + side * procHalf, r.y + r.h - 0.7, ground + 0.025, 0.22, 0.05);
+          }
+        } else if (facing === 'north' && clampApronZ0 - 0.8 > r.y + 0.7) {
+          for (const side of [-1, 1]) {
+            line(11, centerX + side * procHalf, r.y + 0.7, centerX + side * procHalf, clampApronZ0, ground + 0.025, 0.22, 0.05);
+          }
+        } else if (facing === 'east' && r.x + r.w - 0.7 > clampApronX1 + 0.8) {
+          for (const side of [-1, 1]) {
+            line(11, clampApronX1, centerZ + side * procHalf, r.x + r.w - 0.7, centerZ + side * procHalf, ground + 0.025, 0.22, 0.05);
+          }
+        } else if (facing === 'west' && clampApronX0 - 0.8 > r.x + 0.7) {
+          for (const side of [-1, 1]) {
+            line(11, r.x + 0.7, centerZ + side * procHalf, clampApronX0, centerZ + side * procHalf, ground + 0.025, 0.22, 0.05);
+          }
+        }
+
+        const yardX0 = r.x + 1.25;
+        const yardX1 = r.x + r.w - 1.25;
+        const yardZ0 = r.y + 1.25;
+        const yardZ1 = r.y + r.h - 1.25;
+        const lawnPanels: { x0: number; z0: number; x1: number; z1: number }[] = [];
+        const addLawnPanel = (x0: number, z0: number, x1: number, z1: number) => {
+          const w0 = x1 - x0;
+          const d0 = z1 - z0;
+          if (w0 < 1.5 || d0 < 1.5) return;
+          const px = (x0 + x1) / 2;
+          const pz = (z0 + z1) / 2;
+          const lg = new THREE.PlaneGeometry(w0, d0).rotateX(-Math.PI / 2);
+          const lPos = lg.getAttribute('position');
+          const lUv = lg.getAttribute('uv');
+          for (let k = 0; k < lUv.count; k++) {
+            lUv.setXY(k, (lPos.getX(k) + px) / 7.5, (lPos.getZ(k) + pz) / 7.5);
+          }
+          add(lg, 19, px, ground + 0.015, pz);
+          // Dressed limestone lawn edging kerb
+          line(11, x0, z0, x1, z0, ground + 0.03, 0.16, 0.055);
+          line(11, x0, z1, x1, z1, ground + 0.03, 0.16, 0.055);
+          line(11, x0, z0, x0, z1, ground + 0.03, 0.16, 0.055);
+          line(11, x1, z0, x1, z1, ground + 0.03, 0.16, 0.055);
+          lawnPanels.push({ x0, z0, x1, z1 });
+        };
+
+        // Left & right churchyard flank bands (strictly outside [ax0..ax1]), split by side walkway/processional axis
+        const zGapHalf = facing === 'east' || facing === 'west' ? procHalf + 0.2 : crossHalf;
+        const xGapHalf = facing === 'north' || facing === 'south' ? procHalf + 0.2 : crossHalf;
+        for (const [lx0, lx1, isFrontBand] of [
+          [yardX0, Math.min(yardX1, ax0), facing === 'west'],
+          [Math.max(yardX0, ax1), yardX1, facing === 'east'],
+        ] as const) {
+          if (lx1 - lx0 >= 1.5) {
+            const gap = isFrontBand ? procHalf + 0.2 : zGapHalf;
+            addLawnPanel(lx0, yardZ0, lx1, Math.min(yardZ1, centerZ - gap));
+            addLawnPanel(lx0, Math.max(yardZ0, centerZ + gap), lx1, yardZ1);
+          }
+        }
+        // Central north & south forecourt/rear lawn bands between [ax0..ax1] (strictly outside [az0..az1])
+        const midX0 = Math.max(yardX0, ax0 + 0.25);
+        const midX1 = Math.min(yardX1, ax1 - 0.25);
+        for (const [lz0, lz1, isFrontBand] of [
+          [yardZ0, Math.min(yardZ1, az0), facing === 'north'],
+          [Math.max(yardZ0, az1), yardZ1, facing === 'south'],
+        ] as const) {
+          if (lz1 - lz0 >= 1.5 && midX1 - midX0 >= 1.5) {
+            const gap = isFrontBand ? procHalf + 0.2 : xGapHalf;
+            addLawnPanel(midX0, lz0, Math.min(midX1, centerX - gap), lz1);
+            addLawnPanel(Math.max(midX0, centerX + gap), lz0, midX1, lz1);
+          }
+        }
+
+        // Low dressed-stone plinth & wrought-iron churchyard perimeter railings (strictly >= 3.25m outside env)
+        const fenceInset = 0.78;
+        const fx0 = r.x + fenceInset;
+        const fx1 = r.x + r.w - fenceInset;
+        const fz0 = r.y + fenceInset;
+        const fz1 = r.y + r.h - fenceInset;
+        const addFenceRun = (ax: number, az: number, bx: number, bz: number) => {
+          const segLen = Math.hypot(bx - ax, bz - az);
+          if (segLen < 1.4) return;
+          line(10, ax, az, bx, bz, ground + 0.13, 0.22, 0.26);
+          line(11, ax, az, bx, bz, ground + 0.28, 0.28, 0.06);
+          line(3, ax, az, bx, bz, ground + 0.54, 0.06, 0.065);
+          line(3, ax, az, bx, bz, ground + 1.04, 0.06, 0.065);
+          const steps = Math.max(1, Math.round(segLen / 3.2));
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            box(3, ax + (bx - ax) * t, ground + 0.62, az + (bz - az) * t, 0.11, 1.18, 0.11);
+          }
+        };
+        const addGatePier = (px: number, pz: number) => {
+          box(10, px, ground + 0.68, pz, 0.54, 1.36, 0.54);
+          box(11, px, ground + 1.41, pz, 0.66, 0.12, 0.66);
+          box(11, px, ground + 0.12, pz, 0.64, 0.24, 0.64);
+        };
+
+        // North edge (z = fz0)
+        if (fz0 <= env.z0 - 3.6) {
+          const isFront = facing === 'north';
+          const gHalf = isFront ? procHalf + 0.35 : crossHalf + 0.25;
+          addFenceRun(fx0, fz0, Math.min(fx1, centerX - gHalf), fz0);
+          addFenceRun(Math.max(fx0, centerX + gHalf), fz0, fx1, fz0);
+          if (isFront && centerX - gHalf > fx0 + 0.8 && centerX + gHalf < fx1 - 0.8) {
+            addGatePier(centerX - gHalf, fz0);
+            addGatePier(centerX + gHalf, fz0);
+          }
+        }
+        // South edge (z = fz1)
+        if (fz1 >= env.z1 + 3.6) {
+          const isFront = facing === 'south';
+          const gHalf = isFront ? procHalf + 0.35 : crossHalf + 0.25;
+          addFenceRun(fx0, fz1, Math.min(fx1, centerX - gHalf), fz1);
+          addFenceRun(Math.max(fx0, centerX + gHalf), fz1, fx1, fz1);
+          if (isFront && centerX - gHalf > fx0 + 0.8 && centerX + gHalf < fx1 - 0.8) {
+            addGatePier(centerX - gHalf, fz1);
+            addGatePier(centerX + gHalf, fz1);
+          }
+        }
+        // West edge (x = fx0)
+        if (fx0 <= env.x0 - 3.6) {
+          const isFront = facing === 'west';
+          const gHalf = isFront ? procHalf + 0.35 : crossHalf + 0.25;
+          addFenceRun(fx0, fz0, fx0, Math.min(fz1, centerZ - gHalf));
+          addFenceRun(fx0, Math.max(fz0, centerZ + gHalf), fx0, fz1);
+          if (isFront && centerZ - gHalf > fz0 + 0.8 && centerZ + gHalf < fz1 - 0.8) {
+            addGatePier(fx0, centerZ - gHalf);
+            addGatePier(fx0, centerZ + gHalf);
+          }
+        }
+        // East edge (x = fx1)
+        if (fx1 >= env.x1 + 3.6) {
+          const isFront = facing === 'east';
+          const gHalf = isFront ? procHalf + 0.35 : crossHalf + 0.25;
+          addFenceRun(fx1, fz0, fx1, Math.min(fz1, centerZ - gHalf));
+          addFenceRun(fx1, Math.max(fz0, centerZ + gHalf), fx1, fz1);
+          if (isFront && centerZ - gHalf > fz0 + 0.8 && centerZ + gHalf < fz1 - 0.8) {
+            addGatePier(fx1, centerZ - gHalf);
+            addGatePier(fx1, centerZ + gHalf);
+          }
+        }
+
+        // Symmetrical perimeter churchyard shade trees strictly >= 3.9m clear of church walls
+        const treeClear = 3.95;
+        const clearOfChurch = (tx: number, tz: number) => {
+          const cxOut = Math.max(env.x0 - tx, tx - env.x1);
+          const czOut = Math.max(env.z0 - tz, tz - env.z1);
+          return Math.max(cxOut, czOut) >= treeClear && clearOfBuildings(tx, tz);
+        };
+        const candidateTrees: [number, number][] = [];
+        for (const panel of lawnPanels) {
+          if (panel.x1 - panel.x0 < 2.2 || panel.z1 - panel.z0 < 2.2) continue;
+          const tx = panel.x0 + (panel.x1 - panel.x0) * (panel.x0 < centerX ? 0.34 : 0.66);
+          const tz = panel.z0 + (panel.z1 - panel.z0) * (panel.z0 < centerZ ? 0.34 : 0.66);
+          if (clearOfChurch(tx, tz)) candidateTrees.push([tx, tz]);
+        }
+        for (const [idx, [tx, tz]] of candidateTrees.slice(0, 6).entries()) {
+          const height = 4.9 + r01(b.id, idx + 133) * 1.8;
+          this.trees.push({
+            kind: TREE_KINDS[(b.id + idx) % TREE_KINDS.length],
+            x: tx,
+            y: ground,
+            z: tz,
+            height: height + 2.2,
+            angle: r01(b.id, idx + 173) * Math.PI * 2,
+          });
+          if (!detailedTrees) {
+            add(new THREE.CylinderGeometry(0.12, 0.22, height, 6), 4, tx, ground + height / 2, tz);
+            for (let j = 0; j < 5; j++) {
+              const crown = new THREE.IcosahedronGeometry(1.65 + r01(idx, j + 90) * 0.6, 2);
+              crown.scale(1, 1.25, 1);
+              add(crown, 5 + (j % 2), tx + (r01(idx, j + 12) - 0.5) * 2.2, ground + height + r01(idx, j + 20), tz + (r01(idx, j + 45) - 0.5) * 2.2);
+            }
+          }
+        }
       } else if (civic) {
         // Raised dressed-stone podium apron around the civic landmark
         const lot = w.lots[b.lotIds[0]], bounds = lot?.bounds;
         if (bounds) box(11, cx, ground + 0.02, cz, Math.min(r.w - 0.8, bounds.w + 3.2), 0.035, Math.min(r.h - 0.8, bounds.h + 3.2));
       }
 
-      const n = yard || open || hasNewspaper ? 0 : park ? Math.round((r.w + r.h) / 9) : plaza || civic ? 4 : 0;
+      const n = yard || open || hasNewspaper || churchSite ? 0 : park ? Math.round((r.w + r.h) / 9) : plaza || civic ? 4 : 0;
       for (let i = 0; i < n; i++) {
         const vertical = i % 2 === 0, side = i % 4 < 2 ? 0.07 : 0.93;
         const along = 0.08 + r01(b.id * 41 + i, 517) * 0.84;

@@ -30,6 +30,24 @@ function place(x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): THREE.Matrix4 {
   return m;
 }
 
+/** Remaps a primitive's [0..1] UVs into a guttered sub-rectangle [u0..u1] x [v0..v1] of an atlas. */
+function remapUvs(
+  geo: THREE.BufferGeometry,
+  u0: number,
+  u1: number,
+  v0: number,
+  v1: number,
+): THREE.BufferGeometry {
+  const uv = geo.getAttribute('uv');
+  if (!uv) return geo;
+  for (let i = 0; i < uv.count; i++) {
+    const u = Math.max(0, Math.min(1, uv.getX(i)));
+    const v = Math.max(0, Math.min(1, uv.getY(i)));
+    uv.setXY(i, u0 + u * (u1 - u0), v0 + v * (v1 - v0));
+  }
+  return geo;
+}
+
 /** Merge parts into one non-indexed geometry with position/normal/uv/color. */
 function merge(parts: Part[]): THREE.BufferGeometry {
   const positions: number[] = [];
@@ -238,26 +256,134 @@ export function crowdPawnGeometry(): THREE.BufferGeometry {
   ]);
 }
 
-/** A brick chimney stack; two or three sit on most roofs. */
+/** A brick chimney stack; two or three sit on most roofs. Mapped to Quadrant C of RooftopPropAtlas. */
 export function chimneyGeometry(): THREE.BufferGeometry {
   return merge([
-    { geo: new THREE.BoxGeometry(0.85, 2.4, 0.85), color: [0.38, 0.25, 0.2], matrix: place(0, 1.2, 0) },
-    { geo: new THREE.BoxGeometry(1.0, 0.16, 1.0), color: [0.3, 0.28, 0.26], matrix: place(0, 2.45, 0) },
-    { geo: new THREE.CylinderGeometry(0.13, 0.15, 0.36, 6), color: [0.16, 0.15, 0.14], matrix: place(-0.19, 2.66, 0) },
-    { geo: new THREE.CylinderGeometry(0.13, 0.15, 0.36, 6), color: [0.16, 0.15, 0.14], matrix: place(0.19, 2.66, 0) },
+    {
+      geo: remapUvs(new THREE.BoxGeometry(0.85, 2.4, 0.85), 0.015, 0.485, 0.015, 0.43),
+      color: [0.90, 0.86, 0.82],
+      matrix: place(0, 1.2, 0),
+    },
+    {
+      geo: remapUvs(new THREE.BoxGeometry(1.0, 0.16, 1.0), 0.515, 0.735, 0.02, 0.165),
+      color: [0.80, 0.78, 0.75],
+      matrix: place(0, 2.45, 0),
+    },
+    {
+      geo: remapUvs(new THREE.CylinderGeometry(0.13, 0.15, 0.36, 6), 0.02, 0.48, 0.44, 0.495),
+      color: [0.84, 0.76, 0.70],
+      matrix: place(-0.19, 2.66, 0),
+    },
+    {
+      geo: remapUvs(new THREE.CylinderGeometry(0.13, 0.15, 0.36, 6), 0.02, 0.48, 0.44, 0.495),
+      color: [0.84, 0.76, 0.70],
+      matrix: place(0.19, 2.66, 0),
+    },
   ]);
 }
 
-/** The stair bulkhead that gets you out onto the roof. */
+/** The stair bulkhead that gets you out onto the roof. Mapped to BulkheadTextureSet. */
 export function bulkheadGeometry(): THREE.BufferGeometry {
+  const housing = new THREE.BoxGeometry(2.6, 2.1, 2.0).toNonIndexed();
+  const hNor = housing.getAttribute('normal');
+  const hUv = housing.getAttribute('uv');
+  for (let i = 0; i < hUv.count; i++) {
+    const u = Math.max(0, Math.min(1, hUv.getX(i)));
+    const v = Math.max(0, Math.min(1, hUv.getY(i)));
+    if (hNor.getZ(i) > 0.5) {
+      // Front (+Z) wall carries the Kalamine metal access door + concrete lintel + louver vent
+      hUv.setXY(i, 0.51 + u * 0.48, 0.505 + v * 0.485);
+    } else if (Math.abs(hNor.getY(i)) > 0.5) {
+      hUv.setXY(i, 0.04 + u * 0.92, 0.04 + v * 0.42);
+    } else {
+      // Side & rear walls carry small-scale weathered common brick + tar base flashing
+      hUv.setXY(i, 0.01 + u * 0.48, 0.505 + v * 0.485);
+    }
+  }
   const prism = new THREE.CylinderGeometry(0.72, 0.72, 1, 3, 1);
   prism.rotateY(Math.PI / 6);
   prism.rotateZ(Math.PI / 2);
   prism.scale(2.9, 0.5, 1.6);
+  remapUvs(prism, 0.03, 0.97, 0.03, 0.47);
+  const doorRelief = remapUvs(new THREE.BoxGeometry(0.86, 1.44, 0.07), 0.585, 0.775, 0.515, 0.895);
   return merge([
-    { geo: new THREE.BoxGeometry(2.6, 2.1, 2.0), color: [0.46, 0.43, 0.38], matrix: place(0, 1.05, 0) },
-    { geo: prism, color: [0.3, 0.29, 0.28], matrix: place(0, 2.25, 0) },
-    { geo: new THREE.BoxGeometry(0.9, 1.4, 0.1), color: [0.22, 0.2, 0.18], matrix: place(0, 0.7, 1.01) },
+    { geo: housing, color: [0.94, 0.92, 0.90], matrix: place(0, 1.05, 0) },
+    { geo: prism, color: [0.88, 0.88, 0.88], matrix: place(0, 2.25, 0) },
+    { geo: doorRelief, color: [0.90, 0.90, 0.90], matrix: place(-0.26, 0.73, 1.01) },
+  ]);
+}
+
+/**
+ * Low-profile 1930s pitched cast-iron & chicken-wire glass rooftop skylight monitor
+ * (`1.64m x 0.32m x 1.14m`), mapped to Quadrant B of RooftopPropAtlas.
+ */
+export function skylightGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
+    k: [number, number, number],
+  ) => {
+    pos.push(...a, ...b, ...c);
+    uv.push(...ua, ...ub, ...uc);
+    col.push(...k, ...k, ...k);
+  };
+  const pushQuad = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    d: [number, number, number],
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    k: [number, number, number],
+  ) => {
+    pushTri(a, b, c, [u0, v0], [u1, v0], [u1, v1], k);
+    pushTri(a, c, d, [u0, v0], [u1, v1], [u0, v1], k);
+  };
+
+  const hx = 0.78;
+  const hz = 0.53;
+  const rx = 0.46; // hipped ridge half-length along X
+  const yBase = 0.04;
+  const yRidge = 0.25;
+  const glassTint: [number, number, number] = [0.96, 0.98, 0.98];
+
+  const FL: [number, number, number] = [-hx, yBase, hz];
+  const FR: [number, number, number] = [hx, yBase, hz];
+  const BL: [number, number, number] = [-hx, yBase, -hz];
+  const BR: [number, number, number] = [hx, yBase, -hz];
+  const RL: [number, number, number] = [-rx, yRidge, 0];
+  const RR: [number, number, number] = [rx, yRidge, 0];
+
+  // Front (+Z) and Back (-Z) pitched wire-glass slopes mapped across Quadrant B muntin bays
+  pushQuad(FL, FR, RR, RL, 0.52, 0.98, 0.53, 0.97, glassTint);
+  pushQuad(BR, BL, RL, RR, 0.52, 0.98, 0.53, 0.97, glassTint);
+  // Left (-X) and Right (+X) hipped wire-glass end triangles
+  pushTri(BL, FL, RL, [0.54, 0.53], [0.96, 0.53], [0.75, 0.97], glassTint);
+  pushTri(FR, BR, RR, [0.54, 0.53], [0.96, 0.53], [0.75, 0.97], glassTint);
+
+  const hood = new THREE.BufferGeometry();
+  hood.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  hood.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  hood.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  hood.computeVertexNormals();
+
+  const ironFrame: [number, number, number] = [0.52, 0.54, 0.54];
+  const curb = remapUvs(new THREE.BoxGeometry(1.64, 0.10, 1.14), 0.505, 0.525, 0.52, 0.98);
+  const ridgeBar = remapUvs(new THREE.BoxGeometry(0.96, 0.036, 0.06), 0.505, 0.525, 0.52, 0.98);
+  return merge([
+    { geo: curb, color: ironFrame, matrix: place(0, -0.01, 0) },
+    { geo: hood, color: glassTint },
+    { geo: ridgeBar, color: ironFrame, matrix: place(0, yRidge + 0.008, 0) },
   ]);
 }
 
@@ -429,18 +555,26 @@ export function treeGeometry(): THREE.BufferGeometry {
   return merge(parts).scale(TREE_SCALE, TREE_SCALE, TREE_SCALE);
 }
 
-/** A rooftop water tank on a timber frame. */
+/** A rooftop water tank on a timber/steel frame. Mapped to Quadrant A of RooftopPropAtlas. */
 export function waterTankGeometry(): THREE.BufferGeometry {
-  const timber: [number, number, number] = [0.36, 0.27, 0.19];
+  const trestleSteel: [number, number, number] = [0.66, 0.68, 0.70];
   const parts: Part[] = [
-    { geo: new THREE.CylinderGeometry(1.35, 1.35, 2.6, 10), color: [0.42, 0.32, 0.23], matrix: place(0, 3.5, 0) },
-    { geo: new THREE.ConeGeometry(1.5, 0.85, 10), color: [0.3, 0.24, 0.18], matrix: place(0, 5.2, 0) },
+    {
+      geo: remapUvs(new THREE.CylinderGeometry(1.35, 1.35, 2.6, 12), 0.01, 0.49, 0.585, 0.908),
+      color: [0.88, 0.84, 0.80],
+      matrix: place(0, 3.5, 0),
+    },
+    {
+      geo: remapUvs(new THREE.ConeGeometry(1.5, 0.85, 12), 0.015, 0.485, 0.92, 0.992),
+      color: [0.78, 0.75, 0.71],
+      matrix: place(0, 5.2, 0),
+    },
   ];
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       parts.push({
-        geo: new THREE.BoxGeometry(0.2, 2.2, 0.2),
-        color: timber,
+        geo: remapUvs(new THREE.BoxGeometry(0.2, 2.2, 0.2), 0.02, 0.48, 0.505, 0.575),
+        color: trestleSteel,
         matrix: place(sx * 1.0, 1.1, sz * 1.0),
       });
     }
@@ -509,17 +643,22 @@ export function fireEscapeGeometry(): THREE.BufferGeometry {
 export function sawtoothGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
-  const slate: [number, number, number] = [0.3, 0.29, 0.28];
-  const glass: [number, number, number] = [0.46, 0.55, 0.6];
-  const under: [number, number, number] = [0.16, 0.16, 0.15];
+  const uv: number[] = [];
+  const slate: [number, number, number] = [0.74, 0.75, 0.77];
+  const glass: [number, number, number] = [0.94, 0.97, 0.97];
+  const under: [number, number, number] = [0.56, 0.55, 0.53];
 
   const tri = (
     a: [number, number, number],
     b: [number, number, number],
     c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
     k: [number, number, number],
   ) => {
     for (const v of [a, b, c]) pos.push(v[0], v[1], v[2]);
+    uv.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
     for (let i = 0; i < 3; i++) col.push(k[0], k[1], k[2]);
   };
   const quad = (
@@ -527,10 +666,14 @@ export function sawtoothGeometry(): THREE.BufferGeometry {
     b: [number, number, number],
     c: [number, number, number],
     d: [number, number, number],
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
     k: [number, number, number],
   ) => {
-    tri(a, b, c, k);
-    tri(a, c, d, k);
+    tri(a, b, c, [u0, v0], [u0, v1], [u1, v1], k);
+    tri(a, c, d, [u0, v0], [u1, v1], [u1, v0], k);
   };
 
   const x0 = -0.5;
@@ -543,16 +686,16 @@ export function sawtoothGeometry(): THREE.BufferGeometry {
   const C0: [number, number, number] = [x0, 1, 0.5];
   const C1: [number, number, number] = [x1, 1, 0.5];
 
-  quad(A0, C0, C1, A1, slate); // sloping slate, facing up and -Z
-  quad(B1, C1, C0, B0, glass); // vertical glazing, facing +Z
-  quad(A1, B1, B0, A0, under); // deck, facing down
-  tri(A0, B0, C0, under); // end caps, facing out
-  tri(A1, C1, B1, under);
+  quad(A0, C0, C1, A1, 0.515, 0.735, 0.19, 0.485, slate); // sloping slate -> Quadrant D slate shingles
+  quad(B1, C1, C0, B0, 0.52, 0.98, 0.53, 0.97, glass); // vertical north-light glazing -> Quadrant B wire-glass
+  quad(A1, B1, B0, A0, 0.515, 0.735, 0.02, 0.165, under); // deck -> Quadrant D stone/trim
+  tri(A0, B0, C0, [0.52, 0.02], [0.73, 0.02], [0.73, 0.165], under); // end caps
+  tri(A1, C1, B1, [0.52, 0.02], [0.73, 0.165], [0.73, 0.02], under);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.computeVertexNormals();
   return geo;
 }
@@ -586,24 +729,40 @@ export function pedimentGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-/** Compact roof-mounted belfry with real openings, a slate spire and cross.
- * A seated base intersects the nave roof; no tall invisible tower is buried in it. */
+/** Neo-Gothic stone belfry with real 4-sided openings, corner pinnacles, octagonal slate spire, and copper-collared cross.
+ * Preserves BELFRY dimensions (height = 9.23, width < 3.1), < 220 triangles, and ORNAMENT_PALETTE vertex colours. */
 export function spireGeometry(): THREE.BufferGeometry {
   const stone = ornamentRgb(ORNAMENT_PALETTE.stone), trim = ornamentRgb(ORNAMENT_PALETTE.trim);
   const slate = ornamentRgb(ORNAMENT_PALETTE.slate), metal = ornamentRgb(ORNAMENT_PALETTE.metal);
+  const copper = ornamentRgb(ORNAMENT_PALETTE.copper);
+  const stoneUv = (g: THREE.BufferGeometry) => remapUvs(g, 0.515, 0.735, 0.015, 0.17);
+  const slateUv = (g: THREE.BufferGeometry) => remapUvs(g, 0.515, 0.735, 0.19, 0.485);
+  const copperUv = (g: THREE.BufferGeometry) => remapUvs(g, 0.765, 0.985, 0.04, 0.48);
+
   const parts: Part[] = [
-    { geo: new THREE.BoxGeometry(2.8, 1.12, 2.8), color: stone, matrix: place(0, .56, 0) },
-    { geo: new THREE.BoxGeometry(2.96, .12, 2.96), color: trim, matrix: place(0, 1.10, 0) },
+    { geo: stoneUv(new THREE.BoxGeometry(2.8, 1.12, 2.8)), color: stone, matrix: place(0, 0.56, 0) },
+    { geo: stoneUv(new THREE.BoxGeometry(2.96, 0.12, 2.96)), color: trim, matrix: place(0, 1.10, 0) },
   ];
-  // Four stone corner piers leave front, rear and side belfry openings clear.
-  for (const x of [-1.12, 1.12]) for (const z of [-1.12, 1.12])
-    parts.push({ geo: new THREE.BoxGeometry(.38, 1.22, .38), color: stone, matrix: place(x, 1.77, z) });
+  // Four stone corner piers leave front, rear and side belfry openings clear at y = 1.77.
+  for (const x of [-1.12, 1.12]) {
+    for (const z of [-1.12, 1.12]) {
+      parts.push({ geo: stoneUv(new THREE.BoxGeometry(0.40, 1.22, 0.40)), color: stone, matrix: place(x, 1.77, z) });
+      // Pointed Neo-Gothic stone corner pinnacles above the upper cornice
+      parts.push({ geo: stoneUv(new THREE.ConeGeometry(0.21, 0.56, 4)), color: trim, matrix: place(x * 1.035, 2.93, z * 1.035, 0, Math.PI / 4, 0) });
+    }
+  }
   parts.push(
-    { geo: new THREE.BoxGeometry(2.96, .14, 2.96), color: trim, matrix: place(0, 2.45, 0) },
-    { geo: new THREE.ConeGeometry(.46, .62, 10), color: ornamentRgb(ORNAMENT_PALETTE.shadow), matrix: place(0, 2.0, 0) },
-    { geo: new THREE.ConeGeometry(2.18, 6.0, 4), color: slate, matrix: place(0, 5.45, 0, 0, Math.PI / 4, 0) },
-    { geo: new THREE.BoxGeometry(.12, .86, .12), color: metal, matrix: place(0, 8.8, 0) },
-    { geo: new THREE.BoxGeometry(.60, .12, .12), color: metal, matrix: place(0, 9.0, 0) },
+    // Stone lancet architrave frieze + upper projecting cornice above openingTop (2.38)
+    { geo: stoneUv(new THREE.BoxGeometry(2.74, 0.14, 2.74)), color: stone, matrix: place(0, 2.45, 0) },
+    { geo: stoneUv(new THREE.BoxGeometry(2.98, 0.14, 2.98)), color: trim, matrix: place(0, 2.58, 0) },
+    // Suspended cast bronze church bell
+    { geo: copperUv(new THREE.ConeGeometry(0.44, 0.60, 8)), color: ornamentRgb(ORNAMENT_PALETTE.shadow), matrix: place(0, 2.00, 0) },
+    // Crisp octagonal dark-slate steeple spire (y = 2.63..8.49)
+    { geo: slateUv(new THREE.ConeGeometry(1.46, 5.86, 8)), color: slate, matrix: place(0, 5.56, 0, 0, Math.PI / 8, 0) },
+    // Verdigris copper finial collar + Latin cross topping out at BELFRY.height = 9.23
+    { geo: copperUv(new THREE.BoxGeometry(0.22, 0.18, 0.22)), color: copper, matrix: place(0, 8.44, 0) },
+    { geo: copperUv(new THREE.BoxGeometry(0.12, 0.86, 0.12)), color: metal, matrix: place(0, 8.80, 0) },
+    { geo: copperUv(new THREE.BoxGeometry(0.60, 0.12, 0.12)), color: metal, matrix: place(0, 9.00, 0) },
   );
   const result = merge(parts);
   result.name = 'roof-mounted-belfry-and-spire';
@@ -612,18 +771,18 @@ export function spireGeometry(): THREE.BufferGeometry {
 }
 
 /** Shallow civic dome: low drum, flattened hemisphere, compact lantern/finial.
- * Geometry proportions and instance scale are independent of body height. */
+ * Mapped to Quadrant D ashlar stone & standing-seam verdigris copper of RooftopPropAtlas. */
 export function domeGeometry(): THREE.BufferGeometry {
   const stone = ornamentRgb(ORNAMENT_PALETTE.stone), trim = ornamentRgb(ORNAMENT_PALETTE.trim);
   const copper = ornamentRgb(ORNAMENT_PALETTE.copper);
-  const dome = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-  dome.scale(1, .72, 1);
+  const dome = remapUvs(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0.76, 0.985, 0.04, 0.48);
+  dome.scale(1, 0.72, 1);
   const result = merge([
-    { geo: new THREE.CylinderGeometry(1.03, 1.08, .32, 16), color: stone, matrix: place(0, .16, 0) },
-    { geo: dome, color: copper, matrix: place(0, .30, 0) },
-    { geo: new THREE.CylinderGeometry(.14, .19, .32, 10), color: trim, matrix: place(0, 1.16, 0) },
-    { geo: new THREE.ConeGeometry(.20, .25, 10), color: copper, matrix: place(0, 1.43, 0) },
-    { geo: new THREE.BoxGeometry(.07, .35, .07), color: ornamentRgb(ORNAMENT_PALETTE.metal), matrix: place(0, 1.68, 0) },
+    { geo: remapUvs(new THREE.CylinderGeometry(1.03, 1.08, 0.32, 16), 0.515, 0.735, 0.015, 0.17), color: stone, matrix: place(0, 0.16, 0) },
+    { geo: dome, color: copper, matrix: place(0, 0.30, 0) },
+    { geo: remapUvs(new THREE.CylinderGeometry(0.14, 0.19, 0.32, 10), 0.515, 0.735, 0.015, 0.17), color: trim, matrix: place(0, 1.16, 0) },
+    { geo: remapUvs(new THREE.ConeGeometry(0.20, 0.25, 10), 0.76, 0.985, 0.04, 0.48), color: copper, matrix: place(0, 1.43, 0) },
+    { geo: remapUvs(new THREE.BoxGeometry(0.07, 0.35, 0.07), 0.76, 0.985, 0.04, 0.48), color: ornamentRgb(ORNAMENT_PALETTE.metal), matrix: place(0, 1.68, 0) },
   ]);
   result.name = 'shallow-civic-dome';
   return result;
