@@ -234,7 +234,7 @@ describe('tram riding and the save', () => {
   it('saves and loads mid-ride and plays on exactly', () => {
     const s = scene(), { w, p } = s;
     tickTramRiding(w);
-    for (let i = 0; i < 30; i++) minute(w, p);
+    for (let i = 0; i < 12; i++) minute(w, p);
     expect(p.tram?.phase).toBe('boarding');
     for (const at of ['boarding', 'riding']) {
       if (at === 'riding') while (p.tram?.phase === 'boarding') minute(w, p);

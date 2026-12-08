@@ -4,7 +4,7 @@ import { r01 } from './hash';
 import { crossingBlocked, roadAheadBlocked, roadAheadRoom, type TrafficContext } from './traffic';
 import type { PathPoint, Person, Vec2, WorldState } from './types';
 import { dist } from './world';
-import { blockRect, cityBlockAt, cityStreetInset, streetRouteNodes } from './cityLayout';
+import { blockRect, cityBlockAt, cityStreetInset, hasFootway, streetRouteNodes } from './cityLayout';
 import { onRoad, vehiclePathOnRoad, vehicleRoute } from './vehicleNavigation';
 import { peopleList } from './entityLists';
 import { cancelTramTrip, planTramTrip } from './tramCommute';
@@ -198,6 +198,32 @@ function trimDoubling(from: Vec2, path: PathPoint[]): PathPoint[] {
   return path;
 }
 
+/** Whether the block bordering street segment `a -> b` on `sideSign` (-1 or +1) has a real pedestrian sidewalk. */
+function sideHasFootway(w: WorldState | undefined, a: Vec2, b: Vec2, sideSign: number): boolean {
+  if (!w?.cityLayout) return true;
+  const ax = Math.round(a.x / CELL), ay = Math.round(a.y / CELL);
+  const bx = Math.round(b.x / CELL), by = Math.round(b.y / CELL);
+  if (ax !== bx) {
+    const col = Math.min(ax, bx);
+    const blk = cityBlockAt(w, col, sideSign < 0 ? ay - 1 : ay);
+    return !!blk && hasFootway(blk);
+  }
+  if (ay !== by) {
+    const row = Math.min(ay, by);
+    const blk = cityBlockAt(w, sideSign < 0 ? ax - 1 : ax, row);
+    return !!blk && hasFootway(blk);
+  }
+  return true;
+}
+
+/** Whether intersection `node`'s `(qx, qy)` quadrant corner belongs to a block with a real sidewalk. */
+function cornerHasFootway(w: WorldState | undefined, node: Vec2, qx: number, qy: number): boolean {
+  if (!w?.cityLayout) return true;
+  const col = Math.round(node.x / CELL), row = Math.round(node.y / CELL);
+  const blk = cityBlockAt(w, qx > 0 ? col : col - 1, qy > 0 ? row : row - 1);
+  return !!blk && hasFootway(blk);
+}
+
 function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoint[] {
   // Going into or out of a building on this block: straight across the lots,
   // as a hood on business would, rather than round by the corners.
@@ -232,6 +258,15 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
   // Which of the four corners of the current intersection the walker stands on.
   let sx = Math.sign(from.x - nodes[0].x) || 1;
   let sy = Math.sign(from.y - nodes[0].y) || 1;
+  if (w?.cityLayout) {
+    const fromBlk = cityBlockAt(w, Math.floor(from.x / CELL), Math.floor(from.y / CELL));
+    const fromInOpenRoad = !!fromBlk && !hasFootway(fromBlk);
+    if (!fromInOpenRoad && !cornerHasFootway(w, nodes[0], sx, sy)) {
+      if (cornerHasFootway(w, nodes[0], -sx, sy)) sx = -sx;
+      else if (cornerHasFootway(w, nodes[0], sx, -sy)) sy = -sy;
+      else if (cornerHasFootway(w, nodes[0], -sx, -sy)) { sx = -sx; sy = -sy; }
+    }
+  }
   // Arriving at a corner, a walker stops a little short of it along the way
   // they came; a crossing then runs from wherever they stood to the far kerb,
   // and carries its own length so the kerb check knows when they have left it.
@@ -259,6 +294,11 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
     // followed by the next leg would shave through the corner building.
     if (w?.cityLayout) path.push({ x: a.x + sx * kx, y: a.y + sy * ky });
     if (dx !== 0) {
+      // Keep longitudinal walking strictly on the building sidewalk when the opposite side is an avenue or river.
+      if (!sideHasFootway(w, a, b, sy) && sideHasFootway(w, a, b, -sy)) {
+        sy = -sy;
+        corner(a, sx, sy, true);
+      }
       // Walking along a row street: leave from the corner on the far side of
       // the column street, crossing it first if need be.
       if (sx !== dx) {
@@ -266,14 +306,20 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
         corner(a, sx, sy, true);
       }
       sx = -dx;
-      corner(b, sx, sy, false);
+      const acrossOpenAvenueX = Boolean(w?.cityLayout) && !sideHasFootway(w, a, b, sy) && !sideHasFootway(w, a, b, -sy);
+      corner(b, sx, sy, acrossOpenAvenueX);
     } else if (dy !== 0) {
+      if (!sideHasFootway(w, a, b, sx) && sideHasFootway(w, a, b, -sx)) {
+        sx = -sx;
+        corner(a, sx, sy, true);
+      }
       if (sy !== dy) {
         sy = dy;
         corner(a, sx, sy, true);
       }
       sy = -dy;
-      corner(b, sx, sy, false);
+      const acrossOpenAvenueY = Boolean(w?.cityLayout) && !sideHasFootway(w, a, b, sx) && !sideHasFootway(w, a, b, -sx);
+      corner(b, sx, sy, acrossOpenAvenueY);
     }
   }
 
@@ -282,9 +328,18 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
   if (w?.cityLayout) path.push({ x: end.x + sx * kx, y: end.y + sy * ky });
   const tx = Math.sign(to.x - end.x) || sx;
   const ty = Math.sign(to.y - end.y) || sy;
+  const toBlk = w?.cityLayout ? cityBlockAt(w, Math.floor(to.x / CELL), Math.floor(to.y / CELL)) : undefined;
+  const toInOpenRoad = !!toBlk && !hasFootway(toBlk);
   const besideRow = Math.abs(to.y - end.y) <= pavement + 1.5;
   const besideCol = Math.abs(to.x - end.x) <= pavement + 1.5;
-  if (besideRow && !besideCol) {
+  let crossYFirst = besideRow && !besideCol;
+  if (!toInOpenRoad && sx !== tx && sy !== ty) {
+    const yFirstOk = cornerHasFootway(w, end, sx, ty);
+    const xFirstOk = cornerHasFootway(w, end, tx, sy);
+    if (yFirstOk && !xFirstOk) crossYFirst = true;
+    else if (xFirstOk && !yFirstOk) crossYFirst = false;
+  }
+  if (crossYFirst) {
     if (sy !== ty) {
       sy = ty;
       corner(end, sx, sy, true);

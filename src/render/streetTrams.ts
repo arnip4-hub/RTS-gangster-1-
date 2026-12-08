@@ -1,10 +1,7 @@
 import * as THREE from 'three';
-import { blockRect } from '../sim/cityLayout';
-import { CELL } from '../sim/constants';
 import { cityTramLines, tramsAt, TRAM_LENGTH } from '../sim/trams';
 import type { WorldState } from '../sim/types';
 import type { TramAudioSource } from './cityAudio';
-import { KERB_H, paveWidth } from './util';
 import { useDetailedModels } from './characterPresentation';
 import { loadTramModel, type TramModel } from './sculptTram';
 
@@ -86,24 +83,9 @@ export class StreetTrams {
     this.update(this.minute);
   }
 
-  /** Height of the track bed under a point: the median's top in the original city, the road elsewhere. */
-  private base(x: number, y: number, alongX: boolean): number {
-    const w = this.w;
-    if (!w.cityLayout?.original) return 0;
-    const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
-    const level = (bx: number, by: number) => {
-      const b = bx >= 0 && by >= 0 && bx < w.gridW && by < w.gridH ? w.blocks[by * w.gridW + bx] : undefined;
-      if (!b) return null;
-      return b.layout?.use === 'avenue' && b.original?.content !== 37 ? KERB_H : 0;
-    };
-    const here = level(gx, gy) ?? 0;
-    const b = w.blocks[Math.min(w.gridH - 1, Math.max(0, gy)) * w.gridW + Math.min(w.gridW - 1, Math.max(0, gx))];
-    const r = blockRect(b), half = (alongX ? r.w : r.h) / 2 + paveWidth(w), gap = Math.max(.01, CELL / 2 - half);
-    const local = alongX ? x - gx * CELL : y - gy * CELL;
-    const step = (dx: number, dy: number) => level(gx + dx, gy + dy) ?? here;
-    if (local < gap) return THREE.MathUtils.lerp(alongX ? step(-1, 0) : step(0, -1), here, (local + gap) / (2 * gap));
-    if (local > CELL - gap) return THREE.MathUtils.lerp(here, alongX ? step(1, 0) : step(0, 1), (local - CELL + gap) / (2 * gap));
-    return here;
+  /** Flush 1930s street-running streetcar trackbed sits directly at street grade (y = 0). */
+  private base(_x: number, _y: number, _alongX: boolean): number {
+    return 0;
   }
 
   /** Place every tram at a moment of the working week (minutes, fractional). */

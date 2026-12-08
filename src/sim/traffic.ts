@@ -215,6 +215,62 @@ function carSpecs(w: WorldState): { specs: CarSpec[]; drives: (Drive | null)[] }
   return out;
 }
 
+const aveGridCache = new WeakMap<WorldState, Uint8Array>();
+function flushAvenueMask(w: WorldState): Uint8Array | null {
+  if (!w.cityLayout) return null;
+  let mask = aveGridCache.get(w);
+  if (mask) return mask;
+  const W = w.gridW, H = w.gridH;
+  mask = new Uint8Array(W * H);
+  for (let gy = 0; gy < H; gy++) {
+    for (let gx = 0; gx < W; gx++) {
+      const b = cityBlockAt(w, gx, gy);
+      if (b && b.layout?.use === 'avenue' && b.original?.content !== OC.BRIDGE) mask[gy * W + gx] = 1;
+    }
+  }
+  aveGridCache.set(w, mask);
+  return mask;
+}
+
+/**
+ * If street segment `nodeA -> nodeA + step(d)` borders a flush (non-bridge) avenue block,
+ * returns `+1` when the avenue lies on the `+Y` (for horizontal) or `+X` (for vertical) side,
+ * `-1` when it lies on the `-Y` or `-X` side, or `0` on ordinary streets and river bridges.
+ */
+function avenueFlankSide(w: WorldState, nodeA: number, d: number): -1 | 0 | 1 {
+  const mask = flushAvenueMask(w);
+  if (!mask) return 0;
+  const W = w.gridW, H = w.gridH, width = W + 1;
+  const nx = nodeA % width, ny = Math.floor(nodeA / width);
+  const nxB = nx + HX[d], nyB = ny + HY[d];
+  if ((d & 1) === 0) {
+    const col = nx < nxB ? nx : nxB;
+    if (col < 0 || col >= W) return 0;
+    if (ny >= 0 && ny < H && mask[ny * W + col]) return 1;
+    if (ny > 0 && ny - 1 < H && mask[(ny - 1) * W + col]) return -1;
+    return 0;
+  }
+  const row = ny < nyB ? ny : nyB;
+  if (row < 0 || row >= H) return 0;
+  if (nx >= 0 && nx < W && mask[row * W + nx]) return 1;
+  if (nx > 0 && nx - 1 < W && mask[row * W + nx - 1]) return -1;
+  return 0;
+}
+
+/**
+ * Extra lateral shift into a flush avenue (beyond standard `laneX(d)` / `laneY(d)`) for multi-lane boulevard tiers:
+ * - `tier === 0`: `0` (stays in outer kerbside lane `±1.95m`)
+ * - `tier === 1`: mid-avenue boulevard lane (`±9.8m` / `±6.0m` from `line * CELL`)
+ * - `tier === 2`: inner tram-side lane (`±16.8m` / `±13.4m` from `line * CELL`, `< CELL/2` and `>= 6.3m` clear of `TRAM_TRACK`).
+ */
+function avenueExtraShift(d: number, aveSide: -1 | 0 | 1, tier: number): number {
+  if (aveSide === 0 || tier <= 0) return 0;
+  const base = (d & 1) === 0 ? laneY(d) : laneX(d);
+  const primaryHalf = Math.sign(base) !== aveSide;
+  const target = aveSide * (primaryHalf ? (tier === 1 ? 9.8 : 16.8) : (tier === 1 ? 6.0 : 13.4));
+  return target - base;
+}
+
 function startDrive(w: WorldState, spec: CarSpec): Drive {
   const g = streetGraph(w), p = g.points[spec.node], d = spec.dir;
   const along = spec.phase * CELL;
@@ -451,10 +507,33 @@ export function carsAt(w: WorldState, time: number): Car[] {
     let lo = 0, hi = drive.at.length - 1;
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (drive.at[mid] <= distance) lo = mid; else hi = mid; }
     const span = drive.at[hi] - drive.at[lo], f = span > 0 ? Math.min(1, (distance - drive.at[lo]) / span) : 0;
-    const x = drive.x[lo] + (drive.x[hi] - drive.x[lo]) * f, y = drive.y[lo] + (drive.y[hi] - drive.y[lo]) * f;
+    let x = drive.x[lo] + (drive.x[hi] - drive.x[lo]) * f, y = drive.y[lo] + (drive.y[hi] - drive.y[lo]) * f;
     const head = drive.head[hi], axisX = (head & 1) === 0, dir: 1 | -1 = head < 2 ? 1 : -1;
     const j = drive.junction[hi], jp = j >= 0 ? g.points[j] : null;
     const exit = drive.head[hi + 1] ?? head;
+    const tier = k % 3;
+    if (tier > 0 && j >= 0 && span > 8 && w.cityLayout) {
+      const width = w.gridW + 1;
+      const segStartNode = j - HY[head] * width - HX[head];
+      const curAve = avenueFlankSide(w, segStartNode, head);
+      if (curAve !== 0) {
+        const nextAve = exit === head ? avenueFlankSide(w, j, exit) : 0;
+        const prevHead = drive.head[lo] ?? head;
+        const prevJ = drive.junction[lo];
+        const prevAve = prevHead === head
+          ? (prevJ >= 0 ? avenueFlankSide(w, prevJ - HY[prevHead] * width - HX[prevHead], prevHead) : curAve)
+          : 0;
+        const fromStart = distance - drive.at[lo];
+        const toEnd = drive.at[hi] - distance;
+        const bIn = prevAve === curAve ? 1 : Math.min(1, Math.max(0, (fromStart - 1.5) / 10.5));
+        const bOut = nextAve === curAve ? 1 : Math.min(1, Math.max(0, (toEnd - 1.5) / 10.5));
+        const b = Math.min(bIn, bOut);
+        const smooth = b * b * (3 - 2 * b);
+        const shift = avenueExtraShift(head, curAve, tier) * smooth;
+        if (axisX) y += shift;
+        else x += shift;
+      }
+    }
     cars.push({
       axisX, line: Math.round((axisX ? y : x) / CELL), dir, truck, speed: ambientSpeed, s: axisX ? x : y, x, y, color, halted,
       waited: st.waited[k],
@@ -629,8 +708,10 @@ export function tickTraffic(w: WorldState): void {
       const o = cars[m];
       if (busy(o.x, o.y)) held = true;
       else if (o.axisX === exitAxisX && o.line === exitLine && o.dir === exitDir) {
-        const along = (o.s - (exitAxisX ? j.x : j.y)) * exitDir;
-        if (along > 0 && along < FOLLOW_GAP + c.speed) held = true;
+        if (Math.abs(exitAxisX ? o.y - (j.y + laneY(j.exit)) : o.x - (j.x + laneX(j.exit))) < BODY_IN_LANE) {
+          const along = (o.s - (exitAxisX ? j.x : j.y)) * exitDir;
+          if (along > 0 && along < FOLLOW_GAP + c.speed) held = true;
+        }
       }
     }
     if (held) st.halted[k] = true;
@@ -651,6 +732,7 @@ export function tickTraffic(w: WorldState): void {
         const c = cars[f];
         for (const l of lane) {
           if (l === f || !st.halted[l]) continue;
+          if (Math.abs(c.axisX ? cars[l].y - c.y : cars[l].x - c.x) >= BODY_IN_LANE) continue;
           const gap = (cars[l].s - c.s) * c.dir;
           if (gap > 0 && gap < c.speed + FOLLOW_GAP) { st.halted[f] = true; changed = true; break; }
         }
@@ -849,4 +931,4 @@ export function roadAheadRoom(t: TrafficContext, at: Vec2, next: Vec2, self?: ob
   }
   return Math.max(0, room);
 }
-import { streetGraph } from './cityLayout';
+import { cityBlockAt, streetGraph } from './cityLayout';

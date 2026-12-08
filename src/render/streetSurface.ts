@@ -1,12 +1,75 @@
-import { blockRect, cityBlockAt } from '../sim/cityLayout';
-import { BLOCK_SIZE, CELL } from '../sim/constants';
-import type { ID, WorldState } from '../sim/types';
+import { blockRect, cityBlockAt, cityStreetInset } from '../sim/cityLayout';
+import { BLOCK_SIZE, CELL, LANE_OFFSET, STREET_WIDTH } from '../sim/constants';
+import type { Block, ID, WorldState } from '../sim/types';
 import { riverBank, riverCrossing } from './riverBanks';
 import { KERB_H, PAVE_W, paveWidth, smoothstep } from './util';
 
 const SLAB_HALF = BLOCK_SIZE / 2 + PAVE_W;
 
 const bankCache = new WeakMap<WorldState, Map<ID, { x: number; y: number; w: number; h: number }[]>>();
+
+/** True for non-bridge avenue blocks (contents 34, 35, 36, 41) that run 100% flush at street grade y = 0. */
+export function isFlushAvenueBlock(b: Block | null | undefined): boolean {
+  return !!b && b.layout?.use === 'avenue' && !riverCrossing(b);
+}
+
+/** Extra outer-sidewalk width on building/park/civic sides directly facing a flush avenue, stopping >= 1.2m clear of LANE_OFFSET. */
+export function avenueSidewalkExtra(w: WorldState): number {
+  if (!w.cityLayout) return 0;
+  const pave = paveWidth(w);
+  const kerbFromLine = STREET_WIDTH / 2 + cityStreetInset(w) - pave;
+  return Math.min(1.1, Math.max(0, kerbFromLine - (LANE_OFFSET + 1.2)));
+}
+
+export interface BlockSidewalkBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cz: number;
+  westPad: number;
+  eastPad: number;
+  northPad: number;
+  southPad: number;
+}
+
+/** Full raised sidewalk slab rectangle around a non-avenue, non-water block, broadening ONLY avenue-facing edges. */
+export function blockSidewalkBounds(w: WorldState, b: Block): BlockSidewalkBounds {
+  const r = blockRect(b);
+  const pave = paveWidth(w);
+  const extra = avenueSidewalkExtra(w);
+  let westPad = 0, eastPad = 0, northPad = 0, southPad = 0;
+  if (extra > 0 && w.cityLayout && b.layout?.use !== 'avenue' && b.layout?.use !== 'water') {
+    const spanX = b.layout?.spanX ?? 1;
+    const spanY = b.layout?.spanY ?? 1;
+    if (b.gx > 0) {
+      let ok = true;
+      for (let y = b.gy; y < b.gy + spanY; y++) if (!isFlushAvenueBlock(cityBlockAt(w, b.gx - 1, y))) { ok = false; break; }
+      if (ok) westPad = extra;
+    }
+    if (b.gx + spanX < w.gridW) {
+      let ok = true;
+      for (let y = b.gy; y < b.gy + spanY; y++) if (!isFlushAvenueBlock(cityBlockAt(w, b.gx + spanX, y))) { ok = false; break; }
+      if (ok) eastPad = extra;
+    }
+    if (b.gy > 0) {
+      let ok = true;
+      for (let x = b.gx; x < b.gx + spanX; x++) if (!isFlushAvenueBlock(cityBlockAt(w, x, b.gy - 1))) { ok = false; break; }
+      if (ok) northPad = extra;
+    }
+    if (b.gy + spanY < w.gridH) {
+      let ok = true;
+      for (let x = b.gx; x < b.gx + spanX; x++) if (!isFlushAvenueBlock(cityBlockAt(w, x, b.gy + spanY))) { ok = false; break; }
+      if (ok) southPad = extra;
+    }
+  }
+  const x = r.x - pave - westPad;
+  const y = r.y - pave - northPad;
+  const bw = r.w + 2 * pave + westPad + eastPad;
+  const bh = r.h + 2 * pave + northPad + southPad;
+  return { x, y, w: bw, h: bh, cx: x + bw / 2, cz: y + bh / 2, westPad, eastPad, northPad, southPad };
+}
 
 /** Pavement height with a short visual step at the kerb; movement/collision remain in simulation metres. */
 export function streetSurfaceHeight(w: WorldState, x: number, z: number): number {
@@ -24,9 +87,9 @@ export function streetSurfaceHeight(w: WorldState, x: number, z: number): number
       }
       return 0;
     }
-    if (!b) return 0;
-    const r = blockRect(b), pave = paveWidth(w);
-    const inside = Math.min(x - r.x + pave, r.x + r.w + pave - x, z - r.y + pave, r.y + r.h + pave - z);
+    if (!b || b.layout?.use === 'avenue') return 0;
+    const sb = blockSidewalkBounds(w, b);
+    const inside = Math.min(x - sb.x, sb.x + sb.w - x, z - sb.y, sb.y + sb.h - z);
     return KERB_H * smoothstep(-.16, .16, inside);
   }
   const lx = ((x % CELL) + CELL) % CELL - CELL / 2;

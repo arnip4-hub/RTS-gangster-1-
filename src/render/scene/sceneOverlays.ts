@@ -9,6 +9,7 @@ import { dayPhase, LOT_SIZE } from '../../sim/world';
 import { BuildingOutline } from '../buildingOutline';
 import { InstancePool } from '../pool';
 import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from '../roadSurface';
+import { blockSidewalkBounds } from '../streetSurface';
 import { drawTerritoryOutline } from '../territoryOutline';
 import { clamp, KERB_H, lerp, paveWidth, r01, rint, smoothstep } from '../util';
 import {
@@ -203,19 +204,19 @@ export function drawSceneGroundBase(host: GroundOverlayHost, ctx: CanvasRenderin
 
   for (const blk of activeBlocks(w)) {
     if (avenueRoadway(blk) || blk.layout?.use === 'water' || blk.layout?.use === 'avenue') continue;
-    const rect = blockRect(blk);
+    const sb = blockSidewalkBounds(w, blk);
     const pave = paveWidth(w);
     const inset = pave * 0.15;
-    const ox = (rect.x - pave + inset) * sx, oy = (rect.y - pave + inset) * sy;
+    const ox = (sb.x + inset) * sx, oy = (sb.y + inset) * sy;
     ctx.fillStyle = '#26262a';
     roundedCanvasRect(
       ctx,
       ox,
       oy,
-      (rect.w + 2 * pave - 2 * inset) * sx,
-      (rect.h + 2 * pave - 2 * inset) * sy,
-      Math.max(0.2, KERB_CORNER_RADIUS * (rect.w + 2 * pave) / (SLAB_HALF * 2) - inset) * sx,
-      Math.max(0.2, KERB_CORNER_RADIUS * (rect.h + 2 * pave) / (SLAB_HALF * 2) - inset) * sy,
+      (sb.w - 2 * inset) * sx,
+      (sb.h - 2 * inset) * sy,
+      Math.max(0.2, KERB_CORNER_RADIUS * sb.w / (SLAB_HALF * 2) - inset) * sx,
+      Math.max(0.2, KERB_CORNER_RADIUS * sb.h / (SLAB_HALF * 2) - inset) * sy,
     );
   }
 
@@ -272,15 +273,15 @@ export function drawSceneGround(host: GroundOverlayHost): void {
     for (const blk of activeBlocks(w)) {
       const colors = host.blockOwners(blk.id).map(id => GANG_COLORS[w.gangs[id].color].hex);
       if (!colors.length) continue;
-      const rect = blockRect(blk), pave = paveWidth(w);
+      const sb = blockSidewalkBounds(w, blk);
       for (const [inset, inner] of [[0.3, false], [0.75, true]] as [number, boolean][]) {
         territory.push({
-          x: rect.x + rect.w / 2,
-          z: rect.y + rect.h / 2,
-          halfW: rect.w / 2 + pave - inset,
-          halfD: rect.h / 2 + pave - inset,
-          radiusX: Math.max(0.3, KERB_CORNER_RADIUS * (rect.w + 2 * pave) / (SLAB_HALF * 2) - inset),
-          radiusZ: Math.max(0.3, KERB_CORNER_RADIUS * (rect.h + 2 * pave) / (SLAB_HALF * 2) - inset),
+          x: sb.cx,
+          z: sb.cz,
+          halfW: sb.w / 2 - inset,
+          halfD: sb.h / 2 - inset,
+          radiusX: Math.max(0.3, KERB_CORNER_RADIUS * sb.w / (SLAB_HALF * 2) - inset),
+          radiusZ: Math.max(0.3, KERB_CORNER_RADIUS * sb.h / (SLAB_HALF * 2) - inset),
           colors,
           inner,
         });

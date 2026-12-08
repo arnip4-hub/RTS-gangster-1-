@@ -34,7 +34,7 @@ import {
 import { BuildingOutline } from '../buildingOutline';
 import { BuildingPickBounds } from '../buildingPickBounds';
 import { CityEffects } from '../cityEffects';
-import { AVENUE_MEDIAN, avenueAxes, CityLandscape } from '../cityLandscape';
+import { CityLandscape } from '../cityLandscape';
 import { closedFrontMaterial } from '../closedFront';
 import { cutawayRoomLayout, FURNITURE_KINDS, furnitureGeometry, kitFor, type FurnitureKind } from '../cutawayRooms';
 import { FireDamageDecor } from '../fireDamageDecor';
@@ -74,6 +74,7 @@ import { createPitchedRoofMaterials } from '../roofMaterials';
 import { rubbleGeometry, ruinRubble } from '../rubble';
 import { rubblePiles, SculptRubble, type RubblePlacement } from '../sculptRubble';
 import { SculptTrees, type TreePlacement } from '../sculptTrees';
+import { blockSidewalkBounds } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import { TextureOwner } from '../textureOwnership';
 import type { CityTextures } from '../textures';
@@ -585,8 +586,8 @@ export function buildSceneStreet(host: SceneBuildingsHost): void {
   host.scene.add(host.pavement.mesh);
 
   const ironMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.3, vertexColors: true });
-  host.lamps = new InstancePool(lampPostGeometry(), ironMat, nBlocks * 5, { castShadow: true });
-  host.lampGlow = new InstancePool(lampGlowGeometry(), host.glowMat, nBlocks * 5, {});
+  host.lamps = new InstancePool(lampPostGeometry(), ironMat, nBlocks * 6, { castShadow: true });
+  host.lampGlow = new InstancePool(lampGlowGeometry(), host.glowMat, nBlocks * 6, {});
   const propMat = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true });
   host.hydrants = new InstancePool(hydrantGeometry(), propMat, nBlocks * 4, { castShadow: true });
   host.trashCans = new InstancePool(trashCanGeometry(), propMat, nBlocks * 10, { castShadow: true });
@@ -1538,72 +1539,72 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
     const rect = blockRect(blk), cx = blk.center.x, cz = blk.center.y;
 
     if (blk.layout?.use === 'avenue') {
-      const axes = avenueAxes(blk);
-      for (const axis of axes) {
-        const alongX = axis === 'x';
-        const length = (alongX ? rect.w : rect.h) + 2 * pave;
-        host.dummy.position.set(cx, 0, cz);
-        host.dummy.rotation.set(0, 0, 0);
-        host.dummy.scale.set(
-          (alongX ? length : AVENUE_MEDIAN) / (2 * SLAB_HALF),
-          1,
-          (alongX ? AVENUE_MEDIAN : length) / (2 * SLAB_HALF),
-        );
-        host.dummy.updateMatrix();
-        const shade = 0.88 + r01(blk.id, 5) * 0.2;
-        host.colorScratch.setRGB(shade, shade * 0.99, shade * 0.96);
-        host.pavement.push(host.dummy.matrix, host.colorScratch);
-        host.dummy.scale.set(1, 1, 1);
-        if (axes.length > 1) continue;
-        for (let k = 0; k < 4; k++) {
-          const along = (k & 1 ? 1 : -1) * (length / 2 - 1.5);
-          const off = (k & 2 ? 1 : -1) * (AVENUE_MEDIAN / 2 - 0.8);
-          host.dummy.position.set(alongX ? cx + along : cx + off, KERB_H, alongX ? cz + off : cz + along);
-          host.dummy.rotation.set(0, (k * Math.PI) / 2, 0);
-          host.dummy.updateMatrix();
-          host.lamps.push(host.dummy.matrix);
-          host.lampGlow.push(host.dummy.matrix);
-        }
-      }
-      host.dummy.scale.set(1, 1, 1);
+      // Flush 1930s street-running streetcar thoroughfare: ZERO raised median slabs or median lamps.
       continue;
     }
 
-    host.dummy.position.set(cx, 0, cz);
+    const sb = blockSidewalkBounds(w, blk);
+    const padForSide = (side: number) =>
+      side === 0 ? sb.southPad : side === 1 ? sb.northPad : side === 2 ? sb.eastPad : sb.westPad;
+
+    host.dummy.position.set(sb.cx, 0, sb.cz);
     host.dummy.rotation.set(0, 0, 0);
-    host.dummy.scale.set((rect.w + 2 * pave) / (2 * SLAB_HALF), 1, (rect.h + 2 * pave) / (2 * SLAB_HALF));
+    host.dummy.scale.set(sb.w / (2 * SLAB_HALF), 1, sb.h / (2 * SLAB_HALF));
     host.dummy.updateMatrix();
     const shade = 0.88 + r01(blk.id, 5) * 0.2;
     host.colorScratch.setRGB(shade, shade * 0.99, shade * 0.96);
     host.pavement.push(host.dummy.matrix, host.colorScratch);
 
     host.dummy.scale.set(1, 1, 1);
-    const corner = rect.w / 2 + pave - 1.5, cornerZ = rect.h / 2 + pave - 1.5;
+    const westLampX = sb.x + 1.5, eastLampX = sb.x + sb.w - 1.5;
+    const northLampZ = sb.y + 1.5, southLampZ = sb.y + sb.h - 1.5;
     for (let k = 0; k < 4; k++) {
-      const dx = k & 1 ? corner : -corner;
-      const dz = k & 2 ? cornerZ : -cornerZ;
-      host.dummy.position.set(cx + dx, KERB_H, cz + dz);
+      const lx = k & 1 ? eastLampX : westLampX;
+      const lz = k & 2 ? southLampZ : northLampZ;
+      host.dummy.position.set(lx, KERB_H, lz);
       host.dummy.rotation.set(0, (k * Math.PI) / 2, 0);
       host.dummy.updateMatrix();
       host.lamps.push(host.dummy.matrix);
       host.lampGlow.push(host.dummy.matrix);
     }
+
+    // Line broadened grand-avenue outer building kerbs with twin-globe 1930s boulevard streetlamps
+    for (let side = 0; side < 4; side++) {
+      const sPad = padForSide(side);
+      if (sPad <= 0) continue;
+      const span = side < 2 ? rect.w : rect.h;
+      const kerbLine = (side < 2 ? rect.h / 2 : rect.w / 2) + pave + sPad - 1.05;
+      for (const sign of [-1, 1] as const) {
+        const along = sign * Math.min(span * 0.27, Math.max(2.4, span * 0.5 - 2.6));
+        const lx = side < 2 ? cx + along : cx + (side === 2 ? kerbLine : -kerbLine);
+        const lz = side < 2 ? cz + (side === 0 ? kerbLine : -kerbLine) : cz + along;
+        host.dummy.position.set(lx, KERB_H, lz);
+        host.dummy.rotation.set(0, side < 2 ? 0 : Math.PI / 2, 0);
+        host.dummy.updateMatrix();
+        host.lamps.push(host.dummy.matrix);
+        host.lampGlow.push(host.dummy.matrix);
+      }
+    }
+
+    const corner = rect.w / 2 + pave - 1.5, cornerZ = rect.h / 2 + pave - 1.5;
     let midLampSide = -1;
     let midLampSign = 0;
     if (blk.district !== 'residential' || r01(blk.id, 18) < 0.32) {
       const lampSide = rint(blk.id, 19, 4);
-      const lampSign = r01(blk.id, 20) < 0.5 ? -1 : 1;
-      midLampSide = lampSide;
-      midLampSign = lampSign;
-      const lampSpan = lampSide < 2 ? rect.w : rect.h;
-      const lampAlong = lampSign * Math.min(BLOCK_SIZE * 0.27, Math.max(2.0, lampSpan * 0.5 - 1.8));
-      const lx = lampSide < 2 ? cx + lampAlong : cx + (lampSide === 2 ? corner : -corner);
-      const lz = lampSide < 2 ? cz + (lampSide === 0 ? cornerZ : -cornerZ) : cz + lampAlong;
-      host.dummy.position.set(lx, KERB_H, lz);
-      host.dummy.rotation.set(0, lampSide * Math.PI / 2, 0);
-      host.dummy.updateMatrix();
-      host.lamps.push(host.dummy.matrix);
-      host.lampGlow.push(host.dummy.matrix);
+      if (padForSide(lampSide) <= 0) {
+        const lampSign = r01(blk.id, 20) < 0.5 ? -1 : 1;
+        midLampSide = lampSide;
+        midLampSign = lampSign;
+        const lampSpan = lampSide < 2 ? rect.w : rect.h;
+        const lampAlong = lampSign * Math.min(BLOCK_SIZE * 0.27, Math.max(2.0, lampSpan * 0.5 - 1.8));
+        const lx = lampSide < 2 ? cx + lampAlong : cx + (lampSide === 2 ? corner : -corner);
+        const lz = lampSide < 2 ? cz + (lampSide === 0 ? cornerZ : -cornerZ) : cz + lampAlong;
+        host.dummy.position.set(lx, KERB_H, lz);
+        host.dummy.rotation.set(0, lampSide * Math.PI / 2, 0);
+        host.dummy.updateMatrix();
+        host.lamps.push(host.dummy.matrix);
+        host.lampGlow.push(host.dummy.matrix);
+      }
     }
 
     const baseHydrantSide = rint(blk.id, 21, 4);
@@ -1611,10 +1612,11 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
       const side = hIdx === 0 ? baseHydrantSide : (baseHydrantSide ^ 1);
       const spanAlong = side < 2 ? rect.w : rect.h;
       const wallHalf = side < 2 ? rect.h / 2 : rect.w / 2;
-      const kerbHydrant = wallHalf + pave - 0.52;
+      const kerbHydrant = wallHalf + pave + padForSide(side) - 0.52;
       let alongSign = r01(blk.id, 22 + hIdx * 3) < 0.5 ? -1 : 1;
       if (side === midLampSide && alongSign === midLampSign) alongSign = -alongSign;
-      const rawAlong = spanAlong * (0.28 + r01(blk.id, 23 + hIdx * 3) * 0.10);
+      if (padForSide(side) > 0) alongSign = hIdx === 0 ? 1 : -1;
+      const rawAlong = padForSide(side) > 0 ? spanAlong * 0.14 : spanAlong * (0.28 + r01(blk.id, 23 + hIdx * 3) * 0.10);
       const along = alongSign * Math.min(rawAlong, Math.max(2.0, spanAlong * 0.5 - 1.8));
       const hx = side < 2 ? cx + along : cx + (side === 2 ? kerbHydrant : -kerbHydrant);
       const hz = side < 2 ? cz + (side === 0 ? kerbHydrant : -kerbHydrant) : cz + along;

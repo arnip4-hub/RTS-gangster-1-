@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { activeBlocks, blockRect, cityStreetInset } from '../sim/cityLayout';
-import { CELL } from '../sim/constants';
+import { activeBlocks, blockRect, cityBlockAt, cityStreetInset, hasFootway } from '../sim/cityLayout';
+import { CELL, STREET_WIDTH } from '../sim/constants';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { BLOCK_MODULE_BY_ID, modulePoint, moduleRect } from '../sim/blockModules';
-import { cityTramLines } from '../sim/trams';
+import { cityTramLines, TRAM_TRACK } from '../sim/trams';
 import type { Block, WorldState } from '../sim/types';
 import { cityZones } from '../sim/zones';
 import { ElevatedTrains } from './elevatedTrains';
@@ -12,6 +12,7 @@ import { PondWaterMaterial } from './pondWater';
 import { lotFacing, profileForLot } from './profile';
 import { riverBank, riverCrossing } from './riverBanks';
 import { TREE_KINDS, type TreePlacement } from './sculptTrees';
+import { avenueSidewalkExtra } from './streetSurface';
 import { StreetTrams } from './streetTrams';
 import { makeHeadlessCanvas } from './textures';
 import { KERB_H, paveWidth, r01 } from './util';
@@ -70,11 +71,13 @@ export class CityLandscape {
     this.group.name = 'parks-civic-grounds-and-tramways';
     if (!w.cityLayout) return;
     // 0: park lawn, 1: gravel walk, 2: pond water, 9: Belgian cobble/alley brick,
-    // 12: river, 13: elevated iron, 14: dressed civic plaza stone, 18: dark coal-cinder yard.
+    // 12: river, 13: elevated/trolley iron, 14: dressed civic plaza stone, 18: dark coal-cinder yard,
+    // 19: churchyard emerald lawn, 20: flush Belgian-block granite tramway/crosswalk setts,
+    // 21: weathered 1930s streetcar safety-zone road paint.
     const materials = [
       0x7f9067, 0xb9b29b, 0x416b69, 0x414c43, 0x695847, 0x394b35, 0x526347, 0x7e817a, 0x414c43,
       0x7c746b, 0x75695b, 0xaaa18d, 0x416b69, 0x2c302d, 0xb8b2a2, 0x594536, 0x77736a, 0x343b3b, 0x42403d,
-      0x3e5c3e,
+      0x3e5c3e, 0x6f6b66, 0xc8b88a,
     ].map((color, i) =>
       i === 2
         ? new PondWaterMaterial()
@@ -82,7 +85,7 @@ export class CityLandscape {
           ? new PondWaterMaterial(true)
           : new THREE.MeshStandardMaterial({
               color,
-              roughness: i === 13 || i === 17 ? 0.7 : i === 9 ? 0.88 : 0.93,
+              roughness: i === 13 || i === 17 ? 0.7 : i === 20 ? 0.85 : i === 9 ? 0.88 : 0.93,
               metalness: i === 7 ? 0.35 : i === 13 || i === 17 ? 0.3 : 0,
             }),
     );
@@ -174,6 +177,24 @@ export class CityLandscape {
     materials[18].map = cinderMap;
     this.textures.push(cinderMap);
 
+    // 20: Flush 1930s Belgian-block granite setts for in-street tramway trackbeds & pedestrian crosswalks
+    const graniteSettMap = createSurfaceTexture(128, (ctx) => {
+      ctx.fillStyle = '#383634';
+      ctx.fillRect(0, 0, 128, 128);
+      const sw = 16, sh = 8;
+      for (let y = 0, row = 0; y < 128; y += sh, row++) {
+        const off = (row % 2) * (sw / 2);
+        for (let x = -sw; x < 128 + sw; x += sw) {
+          const v = Math.floor(116 + r01(row * 29 + x, 1720) * 46);
+          const warm = Math.floor(r01(row * 13 + x, 1721) * 9);
+          ctx.fillStyle = `rgb(${v + warm},${v + 2},${v - 2})`;
+          ctx.fillRect(x + off + 1, y + 1, sw - 2, sh - 2);
+        }
+      }
+    });
+    materials[20].map = graniteSettMap;
+    this.textures.push(graniteSettMap);
+
     const zones = cityZones(w);
 
     // Unmoduled urban industrial, harbor, commercial & downtown blocks receive gritty Belgian cobbles or coal-cinders.
@@ -251,45 +272,200 @@ export class CityLandscape {
       const open = avenue || water;
 
       if (avenue) {
+        // 1930s Chicago / New York Flush Street-Running Streetcar Thoroughfare:
+        // ZERO raised median kerbs, ZERO grass, ZERO median trees, ZERO raised stone X-slab.
+        // Everything in the roadway sits 100% flush at street grade (y = 0.004..0.018).
         const axes = avenueAxes(b), single = axes.length === 1;
         const content = b.original?.content;
         const railX = content === 41 && w.cityLayout?.original?.railColumn != null
           ? (w.cityLayout.original.railColumn + 0.5) * CELL : null;
-        const clearOfRail = (x: number) => railX == null || Math.abs(x - railX) > 6;
-        const tramBed = cityTramLines(w).length > 0, bed = tramBed ? 5.6 : 3;
-        const stoneMedian = b.district === 'downtown' || b.district === 'commercial' || b.district === 'industrial';
-        for (const axis of axes) {
-          const alongX = axis === 'x', length = alongX ? r.w : r.h;
-          if (single) {
-            const lw = length - 1, ld = AVENUE_MEDIAN - 1.6;
-            const strip = new THREE.PlaneGeometry(alongX ? lw : ld, alongX ? ld : lw).rotateX(-Math.PI / 2);
-            const positions = strip.getAttribute('position'), uv = strip.getAttribute('uv');
-            const uvScale = stoneMedian ? 4.5 : 9;
-            for (let i = 0; i < uv.count; i++) {
-              uv.setXY(i, (positions.getX(i) + cx) / uvScale, -(positions.getZ(i) + cz) / uvScale);
-            }
-            add(strip, stoneMedian ? 14 : 0, cx, ground, cz);
+        const trackBedW = 6.8; // ±3.4m flush Belgian-block granite sett trackway around centreline
+
+        const addSettPlane = (px: number, pz: number, pw: number, pd: number, yLevel: number, angle = 0, uvScale = 2.0) => {
+          if (pw <= 0.1 || pd <= 0.1) return;
+          const g = new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2);
+          const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+          const ca = Math.cos(angle), sa = Math.sin(angle);
+          for (let i = 0; i < uv.count; i++) {
+            const lx = pos.getX(i), lz = pos.getZ(i);
+            const wx = px + lx * ca + lz * sa;
+            const wz = pz - lx * sa + lz * ca;
+            uv.setXY(i, wx / uvScale, wz / uvScale);
           }
-          if ((single || tramBed) && alongX && (railX == null || tramBed)) box(1, cx, ground + 0.012, cz, r.w - 1, 0.025, bed);
-          else if ((single || tramBed) && alongX) {
-            for (const [from, to] of [[r.x + 0.5, railX! - 6], [railX! + 6, r.x + r.w - 0.5]]) {
-              if (to - from > 1) box(1, (from + to) / 2, ground + 0.012, cz, to - from, 0.025, bed);
+          add(g, 20, px, yLevel, pz, angle);
+        };
+
+        if (!single) {
+          // Avenue-avenue crossing (content === 36): flush 7.2m x 7.2m granite-cobble junction square + inner diamond
+          const sq = 7.2;
+          addSettPlane(cx, cz, sq, sq, 0.0052);
+          addSettPlane(cx, cz, 5.0, 5.0, 0.0058, Math.PI / 4);
+          const armLen = (CELL - sq) / 2;
+          const armOff = sq / 2 + armLen / 2;
+          addSettPlane(cx - armOff, cz, armLen, trackBedW, 0.0048);
+          addSettPlane(cx + armOff, cz, armLen, trackBedW, 0.0048);
+          addSettPlane(cx, cz - armOff, trackBedW, armLen, 0.0048);
+          addSettPlane(cx, cz + armOff, trackBedW, armLen, 0.0048);
+        } else {
+          const alongX = axes[0] === 'x';
+          addSettPlane(cx, cz, alongX ? CELL : trackBedW, alongX ? trackBedW : CELL, 0.0048);
+
+          // Flush painted & studded 1930s "Streetcar Safety Boarding Zones" near block ends (±(TRAM_TRACK + 1.6))
+          const zoneLen = 10.2;
+          const zoneW = 1.32;
+          const zoneOff = TRAM_TRACK + 1.6; // 3.15m from avenue centreline, matching boardPos
+          for (const side of [-1, 1] as const) {
+            // Right-hand boarding stop approach before the intersection for each travel direction
+            const travelDir = alongX ? side : -side;
+            const zoneCenterAlong = travelDir * (CELL / 2 - 13.0);
+            const zx = alongX ? cx + zoneCenterAlong : cx + side * zoneOff;
+            const zz = alongX ? cz + side * zoneOff : cz + zoneCenterAlong;
+            if (railX != null && Math.abs(zx - railX) < 8) continue;
+
+            const xHalf = alongX ? zoneLen / 2 : zoneW / 2;
+            const zHalf = alongX ? zoneW / 2 : zoneLen / 2;
+            // Painted weathered off-white / ochre safety-zone perimeter box (flush at y = 0.006)
+            line(21, zx - xHalf, zz - zHalf, zx + xHalf, zz - zHalf, 0.006, 0.13, 0.003);
+            line(21, zx - xHalf, zz + zHalf, zx + xHalf, zz + zHalf, 0.006, 0.13, 0.003);
+            line(21, zx - xHalf, zz - zHalf, zx - xHalf, zz + zHalf, 0.006, 0.13, 0.003);
+            line(21, zx + xHalf, zz - zHalf, zx + xHalf, zz + zHalf, 0.006, 0.13, 0.003);
+
+            // Tapered painted V-prow facing oncoming motor traffic + diagonal warning bars
+            const prowTipAlong = zoneCenterAlong - travelDir * (zoneLen / 2 + 2.2);
+            const prowBaseAlong = zoneCenterAlong - travelDir * (zoneLen / 2);
+            if (alongX) {
+              const tipX = cx + prowTipAlong, baseX = cx + prowBaseAlong;
+              line(21, baseX, zz - zHalf, tipX, zz, 0.006, 0.13, 0.003);
+              line(21, baseX, zz + zHalf, tipX, zz, 0.006, 0.13, 0.003);
+              for (const hFrac of [-0.32, 0, 0.32]) {
+                const hx = zx + hFrac * zoneLen;
+                line(21, hx - 0.35, zz - zHalf + 0.1, hx + 0.35, zz + zHalf - 0.1, 0.006, 0.10, 0.003);
+              }
+            } else {
+              const tipZ = cz + prowTipAlong, baseZ = cz + prowBaseAlong;
+              line(21, zx - xHalf, baseZ, zx, tipZ, 0.006, 0.13, 0.003);
+              line(21, zx + xHalf, baseZ, zx, tipZ, 0.006, 0.13, 0.003);
+              for (const hFrac of [-0.32, 0, 0.32]) {
+                const hz = zz + hFrac * zoneLen;
+                line(21, zx - xHalf + 0.1, hz - 0.35, zx + xHalf - 0.1, hz + 0.35, 0.006, 0.10, 0.003);
+              }
             }
-          } else if (single || tramBed) box(1, cx, ground + 0.012, cz, bed, 0.025, r.h - 1);
-          if (!single || b.district === 'industrial') continue;
-          const count = Math.max(2, Math.floor((length - 8) / 9));
-          for (let i = 0; i <= count; i++) for (const side of [-1, 1]) {
-            const along = -length / 2 + 4 + i * (length - 8) / count, off = side * (AVENUE_MEDIAN / 2 - 2.2);
-            const x = alongX ? cx + along : cx + off, z = alongX ? cz + off : cz + along;
-            if (!clearOfRail(x)) continue;
-            if (tramBed && content === 36 && (Math.abs(x - cx) < 5 || Math.abs(z - cz) < 5)) continue;
-            const height = 4.8 + r01(b.id * 13 + i, side + 3) * 1.6;
-            this.trees.push({ kind: TREE_KINDS[(b.id + i) % TREE_KINDS.length], x, y: ground, z,
-              height: height + 2.2, angle: r01(b.id, i * 2 + side + 70) * Math.PI * 2 });
-            if (detailedTrees) continue;
-            add(new THREE.CylinderGeometry(0.12, 0.22, height, 6), 4, x, ground + height / 2, z);
-            const crown = new THREE.IcosahedronGeometry(2.1, 2); crown.scale(1, 1.25, 1);
-            add(crown, 5, x, ground + height + 0.6, z);
+
+            // Flush low-profile cast-iron streetcar safety button studs along the traffic-side line (max y < 0.018m)
+            const outerTrans = side * (zoneOff + zoneW / 2 + 0.04);
+            for (const sFrac of [-0.46, -0.23, 0, 0.23, 0.46]) {
+              const sx = alongX ? zx + sFrac * zoneLen : cx + outerTrans;
+              const sz = alongX ? cz + outerTrans : zz + sFrac * zoneLen;
+              add(new THREE.CylinderGeometry(0.10, 0.13, 0.015, 8), 7, sx, 0.0085, sz);
+            }
+          }
+        }
+
+        // Flush 1930s granite-block pedestrian crosswalk bands (width = 2.8m, y = 0.0042) across intersections
+        const pave = paveWidth(w);
+        const aveExtra = avenueSidewalkExtra(w);
+        const kerbFromLine = Math.max(2.0, STREET_WIDTH / 2 + cityStreetInset(w) - pave - aveExtra);
+        const crossW = 2.8;
+        const addCrosswalkSpan = (px: number, pz: number, spanAlongX: boolean, spanLen: number) => {
+          if (spanLen < 1.8) return;
+          const cw = spanAlongX ? spanLen : crossW;
+          const cd = spanAlongX ? crossW : spanLen;
+          addSettPlane(px, pz, cw, cd, 0.0042, 0, 1.8);
+          if (spanAlongX) {
+            line(21, px - cw / 2, pz - cd / 2, px + cw / 2, pz - cd / 2, 0.005, 0.11, 0.0025);
+            line(21, px - cw / 2, pz + cd / 2, px + cw / 2, pz + cd / 2, 0.005, 0.11, 0.0025);
+          } else {
+            line(21, px - cw / 2, pz - cd / 2, px - cw / 2, pz + cd / 2, 0.005, 0.11, 0.0025);
+            line(21, px + cw / 2, pz - cd / 2, px + cw / 2, pz + cd / 2, 0.005, 0.11, 0.0025);
+          }
+        };
+
+        const hasFootwayAt = (gx: number, gy: number) => {
+          const nb = cityBlockAt(w, gx, gy);
+          return !!nb && hasFootway(nb);
+        };
+
+        if (!single) {
+          // 4-way avenue intersection crosswalks outside the 7.2m central track square
+          const outerEdge = CELL / 2 + kerbFromLine - 0.2;
+          const innerEdge = trackBedW / 2 + 0.15;
+          const halfSpan = outerEdge - innerEdge;
+          const midOff = (outerEdge + innerEdge) / 2;
+          const crossLineOff = CELL / 2 - 2.6;
+          for (const endSign of [-1, 1] as const) {
+            for (const halfSign of [-1, 1] as const) {
+              addCrosswalkSpan(cx + endSign * crossLineOff, cz + halfSign * midOff, false, halfSpan);
+              addCrosswalkSpan(cx + halfSign * midOff, cz + endSign * crossLineOff, true, halfSpan);
+            }
+          }
+        } else {
+          const alongX = axes[0] === 'x';
+          const outerEdge = CELL / 2 + kerbFromLine - 0.2;
+          const innerEdge = trackBedW / 2 + 0.15;
+          const halfSpan = outerEdge - innerEdge;
+          const midOff = (outerEdge + innerEdge) / 2;
+          const crossPos = -CELL / 2 + 3.4;
+
+          if (alongX) {
+            // Crosswalk spanning across the avenue at the west cross-street intersection
+            if (b.gx > 0 && (hasFootwayAt(b.gx, b.gy - 1) || hasFootwayAt(b.gx - 1, b.gy - 1)) &&
+                (hasFootwayAt(b.gx, b.gy + 1) || hasFootwayAt(b.gx - 1, b.gy + 1))) {
+              const wx = cx + crossPos;
+              if (railX == null || Math.abs(wx - railX) > 6) {
+                addCrosswalkSpan(wx, cz - midOff, false, halfSpan);
+                addCrosswalkSpan(wx, cz + midOff, false, halfSpan);
+              }
+            }
+            // Side cross-street crosswalks linking outer building corners along the avenue
+            const sideStreetSpan = Math.max(2.4, (STREET_WIDTH / 2 + cityStreetInset(w) - pave) * 2 - 0.4);
+            if (b.gx > 0 && hasFootwayAt(b.gx - 1, b.gy - 1) && hasFootwayAt(b.gx, b.gy - 1)) {
+              addCrosswalkSpan(b.gx * CELL, b.gy * CELL - kerbFromLine - 1.8, true, sideStreetSpan);
+            }
+            if (b.gx > 0 && hasFootwayAt(b.gx - 1, b.gy + 1) && hasFootwayAt(b.gx, b.gy + 1)) {
+              addCrosswalkSpan(b.gx * CELL, (b.gy + 1) * CELL + kerbFromLine + 1.8, true, sideStreetSpan);
+            }
+          } else {
+            // Crosswalk spanning across the avenue at the north cross-street intersection
+            if (b.gy > 0 && (hasFootwayAt(b.gx - 1, b.gy) || hasFootwayAt(b.gx - 1, b.gy - 1)) &&
+                (hasFootwayAt(b.gx + 1, b.gy) || hasFootwayAt(b.gx + 1, b.gy - 1))) {
+              const wz = cz + crossPos;
+              addCrosswalkSpan(cx - midOff, wz, true, halfSpan);
+              addCrosswalkSpan(cx + midOff, wz, true, halfSpan);
+            }
+            const sideStreetSpan = Math.max(2.4, (STREET_WIDTH / 2 + cityStreetInset(w) - pave) * 2 - 0.4);
+            if (b.gy > 0 && hasFootwayAt(b.gx - 1, b.gy - 1) && hasFootwayAt(b.gx - 1, b.gy)) {
+              addCrosswalkSpan(b.gx * CELL - kerbFromLine - 1.8, b.gy * CELL, false, sideStreetSpan);
+            }
+            if (b.gy > 0 && hasFootwayAt(b.gx + 1, b.gy - 1) && hasFootwayAt(b.gx + 1, b.gy)) {
+              addCrosswalkSpan((b.gx + 1) * CELL + kerbFromLine + 1.8, b.gy * CELL, false, sideStreetSpan);
+            }
+          }
+
+          // Slim cast-iron trolley span-wire poles strictly on the outer building-side sidewalk kerbs (NEVER in the roadway)
+          const poleDistFromAvenueCenter = CELL / 2 + kerbFromLine + 0.72;
+          const addTrolleyPole = (px: number, pz: number) => {
+            add(new THREE.CylinderGeometry(0.13, 0.16, 0.42, 8), 13, px, KERB_H + 0.21, pz);
+            add(new THREE.CylinderGeometry(0.065, 0.105, 5.8, 8), 13, px, KERB_H + 3.1, pz);
+            add(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 8), 13, px, KERB_H + 5.75, pz);
+          };
+          if (alongX) {
+            for (const [sideSign, ngy] of [[-1, b.gy - 1], [1, b.gy + 1]] as const) {
+              if (!hasFootwayAt(b.gx, ngy)) continue;
+              const pz = cz + sideSign * poleDistFromAvenueCenter;
+              for (const alongSign of [-1, 1] as const) {
+                const px = cx + alongSign * (r.w * 0.36);
+                if (railX != null && Math.abs(px - railX) < 6) continue;
+                addTrolleyPole(px, pz);
+              }
+            }
+          } else {
+            for (const [sideSign, ngx] of [[-1, b.gx - 1], [1, b.gx + 1]] as const) {
+              if (!hasFootwayAt(ngx, b.gy)) continue;
+              const px = cx + sideSign * poleDistFromAvenueCenter;
+              for (const alongSign of [-1, 1] as const) {
+                addTrolleyPole(px, cz + alongSign * (r.h * 0.36));
+              }
+            }
           }
         }
         continue;
@@ -701,31 +877,21 @@ export class CityLandscape {
       }
     }
 
-    // Tram tracks
+    // Tram tracks — 100% flush grooved girder steel rails embedded at street grade (y = 0.010..0.024)
     const railEdges = new Set<string>();
     const gauges = [-2.2675, -0.8325, 0.8325, 2.2675];
-    const rails = (ax: number, az: number, bx: number, bz: number, base: number) => {
-      line(8, ax, az, bx, bz, base + 0.018, 0.26, 0.02);
-      line(7, ax, az, bx, bz, base + 0.065, 0.14, 0.03);
+    const rails = (ax: number, az: number, bx: number, bz: number) => {
+      line(8, ax, az, bx, bz, 0.010, 0.24, 0.008);
+      line(7, ax, az, bx, bz, 0.017, 0.12, 0.014);
     };
     for (const route of cityTramLines(w)) {
       const pts = route.points;
       if (w.cityLayout.original && pts.length === 2 && (pts[0].x === pts[1].x || pts[0].y === pts[1].y)) {
         const alongX = pts[0].y === pts[1].y, fixed = alongX ? pts[0].y : pts[0].x;
-        const g = Math.floor(fixed / CELL), n = alongX ? w.gridW : w.gridH, pieces: [number, number, number][] = [];
-        const piece = (from: number, to: number, base: number) => {
-          const last = pieces[pieces.length - 1];
-          if (last && last[2] === base && Math.abs(last[1] - from) < 0.001) last[1] = to; else pieces.push([from, to, base]);
-        };
-        for (let k = 0; k < n; k++) {
-          const b = w.blocks[alongX ? g * w.gridW + k : k * w.gridW + g];
-          const r = blockRect(b), half = (alongX ? r.w : r.h) / 2 + paveWidth(w), mid = (k + 0.5) * CELL;
-          const raised = b.layout?.use === 'avenue' && b.original?.content !== 37 ? KERB_H + 0.045 : 0;
-          piece(k * CELL, mid - half, 0); piece(mid - half, mid + half, raised); piece(mid + half, (k + 1) * CELL, 0);
-        }
-        for (const [from, to, base] of pieces) for (const offset of gauges) {
-          if (alongX) rails(from, fixed + offset, to, fixed + offset, base);
-          else rails(fixed + offset, from, fixed + offset, to, base);
+        const spanEnd = (alongX ? w.gridW : w.gridH) * CELL;
+        for (const offset of gauges) {
+          if (alongX) rails(0, fixed + offset, spanEnd, fixed + offset);
+          else rails(fixed + offset, 0, fixed + offset, spanEnd);
         }
         continue;
       }
@@ -749,8 +915,7 @@ export class CityLandscape {
           const a = rail[i - 1], b = rail[i];
           const key = [a, b].map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).sort().join(':');
           if (railEdges.has(key)) continue; railEdges.add(key);
-          line(8, a.x, a.y, b.x, b.y, 0.018, 0.26, 0.02);
-          line(7, a.x, a.y, b.x, b.y, 0.065, 0.14, 0.03);
+          rails(a.x, a.y, b.x, b.y);
         }
       }
       for (const stop of route.stops) {
