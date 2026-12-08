@@ -31,6 +31,19 @@ export function knownShopkeeper(w: WorldState, b: Building, viewer: ID | null): 
 }
 
 /**
+ * True when a rival gang member is indoors at an unscouted hideout (`layingLow`)
+ * or a Boss has relocated away from HQ into an unscouted premise (`knowledge < 3`).
+ */
+export function isConcealedFromGang(w: WorldState, viewer: ID, p: Person): boolean {
+  if (p.gangId == null || p.gangId === viewer || p.buildingId == null || p.inVehicle) return false;
+  const inside = w.buildings[p.buildingId];
+  if (!inside || inside.state === 'destroyed') return false;
+  if (p.layingLow) return (inside.knowledge[viewer] ?? 0) < 3;
+  if (p.role === 'boss' && !inside.isHQ) return (inside.knowledge[viewer] ?? 0) < 3;
+  return false;
+}
+
+/**
  * Where a gang's map can place a person. Your own people and ordinary civilians
  * are where they are; an unlocated relative must first be found. A rival is
  * placed only at premises you have identified as his gang's
@@ -41,6 +54,7 @@ export function personMapPosition(w: WorldState, viewer: ID, p: Person): Vec2 | 
   // map navigation subject to the same discovery rule as the RTS hunt.
   if (p.familyOfId != null && p.gangId !== viewer && !w.gangs[viewer]?.knownPeople.includes(p.id)) return null;
   if (p.gangId == null || p.gangId === viewer) return p.pos;
+  if (isConcealedFromGang(w, viewer, p)) return null;
   const inside = p.buildingId != null ? w.buildings[p.buildingId] : null;
   const site = inside ?? buildingList(w).find(b => b.ownerGangId === p.gangId && b.typeId === 'office' &&
     b.state !== 'destroyed' && dist(w.lots[b.lotId].center, p.pos) < CELL);

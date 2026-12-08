@@ -1,7 +1,8 @@
+import { bossEscortIds } from '../sim/api';
 import type { ID, Person, WorldState } from '../sim/types';
 
-export type BuildingDispatchSource = 'selected' | 'pool' | `crew:${number}`;
-export type BuildingDispatchOrder = 'goTo' | 'guard' | 'patrol';
+export type BuildingDispatchSource = 'selected' | 'boss' | 'pool' | `crew:${number}`;
+export type BuildingDispatchOrder = 'goTo' | 'guard' | 'patrol' | 'hideOut';
 
 /** Show the player's people only. Never leak rival crews or hidden personnel. */
 export function buildingDispatchRoster(
@@ -10,7 +11,8 @@ export function buildingDispatchRoster(
   const gang = w.gangs[gangId];
   if (!gang) return [];
   let ids: readonly ID[] = highlighted;
-  if (source === 'pool') ids = gang.poolIds;
+  if (source === 'boss') ids = [gang.bossId, ...bossEscortIds(w, gangId)];
+  else if (source === 'pool') ids = gang.poolIds;
   else if (source.startsWith('crew:')) {
     const id = Number(source.slice(5));
     const team = gang.teamIds.includes(id) ? w.teams[id] : null;

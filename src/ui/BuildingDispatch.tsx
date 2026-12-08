@@ -9,10 +9,11 @@ import {
   type BuildingDispatchOrder, type BuildingDispatchSource,
 } from './buildingDispatchSelection';
 
-const CHOICES: { kind: BuildingDispatchOrder; label: string; description: string }[] = [
+const CHOICES: { kind: BuildingDispatchOrder; label: string; description: string; ownOnly?: boolean }[] = [
   { kind: 'goTo', label: 'Move', description: 'Go to the building entrance, then return to normal duty.' },
   { kind: 'guard', label: 'Guard', description: 'Hold position outside the building until recalled.' },
   { kind: 'patrol', label: 'Patrol', description: 'Travel repeatedly between current position and the building.' },
+  { kind: 'hideOut', label: 'Hide Out', description: 'Slip inside this owned premise and lay low out of sight of hit squads and street patrols.', ownOnly: true },
 ];
 
 /** Building-first live orders: target is fixed, choose action and actors, then confirm. */
@@ -34,6 +35,15 @@ export function BuildingDispatch({ buildingId, onClose }: { buildingId: ID; onCl
 
   const w = sim.world, gang = sim.playerGang, building = w.buildings[buildingId];
   if (!building || w.phase !== 'week' || !buildingMapIntel(building, gang.id).siteKnown) return null;
+  const canHideHere =
+    building.ownerGangId === gang.id &&
+    building.state !== 'destroyed' &&
+    building.cls !== 'empty' &&
+    building.state !== 'empty' &&
+    building.fbiClosedWeek == null;
+  const availableChoices = CHOICES.filter((c) => !c.ownOnly || canHideHere);
+  const effectiveOrder: BuildingDispatchOrder =
+    order === 'hideOut' && !canHideHere ? 'goTo' : order;
 
   const roster = buildingDispatchRoster(w, gang.id, source, globalSelected);
   const selected = validateDispatchSelection(w, gang.id, source, globalSelected, chosenIds);
@@ -78,7 +88,10 @@ export function BuildingDispatch({ buildingId, onClose }: { buildingId: ID; onCl
       const b = s.world.buildings[buildingId];
       if (!b || !buildingMapIntel(b, s.playerGang.id).siteKnown)
         return { ok: false as const, error: 'The selected building is no longer available.' };
-      return issueStreetOrder(s.world, s.playerGang.id, check.ids, order, null, buildingDoor(s.world, b));
+      if (effectiveOrder === 'hideOut') {
+        return issueStreetOrder(s.world, s.playerGang.id, check.ids, 'hideOut', null, null, b.id);
+      }
+      return issueStreetOrder(s.world, s.playerGang.id, check.ids, effectiveOrder, null, buildingDoor(s.world, b));
     });
     if (!result) return;
     state.notify(result);
@@ -100,15 +113,17 @@ export function BuildingDispatch({ buildingId, onClose }: { buildingId: ID; onCl
     <div className="building-dispatch-main">
       <div className="building-dispatch-label">1. Choose action</div>
       <div className="building-dispatch-modes" role="group" aria-label="Order type">
-        {CHOICES.map(c => <button key={c.kind} aria-pressed={order === c.kind}
+        {availableChoices.map(c => <button key={c.kind} aria-pressed={effectiveOrder === c.kind}
           onClick={() => { setOrder(c.kind); setReview(false); }}>{c.label}</button>)}
       </div>
-      <p className="building-dispatch-description">{CHOICES.find(c => c.kind === order)!.description}</p>
+      <p className="building-dispatch-description">{availableChoices.find(c => c.kind === effectiveOrder)!.description}</p>
 
-      <div className="building-dispatch-label">2. Choose hoods or a crew</div>
+      <div className="building-dispatch-label">2. Choose hoods, crew or the Boss</div>
       <div className="building-dispatch-sources" role="group" aria-label="Choose dispatch group">
         <button aria-pressed={source === 'selected'} onClick={() => changeSource('selected')}
           title="Use the people highlighted in the Hoods bar">Hoods selection ({globalSelected.length})</button>
+        <button aria-pressed={source === 'boss'} onClick={() => changeSource('boss')}
+          title="Send your Boss (and any active bodyguards)">♛ The Boss</button>
         {gang.teamIds.map(id => {
           const team = w.teams[id], sourceKey = `crew:${id}` as BuildingDispatchSource;
           if (!team || team.gangId !== gang.id) return null;
@@ -142,7 +157,7 @@ export function BuildingDispatch({ buildingId, onClose }: { buildingId: ID; onCl
       {review ? <>
         <div className="building-dispatch-review" role="status">
           <b>3. Confirm order</b>
-          <p><strong>{CHOICES.find(c => c.kind === order)!.label}</strong> at {name}</p>
+          <p><strong>{availableChoices.find(c => c.kind === effectiveOrder)!.label}</strong> at {name}</p>
           <p>{selectedNames.join(', ')}</p>
           <small>This live command interrupts their current assignments. Eligible planned work resumes after a
             temporary street order where the existing game rules allow it. A patrol or guard order continues until stopped.</small>

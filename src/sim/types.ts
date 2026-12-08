@@ -273,7 +273,7 @@ export interface Person {
   };
   /** Live order given directly on the street during the working week. */
   streetOrder: {
-    type: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding';
+    type: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut';
     targetPersonId: ID | null;
     /** Go-to destination, or the last target position used to route a pursuit. */
     pos: Vec2 | null;
@@ -290,6 +290,10 @@ export interface Person {
     /** Optional week-relative minute when an automated street order expires. */
     untilMinute?: number;
   } | null;
+  /** Concealed indoors ("going to the mattresses") inside `buildingId` against street patrols and unscouted hit squads. */
+  layingLow?: boolean;
+  /** Boss ID this bodyguard is actively escorting step-by-step on the street or into a hideout. */
+  escortOfId?: ID;
   /** Absolute minute until which he counts as under fire (shot at, hit or not). */
   underFireUntil?: number;
   /** Absolute minute at which a beaten man gets back on his feet. */
@@ -725,6 +729,8 @@ export interface Order {
   cargoLeft?: boolean;
   /** Monotonic campaign minute deadline while a street drive-by car lurks waiting for an indoor target to step out. */
   driveByLurkUntil?: number;
+  /** True once a hit squad checked a known rival HQ and found the target hiding elsewhere, forcing an honest street hunt. */
+  checkedHqForTarget?: boolean;
 }
 
 export interface Team {

@@ -13,6 +13,7 @@ import { rememberPersonalEvent } from '../personalHistory';
 import { presentDeath } from '../presentationEvents';
 import { reclaimStaffVehicle } from '../specialists';
 import { onMayorDeath, refreshNominees } from '../systems/politics';
+import { ejectCompromisedHideoutOccupants } from '../streetBuilding';
 import { alight, dismount, releaseTransportOrder, sendHome } from '../transport';
 import type { Building, Gang, ID, LiveAlertKind, MessageCategory, Order, Person, Team, Vec2, WorldState } from '../types';
 import { allBuildings, dist, typeOf } from '../world';
@@ -135,12 +136,20 @@ export function damageBuilding(w: WorldState, b: Building, severity: number): vo
 
 export function burnBuilding(w: WorldState, b: Building): void {
   if (b.cls === 'municipal') return;
+  ejectCompromisedHideoutOccupants(w, b, 'fire');
+  if (b.hidesId != null && w.buildings[b.hidesId]) {
+    ejectCompromisedHideoutOccupants(w, w.buildings[b.hidesId], 'fire');
+  }
   damageBuilding(w, b, .85);
   b.fireWeek = w.week;
 }
 
 export function destroyBuilding(w: WorldState, b: Building): void {
   if (b.cls === 'municipal') return;
+  ejectCompromisedHideoutOccupants(w, b, 'explosion');
+  if (b.hidesId != null && w.buildings[b.hidesId]) {
+    ejectCompromisedHideoutOccupants(w, w.buildings[b.hidesId], 'front destroyed');
+  }
   delete b.repairCompleteWeek;
   delete b.resumeTradingWeek; delete b.fbiRaidWeek;
   delete b.driveBySuppressedUntil;

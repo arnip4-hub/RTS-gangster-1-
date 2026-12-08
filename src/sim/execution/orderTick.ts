@@ -39,7 +39,7 @@ import { payCash, receiveOrderCash } from '../finances';
 import { divertHijackedDelivery } from '../goodsDelivery';
 import { goodsRoom, isStorageSite } from '../goodsStorage';
 import { clearDestination, setDestination, stepPerson } from '../movement';
-import { personMapPosition } from '../mapIntel';
+import { buildingMapIntel, isConcealedFromGang, personMapPosition } from '../mapIntel';
 import { ensureOwnerRelative, kidnappableBy } from '../officialFamilies';
 import { crewOrderSkill } from '../orderSkills';
 import { crewDriveBySeatCapacity, crewHasFirearm, orderStaffing } from '../orderStaffing';
@@ -189,6 +189,18 @@ function honestStreetDriveByTargetPos(w: WorldState, gangId: ID, target: Person)
   return mapPos;
 }
 
+function knownTargetGangHq(w: WorldState, viewerGangId: ID, targetGangId: ID): Building | null {
+  return (
+    buildingList(w).find(
+      (b) =>
+        b.ownerGangId === targetGangId &&
+        b.isHQ &&
+        b.state !== 'destroyed' &&
+        buildingMapIntel(b, viewerGangId).isHQ,
+    ) ?? null
+  );
+}
+
 function huntPos(w: WorldState, order: Order): Vec2 | null {
   if (order.huntTip) return order.huntTip;
   if (order.huntHallId != null) { const hall = w.buildings[order.huntHallId]; return hall ? buildingDoor(w, hall) : null; }
@@ -229,11 +241,27 @@ function targetPos(w: WorldState, order: Order): Vec2 | null {
       order.targetPos = { x: honest.x, y: honest.y };
       return honest;
     }
+    if (p.gangId != null && p.gangId !== order.gangId && isConcealedFromGang(w, order.gangId, p) && !order.checkedHqForTarget) {
+      const knownHq = knownTargetGangHq(w, order.gangId, p.gangId);
+      if (knownHq) {
+        const door = buildingDoor(w, knownHq);
+        order.targetPos = { x: door.x, y: door.y };
+        return door;
+      }
+    }
     return order.targetPos;
   }
   if (def.target === 'person') {
     const p = order.targetPersonId != null ? w.people[order.targetPersonId] : null;
     if (!p || !onTheStreet(p)) return null;
+    if (p.gangId != null && p.gangId !== order.gangId && isConcealedFromGang(w, order.gangId, p)) {
+      const knownHq = !order.checkedHqForTarget ? knownTargetGangHq(w, order.gangId, p.gangId) : null;
+      if (knownHq) return buildingDoor(w, knownHq);
+      return huntPos(w, order);
+    }
+    if (p.buildingId != null && w.buildings[p.buildingId]) {
+      return buildingDoor(w, w.buildings[p.buildingId]);
+    }
     return p.pos;
   }
   if (def.target === 'point') return order.targetPos;
@@ -298,17 +326,26 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
   order.assignedIds = chosen.map((p) => p.id);
   delete order.dispatchWaitReason;
   delete order.driveByLurkUntil;
+  delete order.checkedHqForTarget;
   if ((ORDERS[order.type].target === 'person' || order.type === 'driveBy') && order.targetPersonId != null) {
     const target = w.people[order.targetPersonId], gang = w.gangs[order.gangId];
+    const concealed = !!target && isConcealedFromGang(w, order.gangId, target);
+    const knownHq =
+      concealed && target?.gangId != null ? knownTargetGangHq(w, order.gangId, target.gangId) : null;
     const honestDriveBy =
       order.type === 'driveBy' && target ? honestStreetDriveByTargetPos(w, order.gangId, target) : null;
     if (order.type === 'driveBy' && honestDriveBy) {
       order.targetPos = { x: honestDriveBy.x, y: honestDriveBy.y };
+    } else if (order.type === 'driveBy' && knownHq) {
+      const door = buildingDoor(w, knownHq);
+      order.targetPos = { x: door.x, y: door.y };
     }
     const unknown =
       !!target &&
       !!gang &&
-      (whereaboutsUnknown(gang, target) || (order.type === 'driveBy' && !honestDriveBy));
+      (whereaboutsUnknown(gang, target) ||
+        (concealed && !knownHq) ||
+        (order.type === 'driveBy' && !honestDriveBy && !knownHq));
     if (unknown !== !!order.hunting) {
       order.hunting = unknown;
       if (unknown) order.huntStopIds = huntStops(w, order.gangId); else delete order.huntStopIds;
@@ -2110,14 +2147,49 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             continue;
           }
           const honestNow = honestStreetDriveByTargetPos(w, order.gangId, quarry);
+          const concealedDriveBy = isConcealedFromGang(w, order.gangId, quarry);
+          const knownHq =
+            concealedDriveBy && !order.checkedHqForTarget && quarry.gangId != null
+              ? knownTargetGangHq(w, order.gangId, quarry.gangId)
+              : null;
           if (honestNow) {
             order.targetPos = { x: honestNow.x, y: honestNow.y };
+          } else if (knownHq) {
+            const hqDoor = buildingDoor(w, knownHq);
+            order.targetPos = { x: hqDoor.x, y: hqDoor.y };
+            if (actors.some((a) => dist(a.pos, hqDoor) <= 22)) {
+              order.checkedHqForTarget = true;
+              delete order.driveByLurkUntil;
+              order.hunting = true;
+              order.huntStopIds = huntStops(w, order.gangId);
+              order.cursor = 0;
+              if (w.cityLayout?.original) startOriginalHunt(w, order, actors[0], quarry);
+              reportToGang(
+                w,
+                order.gangId,
+                'waiting',
+                `Checked headquarters, but ${quarry.name} was nowhere in sight — searching the city.`,
+                actors[0].pos,
+                actors[0].id,
+              );
+              if (quarry.gangId != null && w.gangs[quarry.gangId]?.isPlayer) {
+                reportToGang(
+                  w,
+                  quarry.gangId,
+                  'combat',
+                  `${w.gangs[order.gangId]?.name ?? 'A rival hit car'} prowled past headquarters looking for ${quarry.name} and came up empty!`,
+                  hqDoor,
+                  quarry.id,
+                );
+              }
+            }
           } else if (!order.hunting && !order.driveByLurkUntil) {
             order.hunting = true;
             order.huntStopIds = huntStops(w, order.gangId);
             order.cursor = 0;
+            if (w.cityLayout?.original) startOriginalHunt(w, order, actors[0], quarry);
           }
-          if (!order.hunting && quarry.buildingId != null) {
+          if (!order.hunting && quarry.buildingId != null && !knownHq) {
             const nowMin = campaignMinute(w);
             order.driveByLurkUntil ??= nowMin + 60;
             if (nowMin >= order.driveByLurkUntil) {
@@ -2149,6 +2221,21 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           }
           if (quarry.buildingId == null) {
             delete order.driveByLurkUntil;
+          }
+        }
+        if (!order.hunting && def.target === 'person' && !order.kidnapDelivery && order.targetPersonId != null) {
+          const personTarget = w.people[order.targetPersonId];
+          if (
+            personTarget &&
+            personTarget.gangId != null &&
+            personTarget.gangId !== order.gangId &&
+            isConcealedFromGang(w, order.gangId, personTarget) &&
+            (order.checkedHqForTarget || !knownTargetGangHq(w, order.gangId, personTarget.gangId))
+          ) {
+            order.hunting = true;
+            order.huntStopIds = huntStops(w, order.gangId);
+            order.cursor = 0;
+            if (w.cityLayout?.original) startOriginalHunt(w, order, actors[0], personTarget);
           }
         }
         const tp = targetPos(w, order);
@@ -2208,7 +2295,8 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           const sightRange = isPersonDriveBy ? 45 : HUNT_SIGHT;
           const spottedOutdoors =
             onTheStreet(target) &&
-            (!isPersonDriveBy || target.buildingId == null) &&
+            !isConcealedFromGang(w, order.gangId, target) &&
+            (!(isPersonDriveBy || target.layingLow) || target.buildingId == null) &&
             actors.some((a) => dist(a.pos, target.pos) <= sightRange);
           if (w.cityLayout?.original ? !!originalHuntFinds(w, rng, order, actors, target) : spottedOutdoors) {
             const gang = w.gangs[order.gangId];
@@ -2250,7 +2338,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           order.huntAsking = (order.huntAsking ?? (isPersonDriveBy ? 5 : huntAskMinutes(actors))) - minutes;
           if (order.huntAsking > 0) continue;
           delete order.huntAsking;
-          if (roll(rng, actors, ['intelligence', 'intimidation'], 0.35)) {
+          if (!isConcealedFromGang(w, order.gangId, target) && roll(rng, actors, ['intelligence', 'intimidation'], 0.35)) {
             const out = rng.range(0, (1 - huntSharpness(actors)) * HUNT_TIP_ERROR), angle = rng.range(0, Math.PI * 2);
             order.huntTip = { x: target.pos.x + Math.cos(angle) * out, y: target.pos.y + Math.sin(angle) * out };
             reportToGang(w, order.gangId, 'waiting', `${actors[0].name} heard where ${target.name} was seen.`, actors[0].pos, actors[0].id);
@@ -2259,6 +2347,37 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           continue;
         }
         if (arrived === actors.length) {
+          if (def.target === 'person' && !order.kidnapDelivery && order.targetPersonId != null) {
+            const personTarget = w.people[order.targetPersonId];
+            if (personTarget && isConcealedFromGang(w, order.gangId, personTarget)) {
+              order.checkedHqForTarget = true;
+              order.hunting = true;
+              order.huntStopIds = huntStops(w, order.gangId);
+              order.cursor = 0;
+              if (w.cityLayout?.original) startOriginalHunt(w, order, actors[0], personTarget);
+              const nextStop = huntPos(w, order);
+              for (const a of actors) if (nextStop) setDestination(w, a, nextStop);
+              reportToGang(
+                w,
+                order.gangId,
+                'waiting',
+                `Checked headquarters, but ${personTarget.name} was not there — searching the city.`,
+                actors[0].pos,
+                actors[0].id,
+              );
+              if (personTarget.gangId != null && w.gangs[personTarget.gangId]?.isPlayer) {
+                reportToGang(
+                  w,
+                  personTarget.gangId,
+                  'combat',
+                  `${w.gangs[order.gangId]?.name ?? 'A rival hit squad'} searched headquarters for ${personTarget.name} and came up empty!`,
+                  actors[0].pos,
+                  personTarget.id,
+                );
+              }
+              continue;
+            }
+          }
           if (!def.wholeWeek) for (const a of actors) if (!a.inVehicle && a.dest) clearDestination(a);
           if (!(def.target === 'person' && order.workLeft > 0)) order.workLeft = workForTarget(w, order, actors, loadout);
           if (order.opts.wait && !order.waitReleased) {

@@ -105,11 +105,16 @@ export {
 } from './api/prisonersDiplomacyApi';
 
 export {
+  attachBossEscort,
+  bossEscortIds,
   clearStreetOrder,
+  dismissBossEscort,
   issueStreetOrder,
   leaveVehicle,
   returnToBase,
+  setBossLayLow,
   setRunMode,
+  stepBossOutside,
   type StreetOrderOptions,
   type StreetOrderType,
 } from './api/streetOrdersApi';

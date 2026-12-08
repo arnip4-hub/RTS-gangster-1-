@@ -33,6 +33,7 @@
 import { effectiveHostility } from '../attitudes';
 import { peopleList } from '../entityLists';
 import { ORIGINAL_CELL_METRES, skillByte } from '../fireRoll';
+import { isConcealedFromGang } from '../mapIntel';
 import { allBuildings, buildingDoor, dist } from '../world';
 import { looksThisMinute, spotterSees } from './sightings';
 import type { Rng } from '../rng';
@@ -98,11 +99,12 @@ export function nearestHall(w: WorldState, order: Order, at: Vec2): Building | n
 export function huntGuide(w: WorldState, order: Order, from: Vec2, lead: Person, target: Person | null):
   { hallId: ID } | { pos: Vec2 } {
   let point = from;
-  if (target) {
-    const d = dist(from, target.pos), n = cells(d);
-    if (n < HUNT_NEAR_CELLS) return { pos: { x: target.pos.x, y: target.pos.y } };
+  const honestTarget = target && isConcealedFromGang(w, order.gangId, target) ? null : target;
+  if (honestTarget) {
+    const d = dist(from, honestTarget.pos), n = cells(d);
+    if (n < HUNT_NEAR_CELLS) return { pos: { x: honestTarget.pos.x, y: honestTarget.pos.y } };
     const step = (intelligenceByte(lead.skills.intelligence) * n) >> 8;
-    point = towards(from, target.pos, step * ORIGINAL_CELL_METRES);
+    point = towards(from, honestTarget.pos, step * ORIGINAL_CELL_METRES);
   }
   const hall = nearestHall(w, order, point);
   return hall ? { hallId: hall.id } : { pos: { x: point.x, y: point.y } };
@@ -115,7 +117,7 @@ export function informants(w: WorldState, hall: Building): Person[] {
 
 /** 0x4E1F00: what the crew learns at a pool hall or gym, 0 (nothing), 1 (the direction) or 2 (where he is). */
 export function askAtHall(w: WorldState, hall: Building, crew: Person[], target: Person, gangId: ID): 0 | 1 | 2 {
-  if (target.gangId == null) return 0;
+  if (target.gangId == null || isConcealedFromGang(w, gangId, target)) return 0;
   const intimidation = Math.max(0, ...crew.map(p => skillByte(p.skills.intimidation)));
   const stealth = skillByte(target.skills.stealth) >> 2;
   let answer: 0 | 1 = 0;
@@ -186,6 +188,7 @@ export function originalHuntArrived(w: WorldState, order: Order, crew: Person[],
  * look beat (0x6F6EB0, the sighting roll).
  */
 export function originalHuntFinds(w: WorldState, rng: Rng, order: Order, crew: Person[], target: Person): Person | null {
+  if (isConcealedFromGang(w, order.gangId, target)) return null;
   if (w.gangs[order.gangId]?.knownPeople.includes(target.id)) return crew[0];
   if (target.status !== 'active' && target.status !== 'beaten') return null;
   if (target.buildingId != null) {

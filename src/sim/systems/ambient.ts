@@ -146,10 +146,10 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
       case 'boss':
       case 'accountant':
       case 'lawyer': {
-        // Gang members between jobs simply walk home.
-        if (p.dest && stepPerson(p, minutes, traffic) && (p.role === 'lawyer' || p.role === 'accountant')) {
-          const home = allBuildings(w).find(b => b.ownerGangId === p.gangId && b.isHQ && dist(buildingDoor(w, b), p.pos) < 24);
-          if (home) { p.inVehicle = false; p.buildingId = home.id; p.pos = { ...w.lots[home.lotId].center }; }
+        // Gang members between jobs simply walk home; specialists and the Boss step back inside the office upon arrival.
+        if (p.dest && stepPerson(p, minutes, traffic) && (p.role === 'lawyer' || p.role === 'accountant' || p.role === 'boss')) {
+          const home = allBuildings(w).find(b => b.ownerGangId === p.gangId && (b.isHQ || (p.role === 'boss' && b.typeId === 'office')) && b.state !== 'destroyed' && dist(buildingDoor(w, b), p.pos) < 24);
+          if (home) { p.inVehicle = false; p.buildingId = home.id; delete p.layingLow; p.pos = { ...w.lots[home.lotId].center }; }
         }
         break;
       }

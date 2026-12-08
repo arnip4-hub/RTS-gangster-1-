@@ -220,7 +220,7 @@ export function allocateStreetOrderTransport(
       if (explicitRun || p.runMode) walkers.push(p);
       else specialists.push(p);
     } else if (
-      (p.role === 'hood' || p.role === 'lieutenant') &&
+      (p.role === 'hood' || p.role === 'lieutenant' || p.role === 'boss') &&
       !explicitRun &&
       !p.runMode &&
       dist(p.pos, to) > DRIVE_MIN_DISTANCE
@@ -238,17 +238,25 @@ export function allocateStreetOrderTransport(
     startStaffJourney(w, p, to);
   }
 
+  // Keep an active Boss and his accompanying bodyguards together in one HQ cache car when available.
+  const hasBossParty = candidates.some((p) => p.role === 'boss');
+
   // 1. Try each crew's own assigned vehicles first (`team:${teamId}:${kind}:${slot}`).
   const byTeam = new Map<ID, Person[]>();
   const unassigned: Person[] = [];
   for (const p of candidates) {
-    if (p.teamId != null && w.teams[p.teamId]?.gangId === gangId) {
+    if (hasBossParty && (p.role === 'boss' || p.escortOfId != null)) {
+      unassigned.push(p);
+    } else if (p.teamId != null && w.teams[p.teamId]?.gangId === gangId) {
       let list = byTeam.get(p.teamId);
       if (!list) { list = []; byTeam.set(p.teamId, list); }
       list.push(p);
     } else {
       unassigned.push(p);
     }
+  }
+  if (hasBossParty) {
+    unassigned.sort((a, b) => Number(b.role === 'boss') - Number(a.role === 'boss') || Number(b.escortOfId != null) - Number(a.escortOfId != null));
   }
 
   const overflowForCache: Person[] = [];
@@ -274,9 +282,13 @@ export function allocateStreetOrderTransport(
     overflowForCache.push(...remaining);
   }
 
-  // 2. Pool hoods at HQ (and crew hoods whose crew cars are all busy) may take free HQ `cache:` cars.
+  // 2. Boss, bodyguards, pool hoods, and overflow crew hoods take free HQ `cache:` cars.
+  // When 3+ riders travel together with the Boss, prefer a 4-seat Coupe over a 2-seat Speedster so the whole escort rides in one car.
   const cacheCandidates = [...unassigned, ...overflowForCache];
-  for (const kind of kinds) {
+  const cacheOrder: VehicleId[] = hasBossParty && cacheCandidates.length > VEHICLES.speedster.capacity
+    ? ['coupe', 'speedster', 'truck']
+    : kinds;
+  for (const kind of cacheOrder) {
     for (let slot = 0; slot < (gang.vehicles[kind] ?? 0) && cacheCandidates.length > 0; slot++) {
       const key = `cache:${gangId}:${kind}:${slot}`;
       if (busy(w.vehicleFleet?.[key])) continue;
@@ -394,7 +406,7 @@ export function sendHome(w:WorldState,p:Person):void {
     startStaffJourney(w,p,destination);const car=vehicleOf(w,p);if(car)car.returning=true;
   }else {
     if(v)dismount(w,p);
-    if((p.role==='hood'||p.role==='lieutenant')&&!p.sprintLeg&&dist(p.pos,destination)>STRANDED_DISTANCE){
+    if((p.role==='hood'||p.role==='lieutenant'||p.role==='boss')&&!p.sprintLeg&&dist(p.pos,destination)>STRANDED_DISTANCE){
       // 1. Share a nearby crew/cache car already returning to HQ with open seats so partners ride home together.
       const sharedReturn=Object.entries(w.vehicleFleet??{})
         .filter(([,car])=>
@@ -464,7 +476,14 @@ export function afterTransportStep(w:WorldState,p:Person,arrived:boolean):boolea
       for(const id of [...v.occupantIds]){
         const rider=w.people[id];dismount(w,rider);
         // Home: out of the car and in at the office door, not left standing in the lane beside it.
-        if(rider?.gangId!=null&&rider.status==='active'&&ownOffice(w,rider.gangId))rider.pos={...base(w,rider.gangId,rider.pos)};
+        if(rider?.gangId!=null&&rider.status==='active'&&ownOffice(w,rider.gangId)){
+          const door=base(w,rider.gangId,rider.pos);
+          rider.pos={...door};
+          if(rider.role==='boss'&&!rider.streetOrder&&rider.orderId==null){
+            const office=allBuildings(w).find(b=>b.ownerGangId===rider.gangId&&b.typeId==='office'&&b.state!=='destroyed'&&dist(buildingDoor(w,b),door)<=4);
+            if(office){rider.buildingId=office.id;delete rider.layingLow;rider.pos={...w.lots[office.lotId].center};clearDestination(rider);}
+          }
+        }
       }
     }
   }

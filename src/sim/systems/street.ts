@@ -34,7 +34,63 @@ function standDown(w: WorldState, p: Person): void {
 
 export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loadout: Loadout = allocateWeapons(w)): void {
   if (minutes <= 0) return;
-  for (const p of peopleList(w)) {
+  const allPeople = peopleList(w);
+  for (const guard of allPeople) {
+    if (guard.escortOfId == null) continue;
+    const boss = w.people[guard.escortOfId];
+    if (
+      !boss ||
+      boss.gangId == null ||
+      boss.gangId !== guard.gangId ||
+      boss.status === 'dead' ||
+      (boss.status === 'jailed' && boss.jailWeeks >= 999) ||
+      guard.status === 'dead' ||
+      guard.status === 'jailed'
+    ) {
+      delete guard.escortOfId;
+      continue;
+    }
+    if (guard.status !== 'active') continue;
+    if (boss.buildingId == null) {
+      const attacker = allPeople.find(
+        (e) =>
+          e.id !== guard.id &&
+          e.gangId !== guard.gangId &&
+          e.status === 'active' &&
+          isOnStreet(e, w) &&
+          dist(e.pos, boss.pos) <= 42 &&
+          ((e.streetOrder?.targetPersonId === boss.id &&
+            (e.streetOrder.type === 'kill' || e.streetOrder.type === 'assault')) ||
+            (e.orderId != null &&
+              w.orders[e.orderId]?.targetPersonId === boss.id &&
+              ['kill', 'assault', 'kidnap', 'driveBy'].includes(w.orders[e.orderId]!.type))),
+      );
+      if (attacker && (!guard.streetOrder || (guard.streetOrder.type !== 'kill' && guard.streetOrder.type !== 'assault'))) {
+        leaveStreetBuilding(w, guard);
+        guard.streetOrder = { type: 'kill', targetPersonId: attacker.id, pos: null };
+        continue;
+      }
+      if (!guard.streetOrder && !guard.inVehicle && !guard.vehicleKey) {
+        if (guard.buildingId != null) leaveStreetBuilding(w, guard);
+        if (dist(guard.pos, boss.pos) > 4.5 && (!guard.dest || dist(guard.dest, boss.pos) > 4)) {
+          if (boss.runMode || boss.sprintLeg || boss.streetOrder?.running) guard.sprintLeg = true;
+          else if (!guard.runMode) delete guard.sprintLeg;
+          setDestination(w, guard, boss.pos);
+        }
+      }
+    } else if (boss.layingLow && w.buildings[boss.buildingId]) {
+      const hideout = w.buildings[boss.buildingId];
+      if (guard.buildingId !== hideout.id && (guard.streetOrder?.type !== 'hideOut' || guard.streetOrder.buildingId !== hideout.id)) {
+        guard.streetOrder = {
+          type: 'hideOut',
+          targetPersonId: null,
+          pos: buildingDoor(w, hideout),
+          buildingId: hideout.id,
+        };
+      }
+    }
+  }
+  for (const p of allPeople) {
     // A fight that has gone quiet is over: the man gets back on his feet.
     const blow = p.closeCombat?.lastBlow;
     if (blow && (blow.week !== w.week || w.minute - blow.minute > CLOSE_COMBAT_QUIET)) endCloseCombat(p);
@@ -66,10 +122,14 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       }
     }
 
-    if (so.type === 'enterBuilding') {
+    if (so.type === 'enterBuilding' || so.type === 'hideOut') {
       const building = so.buildingId == null ? null : w.buildings[so.buildingId];
-      if (!building || building.state === 'destroyed' || building.ownerGangId !== p.gangId) {
+      const invalidHideout =
+        so.type === 'hideOut' &&
+        (building?.cls === 'empty' || building?.state === 'empty' || building?.fbiClosedWeek != null);
+      if (!building || building.state === 'destroyed' || building.ownerGangId !== p.gangId || invalidHideout) {
         leaveStreetBuilding(w, p);
+        delete p.layingLow;
         p.streetOrder = null;
         clearDestination(p);
         standDown(w, p);
@@ -77,7 +137,23 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       }
       // Keep the command while indoors: otherwise the interrupted weekly job
       // would immediately take the visitor back out again.
-      if (p.buildingId === building.id && !p.inVehicle) continue;
+      if (p.buildingId === building.id && !p.inVehicle) {
+        if (so.type === 'hideOut') {
+          p.layingLow = true;
+          // Staying out of sight accelerates personal / gang heat cool-off while unlocated.
+          if (!building.discovered && w.minute % 60 === 0) {
+            if (p.crimeSuspicion != null) {
+              if (p.crimeSuspicion <= 1) delete p.crimeSuspicion;
+              else p.crimeSuspicion -= 1;
+            }
+            if (p.role === 'boss' && p.gangId != null && w.gangs[p.gangId]) {
+              const g = w.gangs[p.gangId];
+              g.suspicion = Math.max(0, g.suspicion - 0.05);
+            }
+          }
+        }
+        continue;
+      }
       const door = buildingDoor(w, building);
       if (!p.dest && !p.tramTrip && !vehicleOf(w, p)?.boarding) setDestination(w, p, door);
       const reachedDoor = stepPerson(p, minutes, trafficContext(w));
@@ -88,13 +164,19 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
         // Park together, then finish each person's journey to the door on foot.
         for (const rider of riders) {
-          if (rider?.streetOrder?.type !== 'enterBuilding' || rider.streetOrder.buildingId !== building.id) continue;
+          if (
+            !rider?.streetOrder ||
+            (rider.streetOrder.type !== 'enterBuilding' && rider.streetOrder.type !== 'hideOut') ||
+            rider.streetOrder.buildingId !== building.id
+          ) continue;
           alight(w, rider);
           setDestination(w, rider, door);
         }
         continue;
       }
       p.buildingId = building.id;
+      if (so.type === 'hideOut') p.layingLow = true;
+      else delete p.layingLow;
       delete p.sprintLeg;
       if (so.running && !p.runMode) delete so.running;
       p.pos = { ...w.lots[building.lotId].center };

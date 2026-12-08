@@ -1,6 +1,96 @@
-import type { Gang, Person, Team, WorldState } from '../sim/types';
+import type { Building, Gang, ID, Person, Team, WorldState } from '../sim/types';
 import { specialistJobActive } from '../sim/specialistJobs';
 import { peopleList } from '../sim/entityLists';
+import { buildingName } from '../sim/world';
+import { stampedMinute } from '../sim/calendar';
+
+export type BossDeploymentState =
+  | 'atHq'
+  | 'hiding'
+  | 'onStreet'
+  | 'driving'
+  | 'inCombat'
+  | 'insideBuilding'
+  | 'incapacitated';
+
+export interface BossDeploymentInfo {
+  boss: Person | null;
+  state: BossDeploymentState;
+  statusLabel: string;
+  building: Building | null;
+  escortIds: ID[];
+}
+
+/**
+ * Read-only deployment summary for the pinned Boss HUD card without altering
+ * `streetRoster(w, gang)` counts.
+ */
+export function bossDeploymentStatus(w: WorldState, gang: Gang): BossDeploymentInfo {
+  const boss = w.people[gang.bossId] ?? null;
+  if (!boss) {
+    return { boss: null, state: 'incapacitated', statusLabel: 'Missing', building: null, escortIds: [] };
+  }
+  const escortIds = peopleList(w)
+    .filter((p) => p.gangId === gang.id && p.escortOfId === boss.id && p.status === 'active')
+    .map((p) => p.id);
+  const building = boss.buildingId != null ? w.buildings[boss.buildingId] ?? null : null;
+  if (boss.status !== 'active') {
+    const label =
+      boss.status === 'beaten'
+        ? 'Recovering'
+        : boss.status === 'arrested'
+          ? 'Arrested'
+          : boss.status === 'onTrial'
+            ? 'On Trial'
+            : boss.status === 'jailed'
+              ? 'In Prison'
+              : boss.status === 'kidnapped'
+                ? 'Kidnapped'
+                : 'Dead';
+    return { boss, state: 'incapacitated', statusLabel: label, building, escortIds };
+  }
+  const now = stampedMinute(w);
+  const underFire = (boss.underFireUntil ?? 0) > now || !!boss.closeCombat;
+  const fightingOrder =
+    boss.streetOrder != null && (boss.streetOrder.type === 'kill' || boss.streetOrder.type === 'assault');
+  if (building == null && (underFire || fightingOrder)) {
+    return { boss, state: 'inCombat', statusLabel: 'In Combat', building: null, escortIds };
+  }
+  if (boss.inVehicle) {
+    return { boss, state: 'driving', statusLabel: 'Driving', building: null, escortIds };
+  }
+  if (building) {
+    if (boss.layingLow || boss.streetOrder?.type === 'hideOut') {
+      return {
+        boss,
+        state: 'hiding',
+        statusLabel: `Hiding @ ${buildingName(w, building.id)}`,
+        building,
+        escortIds,
+      };
+    }
+    if (building.isHQ) {
+      return { boss, state: 'atHq', statusLabel: 'At HQ', building, escortIds };
+    }
+    return {
+      boss,
+      state: 'insideBuilding',
+      statusLabel: `Inside ${buildingName(w, building.id)}`,
+      building,
+      escortIds,
+    };
+  }
+  if (boss.streetOrder?.type === 'hideOut' && boss.streetOrder.buildingId != null && w.buildings[boss.streetOrder.buildingId]) {
+    return {
+      boss,
+      state: 'onStreet',
+      statusLabel: `Heading to ${buildingName(w, boss.streetOrder.buildingId)}`,
+      building: null,
+      escortIds,
+    };
+  }
+  return { boss, state: 'onStreet', statusLabel: 'On Street', building: null, escortIds };
+}
 
 export interface StreetRosterGroup {
   key: string;

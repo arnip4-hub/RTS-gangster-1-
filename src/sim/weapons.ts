@@ -40,10 +40,22 @@ export function allocateWeapons(w: WorldState, participants: readonly Person[] =
     if (group) group.push(p); else groups.set(stock, [p]);
   }
   const priority = (p: Person) => p.orderId != null && w.orders[p.orderId]?.opts.priority ? 1 : 0;
+  const deployedBossOrEscort = (p: Person) =>
+    p.role === 'boss' && (p.buildingId == null || p.streetOrder != null || p.dest != null || p.inVehicle || p.layingLow)
+      ? 2
+      : p.escortOfId != null
+        ? 1
+        : 0;
   const working = (p: Person) => p.orderId != null || p.streetOrder != null ? 1 : 0;
+  const bossRank = (p: Person) => p.role === 'boss' ? 1 : 0;
   for (const [inventory, people] of groups) {
-    people.sort((a, b) => priority(b) - priority(a) || working(b) - working(a) ||
-      b.skills.firearms - a.skills.firearms || a.id - b.id);
+    people.sort((a, b) =>
+      priority(b) - priority(a) ||
+      deployedBossOrEscort(b) - deployedBossOrEscort(a) ||
+      working(b) - working(a) ||
+      bossRank(b) - bossRank(a) ||
+      b.skills.firearms - a.skills.firearms ||
+      a.id - b.id);
     let next = 0;
     for (const weapon of BEST_FIRST) {
       const count = inventory[weapon] ?? 0;

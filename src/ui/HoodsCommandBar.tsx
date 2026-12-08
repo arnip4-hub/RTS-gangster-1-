@@ -3,7 +3,15 @@ import { allocateWeapons } from '../sim/weapons';
 import { VEHICLES, WEAPONS } from '../sim/constants';
 import { Icon } from './common';
 import { act, useGame } from '../app/store';
-import { clearStreetOrder, returnToBase } from '../sim/api';
+import { bossDeploymentStatus } from '../app/streetRoster';
+import {
+  attachBossEscort,
+  clearStreetOrder,
+  dismissBossEscort,
+  returnToBase,
+  setBossLayLow,
+  stepBossOutside,
+} from '../sim/api';
 import { crewCanDriveBy } from '../sim/orderStaffing';
 import type { Person } from '../sim/types';
 import { openLiveBook } from './weekQuickNavigation';
@@ -13,8 +21,14 @@ import { Portrait } from './Portrait';
 import { HOOD_SLOTS, hoodPage, updateHoodSelection } from './hoodSelection';
 
 const ORDER_NAMES = {
-  goTo: 'Moving', enterBuilding: 'Entering building', guard: 'Guarding', patrol: 'Patrolling', tail: 'Tailing',
-  kill: 'Attacking', assault: 'Assaulting',
+  goTo: 'Moving',
+  enterBuilding: 'Entering building',
+  hideOut: 'Going to ground',
+  guard: 'Guarding',
+  patrol: 'Patrolling',
+  tail: 'Tailing',
+  kill: 'Attacking',
+  assault: 'Assaulting',
 } as const;
 type LiveCommand = keyof typeof ORDER_NAMES;
 
@@ -22,12 +36,15 @@ function personDuty(p: Person): string {
   if (p.status !== 'active') return p.status === 'beaten' ? 'Recovering' : p.status;
   if (p.tramTrip?.phase === 'riding') return 'Riding tram';
   if (p.tramTrip?.phase === 'waiting') return 'Waiting for tram';
+  if (p.layingLow && p.buildingId != null) return 'Laying low';
   const running = !p.inVehicle && !!(p.runMode || p.streetOrder?.running || p.sprintLeg);
   if (p.streetOrder) {
+    if (p.streetOrder.type === 'hideOut' && p.buildingId != null) return 'Laying low';
     if (p.streetOrder.type === 'enterBuilding' && p.buildingId != null) return 'Inside building';
     if (p.streetOrder.type === 'goTo' && running) return 'Running';
     return ORDER_NAMES[p.streetOrder.type];
   }
+  if (p.escortOfId != null) return running ? 'Escorting (Run)' : 'Escorting Boss';
   if (p.orderId != null) return 'On assignment';
   if (p.dest) return running ? 'Running' : 'Travelling';
   return p.runMode ? 'Available (Run)' : 'Available';
@@ -37,7 +54,7 @@ function isFighter(p: Person): boolean {
   return p.role !== 'accountant' && p.role !== 'lawyer';
 }
 
-/** Eight persistent visible slots, crew/pool paging and direct live RTS commands. */
+/** Pinned Boss portrait card, eight persistent visible hood slots, crew/pool paging and direct live RTS commands. */
 export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }) {
   const sim = useGame(s => s.sim)!;
   const selectedTeamId = useGame(s => s.selectedTeamId);
@@ -51,13 +68,21 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   const organizerOpen = useGame(s => s.organizerOpen);
   const game = useGame.getState;
   const w = sim.world, gang = sim.playerGang;
-  const teamId = group === 'pool' ? null : Number(group);
+  const bossInfo = bossDeploymentStatus(w, gang);
+  const boss = bossInfo.boss;
+  const teamId = group === 'pool' || group === 'boss' ? null : Number(group);
   const team = teamId != null && gang.teamIds.includes(teamId) ? w.teams[teamId] : null;
   const allIds = [...new Set([...gang.teamIds.flatMap(id => {
     const t = w.teams[id]; return t ? [t.lieutenantId, ...t.memberIds] : [];
   }), ...gang.poolIds])];
-  const people: Person[] = (group === 'all' ? allIds : team
-    ? [team.lieutenantId, ...team.memberIds] : gang.poolIds
+  const people: Person[] = (
+    group === 'boss'
+      ? [gang.bossId, ...bossInfo.escortIds]
+      : group === 'all'
+        ? allIds
+        : team
+          ? [team.lieutenantId, ...team.memberIds]
+          : gang.poolIds
   ).map(id => w.people[id])
     .filter((p): p is Person => !!p && p.gangId === gang.id && p.status !== 'dead');
   const { page: activePage, pageCount, slots } = hoodPage(people, page);
@@ -68,12 +93,14 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   const movable = ownSelected.filter(p => p.status === 'active');
   const fighters = movable.filter(isFighter);
   const runningActive = movable.some(p => !!(p.runMode || p.streetOrder?.running || p.sprintLeg));
-  const streetOrders = ownSelected.filter(p => !!p.streetOrder);
+  const streetOrders = ownSelected.filter(p => !!p.streetOrder || !!p.layingLow);
   const activePick = useGame(s => s.pickMode);
-  const loadout = allocateWeapons(w, allIds.map(id => w.people[id]).filter((p): p is Person => !!p));
+  const weaponMemberIds = [...new Set([gang.bossId, ...allIds])];
+  const loadout = allocateWeapons(w, weaponMemberIds.map(id => w.people[id]).filter((p): p is Person => !!p));
   const single = ownSelected.length === 1 ? ownSelected[0] : null;
   const singleCar = single?.vehicleKey ? w.vehicleFleet?.[single.vehicleKey] : undefined;
   const singleWeapon = single ? loadout.get(single.id) : undefined;
+  const bossSelected = !!boss && selectedIds.includes(boss.id);
   const driveByTeam =
     (team && crewCanDriveBy(team) ? team : null) ??
     (single?.teamId != null && w.teams[single.teamId] && crewCanDriveBy(w.teams[single.teamId])
@@ -84,7 +111,11 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
 
   const showGroup = (key: string) => {
     setGroup(key); setPage(0); setAnchor(null);
-    if (key === 'pool' || key === 'all') {
+    if (key === 'boss') {
+      if (boss && boss.status !== 'dead') {
+        game().selectPeople([boss.id, ...bossInfo.escortIds]);
+      }
+    } else if (key === 'pool' || key === 'all') {
       game().selectPeople([]);
     } else {
       const t = w.teams[Number(key)];
@@ -93,11 +124,31 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     }
   };
 
+  const selectBossCard = (e: { ctrlKey?: boolean; metaKey?: boolean }) => {
+    if (!boss || boss.status === 'dead') return;
+    if (e.ctrlKey || e.metaKey) {
+      game().togglePersonSelected(boss.id);
+      return;
+    }
+    const party = [boss.id, ...bossInfo.escortIds];
+    game().selectPeople(party);
+    setAnchor(boss.id);
+  };
+
+  const focusBossCamera = () => {
+    if (!boss) return;
+    if (boss.buildingId != null && w.buildings[boss.buildingId]) {
+      const site = w.buildings[boss.buildingId];
+      game().requestCamera(w.lots[site.lotId].center);
+    } else {
+      game().centreOnPerson(boss.id);
+    }
+  };
+
   const choose = (p: Person, modifiers: {ctrlKey?:boolean;metaKey?:boolean;shiftKey?:boolean}) => {
     const next = updateHoodSelection(selectedIds, p.id, shownIds, anchor, modifiers);
     game().selectPeople(next);
     if (!modifiers.shiftKey) setAnchor(p.id);
-
   };
 
   const startCommand = (kind: LiveCommand) => {
@@ -105,7 +156,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     const targeted = kind === 'kill' || kind === 'assault' || kind === 'tail';
     const actors = targeted ? fighters : movable;
     if (!actors.length) {
-      game().notify(targeted ? 'Select at least one available hood or lieutenant.' : 'Select an available member of your gang.');
+      game().notify(targeted ? 'Select at least one available hood, lieutenant, or your Boss.' : 'Select an available member of your gang.');
       return;
     }
     if (targeted && weekPlanOpen) {
@@ -117,6 +168,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
       ? `Click a person to ${kind} with ${actors.length} selected.`
       : kind === 'patrol' ? 'Click the other end of the patrol route.'
       : kind === 'guard' ? 'Click the position to guard.'
+      : kind === 'hideOut' ? "Click one of your gang's buildings or back-room safehouses to hide out inside."
       : kind === 'enterBuilding' ? 'Click one of your gang\'s buildings to enter and stay inside.'
       : `Click the destination for ${actors.length} selected.`);
   };
@@ -151,19 +203,129 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     openLiveBook();
   };
 
+  const bossQuickControls = boss && bossSelected && boss.status === 'active' && (
+    <div className="boss-quick-actions" role="group" aria-label="Boss tactical actions">
+      <div className="boss-quick-head">
+        <span>♛ Boss Controls</span>
+        <small>{bossInfo.statusLabel}{bossInfo.escortIds.length ? ` · +${bossInfo.escortIds.length} guard${bossInfo.escortIds.length === 1 ? '' : 's'}` : ''}</small>
+      </div>
+      {boss.buildingId != null ? (
+        <>
+          <button
+            type="button"
+            className="hood-action hood-action-boss"
+            onClick={() => {
+              const res = act((s) => stepBossOutside(s.world, s.playerGang.id));
+              if (res) game().notify(res);
+            }}
+            title="Step out through the front door onto the pavement for direct RTS control"
+          >
+            Step Out onto Street
+          </button>
+          <button
+            type="button"
+            className="hood-action hood-action-boss"
+            onClick={() => {
+              const res = act((s) => attachBossEscort(s.world, s.playerGang.id, 2));
+              if (res) {
+                game().notify(res);
+                if (res.ok && useGame.getState().sim) {
+                  const fresh = bossDeploymentStatus(useGame.getState().sim!.world, useGame.getState().sim!.playerGang);
+                  game().selectPeople([boss.id, ...fresh.escortIds]);
+                }
+              }
+            }}
+            title="Pull up to 2 armed hoods from your pool or idle crew to escort the Boss step-by-step"
+          >
+            {boss.layingLow ? 'Summon 2 Bodyguards' : 'Deploy + 2 Bodyguards'}
+          </button>
+          <button
+            type="button"
+            className="hood-action"
+            aria-pressed={!!boss.layingLow}
+            onClick={() => {
+              const res = act((s) => setBossLayLow(s.world, s.playerGang.id, !boss.layingLow));
+              if (res) game().notify(res);
+            }}
+            title={boss.layingLow ? 'Come off the mattresses and resume normal visibility' : 'Go to the mattresses inside this building to conceal your whereabouts'}
+          >
+            {boss.layingLow ? 'Stop Hiding' : 'Lay Low Here'}
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="hood-action hood-action-boss"
+            onClick={() => {
+              const res = act((s) => attachBossEscort(s.world, s.playerGang.id, 2));
+              if (res) {
+                game().notify(res);
+                if (res.ok && useGame.getState().sim) {
+                  const fresh = bossDeploymentStatus(useGame.getState().sim!.world, useGame.getState().sim!.playerGang);
+                  game().selectPeople([boss.id, ...fresh.escortIds]);
+                }
+              }
+            }}
+            title="Rally up to 2 armed bodyguards from your pool or idle crew to follow and protect the Boss"
+          >
+            Take Escort (2 Bodyguards)
+          </button>
+          <button
+            type="button"
+            className="hood-action"
+            onClick={() => {
+              const res = act((s) => returnToBase(s.world, s.playerGang.id, boss.id));
+              if (res) game().notify(res);
+            }}
+            title="Drive or walk back to headquarters and step safely indoors"
+          >
+            Return Boss to HQ
+          </button>
+        </>
+      )}
+      {bossInfo.escortIds.length > 0 && (
+        <button
+          type="button"
+          className="hood-action"
+          onClick={() => {
+            const res = act((s) => dismissBossEscort(s.world, s.playerGang.id));
+            if (res) {
+              game().notify(res);
+              if (res.ok) game().selectPeople([boss.id]);
+            }
+          }}
+          title="Stand down the Boss's bodyguard escort"
+        >
+          Dismiss Escort ({bossInfo.escortIds.length})
+        </button>
+      )}
+      <button
+        type="button"
+        className="hood-action"
+        aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'hideOut'}
+        onClick={() => startCommand('hideOut')}
+        title="Click any gang-owned business, warehouse, restaurant, or secret back-room on the map to hide out inside"
+      >
+        Hide Out in Building…
+      </button>
+    </div>
+  );
+
   const commandControls = <>
     <div className="rts-selection-card">
       {single ? <>
-        <div className="rts-selected-heading"><Portrait person={single} gang={gang} size={42}/><b>{single.name}</b></div>
+        <div className="rts-selected-heading"><Portrait person={single} gang={gang} size={42}/><b>{single.role === 'boss' ? `♛ ${single.name}` : single.name}</b></div>
         <label>Health <meter min={0} max={100} value={Math.max(0, Math.min(100, single.hp))}/></label>
         <label>Loyalty <meter min={0} max={100} value={single.loyalty}/></label>
         {(['firearms','fists','driving','stealth'] as const).map(skill => <div className="rts-skill" key={skill}><span>{skill}</span><span title={String(single.skills[skill])}>{'★'.repeat(Math.max(0,Math.min(5,Math.round(single.skills[skill]))))}{'☆'.repeat(5-Math.max(0,Math.min(5,Math.round(single.skills[skill]))))}</span></div>)}
         <div className="rts-equipment"><span>{singleWeapon && <Icon name={`weapons/${singleWeapon}`} size={13}/>} {singleWeapon ? WEAPONS[singleWeapon].name : 'Unarmed'}</span><span><Icon name={`vehicles/${singleCar?.kind ?? 'coupe'}`} size={13}/> {singleCar ? VEHICLES[singleCar.kind].name : single.inVehicle ? 'In vehicle' : 'On foot'}</span></div>
       </> : ownSelected.length ? <>
-        <b>{ownSelected.length} Selected</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
+        <b>{bossSelected ? `♛ Boss + ${ownSelected.length - 1}` : `${ownSelected.length} Selected`}</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
         <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={() => game().selectPeople([p.id])}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
       </> : <><b>Gang readiness</b><small>{allIds.filter(id => w.people[id]?.status === 'active').length} available</small><button disabled={!gang.teamIds.length} onClick={() => showGroup(String(gang.teamIds[0]))}>Select crew</button></>}
     </div>
+    {bossQuickControls}
         <div className="hood-bar-controls">
           <div className="hood-bar-selection">
             <b>{ownSelected.length} selected</b>
@@ -185,13 +347,14 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
               </button>
             )}
             {([
-              ['kill','Attack'],['guard','Guard'],['patrol','Patrol'],['goTo','Go To'],['enterBuilding','Enter Building'],['assault','Assault'],['tail','Tail'],
+              ['kill','Attack'],['guard','Guard'],['patrol','Patrol'],['goTo','Go To'],['enterBuilding','Enter Building'],['hideOut','Hide Out'],['assault','Assault'],['tail','Tail'],
             ] as [LiveCommand,string][]).map(([kind,label]) =>
               <button key={kind} className="hood-action" disabled={kind === 'tail' || kind === 'kill' || kind === 'assault' ? !fighters.length : !movable.length}
                 aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === kind}
                 onClick={() => startCommand(kind)} onContextMenu={e => { e.preventDefault(); game().setPickMode(null); }} title={kind === 'guard' ? 'Hold the position selected on the map' :
                   kind === 'patrol' ? 'Keep travelling between current and selected positions' :
                   kind === 'tail' ? 'Follow a person selected on the street' :
+                  kind === 'hideOut' ? 'Slip inside an owned premise or back-room safehouse and lay low out of sight' :
                   kind === 'enterBuilding' ? 'Enter a gang-owned building and stay until given another command' :
                   kind === 'goTo' ? 'Move selected people to a location' : `${label} a selected target`}>{label}</button>)}
             {driveByTeam && (
@@ -228,7 +391,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
           </div>
         </div>
         <div className="hood-bar-resources">
-          <span className="hood-bar-hint">Click: select · Ctrl: multi-select · Shift: range · Orders: choose target on map</span>
+          <span className="hood-bar-hint">Click: select · Right-click map: move · Shift/2×Right-click: sprint</span>
           <button disabled={!ownSelected.length} onClick={openDetails}>Hood details</button>
           <button disabled={!team} onClick={openCrew}>Crew details</button>
           <button onClick={() => openPanel('hoods')}>Hood pool</button>
@@ -240,9 +403,30 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   </>;
   return <>
     <section className="hood-command-bar" aria-label="Hoods command bar">
+      {boss && (
+        <button
+          type="button"
+          className={`hood-boss-card state-${bossInfo.state}`}
+          aria-pressed={bossSelected}
+          aria-label={`The Boss: ${boss.name}, ${bossInfo.statusLabel}`}
+          title={`${boss.name} (The Boss) · ${bossInfo.statusLabel}${bossInfo.escortIds.length ? ` · +${bossInfo.escortIds.length} bodyguards` : ''} · Click to select, double-click to center view`}
+          onClick={selectBossCard}
+          onDoubleClick={focusBossCamera}
+        >
+          <span className="hood-boss-crown">♛ BOSS</span>
+          <Portrait person={boss} gang={gang} size={30} />
+          <span className="rts-slot-badges">
+            {loadout.has(boss.id) && <Icon name={`weapons/${loadout.get(boss.id)}`} size={12} />}
+            {boss.inVehicle && <Icon name="vehicles/coupe" size={12} />}
+            {bossInfo.escortIds.length > 0 && <span className="boss-escort-count" title={`${bossInfo.escortIds.length} bodyguards`}>+{bossInfo.escortIds.length}</span>}
+          </span>
+          <span className="hood-boss-status">{bossInfo.statusLabel}</span>
+        </button>
+      )}
       <div className="hood-bar-header">
         <select className="hood-crew-tabs" aria-label="Select a crew or the pool" value={group} onChange={e => showGroup(e.target.value)}>
           <option value="all">All</option>
+          <option value="boss">♛ Boss{bossInfo.escortIds.length ? ` (+${bossInfo.escortIds.length})` : ''}</option>
           {gang.teamIds.map(id => w.teams[id] && <option key={id} value={String(id)}>{w.teams[id].name}</option>)}
           <option value="pool">Pool ({gang.poolIds.length})</option>
         </select>
@@ -260,7 +444,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
           <Portrait person={p} gang={gang} size={30}/>
           <span className="rts-slot-badges">{loadout.has(p.id) && <Icon name={`weapons/${loadout.get(p.id)}`} size={12}/>}
           {p.inVehicle && <Icon name="vehicles/coupe" size={12}/>}
-          <i className="rts-activity-dot" title={personDuty(p)} data-duty={p.wanted > 0 ? 'police' : p.streetOrder?.type ?? (p.dest ? 'goTo' : p.buildingId != null ? 'inside' : 'idle')}/></span>
+          <i className="rts-activity-dot" title={personDuty(p)} data-duty={p.wanted > 0 ? 'police' : p.layingLow ? 'hideOut' : p.streetOrder?.type ?? (p.dest ? 'goTo' : p.buildingId != null ? 'inside' : 'idle')}/></span>
           <span className="hood-slot-text"><b>{p.name}</b></span>
         </button> : <div className="hood-bar-empty" key={`empty-${index}`} aria-label={`Empty slot ${index + 1}`}><span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span></div>)}
       </div>

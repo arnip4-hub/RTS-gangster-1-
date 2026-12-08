@@ -1,10 +1,72 @@
-import type { Person, WorldState } from './types';
-import { buildingDoor } from './world';
+import { peopleList } from './entityLists';
+import { addMessage } from './events';
+import { clearDestination } from './movement';
+import type { Building, Person, WorldState } from './types';
+import { buildingDoor, buildingName } from './world';
 
-/** A held visitor leaves through the door before resuming work or a new route. */
+/**
+ * Any held visitor, hiding member, bodyguard, or resident Boss leaves through
+ * the pavement doorway (`buildingDoor`) rather than walking through solid walls from `lot.center`.
+ */
 export function leaveStreetBuilding(w: WorldState, p: Person): void {
-  if (p.streetOrder?.type !== 'enterBuilding' || p.buildingId == null) return;
+  if (p.buildingId == null || p.inVehicle) return;
+  const isIndoorVisitor =
+    p.role === 'boss' ||
+    p.layingLow === true ||
+    p.escortOfId != null ||
+    p.streetOrder?.type === 'enterBuilding' ||
+    p.streetOrder?.type === 'hideOut';
+  if (!isIndoorVisitor) return;
   const building = w.buildings[p.buildingId];
   if (building) p.pos = { ...buildingDoor(w, building) };
   p.buildingId = null;
+  delete p.layingLow;
+}
+
+/**
+ * Ejects any Boss, laying-low gang member, or indoor visitor onto the street door
+ * when a hideout / premise is burned, destroyed, closed by the FBI, sold, or shut down.
+ */
+export function ejectCompromisedHideoutOccupants(
+  w: WorldState,
+  building: Building,
+  reason: string,
+): Person[] {
+  const door = buildingDoor(w, building);
+  const ejected: Person[] = [];
+  for (const p of peopleList(w)) {
+    if (p.buildingId !== building.id) continue;
+    if (p.status === 'dead' || p.status === 'jailed' || p.status === 'arrested' || p.status === 'kidnapped') continue;
+    const shouldEject =
+      p.role === 'boss' ||
+      p.layingLow === true ||
+      p.escortOfId != null ||
+      p.streetOrder?.type === 'enterBuilding' ||
+      p.streetOrder?.type === 'hideOut';
+    if (!shouldEject) continue;
+    const wasLayingLow = !!p.layingLow || p.streetOrder?.type === 'hideOut';
+    p.buildingId = null;
+    delete p.layingLow;
+    p.pos = { ...door };
+    if (p.streetOrder?.type === 'enterBuilding' || p.streetOrder?.type === 'hideOut') {
+      p.streetOrder = null;
+    }
+    clearDestination(p);
+    ejected.push(p);
+    if ((p.role === 'boss' || wasLayingLow) && p.gangId != null && w.gangs[p.gangId]?.isPlayer) {
+      addMessage(
+        w,
+        'combat',
+        p.role === 'boss'
+          ? `Hideout compromised (${reason}) — ${p.name} is on the street outside ${buildingName(w, building.id)}!`
+          : `Hideout compromised (${reason}) — ${p.name} was forced out of ${buildingName(w, building.id)}!`,
+        door,
+        p.id,
+        undefined,
+        building.id,
+        'buildingAttack',
+      );
+    }
+  }
+  return ejected;
 }

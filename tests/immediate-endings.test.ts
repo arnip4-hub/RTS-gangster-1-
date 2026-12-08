@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { act, useGame } from '../src/app/store';
 import { issueOrder } from '../src/sim/api';
+import { addCaseEvidence, ensurePoliceFile } from '../src/sim/caseEvidence';
+import { campaignMinute, FULL_DAY_MINUTES } from '../src/sim/calendar';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { killPerson } from '../src/sim/execution';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
-import { weeklyLaw } from '../src/sim/systems/law';
+import { Sim } from '../src/sim/sim';
+import { tickLaw } from '../src/sim/systems/law';
 
 function fixture() {
   const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
@@ -19,7 +22,7 @@ describe('terminal defeats stop at the next safe simulation boundary', () => {
     sim.launchWeek(); w.minute = 137;
     killPerson(w, boss, 'shot in an ending audit');
     const cash = gang.cash;
-    if (action === 'advance') sim.advance(1 / MINUTES_PER_SECOND, 1);
+    if (action === 'advance') sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     else if (action === 'skip') sim.finishWeek();
     else sim.finishWeekSlice(0);
     expect(w.phase).toBe('gameOver');
@@ -65,11 +68,11 @@ describe('terminal defeats stop at the next safe simulation boundary', () => {
 
   it('does not treat temporary imprisonment or a rival boss death as player defeat', () => {
     const { sim, w, boss } = fixture();
-    sim.launchWeek(); boss.status = 'jailed'; boss.jailWeeks = 3;
+    sim.launchWeek(); const startMin = w.minute; boss.status = 'jailed'; boss.jailWeeks = 3;
     const rival = Object.values(w.gangs).find(g => !g.isPlayer)!;
     killPerson(w, w.people[rival.bossId], 'shot in an ending audit');
-    sim.advance(1 / MINUTES_PER_SECOND, 1);
-    expect(w.phase).toBe('week'); expect(w.minute).toBe(1); expect(w.outcome).toBeNull();
+    sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    expect(w.phase).toBe('week'); expect(w.minute).toBe(startMin + 1); expect(w.outcome).toBeNull();
   });
 
   it('ends in the same tick that a real rival Kill order kills the player boss', () => {
@@ -89,7 +92,7 @@ describe('terminal defeats stop at the next safe simulation boundary', () => {
       // Arrival is isolated here; execution, success roll, crime and death are real.
       order.state = 'executing'; order.workLeft = 1;
       for (let i = 0; i < burn; i++) sim.rng.next();
-      sim.advance(1 / MINUTES_PER_SECOND, 1);
+      sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
       if (boss.status !== 'dead') { expect(w.phase).toBe('week'); continue; }
       expect(w.crimes.some(c => c.kind === 'kill')).toBe(true);
       expect(w.phase).toBe('gameOver'); expect(w.minute).toBe(start + 1); expect(w.outcome?.won).toBe(false);
@@ -102,24 +105,71 @@ describe('terminal defeats stop at the next safe simulation boundary', () => {
     const { sim, w, gang, boss } = fixture();
     for (const p of Object.values(w.people)) if (p.gangId === gang.id && p.id !== boss.id) killPerson(w, p, 'ending fixture');
     gang.cash = -1_000_000;
-    sim.launchWeek(); sim.advance(1 / MINUTES_PER_SECOND, 1);
-    expect(w.phase).toBe('week'); expect(w.minute).toBe(1);
+    sim.launchWeek(); const startMin = w.minute; sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    expect(w.phase).toBe('week'); expect(w.minute).toBe(startMin + 1);
     w.settlementStage = 15; sim.finishWeek();
     expect(w.outcome?.won).toBe(false); expect(w.outcome?.reason).toContain('bankrupt');
   });
 
-  it('resolves an actual boss conviction before later settlement stages', () => {
+  it('resolves an actual boss conviction immediately on live RTS trial', () => {
     const { sim, w, gang, boss } = fixture();
-    sim.launchWeek(); boss.status = 'arrested';
-    weeklyLaw(w, sim.rng);
+    sim.launchWeek();
+    const now = campaignMinute(w);
+    const officerId = w.policeIds[0];
+    const crime = {
+      id: w.sequences.crime++,
+      week: w.week,
+      gangId: gang.id,
+      perpetratorId: boss.id,
+      kind: 'kill',
+      buildingId: null,
+      victimId: null,
+      witnesses: [officerId],
+      reported: true,
+      reportedAt: now,
+      arrestRisk: 0.9,
+      investigatorId: officerId,
+    };
+    w.crimes.push(crime);
+    const file = ensurePoliceFile(w, crime, { ...boss.pos }, 'police');
+    file.suspectId = boss.id;
+    file.identityConfidence = 95;
+    file.stage = 'arrested';
+    file.statements.push({
+      witnessId: officerId,
+      suspectId: boss.id,
+      observation: 'direct',
+      confidence: 95,
+      reliability: 95,
+      observedAt: now,
+      reportedAt: now,
+      interviewedAt: now,
+    });
+    addCaseEvidence(w, crime, {
+      kind: 'direct',
+      strength: 65,
+      collectedAt: now,
+      personId: boss.id,
+      witnessId: officerId,
+      note: 'Caught red-handed at murder scene',
+    });
+    boss.status = 'arrested';
+    boss.custody = {
+      crimeId: crime.id,
+      officerId,
+      arrestedAt: now,
+      reviewAt: now,
+      releaseAt: now + FULL_DAY_MINUTES,
+      transport: 'station',
+    };
+    tickLaw(w, sim.rng);
     const court = Object.values(w.cases).find(c => c.defendantId === boss.id)!;
     expect(boss.status).toBe('onTrial'); expect(w.outcome).toBeNull();
-    court.weeksToTrial = 1; court.strength = 100; gang.evidence = 100;
+    court.trialAt = now; court.reviewAt = now; court.strength = 100; gang.evidence = 100;
     w.people[court.daId].skills.intelligence = 5;
-    w.people[court.judgeId].opinion[gang.id] = 0;
+    w.people[court.judgeId].opinion[gang.id] = -50;
     for (const id of court.jurorIds) w.people[id].opinion[gang.id] = -100;
-    w.settlementStage = 4;
-    sim.finishWeekSlice(0);
+    sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(court.status).toBe('convicted'); expect(boss.status).toBe('jailed'); expect(boss.jailWeeks).toBe(999);
     expect(w.phase).toBe('gameOver'); expect(w.outcome?.reason).toContain('convicted');
     expect(w.settlementStage).toBeUndefined(); expect(w.week).toBe(1);

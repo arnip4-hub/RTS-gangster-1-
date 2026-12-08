@@ -5,7 +5,7 @@ import { BuildingOrders } from './BuildingOrders';
 import { buildingActions } from './buildingActions';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
-import { buyFreightTruck, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setFreightPolicy, setPay, setTrading, shutdownBuilding } from '../sim/api';
+import { buyFreightTruck, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setBossLayLow, setFreightPolicy, setPay, setTrading, shutdownBuilding, stepBossOutside } from '../sim/api';
 import { fearOf, hostilityOf } from '../sim/attitudes';
 import { businessCarryingCost } from '../sim/businessState';
 import { goodsDeliverySummary } from '../sim/goodsDelivery';
@@ -75,7 +75,7 @@ export function BuildingPanel() {
   const selectedStreetActors = w.phase === 'week'
     ? [...new Set(selectedPersonIds)].filter((pid) => {
         const p = w.people[pid];
-        return !!p && p.gangId === gang.id && p.status === 'active' && (p.role === 'hood' || p.role === 'lieutenant');
+        return !!p && p.gangId === gang.id && p.status === 'active' && (p.role === 'hood' || p.role === 'lieutenant' || p.role === 'boss');
       })
     : [];
   // The seller may remain in the building after a gang buys it. Only the
@@ -136,7 +136,53 @@ export function BuildingPanel() {
             onClick={() => setDispatchOpen(!dispatchOpen)}>
             {dispatchOpen ? 'Hide direct orders' : 'Send hoods / crew here'}
           </button>
-          <small>Move, guard or patrol this building</small>
+          {mine && b.state !== 'destroyed' && b.cls !== 'empty' && b.state !== 'empty' && b.fbiClosedWeek == null && (() => {
+            const boss = w.people[gang.bossId];
+            if (!boss || boss.status !== 'active') return null;
+            const hidingHere = boss.buildingId === b.id && (boss.layingLow || boss.streetOrder?.type === 'hideOut');
+            const backRoom = hides && hides.ownerGangId === gang.id && hides.state !== 'destroyed' && hides.cls !== 'empty' && hides.fbiClosedWeek == null ? hides : null;
+            return <>
+              {hidingHere ? <>
+                <Pill kind="good">♛ Boss laying low here</Pill>
+                <button type="button" className="btn sm brass" onClick={() => notify(act((s) => stepBossOutside(s.world, gang.id))!)}>
+                  Step Boss Outside
+                </button>
+                <button type="button" className="btn sm" onClick={() => notify(act((s) => setBossLayLow(s.world, gang.id, false))!)}>
+                  Stop Hiding
+                </button>
+              </> : <button
+                type="button"
+                className="btn sm brass"
+                title={`Send ${boss.name} (and any active bodyguards) to hide out inside ${buildingName(w, b.id)}`}
+                onClick={() => {
+                  const res = act((s) => setBossLayLow(s.world, gang.id, true, b.id));
+                  if (res) {
+                    notify(res);
+                    if (res.ok) useGame.getState().selectPeopleForBuilding([boss.id]);
+                  }
+                }}
+              >
+                ♛ Hide Boss Here
+              </button>}
+              {backRoom && !(boss.buildingId === backRoom.id && boss.layingLow) && (
+                <button
+                  type="button"
+                  className="btn sm brass"
+                  title={`Slip ${boss.name} into the secret back-room (${buildingName(w, backRoom.id)}) for maximum concealment`}
+                  onClick={() => {
+                    const res = act((s) => setBossLayLow(s.world, gang.id, true, backRoom.id));
+                    if (res) {
+                      notify(res);
+                      if (res.ok) useGame.getState().selectPeopleForBuilding([boss.id]);
+                    }
+                  }}
+                >
+                  ♛ Hide in Back Room
+                </button>
+              )}
+            </>;
+          })()}
+          <small>Move, guard, patrol or hide out</small>
         </div>}
         <div className="body">
           <section className="building-dossier" aria-label="Property details">

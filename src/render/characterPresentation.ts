@@ -48,8 +48,21 @@ export function workingInside(world: WorldState, person: Person): boolean {
 }
 
 export function bossInsideOffice(person: Person): boolean {
-  return person.role === 'boss' && person.buildingId != null && !person.dest && !person.streetOrder &&
-    person.orderId == null && person.status !== 'arrested';
+  if (
+    person.role !== 'boss' ||
+    person.buildingId == null ||
+    person.inVehicle ||
+    person.dest != null ||
+    person.orderId != null ||
+    person.status === 'arrested'
+  ) {
+    return false;
+  }
+  if (!person.streetOrder) return true;
+  return (
+    (person.streetOrder.type === 'enterBuilding' || person.streetOrder.type === 'hideOut') &&
+    person.streetOrder.buildingId === person.buildingId
+  );
 }
 
 const OFF_STREET=new Set(['dead','jailed','kidnapped','onTrial']);
@@ -63,8 +76,10 @@ export function streetPersonVisible(person:Person,selected:number|null):boolean 
   if(person.status==='arrested') return person.custody?.transport==='scene' || person.custody?.transport==='escorted';
   // Inside a street tram: taken off the map while he rides (0x712810).
   if(person.tram?.phase==='riding' || person.tramTrip?.phase==='riding') return false;
-  // The boss is an office resident, not a street actor exposed by lowering a roof.
+  // The boss or a hiding crew member indoors is off the street until they step back out.
   if (bossInsideOffice(person)) return false;
+  if (person.layingLow && person.buildingId != null && !person.dest && !person.inVehicle) return false;
+  if (person.role === 'boss' || (person.escortOfId != null && person.buildingId == null)) return true;
   if(person.id===selected || person.dest || person.streetOrder || person.inVehicle) return true;
   if(person.gangId!=null) return person.orderId!=null;
   // The editor at his desk is inside the newspaper, not standing in it; off-duty firemen wait inside the firehouse.

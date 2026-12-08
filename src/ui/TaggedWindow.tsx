@@ -65,16 +65,16 @@ export function TaggedWindow({id}: {id: number}) {
   const pursuit = streetTarget ? person.halted ? 'Waiting for traffic' : person.dest ? 'Approaching' :
     person.streetOrder?.type === 'tail' ? 'Watching' : 'Attacking' : null;
   const orderName = person.streetOrder
-    ? ({ goTo: 'Go to', enterBuilding: person.buildingId != null ? 'Inside building' : 'Entering building', guard: 'Guard', patrol: 'Patrol', kill: 'Kill', assault: 'Assault', tail: 'Tail' }[person.streetOrder.type] ?? person.streetOrder.type)
+    ? ({ goTo: 'Go to', enterBuilding: person.buildingId != null ? 'Inside building' : 'Entering building', hideOut: person.buildingId != null ? 'Laying low' : 'Going to ground', guard: 'Guard', patrol: 'Patrol', kill: 'Kill', assault: 'Assault', tail: 'Tail' }[person.streetOrder.type] ?? person.streetOrder.type)
     : cargoActivity(w,person) ?? (order ? ORDERS[order.type].name : staff ? SPECIALIST_JOB_NAMES[staff.type] : restingStatus(w, person));
   const cargo=person.vehicleKey?w.vehicleFleet?.[person.vehicleKey]?.cargo:undefined;
-  const command = (kind: 'kill' | 'assault' | 'tail' | 'goTo' | 'enterBuilding') => {
-    if (kind !== 'goTo' && kind !== 'enterBuilding' && useGame.getState().weekPlanOpen) {
+  const command = (kind: 'kill' | 'assault' | 'tail' | 'goTo' | 'enterBuilding' | 'hideOut') => {
+    if (kind !== 'goTo' && kind !== 'enterBuilding' && kind !== 'hideOut' && useGame.getState().weekPlanOpen) {
       useGame.getState().setWeekPlanOpen(false);
       cameraApi.ref?.setZoom(VIEW_ZOOM.roof);
     }
     setPickMode({ kind: 'streetOrder', orderType: kind, personIds: [person.id] });
-    notify(kind === 'goTo' ? 'Click where they should go.' : kind === 'enterBuilding' ? 'Click one of your gang\'s buildings.' : 'Click the person to target.');
+    notify(kind === 'goTo' ? 'Click where they should go.' : kind === 'hideOut' ? "Click one of your gang's buildings or safehouses to hide out inside." : kind === 'enterBuilding' ? 'Click one of your gang\'s buildings.' : 'Click the person to target.');
   };
 
   const pickingHere = pickMode?.kind === 'streetOrder' && pickMode.personIds.includes(id);
@@ -147,6 +147,7 @@ export function TaggedWindow({id}: {id: number}) {
       </>}
       <InterfaceButton label="Go to" caption="Go to" icon="street/goTo" aria-pressed={pickingHere&&pickMode.orderType==='goTo'} onClick={() => command('goTo')}/>
       <InterfaceButton label="Enter building" caption="Enter" glyph="⌂" aria-pressed={pickingHere&&pickMode.orderType==='enterBuilding'} onClick={() => command('enterBuilding')}/>
+      <InterfaceButton label="Hide out in building" caption="Hide Out" glyph="♛" aria-pressed={pickingHere&&pickMode.orderType==='hideOut'} onClick={() => command('hideOut')}/>
       <InterfaceButton label="Cancel target selection" caption="Cancel" glyph="×" disabled={!pickingHere} onClick={()=>setPickMode(null)}/>
       </div>
     </div>}

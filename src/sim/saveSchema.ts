@@ -519,6 +519,12 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
         f.workLeft < 0 || f.workLeft > (f.kind === 'search' ? 20 : 10))) throw Error('Save has an invalid FBI assignment.');
     if (p.retainerShort != null && (typeof p.retainerShort !== 'boolean' || p.role !== 'police' || p.employedBy == null))
       throw Error('Save has an invalid retainer flag.');
+    if (p.layingLow != null && (typeof p.layingLow !== 'boolean' || (p.layingLow && (p.buildingId == null || !w.buildings[p.buildingId]))))
+      throw Error('Save has an invalid hideout state.');
+    if (p.escortOfId != null && (!w.people[p.escortOfId] || p.escortOfId === p.id || p.gangId == null || w.people[p.escortOfId].gangId !== p.gangId))
+      throw Error('Save has an invalid bodyguard escort target.');
+    if (p.streetOrder?.type === 'hideOut' && (p.streetOrder.buildingId == null || !w.buildings[p.streetOrder.buildingId]))
+      throw Error('Save has a hideout order without a valid building.');
     const e=p.burningEscape,r=p.emergencyResponse,s=p.shockReaction;
     const earliest = (week: number) => week > 1 ? -weekDuration(w) : 0;
     if(e&&(!Number.isInteger(e.week)||e.week<1||e.week>w.week||!w.buildings[e.buildingId]||e.startMinute<earliest(e.week)))throw Error('Save has an invalid burning escape.');
@@ -537,6 +543,8 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid order refusal.');
     if (o.driveByLurkUntil != null && (!Number.isFinite(o.driveByLurkUntil) || o.driveByLurkUntil < 0))
       throw Error('Save has an invalid drive-by lurk deadline.');
+    if (o.checkedHqForTarget != null && typeof o.checkedHqForTarget !== 'boolean')
+      throw Error('Save has an invalid HQ-search marker.');
   }
   for (const o of Object.values(w.orders)) {
     if (!w.teams[o.teamId] || !w.gangs[o.gangId]) throw Error('Save has an order for a missing crew.');

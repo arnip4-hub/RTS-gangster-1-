@@ -108,6 +108,21 @@ export function weeklyOpinion(w: WorldState, rng: Rng): void {
     }
     gang.goodwill *= 0.88;
     gang.popularity = clamp((n ? total / n : 0) + gang.goodwill);
+
+    // Bunker trade-off: when a Boss spends weekly settlement laying low away from HQ, crew morale drifts (-1 loyalty).
+    const boss = w.people[gang.bossId];
+    if (boss?.status === 'active' && boss.layingLow && boss.buildingId != null && !w.buildings[boss.buildingId]?.isHQ) {
+      let affected = 0;
+      for (const p of peopleList(w)) {
+        if (p.gangId === gang.id && p.id !== boss.id && p.status !== 'dead' && (p.role === 'hood' || p.role === 'lieutenant')) {
+          p.loyalty = Math.max(0, p.loyalty - 1);
+          affected++;
+        }
+      }
+      if (affected > 0 && gang.isPlayer) {
+        w.weekLog.push(`Your men grumble (-1 loyalty) while ${boss.name} stays hidden away from headquarters.`);
+      }
+    }
   }
 
   // ---- police deployment follows the chief's mood and the crime figures

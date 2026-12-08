@@ -2943,6 +2943,29 @@
             ]
           }
         },
+        "layingLow": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "escortOfId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "underFireUntil": {
           "optional": true,
           "shape": {
@@ -4185,6 +4208,9 @@
               },
               {
                 "literal": "enterBuilding"
+              },
+              {
+                "literal": "hideOut"
               }
             ]
           }
@@ -6414,6 +6440,19 @@
             "union": [
               {
                 "type": "number"
+              }
+            ]
+          }
+        },
+        "checkedHqForTarget": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
               }
             ]
           }

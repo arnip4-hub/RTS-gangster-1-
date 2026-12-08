@@ -10,6 +10,7 @@ import { currentFinances } from './finances';
 import { clearDestination } from './movement';
 import { tryCaseArrest } from './policeCases';
 import { availableSpecialist } from './specialists';
+import { ejectCompromisedHideoutOccupants } from './streetBuilding';
 import { alight, sendHome } from './transport';
 import type { Building, CrimeRecord, ID, Person, WorldState } from './types';
 import type { Rng } from './rng';
@@ -209,6 +210,8 @@ export function raidRtsSite(w: WorldState, rng: Rng, front: Building, agent?: Pe
     );
   }
   if (isOfficeOrHq) {
+    if (!site.isHQ) ejectCompromisedHideoutOccupants(w, site, 'FBI search');
+    if (front !== site && !front.isHQ) ejectCompromisedHideoutOccupants(w, front, 'FBI search');
     site.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
     front.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
     addCaseEvidence(w, crime, {
@@ -252,6 +255,8 @@ export function raidRtsSite(w: WorldState, rng: Rng, front: Building, agent?: Pe
     }
   }
   stopBusinessGuards(w, site, 'The business was closed by an FBI search.');
+  ejectCompromisedHideoutOccupants(w, site, 'FBI closure');
+  if (front !== site) ejectCompromisedHideoutOccupants(w, front, 'FBI raid');
   site.guardIds = []; site.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
   site.fbiClosedWeek = w.week; site.discovered = true; site.fbiDiscoveredWeek ??= w.week;
   delete site.fbiRaidWeek; delete site.resumeTradingWeek;

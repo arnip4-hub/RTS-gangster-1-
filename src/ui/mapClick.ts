@@ -253,12 +253,17 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
   // ---- live street orders
   if (mode?.kind === 'streetOrder') {
     let res;
-    if (mode.orderType === 'enterBuilding') {
+    if (mode.orderType === 'enterBuilding' || mode.orderType === 'hideOut') {
       if (hit.buildingId == null) {
-        state.notify('Click one of your gang\'s buildings.');
+        state.notify(
+          mode.orderType === 'hideOut'
+            ? "Click one of your gang's buildings or safehouses to hide out inside."
+            : "Click one of your gang's buildings.",
+        );
         return;
       }
-      res = act((sim) => issueStreetOrder(sim.world, sim.playerGang.id, mode.personIds, 'enterBuilding', null, null, hit.buildingId));
+      const orderType = mode.orderType;
+      res = act((sim) => issueStreetOrder(sim.world, sim.playerGang.id, mode.personIds, orderType, null, null, hit.buildingId));
     } else if (mode.orderType === 'goTo' || mode.orderType === 'guard' || mode.orderType === 'patrol') {
       if (!onMap) {
         state.notify('Click somewhere in the city.');

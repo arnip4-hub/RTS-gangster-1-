@@ -6,6 +6,7 @@ import { buildingValue, finishOrder, forgetWhatWasThere, nearestOffice, orderAct
 import { payCash, receiveAssetCash } from '../finances';
 import { setDestination } from '../movement';
 import { observeTargetRace } from '../targetRace';
+import { ejectCompromisedHideoutOccupants } from '../streetBuilding';
 import { sendHome } from '../transport';
 import type { ID, WorldState } from '../types';
 import { buildingDoor } from '../world';
@@ -79,6 +80,7 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   b.typeId = 'emptyLand';
   b.cls = 'empty';
   b.state = 'empty';
+  ejectCompromisedHideoutOccupants(w, b, 'premises shut down');
   for (const captive of peopleList(w)) {
     if (captive.status === 'kidnapped' && captive.captivity?.stage === 'held' && captive.captivity.officeId === b.id) {
       freeCaptive(w, captive, `${captive.name} escaped when the safe house was closed.`);
@@ -151,6 +153,7 @@ export function sellBuilding(w: WorldState, gangId: ID, buildingId: ID, accepted
     b.frontId = null;
   }
   b.ownerGangId = null;
+  ejectCompromisedHideoutOccupants(w, b, 'premises sold');
   delete b.freightTrucks; delete b.freightPolicy;
   delete b.resumeTradingWeek;
   delete b.driveBySuppressedUntil;
