@@ -11,6 +11,7 @@ import { atOffice, officeDoors, vehicleDriver } from '../../sim/transport';
 import type { ID, Person, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
 import { roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
+import { projectPoint, projectVehiclePose, projectX, projectY } from '../avenueProjection';
 import { BurningPeople } from '../burningPeople';
 import { CharacterActions, liveCharacterAction, type CharacterAction } from '../characterActions';
 import {
@@ -39,7 +40,7 @@ import { PedestrianFlow, type PedestrianFlowInput } from '../pedestrianFlow';
 import { InstancePool } from '../pool';
 import { previewActorMotion, previewStreetPosition, type PreviewActorMotion } from '../previewActorMotion';
 import { SculptReviewLayer } from '../sculptReviewLayer';
-import { streetSurfaceHeight } from '../streetSurface';
+import { streetSurfaceHeight, visualStreetSurfaceHeight } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import { TextureOwner } from '../textureOwnership';
 import { KERB_H, r01, rint } from '../util';
@@ -145,7 +146,9 @@ export function findPeopleNear(
   if (host.peopleGrid?.key !== key) {
     const cells = new Map<number, Person[]>();
     for (const p of peopleList(w)) {
-      const c = Math.floor(p.pos.x / CELL) * 4096 + Math.floor(p.pos.y / CELL);
+      const vx = projectX(w, p.pos.x);
+      const vy = projectY(w, p.pos.y);
+      const c = Math.floor(vx / CELL) * 4096 + Math.floor(vy / CELL);
       const list = cells.get(c);
       if (list) list.push(p); else cells.set(c, [p]);
     }
@@ -216,8 +219,12 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   const burning = (p: Person) => (p.burningEscape?.week === w.week ? p.burningEscape : undefined);
   const areas = [{ x: cx, z: cz, r: reach + 20 }];
   for (const view of host.tagged.views.values()) if (view.visible) areas.push({ x: view.target.x, z: view.target.z, r: 80 + 20 });
-  const near = (p: Person) => watchedIds.has(p.id) ||
-    areas.some(a => Math.max(Math.abs(p.pos.x - a.x), Math.abs(p.pos.y - a.z)) <= a.r);
+  const near = (p: Person) => {
+    if (watchedIds.has(p.id)) return true;
+    const vx = projectX(w, p.pos.x);
+    const vz = projectY(w, p.pos.y);
+    return areas.some(a => Math.max(Math.abs(vx - a.x), Math.abs(vz - a.z)) <= a.r);
+  };
 
   const meeting = specialistParticipants(w);
   const doorsOf = (gangId: ID) => getCachedOfficeDoors(w, gangId);
@@ -245,13 +252,15 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   host.characterDetailStats = { bodyPixels, inView: 0, eligible: 0, detailed: 0, simplified: 0 };
   if (host.sculptModelsActive) {
     const lastDetailed = host.lastDetailedIds;
-    const detailDistance = (p: Person) => Math.hypot(p.pos.x - cx, p.pos.y - cz) - (lastDetailed.has(p.id) ? DETAIL_KEEP_METRES : 0);
+    const detailDistance = (p: Person) =>
+      Math.hypot(projectX(w, p.pos.x) - cx, projectY(w, p.pos.y) - cz) - (lastDetailed.has(p.id) ? DETAIL_KEEP_METRES : 0);
     const candidates = people.filter(p => {
       if (p.inVehicle && !loadingShuttle(w, p, host.simClock)) return false;
       if (!near(p)) return false;
-      const pos = previewStreetPosition(p, w, host.subMinute, host.taggedPreview);
-      const inTaggedView = host.tagged.contains(pos.x, pos.y);
-      host.projScratch.set(pos.x, streetSurfaceHeight(w, pos.x, pos.y) + 1, pos.y).project(host.camera);
+      const rawPos = previewStreetPosition(p, w, host.subMinute, host.taggedPreview);
+      const vPos = projectPoint(w, rawPos);
+      const inTaggedView = host.tagged.contains(vPos.x, vPos.y);
+      host.projScratch.set(vPos.x, streetSurfaceHeight(w, rawPos.x, rawPos.y) + 1, vPos.y).project(host.camera);
       const inMainView = characterInView(host.projScratch);
       if (inMainView) visibleIds.add(p.id);
       return inTaggedView || (inMainView && characterNeedsDetail(bodyPixels, p.id === host.selectedPersonId || watchedIds.has(p.id)));
@@ -275,7 +284,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
 
   const deliveryDrivers = Object.values(w.goodsDeliveries ?? {}).flatMap(d => {
     const driver = deliveryDriver(w, d, host.simClock);
-    if (!driver || Math.abs(driver.pos.x - cx) > reach || Math.abs(driver.pos.y - cz) > reach) return [];
+    if (!driver) return [];
+    const vx = projectX(w, driver.pos.x), vz = projectY(w, driver.pos.y);
+    if (Math.abs(vx - cx) > reach || Math.abs(vz - cz) > reach) return [];
     if (host.sculptModelsActive) hdIds.add(driver.id);
     return [driver];
   });
@@ -295,8 +306,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         : fell
           ? fell
           : previewStreetPosition(p, w, host.subMinute, host.taggedPreview);
-      const inTagged = host.tagged.contains(rawPos.x, rawPos.y);
-      if (!inTagged && (Math.abs(rawPos.x - cx) > reach || Math.abs(rawPos.y - cz) > reach)) continue;
+      const vRaw = projectPoint(w, rawPos);
+      const inTagged = host.tagged.contains(vRaw.x, vRaw.y);
+      if (!inTagged && (Math.abs(vRaw.x - cx) > reach || Math.abs(vRaw.y - cz) > reach)) continue;
 
       const preview = previewActorMotion(p, host.subMinute, host.actorPreview, w);
       if (p.emergencyResponse && w.minute + host.subMinute < p.emergencyResponse.startMinute) {
@@ -330,8 +342,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       flowInputs.push({
         id: p.id,
         person: p,
-        x: rawPos.x,
-        z: rawPos.y,
+        x: vRaw.x,
+        z: vRaw.y,
         facing: baseFacing,
         moving: walking,
         running,
@@ -355,7 +367,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (shuttle) host.shuttleSeen.set(p.id, { ...shuttle.pos });
     else if (p.status !== 'dead') host.shuttleSeen.delete(p.id);
     const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
-    const rawPos = shuttle?.pos ?? (fell ? { ...fell } : previewStreetPosition(p, w, host.subMinute, host.taggedPreview));
+    const rawPos = shuttle?.pos ? { ...shuttle.pos } : (fell ? { ...fell } : { ...previewStreetPosition(p, w, host.subMinute, host.taggedPreview) });
     if (p.inVehicle && !shuttle) {
       const fireCoRider =
         p.emergencyResponse?.vehicleKind === 'fireEngine' &&
@@ -370,12 +382,14 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           : p.vehicleKey ?? `p${p.id}`;
       host.pullIn(pullKey, rawPos, !driver.dest, driver === p);
     }
-    const inTaggedView = host.tagged.contains(rawPos.x, rawPos.y);
-    if (!inTaggedView && (Math.abs(rawPos.x - cx) > reach || Math.abs(rawPos.y - cz) > reach)) continue;
-
     const driving = p.inVehicle && !shuttle;
+    const baseRoadFacing = shuttle ? shuttle.facing : preview.moving ? preview.facing : driving ? roadHeading(w, rawPos) : r01(p.id, 3) * Math.PI * 2;
+    const vRawPos = driving ? projectVehiclePose(w, rawPos.x, rawPos.y, baseRoadFacing) : projectPoint(w, rawPos);
+    const inTaggedView = host.tagged.contains(vRawPos.x, vRawPos.y);
+    if (!inTaggedView && (Math.abs(vRawPos.x - cx) > reach || Math.abs(vRawPos.y - cz) > reach)) continue;
+
     const flowed = !driving ? flowPositions?.get(p.id) : undefined;
-    const pos = flowed ? { x: flowed.x, y: flowed.z } : rawPos;
+    const pos = flowed ? { x: flowed.x, y: flowed.z } : vRawPos;
     const vehicle = vehicleForPerson(w, p);
     const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
     const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
@@ -395,7 +409,14 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           : response?.stage === 'working' && response.kind === 'reporter'
             ? { kind: 'photo', time: ((w.minute + host.subMinute - (response.arrivedMinute ?? w.minute)) / MINUTES_PER_SECOND) % 4 }
             : liveCharacterAction(cue, host.actionsEnabled);
-    const action = ownCorpse ? heldCorpseAction(p, incidentAction) : incidentAction;
+    const rawAction = ownCorpse ? heldCorpseAction(p, incidentAction) : incidentAction;
+    const action = rawAction && (rawAction.target || rawAction.origin)
+      ? {
+          ...rawAction,
+          target: rawAction.target ? projectPoint(w, rawAction.target) : undefined,
+          origin: rawAction.origin ? projectPoint(w, rawAction.origin) : undefined,
+        }
+      : rawAction;
     const carriedProp = shuttle?.carrying
       ? 'crate'
       : !burn && action?.kind !== 'throw' && carriesExplosives(w, p)
@@ -413,7 +434,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         })
       : undefined;
 
-    let facing = shuttle ? shuttle.facing : preview.moving ? preview.facing : driving ? roadHeading(w, pos) : r01(p.id, 3) * Math.PI * 2;
+    let facing = baseRoadFacing;
     const smoothTurnDt = !driving && !shuttle && !burn && !ownCorpse ? host.actionDelta : 0;
     const motion = host.actorMotion.sample(
       p.id,
@@ -430,16 +451,20 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     else if (shock) {
       const victim = w.people[shock.victimId];
       const at = victim?.burningEscape ? escapeSample(victim.burningEscape, w.minute + host.subMinute).pos : victim?.pos;
-      if (at) facing = Math.atan2(at.x - pos.x, at.y - pos.y);
+      if (at) {
+        const vAt = projectPoint(w, at);
+        facing = Math.atan2(vAt.x - pos.x, vAt.y - pos.y);
+      }
     } else if (response?.stage === 'working') {
-      facing = Math.atan2(response.lookAt.x - pos.x, response.lookAt.y - pos.y);
+      const vLook = projectPoint(w, response.lookAt);
+      facing = Math.atan2(vLook.x - pos.x, vLook.y - pos.y);
     }
     if (action?.target && !driving) facing = Math.atan2(action.target.x - pos.x, action.target.y - pos.y);
     if (ownCorpse) {
       facing = host.corpseFacings.get(p.id) ?? facing;
       host.corpseFacings.set(p.id, facing);
     }
-    const surface = driving ? VEHICLE_GROUND_CLEARANCE : streetSurfaceHeight(w, pos.x, pos.y) + 0.008;
+    const surface = driving ? VEHICLE_GROUND_CLEARANCE : visualStreetSurfaceHeight(w, pos.x, pos.y) + 0.008;
     host.dummy.position.set(pos.x, surface, pos.y);
     host.dummy.rotation.set(0, facing, 0);
     if (driving) {
@@ -534,7 +559,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       );
       if (action?.kind === 'firefight' && response) {
         const nozzle = host.sculptModels?.fireNozzle(p.id);
-        if (nozzle) host.emergencyHoses?.push(nozzle, response.lookAt, surface, action.time);
+        if (nozzle) host.emergencyHoses?.push(nozzle, projectPoint(w, response.lookAt), surface, action.time);
       }
       if (visibleIds.has(p.id)) host.characterDetailStats[detailed ? 'detailed' : 'simplified']++;
     } else if (vehicle === 'fireEngine') {
@@ -581,8 +606,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         if (driving) {
           const pulled = host.pulledIn.get(fireKey) ?? 0;
           host.drivers.push({
-            x: pos.x,
-            z: pos.y,
+            x: rawPos.x,
+            z: rawPos.y,
             facing,
             hex: FIRE_ENGINE_PAINT,
             kind: 'fireEngine',
@@ -614,8 +639,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       const carKey = p.vehicleKey ?? `p${p.id}`;
       const pulled = host.pulledIn.get(carKey) ?? 0;
       host.drivers.push({
-        x: pos.x,
-        z: pos.y,
+        x: rawPos.x,
+        z: rawPos.y,
         facing,
         hex: carPaint,
         kind: vehicle,
@@ -660,8 +685,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     });
   }
   for (const driver of deliveryDrivers) {
-    const motion = host.actorMotion.sample(driver.id, driver.pos.x, driver.pos.y, driver.walking, driver.facing);
-    host.dummy.position.set(driver.pos.x, streetSurfaceHeight(w, driver.pos.x, driver.pos.y) + 0.008, driver.pos.y);
+    const vDriver = projectPoint(w, driver.pos);
+    const motion = host.actorMotion.sample(driver.id, vDriver.x, vDriver.y, driver.walking, driver.facing);
+    host.dummy.position.set(vDriver.x, streetSurfaceHeight(w, driver.pos.x, driver.pos.y) + 0.008, vDriver.y);
     host.dummy.rotation.set(0, driver.facing, 0);
     host.dummy.scale.setScalar(CHARACTER_SCALE);
     host.dummy.updateMatrix();
@@ -697,7 +723,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   for (const p of peopleList(w)) {
     if (p.status !== 'dead' || !p.bodyRecovery) continue;
     const hearse = hearseAt(p, bodyTime);
-    if (!hearse || Math.abs(hearse.pos.x - cx) > reach || Math.abs(hearse.pos.y - cz) > reach) continue;
+    if (!hearse) continue;
+    const vh = projectPoint(w, hearse.pos);
+    if (Math.abs(vh.x - cx) > reach || Math.abs(vh.y - cz) > reach) continue;
     host.drivers.push({
       x: hearse.pos.x,
       z: hearse.pos.y,

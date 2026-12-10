@@ -1,5 +1,6 @@
 import { cityBlockAt } from './cityLayout';
 import { CELL } from './constants';
+import { buildingList } from './entityLists';
 import { atOffice } from './transport';
 import type { Order, OrderType, Person, Vec2, WorldState } from './types';
 import { buildingDoor } from './world';
@@ -26,8 +27,9 @@ function workingInsideOrder(w: WorldState, p: Person): boolean {
   return Math.hypot(p.pos.x - door.x, p.pos.y - door.y) <= 6.5;
 }
 
+const rememberedOffice = new WeakMap<WorldState, Map<number, WorldState['buildings'][number]>>();
+
 function restingInsideOffice(w: WorldState, p: Person): boolean {
-  if (atOffice(w, p)) return true;
   if (
     p.gangId == null ||
     p.status !== 'active' ||
@@ -40,8 +42,17 @@ function restingInsideOffice(w: WorldState, p: Person): boolean {
   ) {
     return false;
   }
-  for (const b of Object.values(w.buildings)) {
+  if (atOffice(w, p)) return true;
+  let byGang = rememberedOffice.get(w);
+  const last = byGang?.get(p.gangId);
+  if (last && w.buildings[last.id] === last && last.ownerGangId === p.gangId && last.typeId === 'office' && last.state !== 'destroyed') {
+    const center = w.lots[last.lotId]?.center;
+    if (center && Math.hypot(p.pos.x - center.x, p.pos.y - center.y) <= 4) return true;
+  }
+  for (const b of buildingList(w)) {
     if (b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed') {
+      if (!byGang) { byGang = new Map(); rememberedOffice.set(w, byGang); }
+      byGang.set(p.gangId, b);
       const center = w.lots[b.lotId]?.center;
       if (center && Math.hypot(p.pos.x - center.x, p.pos.y - center.y) <= 4) return true;
     }

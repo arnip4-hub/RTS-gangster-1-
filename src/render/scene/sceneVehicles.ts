@@ -3,6 +3,7 @@ import { BLOCK_SIZE, CELL } from '../../sim/constants';
 import { carsAt, MAX_CARS } from '../../sim/traffic';
 import type { VehicleTypeId, WorldState } from '../../sim/types';
 import { kerbside } from '../../sim/vehicleNavigation';
+import { projectVehiclePoint, projectVehiclePose } from '../avenueProjection';
 import type { MovingVehicleAudioSource } from '../cityAudio';
 import type { GraphicsQuality } from '../graphicsQuality';
 import { InstancePool } from '../pool';
@@ -246,8 +247,11 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   if (mainView && host.audioVehicles) host.audioVehicles.length = 0;
   for (const [carIndex, c] of carsAt(w, w.minute + host.subMinute).entries()) {
     const out = host.standingCars.length ? edgeOutVehicle(host.standingCars, c) : 0;
-    const x = c.axisX ? c.x : c.x - out;
-    const z = c.axisX ? c.y - out : c.y;
+    const simX = c.axisX ? c.x : c.x - out;
+    const simZ = c.axisX ? c.y - out : c.y;
+    const vp = projectVehiclePoint(w, simX, simZ, c.axisX);
+    const x = vp.x;
+    const z = vp.y;
     if (mainView && (Math.abs(x - carCx) > carReach || Math.abs(z - carCz) > carReach) && !host.tagged.contains(x, z)) continue;
     const truck = c.truck;
     const yaw = c.axisX ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
@@ -282,13 +286,18 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   }
 
   for (const d of host.drivers) {
+    let simX = d.x;
+    let simZ = d.z;
     if (d.moving && host.standingCars.length) {
       const axisX = Math.abs(Math.sin(d.facing)) >= Math.abs(Math.cos(d.facing));
-      const out = edgeOutVehicle(host.standingCars, { axisX, line: Math.round((axisX ? d.z : d.x) / CELL), x: d.x, y: d.z });
-      if (axisX) d.z -= out; else d.x -= out;
+      const out = edgeOutVehicle(host.standingCars, { axisX, line: Math.round((axisX ? simZ : simX) / CELL), x: simX, y: simZ });
+      if (axisX) simZ -= out; else simX -= out;
     }
+    const vp = projectVehiclePose(w, simX, simZ, d.facing);
+    const dx = vp.x;
+    const dz = vp.y;
     const yaw = d.facing - Math.PI / 2;
-    if (mainView && host.audioVehicles && d.moving && !d.pullingIn && Math.abs(d.x - carCx) <= audioReach && Math.abs(d.z - carCz) <= audioReach) {
+    if (mainView && host.audioVehicles && d.moving && !d.pullingIn && Math.abs(dx - carCx) <= audioReach && Math.abs(dz - carCz) <= audioReach) {
       const mps =
         d.kind === 'fireEngine'
           ? d.emergency ? 8.2 : 6.4
@@ -302,8 +311,8 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       host.audioVehicles.push({
         key: d.carKey,
         kind: d.coroner ? 'hearse' : d.kind,
-        x: d.x,
-        z: d.z,
+        x: dx,
+        z: dz,
         vx: Math.sin(d.facing) * mps,
         vz: Math.cos(d.facing) * mps,
         speed:
@@ -319,7 +328,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       });
     }
     const roll = nextSceneVehicleRoll(host, d.carKey, yaw, !!d.moving);
-    host.dummy.position.set(d.x, VEHICLE_GROUND_CLEARANCE, d.z);
+    host.dummy.position.set(dx, VEHICLE_GROUND_CLEARANCE, dz);
     host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
     host.dummy.scale.setScalar(1);
     host.dummy.updateMatrix();
@@ -331,17 +340,17 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     } else if (d.kind === 'fireEngine') {
       const nearCamera =
         host.graphicsQuality !== 'light' &&
-        (Math.hypot(d.x - carCx, d.z - carCz) <= BLOCK_SIZE * 2.6 || host.tagged.contains(d.x, d.z));
+        (Math.hypot(dx - carCx, dz - carCz) <= BLOCK_SIZE * 2.6 || host.tagged.contains(dx, dz));
       (nearCamera ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
-      placeFireBeacon(host, d.x, d.z, yaw, !!d.emergency);
+      placeFireBeacon(host, dx, dz, yaw, !!d.emergency);
     } else if (host.sculptModelsActive && (d.kind === 'coupe' || d.kind === 'truck' || d.kind === 'speedster') &&
       host.sculptModels?.pushVehicle(d.kind, host.dummy.matrix, d.hex, police ? 1 : canvas ? 2 : 0, canvas)) {
       /* Detailed vehicle */
     } else {
       (d.kind === 'truck' ? host.trucks : d.kind === 'speedster' ? host.speedsters : host.sedans).push(host.dummy.matrix, host.colorScratch);
     }
-    if (police) placePoliceBeacon(host, d.x, d.z, !!d.emergency);
-    placeVehicleLights(host, d.x, d.z, yaw, d.kind, dusk, !!d.pullingIn);
+    if (police) placePoliceBeacon(host, dx, dz, !!d.emergency);
+    placeVehicleLights(host, dx, dz, yaw, d.kind, dusk, !!d.pullingIn);
   }
 
   host.sedans.commit();

@@ -1,12 +1,20 @@
 import * as THREE from 'three';
 import { streetSound } from '../audio/streetSound';
 import { cityStreetInset } from '../sim/cityLayout';
-import { CELL } from '../sim/constants';
 import { MAX_CARS } from '../sim/traffic';
 import type { Building, ID, Person, VehicleTypeId, WorldState } from '../sim/types';
+import { roadHeading } from '../sim/vehicleNavigation';
 import { yieldForInput } from '../yieldForInput';
 import { yieldForPaint } from '../yieldForPaint';
 import { ActorLayer, ActorMotion } from './actorLayer';
+import {
+  projectedCitySize,
+  projectPoint,
+  projectVehiclePose,
+  projectX,
+  projectY,
+  unprojectPoint,
+} from './avenueProjection';
 import { BuildingOutline } from './buildingOutline';
 import { BuildingPickBounds } from './buildingPickBounds';
 import { BurningPeople } from './burningPeople';
@@ -81,7 +89,7 @@ import { SculptRubble } from './sculptRubble';
 import { SculptTrees } from './sculptTrees';
 import { SCULPT_VEHICLE_PROFILE } from './sculptVehicles';
 import { releaseAttachedShaders, ShadowMaterialOwner } from './shadowMaterialOwnership';
-import { streetSurfaceHeight } from './streetSurface';
+import { streetSurfaceHeight, visualStreetSurfaceHeight } from './streetSurface';
 import { TaggedView, TaggedViews, type TaggedViewRect } from './taggedView';
 import { TextureOwner } from './textureOwnership';
 import { cityTextures, loadIllustratedCityArt, type CityArt, type CityTextures } from './textures';
@@ -366,8 +374,7 @@ export class CityRenderer implements
     this.renderer.toneMappingExposure = 1.12;
 
     this.camera = new THREE.OrthographicCamera(-100, 100, 100, -100, -2000, 4000);
-    const cityW = world.gridW * CELL;
-    const cityH = world.gridH * CELL;
+    const { width: cityW, height: cityH } = projectedCitySize(world);
     this.target.set(cityW / 2, 0, cityH / 2);
 
     this.scene.background = new THREE.Color(0x2b3038);
@@ -526,8 +533,7 @@ export class CityRenderer implements
 
   private buildGround(): void {
     const w = this.world;
-    const cityW = w.gridW * CELL;
-    const cityH = w.gridH * CELL;
+    const { width: cityW, height: cityH } = projectedCitySize(w);
 
     this.groundCanvas = document.createElement('canvas');
     this.groundCanvas.width = Math.min(4096, Math.round(cityW * PX_PER_METRE));
@@ -758,6 +764,7 @@ export class CityRenderer implements
   }
 
   setWorld(world: WorldState): void {
+    const prevSize = projectedCitySize(this.world);
     if (world !== this.world) {
       this.actorMotion?.clear();
       this.pedestrianFlow?.clear();
@@ -765,6 +772,18 @@ export class CityRenderer implements
       this.lastVehicleYaw?.clear();
     }
     this.world = world;
+    const nextSize = projectedCitySize(world);
+    if (this.ground && (Math.abs(nextSize.width - prevSize.width) > 0.01 || Math.abs(nextSize.height - prevSize.height) > 0.01)) {
+      this.ground.geometry.dispose();
+      const geo = new THREE.PlaneGeometry(nextSize.width, nextSize.height);
+      geo.rotateX(-Math.PI / 2);
+      this.ground.geometry = geo;
+      this.ground.position.set(nextSize.width / 2, 0, nextSize.height / 2);
+      if (this.groundCanvas) {
+        this.groundCanvas.width = Math.min(4096, Math.round(nextSize.width * PX_PER_METRE));
+        this.groundCanvas.height = Math.min(4096, Math.round(nextSize.height * PX_PER_METRE));
+      }
+    }
     this.clearGroundBase();
     this.groundDirty = true; this.groundUrgent = true;
     this.buildingsDirty = true; this.buildingsUrgent = true;
@@ -826,7 +845,8 @@ export class CityRenderer implements
       this.buildingOutline.visible = false;
       this.selectedPersonId = person.id;
       const drawn = this.streetsOpen && this.agentIds.includes(person.id);
-      this.selectionRing.position.set(person.pos.x, KERB_H + 0.35, person.pos.y);
+      const vp = projectPoint(this.world, person.pos);
+      this.selectionRing.position.set(vp.x, KERB_H + 0.35, vp.y);
       this.selectionRing.scale.setScalar(0.28);
       this.selectionRing.visible = !drawn;
       if (!drawn) this.personHalo.visible = false;
@@ -955,13 +975,13 @@ export class CityRenderer implements
   }
 
   centerOn(x: number, y: number): void {
-    this.target.set(x, 0, y);
+    this.target.set(projectX(this.world, x), 0, projectY(this.world, y));
     this.clampTarget();
     this.updateCamera();
   }
 
   getTarget(): { x: number; y: number } {
-    return { x: this.target.x, y: this.target.z };
+    return unprojectPoint(this.world, { x: this.target.x, y: this.target.z });
   }
 
   groundReach(): number {
@@ -996,7 +1016,11 @@ export class CityRenderer implements
     if (this.clock - this.deathMarksChecked > 0.5) {
       this.deathMarksChecked = this.clock;
       if (!this.deathMarks) { this.deathMarks = new DeathMarks(256); this.scene.add(this.deathMarks.group); }
-      this.deathMarks.update(this.world, (x, y) => streetSurfaceHeight(this.world, x, y), p => this.shuttleSeen.get(p.id) ?? p.pos);
+      this.deathMarks.update(
+        this.world,
+        (x, y) => visualStreetSurfaceHeight(this.world, x, y),
+        p => projectPoint(this.world, this.shuttleSeen.get(p.id) ?? p.pos),
+      );
     }
     this.actionDelta = dt;
     this.characterActions.update(this.world, dt * Math.min(2, this.timeScale), id => this.shownAt(id));
@@ -1005,9 +1029,11 @@ export class CityRenderer implements
       dt * Math.min(2, this.timeScale),
       id => {
         const p = this.world.people[id];
-        return p ? previewStreetPosition(p, this.world, this.subMinute, this.taggedPreview) : undefined;
+        if (!p) return undefined;
+        const raw = previewStreetPosition(p, this.world, this.subMinute, this.taggedPreview);
+        return projectVehiclePose(this.world, raw.x, raw.y, roadHeading(this.world, raw));
       },
-      (x, y) => streetSurfaceHeight(this.world, x, y),
+      (x, y) => visualStreetSurfaceHeight(this.world, x, y),
     );
     const effectRevision = this.cityEffects?.revision;
     this.cityEffects?.setFocusPoints([
@@ -1046,8 +1072,11 @@ export class CityRenderer implements
       if (!watched) { this.tagged.views.delete(id); continue; }
       if (!view.visible) continue;
       const pos = previewStreetPosition(watched, this.world, this.subMinute, this.taggedPreview);
+      const vPos = watched.inVehicle
+        ? projectVehiclePose(this.world, pos.x, pos.y, roadHeading(this.world, pos))
+        : projectPoint(this.world, pos);
       const h = watched.inVehicle ? this.vehicleProfile(vehicleForPerson(this.world, watched)).height * 0.5 : 1;
-      view.target.set(pos.x, streetSurfaceHeight(this.world, pos.x, pos.y) + h, pos.y);
+      view.target.set(vPos.x, streetSurfaceHeight(this.world, pos.x, pos.y) + h, vPos.y);
     }
     if (this.streetsOpen) {
       this.refreshAgents();
@@ -1069,13 +1098,16 @@ export class CityRenderer implements
         if (!emergencyApproaching && !(arrestTask && isResponderRole)) continue;
         const pos = previewStreetPosition(p, this.world, this.subMinute, this.taggedPreview);
         const isFireEngine = emergencyApproaching && r?.vehicleKind === 'fireEngine';
-        const inVehicle = isFireEngine || !!p.inVehicle || !!(emergencyApproaching && r?.vehicle);
+        const inVeh = isFireEngine || !!p.inVehicle || !!(emergencyApproaching && r?.vehicle);
+        const vResp = inVeh
+          ? projectVehiclePose(this.world, pos.x, pos.y, roadHeading(this.world, pos))
+          : projectPoint(this.world, pos);
         const goal = p.dest ?? r?.curbSpot ?? r?.target ?? arrestTask?.target;
         let vx = 0, vz = 0;
         if (goal) {
           const dx = goal.x - pos.x, dz = goal.y - pos.y, len = Math.hypot(dx, dz);
           if (len > 0.1) {
-            const speed = isFireEngine ? 8.2 : inVehicle ? 7.5 : 2.1;
+            const speed = isFireEngine ? 8.2 : inVeh ? 7.5 : 2.1;
             vx = (dx / len) * speed;
             vz = (dz / len) * speed;
           }
@@ -1085,8 +1117,8 @@ export class CityRenderer implements
           : p.role === 'fbi'
             ? 'fbi'
             : 'police';
-        const pursuingFoot = !inVehicle && (p.role === 'police' || p.role === 'policeChief') && !!p.dest;
-        responderList.push({ id: p.id, x: pos.x, z: pos.y, vx, vz, inVehicle, kind, pursuingFoot });
+        const pursuingFoot = !inVeh && (p.role === 'police' || p.role === 'policeChief') && !!p.dest;
+        responderList.push({ id: p.id, x: vResp.x, z: vResp.y, vx, vz, inVehicle: inVeh, kind, pursuingFoot });
       }
       this.cityAudio.update(
         this.world,

@@ -7,9 +7,10 @@ import { knownBlockOwners } from '../../sim/mapIntel';
 import type { ID, WorldState } from '../../sim/types';
 import { dayPhase, LOT_SIZE } from '../../sim/world';
 import { BuildingOutline } from '../buildingOutline';
+import { projectedCitySize, projectPoint, projectRect } from '../avenueProjection';
 import { InstancePool } from '../pool';
 import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from '../roadSurface';
-import { blockSidewalkBounds } from '../streetSurface';
+import { visualBlockSidewalkBounds } from '../streetSurface';
 import { drawTerritoryOutline } from '../territoryOutline';
 import { clamp, KERB_H, lerp, paveWidth, r01, rint, smoothstep } from '../util';
 import {
@@ -198,13 +199,14 @@ export function drawSceneGroundBase(host: GroundOverlayHost, ctx: CanvasRenderin
   const w = host.world;
   const cw = host.groundCanvas.width;
   const ch = host.groundCanvas.height;
-  const sx = cw / (w.gridW * CELL);
-  const sy = ch / (w.gridH * CELL);
+  const { width: cityW, height: cityH } = projectedCitySize(w);
+  const sx = cw / cityW;
+  const sy = ch / cityH;
   const s = (sx + sy) / 2;
 
   for (const blk of activeBlocks(w)) {
     if (avenueRoadway(blk) || blk.layout?.use === 'water' || blk.layout?.use === 'avenue') continue;
-    const sb = blockSidewalkBounds(w, blk);
+    const sb = visualBlockSidewalkBounds(w, blk);
     const pave = paveWidth(w);
     const inset = pave * 0.15;
     const ox = (sb.x + inset) * sx, oy = (sb.y + inset) * sy;
@@ -224,15 +226,16 @@ export function drawSceneGroundBase(host: GroundOverlayHost, ctx: CanvasRenderin
   for (const blk of activeBlocks(w)) {
     const n = rint(blk.id, 61, 3);
     for (let k = 0; k < n; k++) {
-      const px = (blk.gx * CELL + r01(blk.id, 70 + k) * CELL) * sx;
-      const py = (blk.gy * CELL + r01(blk.id, 90 + k) * CELL) * sy;
-      const lx = px / sx - blk.gx * CELL;
-      const ly = py / sy - blk.gy * CELL;
+      const simX = blk.gx * CELL + r01(blk.id, 70 + k) * CELL;
+      const simY = blk.gy * CELL + r01(blk.id, 90 + k) * CELL;
+      const lx = simX - blk.gx * CELL;
+      const ly = simY - blk.gy * CELL;
       const inSlab =
         lx > CELL / 2 - slabHalf && lx < CELL / 2 + slabHalf && ly > CELL / 2 - slabHalf && ly < CELL / 2 + slabHalf;
       if (inSlab && blk.layout?.use !== 'avenue') continue;
+      const vp = projectPoint(w, { x: simX, y: simY });
       ctx.beginPath();
-      ctx.arc(px, py, 0.85 * s, 0, Math.PI * 2);
+      ctx.arc(vp.x * sx, vp.y * sy, 0.85 * s, 0, Math.PI * 2);
       ctx.fillStyle = k === 0 ? 'rgba(70,68,62,0.85)' : 'rgba(120,126,132,0.1)';
       ctx.fill();
     }
@@ -242,7 +245,8 @@ export function drawSceneGroundBase(host: GroundOverlayHost, ctx: CanvasRenderin
 export function drawSceneGround(host: GroundOverlayHost): void {
   const w = host.world, ctx = host.groundCtx;
   const cw = host.groundCanvas.width, ch = host.groundCanvas.height;
-  const sx = cw / (w.gridW * CELL), sy = ch / (w.gridH * CELL), s = (sx + sy) / 2;
+  const { width: cityW, height: cityH } = projectedCitySize(w);
+  const sx = cw / cityW, sy = ch / cityH, s = (sx + sy) / 2;
   if (!host.groundBase) {
     const base = document.createElement('canvas');
     base.width = cw;
@@ -260,11 +264,17 @@ export function drawSceneGround(host: GroundOverlayHost): void {
     if (!tint) continue;
     ctx.fillStyle = tint;
     const rect = blockRect(blk);
+    const cellRect = projectRect(w, {
+      x: blk.gx * CELL,
+      y: blk.gy * CELL,
+      w: rect.w + STREET_WIDTH + cityStreetInset(w) * 2,
+      h: rect.h + STREET_WIDTH + cityStreetInset(w) * 2,
+    });
     ctx.fillRect(
-      blk.gx * CELL * sx,
-      blk.gy * CELL * sy,
-      (rect.w + STREET_WIDTH + cityStreetInset(w) * 2) * sx,
-      (rect.h + STREET_WIDTH + cityStreetInset(w) * 2) * sy,
+      cellRect.x * sx,
+      cellRect.y * sy,
+      cellRect.w * sx,
+      cellRect.h * sy,
     );
   }
 
@@ -273,7 +283,7 @@ export function drawSceneGround(host: GroundOverlayHost): void {
     for (const blk of activeBlocks(w)) {
       const colors = host.blockOwners(blk.id).map(id => GANG_COLORS[w.gangs[id].color].hex);
       if (!colors.length) continue;
-      const sb = blockSidewalkBounds(w, blk);
+      const sb = visualBlockSidewalkBounds(w, blk);
       for (const [inset, inner] of [[0.3, false], [0.75, true]] as [number, boolean][]) {
         territory.push({
           x: sb.cx,
@@ -300,7 +310,7 @@ export function drawSceneGround(host: GroundOverlayHost): void {
     for (const blk of activeBlocks(w)) {
       const color = mine.has(blk.id) ? '#ffffff' : others.has(blk.id) ? GANG_COLORS[gang.color].hex : null;
       if (!color) continue;
-      const rect = blockRect(blk), pave = paveWidth(w) * 0.55;
+      const rect = projectRect(w, blockRect(blk)), pave = paveWidth(w) * 0.55;
       ctx.globalAlpha = 0.95;
       drawTerritoryOutline(
         ctx,

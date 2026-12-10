@@ -1,6 +1,7 @@
 import { blockRect, cityBlockAt } from '../sim/cityLayout';
 import { CELL } from '../sim/constants';
 import type { ID, Person, WorldState } from '../sim/types';
+import { projectPoint, projectRect, unprojectX, unprojectY } from './avenueProjection';
 import { clamp, paveWidth } from './util';
 
 export interface PedestrianFlowInput {
@@ -396,9 +397,11 @@ export class PedestrianFlow {
 
   private isOnSidewalk(world: WorldState, x: number, z: number, pave: number): boolean {
     if (!world.cityLayout) return true;
-    const blk = cityBlockAt(world, Math.floor(x / CELL), Math.floor(z / CELL));
+    const sx = unprojectX(world, x);
+    const sz = unprojectY(world, z);
+    const blk = cityBlockAt(world, Math.floor(sx / CELL), Math.floor(sz / CELL));
     if (!blk || blk.layout?.use === 'water' || blk.layout?.use === 'avenue') return false;
-    const r = blockRect(blk);
+    const r = projectRect(world, blockRect(blk));
     const insideSlab =
       x >= r.x - pave + 0.12 &&
       x <= r.x + r.w + pave - 0.12 &&
@@ -429,11 +432,14 @@ export class PedestrianFlow {
   private applyLampSidestep(world: WorldState, w: AgentWork, pave: number): void {
     if (!world.cityLayout) return;
     const { x, z } = w.input;
-    const blk = cityBlockAt(world, Math.floor(x / CELL), Math.floor(z / CELL));
+    const sx = unprojectX(world, x);
+    const sz = unprojectY(world, z);
+    const blk = cityBlockAt(world, Math.floor(sx / CELL), Math.floor(sz / CELL));
     if (!blk || blk.layout?.use === 'water' || blk.layout?.use === 'avenue') return;
-    const r = blockRect(blk);
-    const cx = blk.center.x;
-    const cz = blk.center.y;
+    const r = projectRect(world, blockRect(blk));
+    const vc = projectPoint(world, blk.center);
+    const cx = vc.x;
+    const cz = vc.y;
     const cornerX = r.w / 2 + pave - 1.5;
     const cornerZ = r.h / 2 + pave - 1.5;
     for (let k = 0; k < 4; k++) {
@@ -459,7 +465,9 @@ export class PedestrianFlow {
     pave: number,
   ): [number, number] {
     if (!world.cityLayout) return [nx, nz];
-    const blk = cityBlockAt(world, Math.floor(baseX / CELL), Math.floor(baseZ / CELL));
+    const sBaseX = unprojectX(world, baseX);
+    const sBaseZ = unprojectY(world, baseZ);
+    const blk = cityBlockAt(world, Math.floor(sBaseX / CELL), Math.floor(sBaseZ / CELL));
     if (!blk || blk.layout?.use === 'water' || blk.layout?.use === 'avenue') {
       return [
         clamp(nx, baseX - 0.42, baseX + 0.42),
@@ -467,7 +475,7 @@ export class PedestrianFlow {
       ];
     }
 
-    const r = blockRect(blk);
+    const r = projectRect(world, blockRect(blk));
     const slabMinX = r.x - pave + KERB_MARGIN;
     const slabMaxX = r.x + r.w + pave - KERB_MARGIN;
     const slabMinZ = r.y - pave + KERB_MARGIN;

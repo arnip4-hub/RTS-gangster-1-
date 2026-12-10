@@ -1,5 +1,6 @@
 import type { Block, Building, ID, Vec2, WorldState } from './types';
 import { blockRect } from './cityLayout';
+import { buildingList } from './entityLists';
 
 export function canonicalAreaBlocks(w: WorldState, ids: ID[]): ID[] {
   return [...new Set(ids.filter(id => w.blocks[id]).map(id => w.blocks[id].layout?.mergedInto ?? id))];
@@ -18,10 +19,15 @@ export function buildingClaimants(w: WorldState, b: Building): ID[] {
 }
 
 export function claimedTerritoryBlocks(w: WorldState, gangId: ID): Set<ID> {
-  if (!w.gangs[gangId] || w.gangs[gangId].eliminated) return new Set();
-  return new Set(canonicalAreaBlocks(w, Object.values(w.buildings)
-    .filter(b => standingTerritorySite(b) && (b.ownerGangId === gangId || b.protection?.gangId === gangId))
-    .map(b => b.blockId)));
+  const out = new Set<ID>();
+  if (!w.gangs[gangId] || w.gangs[gangId].eliminated) return out;
+  for (const b of buildingList(w)) {
+    if (standingTerritorySite(b) && (b.ownerGangId === gangId || b.protection?.gangId === gangId)) {
+      const blk = w.blocks[b.blockId];
+      if (blk) out.add(blk.layout?.mergedInto ?? b.blockId);
+    }
+  }
+  return out;
 }
 
 /** Distance from the edge of the current territory, including merged blocks.

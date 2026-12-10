@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { CELL } from '../sim/constants';
 import { cityTramLines, tramsAt, TRAM_LENGTH } from '../sim/trams';
 import type { WorldState } from '../sim/types';
+import { hasAvenueCompression, projectX, projectY } from './avenueProjection';
 import type { TramAudioSource } from './cityAudio';
 import { useDetailedModels } from './characterPresentation';
 import { loadTramModel, type TramModel } from './sculptTram';
@@ -92,14 +94,31 @@ export class StreetTrams {
   update(minute: number): void {
     this.minute = minute;
     const trams = tramsAt(this.w, minute);
+    const compressed = hasAvenueCompression(this.w);
     this.audioSources.length = 0;
     for (let k = 0; k < this.count; k++) {
       const t = trams[k];
       if (!t?.visible) { for (const mesh of this.drawn) mesh.setMatrixAt(k, this.hidden); continue; }
+      const alongX = Math.abs(t.dx) >= Math.abs(t.dy);
+      let vx = t.x;
+      let vz = t.y;
+      if (compressed) {
+        if (alongX) {
+          const aveRow = Math.floor(t.y / CELL);
+          const simCenterY = (aveRow + 0.5) * CELL;
+          vx = projectX(this.w, t.x);
+          vz = projectY(this.w, simCenterY) + (t.y - simCenterY);
+        } else {
+          const aveCol = Math.floor(t.x / CELL);
+          const simCenterX = (aveCol + 0.5) * CELL;
+          vx = projectX(this.w, simCenterX) + (t.x - simCenterX);
+          vz = projectY(this.w, t.y);
+        }
+      }
       this.audioSources.push({
         key: `tram:${t.line}:${t.index}`,
-        x: t.x,
-        z: t.y,
+        x: vx,
+        z: vz,
         dx: t.dx,
         dz: t.dy,
         moving: !t.halted && !t.dwelling,
@@ -107,7 +126,7 @@ export class StreetTrams {
       });
       this.quat.setFromAxisAngle(this.up, Math.atan2(t.dx, t.dy));
       // Wheels on the rail heads, which stand about 6 cm proud of the bed.
-      this.pos.set(t.x, this.base(t.x, t.y, Math.abs(t.dx) >= Math.abs(t.dy)) + .06, t.y);
+      this.pos.set(vx, this.base(t.x, t.y, alongX) + .06, vz);
       this.matrix.compose(this.pos, this.quat, this.one);
       for (const mesh of this.drawn) mesh.setMatrixAt(k, this.matrix);
     }

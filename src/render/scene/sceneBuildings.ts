@@ -32,6 +32,7 @@ import {
   worksMachineGeometry,
 } from '../architecture';
 import { BuildingOutline } from '../buildingOutline';
+import { hasAvenueCompression, projectPoint } from '../avenueProjection';
 import { BuildingPickBounds } from '../buildingPickBounds';
 import { CityEffects } from '../cityEffects';
 import { CityLandscape } from '../cityLandscape';
@@ -68,13 +69,12 @@ import { patchInstancedUv, patchRoofUv } from '../materialUv';
 import { churchBelfryLayout, CIVIC_STONE, civicDomeLayout, porticoColumnScale } from '../ornamentLayout';
 import { InstancePool } from '../pool';
 import { FACING_YAW, lotFacing, profileFor, profileForLot, storefrontStyle, type LotRenderContext } from '../profile';
-import { riverBank } from '../riverBanks';
 import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from '../roadSurface';
 import { createPitchedRoofMaterials } from '../roofMaterials';
 import { rubbleGeometry, ruinRubble } from '../rubble';
 import { rubblePiles, SculptRubble, type RubblePlacement } from '../sculptRubble';
 import { SculptTrees, type TreePlacement } from '../sculptTrees';
-import { blockSidewalkBounds } from '../streetSurface';
+import { visualBlockSidewalkBounds, visualRiverBanks } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import { TextureOwner } from '../textureOwnership';
 import type { CityTextures } from '../textures';
@@ -312,7 +312,12 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   const front = frontageGeometry();
   const slab = slabGeometry();
 
-  const corniceMat = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0.02 });
+  const corniceMat = new THREE.MeshStandardMaterial({
+    color: host.tex?.plinth ? new THREE.Color(5.2, 5.2, 5.2) : new THREE.Color(1, 1, 1),
+    roughness: 0.96,
+    metalness: 0.0,
+    ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
+  });
   host.cornice = new InstancePool(slab, corniceMat, nB * 20 + 3600, {
     color: true,
     castShadow: true,
@@ -415,7 +420,13 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     uv: !!host.tex.bladeSigns,
     castShadow: true,
   });
-  host.pilasters = new InstancePool(pilasterGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), nB * 3 + 128, { color: true, castShadow: true });
+  const pilasterMat = new THREE.MeshStandardMaterial({
+    color: host.tex?.plinth ? new THREE.Color(5.2, 5.2, 5.2) : new THREE.Color(1, 1, 1),
+    roughness: 0.96,
+    metalness: 0.0,
+    ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
+  });
+  host.pilasters = new InstancePool(pilasterGeo, pilasterMat, nB * 3 + 128, { color: true, castShadow: true });
   host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0x6a6058, roughness: 0.9 }), nB, { color: true, castShadow: true });
 
   const propTex = host.tex.rooftopProps;
@@ -438,7 +449,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
       : { color: 0x7c8e96, roughness: 0.32 }),
   });
   host.skylightMat = skylightMat;
-  host.skylights = new InstancePool(skylightGeo, skylightMat, nB * 2, { color: true, castShadow: true, receiveShadow: true });
+  host.skylights = new InstancePool(skylightGeo, skylightMat, nB * 3, { color: true, castShadow: true, receiveShadow: true });
 
   const ironMat = new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.35, vertexColors: true });
   host.fireEscapes = new InstancePool(fireEscapeGeometry(), ironMat, nB, { castShadow: true });
@@ -627,6 +638,51 @@ export function computeBuildingSignature(host: SceneBuildingsHost): number {
     }
   }
   return s;
+}
+
+const BRICK_TRIM_FACADES = new Set([0, 1, 2, 4, 8, 12, 13, 15, 17, 19]);
+const DARK_IRON_FACADES = new Set([6, 11]);
+
+/**
+ * Period 1930s dark coal-sooted terracotta, pressed-tin, charcoal-iron & weathered limestone trim tints.
+ * Never produces bright white chalk borders around brick or stone roofs.
+ */
+export function trimTintFor(
+  facadeIdx: number,
+  cls: string,
+  coping: boolean,
+  buildingId: number,
+  wallColor: THREE.Color,
+  out: THREE.Color,
+): THREE.Color {
+  const damageGain = Math.min(1, (wallColor.r + wallColor.g + wallColor.b) / 3);
+  const vJitter = 0.92 + r01(buildingId, 135) * 0.16;
+  const brickLike =
+    BRICK_TRIM_FACADES.has(facadeIdx) ||
+    cls === 'tenement' ||
+    cls === 'industrial' ||
+    cls === 'residential';
+  if (brickLike) {
+    if (!coping) {
+      // Dark weathered brick parapet wall matching the wall masonry
+      return out.setRGB(0.28 * vJitter * damageGain, 0.22 * vJitter * damageGain, 0.19 * vJitter * damageGain, THREE.SRGBColorSpace);
+    }
+    // Coal-sooted terracotta / oxidised copper-tin / brownstone coping & cornice (sRGB luma ~0.23 < 0.36)
+    const rS = (0.24 + r01(buildingId, 136) * 0.06) * damageGain;
+    const gS = (0.21 + r01(buildingId, 137) * 0.05) * damageGain;
+    const bS = (0.19 + r01(buildingId, 138) * 0.04) * damageGain;
+    return out.setRGB(rS, gS, bS, THREE.SRGBColorSpace);
+  }
+  if (DARK_IRON_FACADES.has(facadeIdx)) {
+    return out.setRGB(0.23 * damageGain, 0.24 * damageGain, 0.25 * damageGain, THREE.SRGBColorSpace);
+  }
+  // Limestone, cream terra-cotta & civic ashlar: weathered medium-dark soot-limestone (darker than wall)
+  return out.setRGB(
+    0.44 * vJitter * damageGain,
+    0.41 * vJitter * damageGain,
+    0.37 * vJitter * damageGain,
+    THREE.SRGBColorSpace,
+  );
 }
 
 function bladeSignColFor(typeId: string, id: number, cols: number): number {
@@ -859,8 +915,9 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     const yaw = facingYaw;
     const sinY = Math.sin(yaw);
     const cosY = Math.cos(yaw);
-    const px = lot.center.x;
-    const pz = lot.center.y;
+    const vLotCenter = projectPoint(w, lot.center);
+    const px = vLotCenter.x;
+    const pz = vLotCenter.y;
     const local = (dx: number, dz: number): [number, number] => [
       px + dx * cosY + dz * sinY,
       pz - dx * sinY + dz * cosY,
@@ -935,15 +992,19 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       if (m.cap && !m.open) {
         const [cx2, cz2] = local(m.dx, m.dz);
         const groundFloor = m.y === 0 && b.cls !== 'industrial' ? (prof.base === 'shop' ? prof.baseHeight : STOREY_H) : null;
-        host.tintScratch.copy(host.colorScratch).multiply(STONE);
+        trimTintFor(facadeIdx, b.cls, true, b.id, host.colorScratch, host.tintScratch);
         const rusticated = groundFloor != null && prof.base !== 'shop' && (b.cls === 'municipal' || b.cls === 'charity') &&
           !prof.spire && mh > groundFloor + 2.4;
         const bands = mouldingsFor(mh, prof.roof !== 'flat', groundFloor);
         const courses = rusticated ? rusticationCourses(groundFloor) : [];
         for (const band of [...bands, ...courses]) {
+          // On flat roofs, skip projecting upper cornice shelves on rear courtyard wings (mi > 0) and tighten mi === 0 projection
+          const isUpperCornice = prof.roof === 'flat' && band.bottom > mh - 1.2 && !courses.includes(band);
+          if (isUpperCornice && mi > 0) continue;
+          const projScale = prof.roof === 'flat' && !courses.includes(band) ? 0.45 : 1.0;
           if (band === courses[0]) host.tintScratch.copy(host.colorScratch).multiply(RUSTIC_STONE);
           host.dummy.position.set(cx2, KERB_H + m.y + band.bottom, cz2);
-          host.dummy.scale.set(m.w + band.projection * 2, band.height, m.d + band.projection * 2);
+          host.dummy.scale.set(m.w + band.projection * projScale * 2, band.height, m.d + band.projection * projScale * 2);
           host.dummy.updateMatrix();
           host.cornice.push(host.dummy.matrix, host.tintScratch);
         }
@@ -952,17 +1013,16 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             mi === 0 &&
             !prof.pediment &&
             !prof.dome &&
-            (b.cls === 'commercial' || b.cls === 'industrial' || renderContext.district === 'downtown') &&
-            r01(b.id, 122) < 0.65;
-          const parapetH = 0.56 + r01(b.id, 123) * 0.18;
-          for (const seg of parapetWallsFor(m, steppedFront, parapetH, 0.28)) {
+            b.cls === 'commercial' &&
+            r01(b.id, 122) < 0.35;
+          const parapetH = 0.26 + r01(b.id, 123) * 0.08;
+          for (const seg of parapetWallsFor(m, steppedFront, parapetH, 0.20)) {
             const [sx2, sz2] = local(seg.dx, seg.dz);
             host.dummy.position.set(sx2, KERB_H + m.y + seg.bottom, sz2);
             host.dummy.rotation.set(0, yaw, 0);
             host.dummy.scale.set(seg.w, seg.h, seg.d);
             host.dummy.updateMatrix();
-            if (seg.coping) host.tintScratch.copy(host.colorScratch).multiply(STONE);
-            else host.tintScratch.copy(host.colorScratch);
+            trimTintFor(facadeIdx, b.cls, seg.coping, b.id, host.colorScratch, host.tintScratch);
             host.cornice.push(host.dummy.matrix, host.tintScratch);
             top = Math.max(top, m.y + seg.bottom + seg.h);
           }
@@ -1151,7 +1211,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           if (pilH >= 2.2) {
             const pf = frontOf(m0, 0.06);
             const sides = m0.w >= 13.5 ? [-1, 0, 1] : [-1, 1];
-            host.tintScratch.copy(host.colorScratch).multiply(STONE);
+            trimTintFor(facadeIdx, b.cls, true, b.id, host.colorScratch, host.tintScratch);
             for (const side of sides) {
               const [px2, pz2] = local(pf.x + side * (m0.w * 0.5 - 0.14), pf.z);
               host.dummy.position.set(px2, KERB_H + pilBaseY + pilH * 0.5, pz2);
@@ -1219,17 +1279,20 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       prof.roof === 'flat' &&
       !prof.sawtooth &&
       !prof.dome &&
-      (b.cls === 'commercial' || b.cls === 'industrial' || b.cls === 'tenement') &&
-      r01(b.id, 47) < 0.52 &&
+      (b.cls === 'commercial' || b.cls === 'industrial' || b.cls === 'tenement' || b.cls === 'residential') &&
+      r01(b.id, 47) < 0.74 &&
       host.skylights
     ) {
       const topMass = masses[masses.length - 1];
-      const [skx, skz] = local(topMass.dx + topMass.w * 0.04, topMass.dz + topMass.d * 0.16);
-      host.dummy.position.set(skx, KERB_H + topMass.y + topMass.h + 0.06, skz);
-      host.dummy.rotation.set(0, yaw, 0);
-      host.dummy.scale.set(1, 1, 1);
-      host.dummy.updateMatrix();
-      host.skylights.push(host.dummy.matrix);
+      const skylightOffsets = topMass.w >= 14 ? [-topMass.w * 0.20, topMass.w * 0.20] : [topMass.w * 0.04];
+      for (const ox of skylightOffsets) {
+        const [skx, skz] = local(topMass.dx + ox, topMass.dz + topMass.d * 0.16);
+        host.dummy.position.set(skx, KERB_H + topMass.y + topMass.h + 0.06, skz);
+        host.dummy.rotation.set(0, yaw, 0);
+        host.dummy.scale.set(1, 1, 1);
+        host.dummy.updateMatrix();
+        host.skylights.push(host.dummy.matrix);
+      }
     }
 
     if (holdId != null && !prof.ruin) {
@@ -1488,7 +1551,10 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
 
   if (outline && !outline.partCount && host.selectedBuildingId != null) {
     const selected = w.buildings[host.selectedBuildingId], lot = selected && w.lots[selected.lotId];
-    if (lot) outline.setLot(lot.center.x, lot.center.y, LOT_SIZE * 0.86, KERB_H);
+    if (lot) {
+      const vSel = projectPoint(w, lot.center);
+      outline.setLot(vSel.x, vSel.y, LOT_SIZE * 0.86, KERB_H);
+    }
   }
 
   for (const p of [...host.wallPools, ...host.cutawayWalls]) p.commit();
@@ -1508,9 +1574,14 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
   host.scene.add(host.landscape.group);
   const treePlacements: TreePlacement[] = [...host.landscape.trees];
   const groundMat = host.ground.material as RoadSurfaceMaterial;
+  const compressed = hasAvenueCompression(w);
   groundMat.legacyRails.value = 0;
+  if (groundMat.roadMaskFrom) {
+    groundMat.roadMaskFrom.value = compressed ? -1 : w.cityLayout ? 0 : 9999;
+  }
   groundMat.setLineNames(w.gridW + 1, w.gridH + 1, (axis, line) => streetNameIndex(w, axis, line));
   groundMat.setRoadBlocks(w.gridW, w.gridH, i => {
+    if (compressed) return { road: true };
     const b = w.blocks[i], c = b?.original?.content;
     if (b?.layout?.use !== 'avenue' || avenueRoadway(b)) return { road: false };
     return { road: true, line: c === 34 || c === 41 ? 'x' : c === 35 || c === 37 ? 'y' : undefined };
@@ -1525,7 +1596,7 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
   const pave = paveWidth(w);
   for (const blk of activeBlocks(w)) {
     if (blk.layout?.use === 'water' || avenueRoadway(blk)) {
-      for (const bank of riverBank(w, blk).banks) {
+      for (const bank of visualRiverBanks(w, blk)) {
         host.dummy.position.set(bank.x + bank.w / 2, 0, bank.y + bank.h / 2);
         host.dummy.rotation.set(0, 0, 0);
         host.dummy.scale.set(bank.w / (2 * SLAB_HALF), 1, bank.h / (2 * SLAB_HALF));
@@ -1536,14 +1607,16 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
       host.dummy.scale.set(1, 1, 1);
       continue;
     }
-    const rect = blockRect(blk), cx = blk.center.x, cz = blk.center.y;
+    const rect = blockRect(blk);
+    const vCenter = projectPoint(w, blk.center);
+    const cx = vCenter.x, cz = vCenter.y;
 
     if (blk.layout?.use === 'avenue') {
       // Flush 1930s street-running streetcar thoroughfare: ZERO raised median slabs or median lamps.
       continue;
     }
 
-    const sb = blockSidewalkBounds(w, blk);
+    const sb = visualBlockSidewalkBounds(w, blk);
     const padForSide = (side: number) =>
       side === 0 ? sb.southPad : side === 1 ? sb.northPad : side === 2 ? sb.eastPad : sb.westPad;
 

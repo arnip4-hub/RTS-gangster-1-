@@ -1,7 +1,15 @@
 import { blockRect, cityBlockAt, cityStreetInset } from '../sim/cityLayout';
 import { BLOCK_SIZE, CELL, LANE_OFFSET, STREET_WIDTH } from '../sim/constants';
 import type { Block, ID, WorldState } from '../sim/types';
-import { riverBank, riverCrossing } from './riverBanks';
+import {
+  hasAvenueCompression,
+  projectedAvenueCenter,
+  projectPoint,
+  projectRect,
+  unprojectX,
+  unprojectY,
+} from './avenueProjection';
+import { riverBank, riverCrossing, type Rect } from './riverBanks';
 import { KERB_H, PAVE_W, paveWidth, smoothstep } from './util';
 
 const SLAB_HALF = BLOCK_SIZE / 2 + PAVE_W;
@@ -15,7 +23,7 @@ export function isFlushAvenueBlock(b: Block | null | undefined): boolean {
 
 /** Extra outer-sidewalk width on building/park/civic sides directly facing a flush avenue, stopping >= 1.2m clear of LANE_OFFSET. */
 export function avenueSidewalkExtra(w: WorldState): number {
-  if (!w.cityLayout) return 0;
+  if (!w.cityLayout || hasAvenueCompression(w)) return 0;
   const pave = paveWidth(w);
   const kerbFromLine = STREET_WIDTH / 2 + cityStreetInset(w) - pave;
   return Math.min(1.1, Math.max(0, kerbFromLine - (LANE_OFFSET + 1.2)));
@@ -71,6 +79,44 @@ export function blockSidewalkBounds(w: WorldState, b: Block): BlockSidewalkBound
   return { x, y, w: bw, h: bh, cx: x + bw / 2, cz: y + bh / 2, westPad, eastPad, northPad, southPad };
 }
 
+/**
+ * Projected 1:1 rigid sidewalk slab rectangle in 3D visual space.
+ * Translates the block centre via `projectPoint` while keeping exact `1:1` width and depth.
+ */
+export function visualBlockSidewalkBounds(w: WorldState, b: Block): BlockSidewalkBounds {
+  const sb = blockSidewalkBounds(w, b);
+  if (!hasAvenueCompression(w)) return sb;
+  const vc = projectPoint(w, { x: sb.cx, y: sb.cz });
+  return {
+    ...sb,
+    x: vc.x - sb.w / 2,
+    y: vc.y - sb.h / 2,
+    cx: vc.x,
+    cz: vc.y,
+  };
+}
+
+/** Projects river bank pavement slabs into 3D visual space, meeting compressed avenue bridge abutments seamlessly. */
+export function visualRiverBanks(w: WorldState, b: Block): Rect[] {
+  const raw = riverBank(w, b).banks;
+  if (!hasAvenueCompression(w)) return raw;
+  const westBridge = b.layout?.use === 'water' && riverCrossing(cityBlockAt(w, b.gx - 1, b.gy));
+  const eastBridge = b.layout?.use === 'water' && riverCrossing(cityBlockAt(w, b.gx + 1, b.gy));
+  const bridgeHalf = 11.9;
+  return raw.map((bank) => {
+    const pr = projectRect(w, bank);
+    let x0 = pr.x;
+    let x1 = pr.x + pr.w;
+    if (westBridge && Math.abs(bank.x - (b.gx * CELL + (STREET_WIDTH / 2 + cityStreetInset(w) - paveWidth(w)))) < 1.0) {
+      x0 = Math.min(x0, projectedAvenueCenter(w, 'x', b.gx - 1) + bridgeHalf);
+    }
+    if (eastBridge && Math.abs((bank.x + bank.w) - ((b.gx + 1) * CELL - (STREET_WIDTH / 2 + cityStreetInset(w) - paveWidth(w)))) < 1.0) {
+      x1 = Math.max(x1, projectedAvenueCenter(w, 'x', b.gx + 1) - bridgeHalf);
+    }
+    return { x: x0, y: pr.y, w: Math.max(0.1, x1 - x0), h: pr.h };
+  });
+}
+
 /** Pavement height with a short visual step at the kerb; movement/collision remain in simulation metres. */
 export function streetSurfaceHeight(w: WorldState, x: number, z: number): number {
   if (w.cityLayout) {
@@ -96,5 +142,11 @@ export function streetSurfaceHeight(w: WorldState, x: number, z: number): number
   const lz = ((z % CELL) + CELL) % CELL - CELL / 2;
   const inside = SLAB_HALF - Math.max(Math.abs(lx), Math.abs(lz));
   return KERB_H * smoothstep(-.16, .16, inside);
+}
+
+/** Pavement height queried directly at 3D visual coordinates `(vx, vz)`. */
+export function visualStreetSurfaceHeight(w: WorldState, vx: number, vz: number): number {
+  if (!hasAvenueCompression(w)) return streetSurfaceHeight(w, vx, vz);
+  return streetSurfaceHeight(w, unprojectX(w, vx), unprojectY(w, vz));
 }
 

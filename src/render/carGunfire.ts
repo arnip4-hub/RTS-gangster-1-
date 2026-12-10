@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { presentationEvents } from '../sim/presentationEvents';
 import type { Vec2, WeaponId, WorldState } from '../sim/types';
+import { projectPoint } from './avenueProjection';
 
 /** How long a gun stays out of the window after the shot, in seconds. */
 export const CAR_GUN_SECONDS = 1.4;
@@ -71,7 +72,7 @@ export class CarGunfire {
       if (e.sequence <= this.sequence || e.week !== world.week || world.minute - e.minute > 1) continue;
       if (e.kind !== 'attack' || !e.weapon || e.weapon === 'explosives' || !e.targetPos) continue;
       if (!world.people[e.actorId]?.inVehicle) continue;
-      this.shots.set(e.actorId, { actorId: e.actorId, weapon: e.weapon, target: { ...e.targetPos }, time: 0 });
+      this.shots.set(e.actorId, { actorId: e.actorId, weapon: e.weapon, target: projectPoint(world, e.targetPos), time: 0 });
     }
     this.sequence = stream.sequence;
     for (const [id, shot] of this.shots) {

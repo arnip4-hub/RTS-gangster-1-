@@ -1,6 +1,16 @@
 import { attitudeScore } from '../sim/attitudes';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { useGame } from '../app/store';
+import {
+  projectedCitySize,
+  projectPoint,
+  projectVehiclePoint,
+  projectX,
+  projectY,
+  unprojectPoint,
+  unprojectX,
+  unprojectY,
+} from '../render/avenueProjection';
 import type { PickResult } from '../render/scene';
 import { CELL, GANG_COLORS, ORDERS, STREET_WIDTH } from '../sim/constants';
 import { activeBlocks, lotRect, streetEdgeOpen, streetName } from '../sim/cityLayout';
@@ -99,14 +109,13 @@ export function computePlanCameraView(
   const f = fit(w, area, { zoom, panX: 0, panY: 0 });
   return {
     zoom,
-    panX: area.x + area.w / 2 - f.ox - pos.x * f.scale,
-    panY: area.y + area.h / 2 - f.oy - pos.y * f.scale,
+    panX: area.x + area.w / 2 - f.ox - projectX(w, pos.x) * f.scale,
+    panY: area.y + area.h / 2 - f.oy - projectY(w, pos.y) * f.scale,
   };
 }
 
 function fit(w: WorldState, area: { x: number; y: number; w: number; h: number }, view: View): Frame {
-  const cityW = w.gridW * CELL;
-  const cityH = w.gridH * CELL;
+  const { width: cityW, height: cityH } = projectedCitySize(w);
   const scale = Math.min(area.w / cityW, area.h / cityH) * view.zoom;
   return {
     scale,
@@ -186,10 +195,13 @@ export function Blueprint() {
   }, [sim, staticPlanRev]);
 
   const syncCityCamera = () => {
-    if (sim?.world.phase !== 'week') return;
+    if (!sim || sim.world.phase !== 'week') return;
     const a = mapBounds.current, f = frame.current;
     if (f.scale <= 0) return;
-    cameraApi.ref?.centerOn((a.x + a.w / 2 - f.ox) / f.scale, (a.y + a.h / 2 - f.oy) / f.scale);
+    const vx = (a.x + a.w / 2 - f.ox) / f.scale;
+    const vy = (a.y + a.h / 2 - f.oy) / f.scale;
+    const simPt = unprojectPoint(sim.world, { x: vx, y: vy });
+    cameraApi.ref?.centerOn(simPt.x, simPt.y);
   };
 
   useEffect(() => {
@@ -250,8 +262,8 @@ export function Blueprint() {
             const target = cameraApi.ref?.getTarget();
             if (target) {
               const initial = fit(w, area, { ...view.current, panX: 0, panY: 0 });
-              view.current.panX = area.x + area.w / 2 - initial.ox - target.x * initial.scale;
-              view.current.panY = area.y + area.h / 2 - initial.oy - target.y * initial.scale;
+              view.current.panX = area.x + area.w / 2 - initial.ox - projectX(w, target.x) * initial.scale;
+              view.current.panY = area.y + area.h / 2 - initial.oy - projectY(w, target.y) * initial.scale;
             }
           }
         }
@@ -259,8 +271,8 @@ export function Blueprint() {
       const f = fit(w, area, view.current);
       frame.current = f;
       const S = (v: number) => v * f.scale;
-      const X = (v: number) => f.ox + v * f.scale;
-      const Y = (v: number) => f.oy + v * f.scale;
+      const X = (v: number) => f.ox + projectX(w, v) * f.scale;
+      const Y = (v: number) => f.oy + projectY(w, v) * f.scale;
 
       ctx.clearRect(0, 0, W, H);
       ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.w, area.h); ctx.clip();
@@ -315,7 +327,8 @@ export function Blueprint() {
       const markers: PlanMarker[] = [];
       const events = heat === 'events' ? recentEventCounts(w) : null;
       for (const blk of activeBlocks(w)) {
-        const rect = planBlockRect(blk), x = X(rect.x), y = Y(rect.y), s = S(rect.w), h = S(rect.h);
+        const rect = planBlockRect(blk);
+        const x = X(rect.x), y = Y(rect.y), s = X(rect.x + rect.w) - x, h = Y(rect.y + rect.h) - y;
         if (x + s < area.x || y + h < area.y || x > area.x + area.w || y > area.y + area.h) continue;
         const holderColors = overlays.includes('territory')
           ? (territory.get(blk.id) ?? []).map(id => GANG_COLORS[w.gangs[id].color].hex) : [];
@@ -334,19 +347,20 @@ export function Blueprint() {
         for (const lotId of blk.lotIds) {
           const lot = w.lots[lotId], b = w.buildings[lot.buildingId];
           if (!b) continue;
-          const lr = toPlanRect(blk, lotRect(lot)), lx = X(lr.x), ly = Y(lr.y), ls = S(lr.w);
+          const lr = toPlanRect(blk, lotRect(lot)), lx = X(lr.x), ly = Y(lr.y);
+          const ls = X(lr.x + lr.w) - lx, lh = Y(lr.y + lr.h) - ly;
           // An apartment block's terraces are drawn and marked with its tenement.
           const site = siteBuilding(w, b);
           if (pickedSites.has(site.id)) sitesMarked = true;
-          drawPlanLot(ctx, w, b, lx, ly, ls, gang.id, validSites.has(site.id), pickedSites.has(site.id), heat != null, S(lr.h), site);
+          drawPlanLot(ctx, w, b, lx, ly, ls, gang.id, validSites.has(site.id), pickedSites.has(site.id), heat != null, lh, site);
           const intel = buildingMapIntel(b, gang.id);
           if (!intel.siteKnown || b.state === 'destroyed') continue;
           const icon = intel.isHQ ? 'hq' : planIcon(b);
           // Everyday churches, banks and papers are local detail; they appear
           // once the plan is close enough not to swamp the civic landmarks.
           const minor = icon === 'church' || icon === 'newspaper' || icon === 'bank' || icon === 'school' || icon === 'fire';
-          if (icon && (!minor || S(CELL) >= 34)) markers.push({ x: X(lr.x + lr.w / 2), y: Y(lr.y + lr.h / 2), icon, buildingId: b.id,
-            hq: intel.isHQ, size: Math.min(ls, S(lr.h)) * .8,
+          if (icon && (!minor || S(CELL) >= 34)) markers.push({ x: lx + ls / 2, y: ly + lh / 2, icon, buildingId: b.id,
+            hq: intel.isHQ, size: Math.min(ls, lh) * .8,
             color: intel.isHQ && intel.ownerGangId != null ? GANG_COLORS[w.gangs[intel.ownerGangId].color].hex : '#4e635b' });
         }
         const tint = heat ? overlayTint(w, blk, heat, gang.id, events) : null;
@@ -385,7 +399,7 @@ export function Blueprint() {
             const part = w.buildings[w.lots[lotId].buildingId];
             if (!part || siteBuilding(w, part).id !== b.id) continue;
             const r = toPlanRect(w.blocks[b.blockId], lotRect(w.lots[lotId]));
-            const rx = X(r.x), ry = Y(r.y), rw = S(r.w), rh = S(r.h);
+            const rx = X(r.x), ry = Y(r.y), rw = X(r.x + r.w) - rx, rh = Y(r.y + r.h) - ry;
             ctx.save();
             ctx.strokeStyle = '#ffd66b';
             ctx.lineWidth = 3;
@@ -424,7 +438,7 @@ export function Blueprint() {
         ctx.save();
         ctx.beginPath(); ctx.rect(a.x, a.y, a.w, a.h); ctx.clip();
         for (const p of peopleList(w)) if (specialistTargetEligible(w, gang.id, staff.type, p)) {
-          ctx.beginPath(); ctx.arc(f.ox + p.pos.x * f.scale, f.oy + p.pos.y * f.scale, staff.personId === p.id ? 6 : 4, 0, Math.PI * 2);
+          ctx.beginPath(); ctx.arc(f.ox + projectX(w, p.pos.x) * f.scale, f.oy + projectY(w, p.pos.y) * f.scale, staff.personId === p.id ? 6 : 4, 0, Math.PI * 2);
           ctx.fillStyle = staff.personId === p.id ? PLAN.selected : PLAN.target; ctx.fill();
           ctx.strokeStyle = '#fff8dd'; ctx.lineWidth = 1.5; ctx.stroke();
         }
@@ -442,7 +456,10 @@ export function Blueprint() {
         ctx.save();
         ctx.beginPath(); ctx.rect(a.x, a.y, a.w, a.h); ctx.clip();
         for (const marker of activity) {
-          const x = f.ox + marker.pos.x * f.scale, y = f.oy + marker.pos.y * f.scale;
+          const vp = marker.kind === 'car' && marker.axisX != null
+            ? projectVehiclePoint(w, marker.pos.x, marker.pos.y, marker.axisX)
+            : projectPoint(w, marker.pos);
+          const x = f.ox + vp.x * f.scale, y = f.oy + vp.y * f.scale;
           if (x < a.x || y < a.y || x > a.x + a.w || y > a.y + a.h) continue;
           if (marker.kind === 'civilian') {
             // Dense crowds read as a moving stream, without painting thousands
@@ -538,7 +555,7 @@ export function Blueprint() {
     if (staff && pickMode?.kind === 'specialist') {
       const f = frame.current;
       const person = peopleList(w).filter(p => specialistTargetEligible(w, sim.playerGang.id, staff.type, p))
-        .find(p => Math.hypot(f.ox + p.pos.x * f.scale - px, f.oy + p.pos.y * f.scale - py) <= 7);
+        .find(p => Math.hypot(f.ox + projectX(w, p.pos.x) * f.scale - px, f.oy + projectY(w, p.pos.y) * f.scale - py) <= 7);
       if (person) return { ...out, personId: person.id, point: person.pos };
     }
     const marker = markerHits.current.find(m => px >= m.x && px <= m.x + m.w && py >= m.y && py <= m.y + m.h);
@@ -549,8 +566,11 @@ export function Blueprint() {
       }
     }
     const f = frame.current;
-    let wx = (px - f.ox) / f.scale;
-    let wy = (py - f.oy) / f.scale;
+    const vx = (px - f.ox) / f.scale;
+    const vy = (py - f.oy) / f.scale;
+    const { width: projW, height: projH } = projectedCitySize(w);
+    if (vx < 0 || vy < 0 || vx > projW || vy > projH) return out;
+    let { x: wx, y: wy } = unprojectPoint(w, { x: vx, y: vy });
     if (wx < 0 || wy < 0 || wx > w.gridW * CELL || wy > w.gridH * CELL) return out;
     out.point = { x: wx, y: wy };
     const gx = Math.floor(wx / CELL);
@@ -576,10 +596,10 @@ export function Blueprint() {
     const w = sim.world;
     const f = frame.current;
     const a = mapBounds.current;
-    const wx0 = (Math.max(a.x, Math.min(x0, x1)) - f.ox) / f.scale;
-    const wy0 = (Math.max(a.y, Math.min(y0, y1)) - f.oy) / f.scale;
-    const wx1 = (Math.min(a.x + a.w, Math.max(x0, x1)) - f.ox) / f.scale;
-    const wy1 = (Math.min(a.y + a.h, Math.max(y0, y1)) - f.oy) / f.scale;
+    const wx0 = unprojectX(w, (Math.max(a.x, Math.min(x0, x1)) - f.ox) / f.scale);
+    const wy0 = unprojectY(w, (Math.max(a.y, Math.min(y0, y1)) - f.oy) / f.scale);
+    const wx1 = unprojectX(w, (Math.min(a.x + a.w, Math.max(x0, x1)) - f.ox) / f.scale);
+    const wy1 = unprojectY(w, (Math.min(a.y + a.h, Math.max(y0, y1)) - f.oy) / f.scale);
     return activeBlocks(w).filter((b) => b.center.x >= wx0 && b.center.x <= wx1 && b.center.y >= wy0 && b.center.y <= wy1).map((b) => b.id);
   };
 
@@ -606,7 +626,9 @@ export function Blueprint() {
     if (!sim || !cv) return;
     const a = mapBounds.current, f = frame.current, w = sim.world;
     if (p.x < a.x || p.y < a.y || p.x > a.x + a.w || p.y > a.y + a.h) return;
-    const gx = Math.floor((p.x - f.ox) / f.scale / CELL), gy = Math.floor((p.y - f.oy) / f.scale / CELL);
+    const simX = unprojectX(w, (p.x - f.ox) / f.scale);
+    const simY = unprojectY(w, (p.y - f.oy) / f.scale);
+    const gx = Math.floor(simX / CELL), gy = Math.floor(simY / CELL);
     if (gx < 0 || gy < 0 || gx >= w.gridW || gy >= w.gridH) return;
     const text = blockTypeName(w, gx, gy);
     if (tagTimer.current != null) { window.clearTimeout(tagTimer.current); tagTimer.current = null; }
@@ -714,10 +736,9 @@ export function Blueprint() {
       // keeps the world point under the cursor where it is.
       const nx = p.x - (p.x - f.ox) * k;
       const ny = p.y - (p.y - f.oy) * k;
-      const cityW = (sim?.world.gridW ?? 1) * CELL;
-      const cityH = (sim?.world.gridH ?? 1) * CELL;
-      const newBaseOx = baseOx - (cityW * f.scale * (k - 1)) / 2;
-      const newBaseOy = baseOy - (cityH * f.scale * (k - 1)) / 2;
+      const projSize = sim ? projectedCitySize(sim.world) : { width: CELL, height: CELL };
+      const newBaseOx = baseOx - (projSize.width * f.scale * (k - 1)) / 2;
+      const newBaseOy = baseOy - (projSize.height * f.scale * (k - 1)) / 2;
       v.panX = nx - newBaseOx;
       v.panY = ny - newBaseOy;
     }
@@ -846,7 +867,11 @@ function openingView(w: WorldState, area: MapArea, gangId: ID): View {
   const hq = buildingList(w).find(b => b.isHQ && b.ownerGangId === gangId);
   const pos = hq ? w.lots[hq.lotId].center : { x: w.gridW * CELL / 2, y: w.gridH * CELL / 2 };
   const f = fit(w, area, { zoom, panX: 0, panY: 0 });
-  return { zoom, panX: area.x + area.w / 2 - f.ox - pos.x * f.scale, panY: area.y + area.h / 2 - f.oy - pos.y * f.scale };
+  return {
+    zoom,
+    panX: area.x + area.w / 2 - f.ox - projectX(w, pos.x) * f.scale,
+    panY: area.y + area.h / 2 - f.oy - projectY(w, pos.y) * f.scale,
+  };
 }
 
 /** The wash laid over a block. Land value, security and opinion colour the

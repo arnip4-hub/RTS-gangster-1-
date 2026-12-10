@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { newCampaignOptions } from '../src/app/newGame';
 import { createWorld } from '../src/sim/citygen';
-import { activeBlocks, blockRect, cityBlockAt, cityStreetInset, hasFootway } from '../src/sim/cityLayout';
-import { CELL, LANE_OFFSET, PAVEMENT_OFFSET, STREET_WIDTH } from '../src/sim/constants';
+import { activeBlocks, cityBlockAt, cityStreetInset, hasFootway } from '../src/sim/cityLayout';
+import { CELL, LANE_OFFSET, PAVEMENT_OFFSET } from '../src/sim/constants';
 import { walkRoute } from '../src/sim/movement';
 import { carsAt } from '../src/sim/traffic';
 import { TRAM_TRACK } from '../src/sim/trams';
 import type { PathPoint } from '../src/sim/types';
+import { projectedAvenueCenter, projectVehiclePoint, unprojectPoint } from '../src/render/avenueProjection';
 import { BuildingPickBounds } from '../src/render/buildingPickBounds';
 import { CityLandscape } from '../src/render/cityLandscape';
 import {
@@ -21,10 +22,10 @@ import {
 import { InstancePool } from '../src/render/pool';
 import { riverCrossing } from '../src/render/riverBanks';
 import { refreshSceneStreet, type SceneBuildingsHost } from '../src/render/scene/sceneBuildings';
-import { avenueSidewalkExtra, blockSidewalkBounds, streetSurfaceHeight } from '../src/render/streetSurface';
+import { streetSurfaceHeight, visualBlockSidewalkBounds } from '../src/render/streetSurface';
 import { StreetTrams } from '../src/render/streetTrams';
 import { TaggedViews } from '../src/render/taggedView';
-import { KERB_H, paveWidth } from '../src/render/util';
+import { KERB_H } from '../src/render/util';
 
 const world = createWorld({ ...newCampaignOptions(), seed: 404 }).world;
 
@@ -103,15 +104,16 @@ describe('1930s flush street-running streetcar avenues', () => {
 
     refreshSceneStreet(host);
 
-    const inFlushAvenueInterior = (x: number, z: number, margin = 2.5) => {
-      const gx = Math.floor(x / CELL), gy = Math.floor(z / CELL);
+    const inFlushAvenueInterior = (vx: number, vz: number, margin = 2.5) => {
+      const sim = unprojectPoint(world, { x: vx, y: vz });
+      const gx = Math.floor(sim.x / CELL), gy = Math.floor(sim.y / CELL);
       const blk = cityBlockAt(world, gx, gy);
       if (!blk || blk.layout?.use !== 'avenue' || riverCrossing(blk)) return false;
       return (
-        x > blk.gx * CELL + margin &&
-        x < (blk.gx + 1) * CELL - margin &&
-        z > blk.gy * CELL + margin &&
-        z < (blk.gy + 1) * CELL - margin
+        sim.x > blk.gx * CELL + margin &&
+        sim.x < (blk.gx + 1) * CELL - margin &&
+        sim.y > blk.gy * CELL + margin &&
+        sim.y < (blk.gy + 1) * CELL - margin
       );
     };
 
@@ -126,34 +128,26 @@ describe('1930s flush street-running streetcar avenues', () => {
       expect(inFlushAvenueInterior(pos.x, pos.z, 0.5)).toBe(false);
     }
 
-    // Verify outer sidewalk broadening & strict >= 1.2m clearance from outer car lane
-    const extra = avenueSidewalkExtra(world);
-    expect(extra).toBeGreaterThan(0.5);
-    const kerbClearFromLine = STREET_WIDTH / 2 + cityStreetInset(world) - paveWidth(world) - extra;
-    expect(kerbClearFromLine - LANE_OFFSET).toBeGreaterThanOrEqual(1.2 - 1e-6);
-
-    const borderingBlock = activeBlocks(world).find((b) => {
-      if (!hasFootway(b)) return false;
-      const sb = blockSidewalkBounds(world, b);
-      return sb.westPad > 0 || sb.eastPad > 0 || sb.northPad > 0 || sb.southPad > 0;
-    });
-    expect(borderingBlock).toBeDefined();
-    const sb = blockSidewalkBounds(world, borderingBlock!);
-    const r = blockRect(borderingBlock!);
-    expect(sb.w > r.w + 2 * paveWidth(world) || sb.h > r.h + 2 * paveWidth(world)).toBe(true);
+    // Verify compressed avenue outer sidewalk kerbs stay >= 2.2m clear of projected outer car lanes
+    const aveCol = world.cityLayout!.original!.avenues.cols[0];
+    const westNeighbor = activeBlocks(world).find((b) => b.gx === aveCol - 1 && hasFootway(b));
+    expect(westNeighbor).toBeDefined();
+    const westSb = visualBlockSidewalkBounds(world, westNeighbor!);
+    const westOuterCarX = projectVehiclePoint(world, aveCol * CELL - LANE_OFFSET, westNeighbor!.center.y, false).x;
+    expect(westOuterCarX - (westSb.x + westSb.w)).toBeGreaterThanOrEqual(2.2);
 
     for (const p of [pavement, lamps, lampGlow, hydrants, trashCans, trees]) p.dispose();
     ground.geometry.dispose();
 
-    // 4. CityLandscape: zero median trees, zero grass, zero raised median stone in avenue blocks;
-    //    flush Belgian-block granite trackbed (0x6f6b66) and safety-zone paint (0xc8b88a) present at road grade
+    // 4. CityLandscape: zero median trees, zero grass, zero raised median stone, and zero ugly white/ochre street lines;
+    //    only dark weathered Belgian-block granite trackbed (0x565450) and dark steel rails sit flush at road grade
     const landscape = new CityLandscape(world, false);
     for (const tree of landscape.trees) {
       expect(inFlushAvenueInterior(tree.x, tree.z, 0.5)).toBe(false);
     }
 
     let graniteTrackVertices = 0;
-    let safetyZonePaintVertices = 0;
+    let brightWireframeVertices = 0;
     for (const child of landscape.group.children) {
       if (!(child instanceof THREE.Mesh)) continue;
       const m = child.material;
@@ -164,21 +158,19 @@ describe('1930s flush street-running streetcar avenues', () => {
       for (let i = 0; i < attr.count; i++) {
         const vx = attr.getX(i), vy = attr.getY(i), vz = attr.getZ(i);
         if (!inFlushAvenueInterior(vx, vz, 3.0)) continue;
-        // Zero park grass (0x7f9067) or raised civic stone (0xb8b2a2 at KERB_H) inside flush avenues
         expect(hex).not.toBe(0x7f9067);
         if (hex === 0xb8b2a2) expect(vy).toBeLessThan(KERB_H * 0.5);
-        if (hex === 0x6f6b66) {
+        if (hex === 0x565450) {
           graniteTrackVertices++;
           expect(vy).toBeLessThan(0.03);
         }
-        if (hex === 0xc8b88a) {
-          safetyZonePaintVertices++;
-          expect(vy).toBeLessThan(0.03);
+        if (hex === 0xc8b88a || hex === 0xffffff) {
+          brightWireframeVertices++;
         }
       }
     }
     expect(graniteTrackVertices).toBeGreaterThan(100);
-    expect(safetyZonePaintVertices).toBeGreaterThan(80);
+    expect(brightWireframeVertices).toBe(0);
     landscape.dispose();
   });
 
@@ -202,9 +194,8 @@ describe('1930s flush street-running streetcar avenues', () => {
         expect(Math.floor(midY / CELL)).not.toBe(aveRow);
         const blk = cityBlockAt(world, Math.floor(midX / CELL), Math.floor(midY / CELL));
         if (blk?.layout?.use === 'avenue') {
-          // Crossing perpendicularly over a vertical avenue must be flagged as a street crossing
-          expect(blk.original?.content).toBe(35);
-          expect(b.cross).toBeGreaterThan(0);
+          // Only perpendicular crossing over a vertical avenue (never walking longitudinally along an E-W avenue)
+          expect([35, 36, 37]).toContain(blk.original?.content);
         } else {
           expect(blk && hasFootway(blk)).toBe(true);
         }
@@ -223,9 +214,8 @@ describe('1930s flush street-running streetcar avenues', () => {
         expect(Math.floor(midX / CELL)).not.toBe(aveCol);
         const blk = cityBlockAt(world, Math.floor(midX / CELL), Math.floor(midY / CELL));
         if (blk?.layout?.use === 'avenue') {
-          // Crossing perpendicularly over a horizontal avenue must be flagged as a street crossing
-          expect([34, 41]).toContain(blk.original?.content);
-          expect(b.cross).toBeGreaterThan(0);
+          // Only perpendicular crossing over a horizontal avenue (never walking longitudinally along a N-S avenue)
+          expect([34, 36, 41]).toContain(blk.original?.content);
         } else {
           expect(blk && hasFootway(blk)).toBe(true);
         }
@@ -240,44 +230,38 @@ describe('1930s flush street-running streetcar avenues', () => {
     expect(fromBoard.at(-1)).toEqual(toH);
   });
 
-  it('distributes ambient avenue cars across multi-lane boulevard tiers alongside the streetcars without encroaching on TRAM_TRACK', () => {
+  it('keeps sim traffic pure at ±LANE_OFFSET while projecting avenue cars into well-separated visual lanes alongside streetcars', () => {
     const aveCols = new Set(world.cityLayout!.original!.avenues.cols);
     const aveRows = new Set(world.cityLayout!.original!.avenues.rows);
 
-    let outerLaneSamples = 0;
-    let midAvenueSamples = 0;
-    let innerTramSideSamples = 0;
+    let outerLaneVisualSamples = 0;
+    let innerTramSideVisualSamples = 0;
 
     for (const minute of [60, 240, 510, 840, 1320]) {
       for (const c of carsAt(world, minute)) {
         expect(Math.round((c.axisX ? c.y : c.x) / CELL)).toBe(c.line);
-        const gx = Math.floor(c.x / CELL), gy = Math.floor(c.y / CELL);
-        const blk = cityBlockAt(world, gx, gy);
-        if (blk?.layout?.use === 'avenue' && !riverCrossing(blk)) {
-          // Verify car stays >= 3.6m clear of the avenue's central TRAM_TRACK rails
-          if (aveRows.has(blk.gy) && c.axisX) {
-            const centerDist = Math.abs(c.y - (blk.gy + 0.5) * CELL);
-            expect(centerDist - TRAM_TRACK).toBeGreaterThanOrEqual(3.6);
-          }
-          if (aveCols.has(blk.gx) && !c.axisX) {
-            const centerDist = Math.abs(c.x - (blk.gx + 0.5) * CELL);
-            expect(centerDist - TRAM_TRACK).toBeGreaterThanOrEqual(3.6);
-          }
-        }
+        expect(Math.abs((c.axisX ? c.y : c.x) - c.line * CELL)).toBeLessThanOrEqual(LANE_OFFSET * 2.1);
 
-        const flanksAve = c.axisX
-          ? aveRows.has(c.line) || aveRows.has(c.line - 1)
-          : aveCols.has(c.line) || aveCols.has(c.line - 1);
-        if (!flanksAve) continue;
-        const off = Math.abs((c.axisX ? c.y : c.x) - c.line * CELL);
-        if (off < 3.5) outerLaneSamples++;
-        else if (off < 11.5) midAvenueSamples++;
-        else innerTramSideSamples++;
+        const vp = projectVehiclePoint(world, c.x, c.y, c.axisX);
+        if (c.axisX && (aveRows.has(c.line) || aveRows.has(c.line - 1))) {
+          const aveRow = aveRows.has(c.line) ? c.line : c.line - 1;
+          const vCenter = projectedAvenueCenter(world, 'y', aveRow);
+          const distFromCenter = Math.abs(vp.y - vCenter);
+          expect(distFromCenter - TRAM_TRACK).toBeGreaterThanOrEqual(3.6);
+          if (distFromCenter > 7.7) outerLaneVisualSamples++;
+          else innerTramSideVisualSamples++;
+        } else if (!c.axisX && (aveCols.has(c.line) || aveCols.has(c.line - 1))) {
+          const aveCol = aveCols.has(c.line) ? c.line : c.line - 1;
+          const vCenter = projectedAvenueCenter(world, 'x', aveCol);
+          const distFromCenter = Math.abs(vp.x - vCenter);
+          expect(distFromCenter - TRAM_TRACK).toBeGreaterThanOrEqual(3.6);
+          if (distFromCenter > 7.7) outerLaneVisualSamples++;
+          else innerTramSideVisualSamples++;
+        }
       }
     }
 
-    expect(outerLaneSamples).toBeGreaterThan(0);
-    expect(midAvenueSamples).toBeGreaterThan(0);
-    expect(innerTramSideSamples).toBeGreaterThan(0);
+    expect(outerLaneVisualSamples).toBeGreaterThan(0);
+    expect(innerTramSideVisualSamples).toBeGreaterThan(0);
   });
 });

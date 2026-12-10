@@ -54,29 +54,30 @@ export function patchInstancedUv(mat: Material, facade = false): void {
 export function patchRoofUv(mat: Material): void {
   mat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aUvXform;\nvarying vec4 vRoofFace;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 aUvXform;\nvarying vec4 vRoofFace;\nvarying float vRoofTone;')
       .replace('#include <uv_vertex>', `#include <uv_vertex>
         #if defined(USE_MAP) && defined(USE_INSTANCING)
           vec2 roofSize = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[2].xyz));
           vRoofFace = vec4(vMapUv, roofSize);
+          vRoofTone = 0.78 + 0.18 * fract(sin(aUvXform.z * 91.7 + 17.3) * 43758.5453);
           vMapUv = vMapUv * roofSize / ${FLAT_ROOF_TILE_METRES.toFixed(1)} + aUvXform.zw;
         #else
           vRoofFace = vec4(0.5, 0.5, 100.0, 100.0);
+          vRoofTone = 0.88;
         #endif`);
-    // A flat roof read as one flat tone from the air. Shade it as built: the
-    // tar darkens toward the parapet, the parapet's coping catches the light,
-    // and the felt is patched in large, faint rectangles.
+    // Flat tar-and-gravel roofs darken toward the tarred parapet flashing and
+    // vary per building (0.78..0.96 charcoal-slate & weathered gravel), never glowing white at the rim.
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vRoofFace;')
+      .replace('#include <common>', '#include <common>\nvarying vec4 vRoofFace;\nvarying float vRoofTone;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec2 roofAt = vRoofFace.xy * vRoofFace.zw;
         vec2 toEdge = min(roofAt, vRoofFace.zw - roofAt);
         float edge = min(toEdge.x, toEdge.y);
-        float gutter = mix(0.74, 1.0, smoothstep(0.35, 2.4, edge));
-        float coping = 1.0 + 0.32 * (1.0 - smoothstep(0.12, 0.34, edge));
+        float gutter = mix(0.72, 1.0, smoothstep(0.35, 2.2, edge));
+        float flashing = mix(0.68, 1.0, smoothstep(0.06, 0.40, edge));
         vec2 patchCell = floor(roofAt / vec2(3.7, 2.9));
         float patchTone = fract(sin(dot(patchCell, vec2(12.9898, 78.233))) * 43758.5453);
-        diffuseColor.rgb *= gutter * coping * (0.93 + 0.12 * patchTone);`);
+        diffuseColor.rgb *= vRoofTone * gutter * flashing * (0.93 + 0.12 * patchTone);`);
   };
-  mat.customProgramCacheKey = () => 'og-roof-world-uv-v2';
+  mat.customProgramCacheKey = () => 'og-roof-world-uv-v3';
 }

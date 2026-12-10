@@ -111,9 +111,9 @@ export const COAT_COLORS = [0x7a6a52, 0x5f6650, 0x3f4a63, 0x6b3a35, 0xa8926d, 0x
 export const AWNING_COLORS = [0x2f4636, 0x5a2b28, 0x2c3a56, 0x6a5322, 0x7a6a52, 0x39383a, 0x8a3b2c, 0x3f5a4a, 0x6b4a6a, 0xa08452];
 const awningScratch = new THREE.Color();
 
-/** Cornices, copings and porticoes are dressed stone, never painted brick. */
-export const STONE = new THREE.Color(0.56, 0.535, 0.49);
-export const RUSTIC_STONE = new THREE.Color(0.46, 0.42, 0.36);
+/** Cornices, copings and porticoes are weathered soot-darkened stone, never glowing chalk. */
+export const STONE = new THREE.Color(0.42, 0.39, 0.35);
+export const RUSTIC_STONE = new THREE.Color(0.35, 0.32, 0.28);
 /** Painted shopfront joinery: the period ran to dark, glossy colours. */
 export const SHOP_PAINT = [0x4a6b52, 0x8c5a4a, 0x50607e, 0x9a8656, 0x6d5a48, 0x7a6f62, 0x5c4e6b, 0x8a7a5c];
 

@@ -8,6 +8,7 @@ export interface CityPlanActivityMarker {
   kind: 'car' | 'civilian' | 'police' | 'gang';
   pos: Vec2;
   gangId?: ID;
+  axisX?: boolean;
 }
 
 const POLICE_ROLES = new Set(['police', 'policeChief', 'fbi', 'fbiHead']);
@@ -18,7 +19,7 @@ const SEEN_NEAR_OWN_METRES = 80;
 export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): CityPlanActivityMarker[] {
   if (w.phase !== 'week') return [];
   const markers: CityPlanActivityMarker[] = [];
-  for (const car of carsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y } });
+  for (const car of carsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y }, axisX: car.axisX });
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
   }

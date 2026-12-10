@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { CELL } from '../../sim/constants';
 import type { VehicleTypeId, WorldState } from '../../sim/types';
+import { projectedCitySize } from '../avenueProjection';
 import { CityEffects } from '../cityEffects';
 import type { FurnitureKind } from '../cutawayRooms';
 import { CHARACTER_SCALE } from '../detailedCharacters';
@@ -68,8 +68,7 @@ export function computeGroundReach(zoom: number, width: number, height: number):
 }
 
 export function clampSceneTarget(host: Pick<SceneCameraHost, 'world' | 'target' | 'zoom' | 'width' | 'height'>): void {
-  const cityW = host.world.gridW * CELL;
-  const cityH = host.world.gridH * CELL;
+  const { width: cityW, height: cityH } = projectedCitySize(host.world);
   const reach = computeGroundReach(host.zoom, host.width, host.height);
   const low = (span: number) => Math.min(span / 2, reach - 40);
   const high = (span: number) => Math.max(span / 2, span - reach + 40);

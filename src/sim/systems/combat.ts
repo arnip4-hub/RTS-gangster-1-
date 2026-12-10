@@ -58,8 +58,9 @@ function neighbours(grid: Bucket, w: WorldState, p: Person): Person[] {
 export function combatants(w: WorldState): Person[] {
   const out: Person[] = [];
   for (const p of peopleList(w)) {
+    if (p.gangId == null && p.role !== 'police' && p.role !== 'fbi') continue;
     if (p.status !== 'active' || p.burningEscape?.week===w.week || !isOnStreet(p, w)) continue;
-    if (p.gangId != null || p.role === 'police' || p.role === 'fbi') out.push(p);
+    out.push(p);
   }
   return out;
 }

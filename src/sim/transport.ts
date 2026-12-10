@@ -82,10 +82,32 @@ const OFFICE_DOOR_M = 4;
  * where he is, so nothing is added to a save; and never `buildingId`, which
  * means running a business and would take him out of his crew's staffing.
  */
+const rememberedOfficeDoor = new WeakMap<WorldState, Map<ID, WorldState['buildings'][number]>>();
+
 export function atOffice(w: WorldState, p: Person, doors?: Vec2[]): boolean {
   if (p.gangId == null || p.status !== 'active' || (p.role !== 'hood' && p.role !== 'lieutenant')) return false;
   if (p.orderId != null || p.resumeOrderId != null || p.streetOrder || p.dest || p.vehicleKey || p.inVehicle || p.buildingId != null) return false;
-  return (doors ?? officeDoors(w, p.gangId)).some(door => dist(p.pos, door) <= OFFICE_DOOR_M);
+  if (doors) return doors.some(door => dist(p.pos, door) <= OFFICE_DOOR_M);
+  let byGang = rememberedOfficeDoor.get(w);
+  const last = byGang?.get(p.gangId);
+  if (
+    last &&
+    w.buildings[last.id] === last &&
+    last.ownerGangId === p.gangId &&
+    last.typeId === 'office' &&
+    last.state !== 'destroyed' &&
+    dist(p.pos, buildingDoor(w, last)) <= OFFICE_DOOR_M
+  ) {
+    return true;
+  }
+  for (const b of allBuildings(w)) {
+    if (b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed') {
+      if (!byGang) { byGang = new Map(); rememberedOfficeDoor.set(w, byGang); }
+      byGang.set(p.gangId, b);
+      if (dist(p.pos, buildingDoor(w, b)) <= OFFICE_DOOR_M) return true;
+    }
+  }
+  return false;
 }
 /** The doors a gang's men go home to. The renderer asks once a frame and
  * passes the list to `atOffice`, rather than search the city for every man. */

@@ -1,7 +1,15 @@
 import { activeBlocks, blockRect } from '../sim/cityLayout';
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useGame } from '../app/store';
-import { CELL, GANG_COLORS } from '../sim/constants';
+import {
+  projectedCitySize,
+  projectPoint,
+  projectRect,
+  projectX,
+  projectY,
+  unprojectPoint,
+} from '../render/avenueProjection';
+import { GANG_COLORS } from '../sim/constants';
 import { buildingMapIntel, knownBlockOwners } from '../sim/mapIntel';
 import { cameraApi } from './CityView';
 import { buildingList } from '../sim/entityLists';
@@ -35,8 +43,7 @@ export function Minimap({ size = 250 }: { size?: number }) {
     const ctx = cv.getContext('2d');
     if (!ctx) return;
 
-    const cityW = w.gridW * CELL;
-    const cityH = w.gridH * CELL;
+    const { width: cityW, height: cityH } = projectedCitySize(w);
     const scale = size / Math.max(cityW, cityH);
 
     // Blocks, territory, rail and HQs change only with the world: draw them
@@ -63,7 +70,7 @@ export function Minimap({ size = 250 }: { size?: number }) {
         const owners = knownBlockOwners(w, blk, sim.playerGang.id);
         ctx.fillStyle = blk.layout?.use === 'park' ? '#94aa7c' : blk.layout?.use === 'water' ? '#8fb3b8'
           : blk.layout?.use === 'avenue' ? '#d9d2c1' : DISTRICT_INK[blk.district] ?? '#b9a98d';
-        const r = blockRect(blk);
+        const r = projectRect(w, blockRect(blk));
         ctx.fillRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale);
         ctx.globalAlpha = 0.85;
         owners.forEach((id, i) => {
@@ -75,7 +82,13 @@ export function Minimap({ size = 250 }: { size?: number }) {
 
       for (const line of cityTramLines(w)) {
         ctx.strokeStyle = line.color; ctx.lineWidth = 1;
-        ctx.beginPath(); line.points.forEach((p, i) => i ? ctx.lineTo(p.x * scale, p.y * scale) : ctx.moveTo(p.x * scale, p.y * scale)); ctx.stroke();
+        ctx.beginPath();
+        line.points.forEach((p, i) => {
+          const vp = projectPoint(w, p);
+          if (i) ctx.lineTo(vp.x * scale, vp.y * scale);
+          else ctx.moveTo(vp.x * scale, vp.y * scale);
+        });
+        ctx.stroke();
       }
       // Headquarters.
       const player = sim.playerGang;
@@ -83,10 +96,11 @@ export function Minimap({ size = 250 }: { size?: number }) {
         const intel = buildingMapIntel(b, player.id);
         if (!intel.isHQ || intel.ownerGangId == null) continue;
         const lot = w.lots[b.lotId];
+        const vp = projectPoint(w, lot.center);
         const g = w.gangs[intel.ownerGangId];
         ctx.fillStyle = g?.id === player.id ? '#f0d489' : '#111';
         ctx.beginPath();
-        ctx.arc(lot.center.x * scale, lot.center.y * scale, 3, 0, Math.PI * 2);
+        ctx.arc(vp.x * scale, vp.y * scale, 3, 0, Math.PI * 2);
         ctx.fill();
       }
     };
@@ -94,7 +108,8 @@ export function Minimap({ size = 250 }: { size?: number }) {
       // The frame of the main view.
       const cam = cameraApi.ref;
       if (cam) {
-        const t = cam.getTarget();
+        const tSim = cam.getTarget();
+        const t = { x: projectX(w, tSim.x), y: projectY(w, tSim.y) };
         const zoom = cam.getZoom();
         const aspect = window.innerWidth / Math.max(1, window.innerHeight);
         const viewH = 240 / zoom;
@@ -119,8 +134,9 @@ export function Minimap({ size = 250 }: { size?: number }) {
     if (!sim) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const w = sim.world;
-    const scale = size / Math.max(w.gridW * CELL, w.gridH * CELL);
-    requestCamera({ x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale });
+    const { width: cityW, height: cityH } = projectedCitySize(w);
+    const scale = size / Math.max(cityW, cityH);
+    requestCamera(unprojectPoint(w, { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale }));
   };
 
   return (

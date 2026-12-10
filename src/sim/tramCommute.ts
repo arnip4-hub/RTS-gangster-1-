@@ -59,7 +59,46 @@ function forward(from: number, to: number, loop: number): number {
 }
 
 function nearest(stopsOnLine: Stop[], point: Vec2): Stop[] {
-  return [...stopsOnLine].sort((a, b) => dist(a.pos, point) - dist(b.pos, point)).slice(0, 3);
+  let s0: Stop | undefined, s1: Stop | undefined, s2: Stop | undefined;
+  let d0 = Infinity, d1 = Infinity, d2 = Infinity;
+  for (let i = 0; i < stopsOnLine.length; i++) {
+    const s = stopsOnLine[i];
+    const d = dist(s.pos, point);
+    if (d < d0) { s2 = s1; d2 = d1; s1 = s0; d1 = d0; s0 = s; d0 = d; }
+    else if (d < d1) { s2 = s1; d2 = d1; s1 = s; d1 = d; }
+    else if (d < d2) { s2 = s; d2 = d; }
+  }
+  const out: Stop[] = [];
+  if (s0) out.push(s0);
+  if (s1) out.push(s1);
+  if (s2) out.push(s2);
+  return out;
+}
+
+let tramSnapWorld: WorldState | null = null;
+let tramSnapMinute = -1;
+let tramSnapWeek = -1;
+let tramSnapDelaySum = 0;
+let tramSnapList: ReturnType<typeof tramsAt> = [];
+
+function cachedTramsAtMinute(w: WorldState): ReturnType<typeof tramsAt> {
+  let delaySum = 0;
+  const delays = w.trams?.delay;
+  if (delays) for (let i = 0; i < delays.length; i++) delaySum += delays[i];
+  if (
+    tramSnapWorld === w &&
+    tramSnapWeek === w.week &&
+    tramSnapMinute === w.minute &&
+    tramSnapDelaySum === delaySum
+  ) {
+    return tramSnapList;
+  }
+  tramSnapWorld = w;
+  tramSnapWeek = w.week;
+  tramSnapMinute = w.minute;
+  tramSnapDelaySum = delaySum;
+  tramSnapList = tramsAt(w, w.minute);
+  return tramSnapList;
 }
 
 const TRAM_STREET_ORDERS = new Set(['goTo', 'enterBuilding', 'guard']);
@@ -104,34 +143,45 @@ export function planTramTrip(w: WorldState, p: Person, to: Vec2): TramTrip | und
   const speed = TRAM_SPEED * movementScale(true);
   const footSpeed = Math.max(WALK_SPEED * movementScale(true), transportSpeed(p, w));
   const walkTime = dist(p.pos, to) / footSpeed;
-  const active = tramsAt(w, w.minute);
+  const active = cachedTramsAtMinute(w);
   let best: {trip: TramTrip; time: number} | undefined;
-  cityTramLines(w).forEach((line, li) => {
+  const lines = cityTramLines(w);
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
     const lineStops = stops(line, !!w.cityLayout?.original);
-    if (lineStops.length < 2) return;
+    if (lineStops.length < 2) continue;
     const route = tramRoute(line);
-    for (const board of nearest(lineStops, p.pos)) for (const drop of nearest(lineStops, to)) {
-      if (Math.abs(drop.along - board.along) < 200) continue;
-      const outbound = drop.along > board.along;
-      const boardPos = platform(board, outbound), alightPos = platform(drop, outbound);
-      const boardLoop = loopPosition(route.length, board.along, outbound);
-      const dropLoop = loopPosition(route.length, drop.along, outbound);
-      const access = dist(p.pos, boardPos) / footSpeed;
-      let wait = Infinity;
-      for (const tram of active) if (tram.line === li && tram.outbound === outbound) {
-        const until = forward(tram.loop, boardLoop, route.loop) / speed;
-        const remaining = until >= access ? until - access : until + route.loop / speed - access;
-        if (remaining < wait) wait = remaining;
+    const boardStops = nearest(lineStops, p.pos);
+    const dropStops = nearest(lineStops, to);
+    for (let bi = 0; bi < boardStops.length; bi++) {
+      const board = boardStops[bi];
+      for (let di = 0; di < dropStops.length; di++) {
+        const drop = dropStops[di];
+        if (Math.abs(drop.along - board.along) < 200) continue;
+        const outbound = drop.along > board.along;
+        const boardPos = platform(board, outbound), alightPos = platform(drop, outbound);
+        const boardLoop = loopPosition(route.length, board.along, outbound);
+        const dropLoop = loopPosition(route.length, drop.along, outbound);
+        const access = dist(p.pos, boardPos) / footSpeed;
+        let wait = Infinity;
+        for (let ti = 0; ti < active.length; ti++) {
+          const tram = active[ti];
+          if (tram.line === li && tram.outbound === outbound) {
+            const until = forward(tram.loop, boardLoop, route.loop) / speed;
+            const remaining = until >= access ? until - access : until + route.loop / speed - access;
+            if (remaining < wait) wait = remaining;
+          }
+        }
+        if (wait > MAX_WAIT) continue;
+        // Stops between the two points also cost time in compact cities.
+        const dwell = line.stops.length ? Math.abs(drop.along - board.along) / route.length * line.stops.length * 6 : 0;
+        const time = access + wait + Math.abs(drop.along - board.along) / speed + dwell + dist(alightPos, to) / footSpeed;
+        if (time >= walkTime * .82 || time >= (best?.time ?? Infinity)) continue;
+        best = { time, trip: { line: li, boardLoop, dropLoop, outbound, boardPos, alightPos,
+          finalDest: { ...to }, phase: 'approaching', since: campaignMinute(w) } };
       }
-      if (wait > MAX_WAIT) continue;
-      // Stops between the two points also cost time in compact cities.
-      const dwell = line.stops.length ? Math.abs(drop.along - board.along) / route.length * line.stops.length * 6 : 0;
-      const time = access + wait + Math.abs(drop.along - board.along) / speed + dwell + dist(alightPos, to) / footSpeed;
-      if (time >= walkTime * .82 || time >= (best?.time ?? Infinity)) continue;
-      best = { time, trip: { line: li, boardLoop, dropLoop, outbound, boardPos, alightPos,
-        finalDest: { ...to }, phase: 'approaching', since: campaignMinute(w) } };
     }
-  });
+  }
   return best?.trip;
 }
 

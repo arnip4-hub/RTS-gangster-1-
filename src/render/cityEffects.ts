@@ -4,6 +4,7 @@ import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { presentationEvents, type PresentationEvent } from '../sim/presentationEvents';
 import { isFireAwaitingBrigade } from '../sim/systems/buildingEmergency';
 import type { Building,WorldState } from '../sim/types';
+import { projectPoint } from './avenueProjection';
 import { lotFacing, profileForLot } from './profile';
 import { KERB_H, r01 } from './util';
 import {ShopfrontFire,buildingFireBays,fireBayGrowth,fireBayLocal,type FireBay} from './shopfrontFire';
@@ -170,7 +171,8 @@ export class CityEffects {
       if(b.fireWeek!==world.week||(b.state!=='damaged'&&b.state!=='destroyed')||this.buildingBeforeImpact(b.id))continue;
       const lot=world.lots[b.lotId];if(!lot)continue;
       const profile=profileForLot(b,BUILDING_BY_ID[b.typeId],lot,lotFacing(lot,world.blocks[b.blockId]?.center,b.id));
-      this.smolderCandidates.push({id:b.id,x:lot.center.x,z:lot.center.y,height:profile.height,
+      const vLot=projectPoint(world,lot.center);
+      this.smolderCandidates.push({id:b.id,x:vLot.x,z:vLot.y,height:profile.height,
         width:Math.min(profile.width,8),depth:Math.min(profile.depth,8)});
     }
     this.selectSmolderSites();
@@ -206,17 +208,18 @@ export class CityEffects {
     const along=event.kind==='fire'&&mass?mass.dx:0;
     const brigade=event.kind==='fire'?queryFireBrigade(world,event.buildingId,subMinute):{state:'none' as const,workSeconds:0};
     const brigadeTracked=event.kind==='fire'&&(brigade.state==='approaching'||brigade.state==='working');
+    const vBase=projectPoint(world,lot?.center??event.pos);
     this.emitters.push({
       event,
       time:initialTime,
-      x:(lot?.center.x??event.pos.x)+faceX*front+faceZ*along,
-      z:(lot?.center.y??event.pos.y)+faceZ*front-faceX*along,
+      x:vBase.x+faceX*front+faceZ*along,
+      z:vBase.y+faceZ*front-faceX*along,
       height:profile?.height??0,
       radius:profile?Math.min(profile.width,profile.depth)*.42:1.2,
       sideX:faceZ,
       sideZ:-faceX,
       bays:buildingFireBays(profile,Math.abs(event.sequence)||building?.id||1,building?r01(building.id,20):0),
-      debris:event.kind==='explosion'&&profile&&lot?{seed:event.sequence,x:lot.center.x,z:lot.center.y,width:profile.width,depth:profile.depth,
+      debris:event.kind==='explosion'&&profile&&lot?{seed:event.sequence,x:vBase.x,z:vBase.y,width:profile.width,depth:profile.depth,
         height:profile.height,faceX,faceZ,color:FACADE_PALETTES[profile.facade].wall}:undefined,
       brigadeTracked,
       douseSeconds:brigade.state==='working'?brigade.workSeconds:0,

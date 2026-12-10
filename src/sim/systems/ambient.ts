@@ -6,6 +6,7 @@ import { presentPhoto } from '../presentationEvents';
 import { specialistParticipants, specialistVisitTargets } from '../specialistJobs';
 import { clearDestination, earlySteps, setDestination, stepPerson } from '../movement';
 import { trafficContext } from '../traffic';
+import { peopleList } from '../entityLists';
 import { peopleSlice } from '../peopleSlices';
 import { hash32 } from '../hash';
 import { alight } from '../transport';
@@ -21,14 +22,33 @@ import { allBuildings, buildingDoor, dist } from '../world';
  * toward whatever they are investigating. Police wait at home or on station
  * duty until a response system gives them a route.
  */
+interface AmbientTime {
+  now: number;
+  hour: number;
+  night: boolean;
+  weekend: boolean;
+  day: number;
+  clock: number;
+}
+
 export function tickAmbient(w: WorldState, rng: Rng, minutes: number,
   slice?: { index: number; count: number; early: boolean; traffic?: ReturnType<typeof trafficContext>; vehicles?: 'skip' | 'only' }): void {
   // Slices take the closing minute's traffic, already built: the coming
   // minute's is not settled until its tick runs tickTraffic.
   const traffic = slice?.traffic ?? trafficContext(w);
   const meeting = specialistParticipants(w), awaited = specialistVisitTargets(w);
+  const now = campaignMinute(w);
+  const hour = hourOfDay(w.minute, true);
+  const t: AmbientTime = {
+    now,
+    hour,
+    night: hour < 6 || hour >= 20,
+    weekend: isWeekend(w),
+    day: Math.floor(now / FULL_DAY_MINUTES),
+    clock: w.minute % FULL_DAY_MINUTES,
+  };
   // One slice of the city at a time (sim.ts), or everyone; both in id order.
-  const people = slice ? peopleSlice(w, slice.index, slice.count) : Object.values(w.people);
+  const people = slice ? peopleSlice(w, slice.index, slice.count) : peopleList(w);
   for (const p of people) {
     if (p.status !== 'active' || p.burningEscape?.week===w.week || p.emergencyResponse || p.shockReaction) continue;
     // Cars are drawn along the minute they drove since the tick, so they drive
@@ -42,21 +62,21 @@ export function tickAmbient(w: WorldState, rng: Rng, minutes: number,
       // tick (his slice had run) — a hop back on every new errand. People the
       // slice leaves alone (crews on orders) are drawn as before.
       const x = p.pos.x, y = p.pos.y, path = p.path;
-      ambientPerson(w, rng, p, minutes, traffic, meeting, awaited);
+      ambientPerson(w, rng, p, minutes, traffic, meeting, awaited, t);
       if (p.pos.x !== x || p.pos.y !== y || p.path !== path) earlySteps.set(p, { x, y });
       continue;
     }
-    ambientPerson(w, rng, p, minutes, traffic, meeting, awaited);
+    ambientPerson(w, rng, p, minutes, traffic, meeting, awaited, t);
   }
 }
 
 /** One person's ambient minute (everyone not on an order). */
 function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>,
-  meeting: ReturnType<typeof specialistParticipants>, awaited: ReturnType<typeof specialistVisitTargets>): void {
+  meeting: ReturnType<typeof specialistParticipants>, awaited: ReturnType<typeof specialistVisitTargets>, t: AmbientTime): void {
   {
     if (p.orderId != null || p.streetOrder != null) return; // already handled by an order system
     if (p.fbiAssignment || p.policeTask) return;
-    const night = isNight(w.minute);
+    const night = t.night;
     // Walking to a street tram that stands for him, or aboard (tramRiding.ts).
     if (p.tram) { if (p.tram.phase === 'boarding' && p.dest) stepPerson(p, minutes, traffic); return; }
     if (meeting.has(p.id)) return;
@@ -77,10 +97,10 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
       return;
     }
     if (p.role === 'owner') {
-      ownerRoutine(w, p, minutes, traffic);
+      ownerRoutine(w, p, minutes, traffic, t);
       return;
     }
-    if (homeAtNight(w, p, night, minutes, traffic)) return;
+    if (homeAtNight(w, p, night, minutes, traffic, t)) return;
     if (p.buildingId != null && p.role !== 'police' && p.role !== 'fbi' && p.role !== 'snitch' && p.role !== 'reporter') {
       // Managers stay at their premises; shopkeepers have their own schedule above.
       return;
@@ -177,10 +197,6 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
 /** Restart chances per simulated minute: civilians ~0.33 min (≈2 s real),
  * officers ~1 min. */
 const CIVILIAN_RESTART = 3;
-const isNight = (minute: number) => {
-  const hour = hourOfDay(minute, true);
-  return hour < 6 || hour >= 20;
-};
 
 const NIGHT_HOME_ROLES = new Set<PersonRole>([
   'citizen', 'owner', 'snitch', 'police', 'policeChief', 'mayor', 'judge', 'da', 'fbiHead', 'fbi', 'reporter',
@@ -200,7 +216,7 @@ const LEISURE_TYPES: Record<NonNullable<Person['leisureProfile']>, string[]> = {
 const residentialCache = new WeakMap<WorldState, Building[]>();
 const nightlifeCache = new WeakMap<WorldState, {day: number; venues: Building[]}>();
 const policeStationCache = new WeakMap<WorldState, Building | null>();
-const ownerWorkplaceCache = new WeakMap<WorldState, Map<number, Building>>();
+const ownerWorkplaceCache = new WeakMap<WorldState, { stamp: number; map: Map<number, Building> }>();
 
 function residential(b: Building): boolean {
   return (b.cls === 'residential' || b.cls === 'tenement') && b.state !== 'destroyed';
@@ -358,32 +374,38 @@ function enterNightVenue(w: WorldState, p: Person, venue: Building): void {
   }
 }
 
-function ownerWorkplace(w: WorldState, p: Person): Building | undefined {
-  let cache = ownerWorkplaceCache.get(w);
-  if (!cache) {
-    cache = new Map();
-    for (const b of allBuildings(w)) if (b.ownerPersonId != null && b.state !== 'destroyed' &&
-        (!cache.has(b.ownerPersonId) || b.id < cache.get(b.ownerPersonId)!.id)) cache.set(b.ownerPersonId, b);
-    ownerWorkplaceCache.set(w, cache);
+function ownerWorkplace(w: WorldState, p: Person, now: number): Building | undefined {
+  let entry = ownerWorkplaceCache.get(w);
+  if (entry) {
+    const cached = entry.map.get(p.id);
+    if (cached?.ownerPersonId === p.id && cached.state !== 'destroyed') return cached;
+    if (entry.stamp === now) return undefined;
   }
-  const cached = cache.get(p.id);
-  if (cached?.ownerPersonId === p.id && cached.state !== 'destroyed') return cached;
-  const place = allBuildings(w).find(b => b.ownerPersonId === p.id && b.state !== 'destroyed');
-  if (place) cache.set(p.id, place);
-  else cache.delete(p.id);
-  return place;
+  const map = entry ? entry.map : new Map<number, Building>();
+  map.clear();
+  for (const b of allBuildings(w)) {
+    if (
+      b.ownerPersonId != null &&
+      b.state !== 'destroyed' &&
+      (!map.has(b.ownerPersonId) || b.id < map.get(b.ownerPersonId)!.id)
+    ) {
+      map.set(b.ownerPersonId, b);
+    }
+  }
+  if (entry) entry.stamp = now;
+  else ownerWorkplaceCache.set(w, { stamp: now, map });
+  return map.get(p.id);
 }
 
 /** Shopkeepers work weekdays from 8 to 6, then use the city's existing home
  * and leisure schedule. The workplace search is cached and rechecked on sale. */
-function ownerRoutine(w: WorldState, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>): void {
-  const hour = hourOfDay(w.minute, true);
-  const work = ownerWorkplace(w, p);
-  if (!isWeekend(w) && hour >= 8 && hour < 18 && work?.state === 'trading') {
+function ownerRoutine(w: WorldState, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>, t: AmbientTime): void {
+  const work = ownerWorkplace(w, p, t.now);
+  if (!t.weekend && t.hour >= 8 && t.hour < 18 && work?.state === 'trading') {
     commuteToWork(w, p, work, minutes, traffic);
     return;
   }
-  homeAtNight(w, p, true, minutes, traffic);
+  homeAtNight(w, p, true, minutes, traffic, t);
 }
 
 function commuteToWork(w: WorldState, p: Person, workplace: Building, minutes: number,
@@ -410,14 +432,14 @@ function commuteToWork(w: WorldState, p: Person, workplace: Building, minutes: n
 
 /** Returns true while home, on weekend leave, or taking a leisure trip. */
 function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
-  traffic: ReturnType<typeof trafficContext>): boolean {
+  traffic: ReturnType<typeof trafficContext>, t: AmbientTime): boolean {
   if (!NIGHT_HOME_ROLES.has(p.role)) return false;
   const home = homeFor(w, p);
   const official = p.role === 'mayor' || p.role === 'policeChief' || p.role === 'judge' || p.role === 'da' || p.role === 'fbiHead';
   if (!home) return false;
   const station = p.role === 'police' ? policeStation(w) : undefined;
-  const weekend = isWeekend(w);
-  const offDuty = weekend || night || hourOfDay(w.minute, true) >= 18;
+  const weekend = t.weekend;
+  const offDuty = weekend || night || t.hour >= 18;
   if (station && policeOnDuty(w, p) && offDuty) return goToPoliceStation(w, p, station, minutes, traffic);
   if (!offDuty) {
     // Finish a long official car ride even if dawn arrives before the car
@@ -444,18 +466,22 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
     return true;
   }
 
-  const day = Math.floor(campaignMinute(w) / FULL_DAY_MINUTES);
-  const clock = w.minute % FULL_DAY_MINUTES;
+  const day = t.day;
+  const clock = t.clock;
   if (p.leisureVisit?.day !== day) delete p.leisureVisit;
   if (!p.leisureVisit) {
-    const chosen = hash32(p.id * 2246822519 + day * 3266489917) % 100;
     const chance = weekend ? p.role === 'citizen' || p.role === 'snitch' ? 72 : 55
       : p.role === 'citizen' || p.role === 'snitch' ? 22 : 15;
-    const start = (weekend ? 10 : 18) * 60 + hash32(p.id * 668265263 + day) % (weekend ? 9 * 60 : 4 * 60);
-    const end = Math.min(23 * 60, start + 120 + hash32(p.id + day * 374761393) % 150);
-    if (chosen < chance && clock >= start && clock < end) {
-      const venue = nightVenue(w, p, day);
-      if (venue) p.leisureVisit = { day, venueId: venue.id, startMinute: start, endMinute: end };
+    const chosen = hash32(p.id * 2246822519 + day * 3266489917) % 100;
+    if (chosen < chance) {
+      const start = (weekend ? 10 : 18) * 60 + hash32(p.id * 668265263 + day) % (weekend ? 9 * 60 : 4 * 60);
+      if (clock >= start) {
+        const end = Math.min(23 * 60, start + 120 + hash32(p.id + day * 374761393) % 150);
+        if (clock < end) {
+          const venue = nightVenue(w, p, day);
+          if (venue) p.leisureVisit = { day, venueId: venue.id, startMinute: start, endMinute: end };
+        }
+      }
     }
   }
   const visit = p.leisureVisit;

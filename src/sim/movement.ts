@@ -306,8 +306,7 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
         corner(a, sx, sy, true);
       }
       sx = -dx;
-      const acrossOpenAvenueX = Boolean(w?.cityLayout) && !sideHasFootway(w, a, b, sy) && !sideHasFootway(w, a, b, -sy);
-      corner(b, sx, sy, acrossOpenAvenueX);
+      corner(b, sx, sy, false);
     } else if (dy !== 0) {
       if (!sideHasFootway(w, a, b, sx) && sideHasFootway(w, a, b, -sx)) {
         sx = -sx;
@@ -318,8 +317,7 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
         corner(a, sx, sy, true);
       }
       sy = -dy;
-      const acrossOpenAvenueY = Boolean(w?.cityLayout) && !sideHasFootway(w, a, b, sx) && !sideHasFootway(w, a, b, -sx);
-      corner(b, sx, sy, acrossOpenAvenueY);
+      corner(b, sx, sy, false);
     }
   }
 

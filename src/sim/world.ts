@@ -152,21 +152,49 @@ export function lotFacing(lot: Lot, blockCenter: Vec2 | undefined, id: number): 
   return (['south', 'east', 'north', 'west'] as const)[rint(id, 41, 4)];
 }
 
+const doorCache = new WeakMap<
+  Building,
+  { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; x: number; y: number }
+>();
+
 /** A point on the pavement just outside a building's door, where hoods actually stand. */
 export function buildingDoor(w: WorldState, b: Building): Vec2 {
   // Hidden offices/businesses are reached through their legal street front.
   const entrance = b.frontId != null ? w.buildings[b.frontId] ?? b : b;
   const lot = w.lots[entrance.lotId];
+  const cached = doorCache.get(entrance);
+  if (
+    cached &&
+    cached.lotId === entrance.lotId &&
+    cached.blockId === entrance.blockId &&
+    cached.facing === lot.facing &&
+    cached.lx === lot.center.x &&
+    cached.ly === lot.center.y
+  ) {
+    return { x: cached.x, y: cached.y };
+  }
   const blk = w.blocks[entrance.blockId];
   const r = blockRect(blk);
   // The side the renderer draws the door on, so a man comes out of the door
   // rather than through the back wall.
+  let x: number;
+  let y: number;
   switch (lotFacing(lot, blk?.center, entrance.id)) {
-    case 'north': return { x: lot.center.x, y: r.y - 1.6 };
-    case 'south': return { x: lot.center.x, y: r.y + r.h + 1.6 };
-    case 'west': return { x: r.x - 1.6, y: lot.center.y };
-    case 'east': return { x: r.x + r.w + 1.6, y: lot.center.y };
+    case 'north': x = lot.center.x; y = r.y - 1.6; break;
+    case 'south': x = lot.center.x; y = r.y + r.h + 1.6; break;
+    case 'west': x = r.x - 1.6; y = lot.center.y; break;
+    case 'east': x = r.x + r.w + 1.6; y = lot.center.y; break;
   }
+  doorCache.set(entrance, {
+    lotId: entrance.lotId,
+    blockId: entrance.blockId,
+    facing: lot.facing,
+    lx: lot.center.x,
+    ly: lot.center.y,
+    x,
+    y,
+  });
+  return { x, y };
 }
 
 /** A building's name with the street its door is on: 'Pool Hall on Clark Ave'. */

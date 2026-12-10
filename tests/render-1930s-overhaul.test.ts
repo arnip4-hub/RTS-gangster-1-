@@ -27,8 +27,10 @@ import { InstancePool } from '../src/render/pool';
 import { FREIGHT_BUILDINGS, lotFacing, profileFor, profileForLot } from '../src/render/profile';
 import { rubbleGeometry } from '../src/render/rubble';
 import {
+  buildSceneBuildings,
   computeBuildingSignature,
   refreshSceneBuildings,
+  trimTintFor,
   type SceneBuildingsHost,
 } from '../src/render/scene/sceneBuildings';
 import { TaggedViews } from '../src/render/taggedView';
@@ -283,19 +285,30 @@ describe('1930s Prohibition Metropolis Architecture, 20-Palette Library & Battle
     }
   });
 
-  it('enforces >= 2-storey commercial, >= 3-storey tenement, narrow-parcel slenderness caps, 100% flat roofs, and 3D parapets/signage', () => {
+  it('enforces dense 3-6 storey 1930s heights (>=80% commercial >=3 storeys, 100% tenement 4-6 storeys), 100% flat urban roofs, and dark textured trim', () => {
+    const sampleIds = Array.from({ length: 20 }, (_, idx) => 101 + idx * 37);
+    let commercialTotal = 0;
+    let commercialThreePlus = 0;
+
     for (const def of Object.values(BUILDING_BY_ID)) {
-      for (const id of [7, 42, 188, 512]) {
+      for (const id of sampleIds) {
         const b = makeDummyBuilding(def.id, id);
         const p = profileFor(b, def);
 
         if (def.cls === 'commercial') {
+          commercialTotal++;
+          if (p.height >= STOREY_H * 2.95) commercialThreePlus++;
           expect(p.height, `${def.id} height`).toBeGreaterThanOrEqual(STOREY_H * 2 - 0.01);
           expect(p.roof, `${def.id} roof`).toBe('flat');
         }
         if (def.cls === 'tenement') {
-          expect(p.height, `${def.id} height`).toBeGreaterThanOrEqual(STOREY_H * 3 - 0.01);
+          expect(p.height, `${def.id} height`).toBeGreaterThanOrEqual(STOREY_H * 3.95);
+          expect(p.height, `${def.id} max height`).toBeLessThanOrEqual(STOREY_H * 6.05);
           expect(p.roof, `${def.id} roof`).toBe('flat');
+        }
+        if (def.cls === 'residential') {
+          expect(p.height, `${def.id} residential height`).toBeGreaterThanOrEqual(STOREY_H * 2.95);
+          expect(p.roof, `${def.id} residential roof`).toBe('flat');
         }
         if (FREIGHT_BUILDINGS.has(def.id)) {
           expect(p.height, `${def.id} freight height`).toBeGreaterThanOrEqual(5.4 - 0.01);
@@ -308,6 +321,8 @@ describe('1930s Prohibition Metropolis Architecture, 20-Palette Library & Battle
         }
       }
     }
+
+    expect(commercialThreePlus / Math.max(1, commercialTotal)).toBeGreaterThanOrEqual(0.8);
 
     // Narrow lot slenderness cap
     const narrowLot: Lot = {
@@ -324,15 +339,81 @@ describe('1930s Prohibition Metropolis Architecture, 20-Palette Library & Battle
     });
     expect(narrowProf.height).toBeLessThanOrEqual(7.2 * 2.15 + 0.05);
 
-    // Parapet segments stay tightly aligned around mass perimeter
-    const segs = parapetWallsFor({ dx: 0, dz: 0, w: 12, d: 14, h: 10 }, true, 0.62, 0.28);
+    // Low, tight 1998-style parapet segments stay tightly aligned around mass perimeter
+    const segs = parapetWallsFor({ dx: 0, dz: 0, w: 12, d: 14, h: 10 }, true);
     expect(segs.length).toBeGreaterThanOrEqual(9);
     expect(segs.some(s => s.coping)).toBe(true);
     expect(segs.some(s => !s.coping)).toBe(true);
     for (const s of segs) {
-      expect(Math.abs(s.dx) + s.w / 2).toBeLessThanOrEqual(6.15);
-      expect(Math.abs(s.dz) + s.d / 2).toBeLessThanOrEqual(7.15);
+      expect(Math.abs(s.dx) + s.w / 2).toBeLessThanOrEqual(6.05);
+      expect(Math.abs(s.dz) + s.d / 2).toBeLessThanOrEqual(7.05);
       expect(s.bottom).toBeGreaterThanOrEqual(9.95);
+    }
+
+    // Verify real buildSceneBuildings cornice material binds a non-null texture map and brick copings stay dark (< 0.36 sRGB luma)
+    const builtOwner = new TextureOwner();
+    const builtTex = cityTextures();
+    const builtScene = new THREE.Scene();
+    const builtHost = {
+      world: { buildings: {}, gridW: 4, gridH: 4 } as unknown as WorldState,
+      scene: builtScene,
+      tex: builtTex,
+      ownedTextures: builtOwner,
+      facadeMats: builtTex.facades.map(f => new THREE.MeshStandardMaterial({ map: builtOwner.clone(f.map) })),
+      shopMat: new THREE.MeshStandardMaterial({ map: builtOwner.clone(builtTex.storefront.map) }),
+      wallPools: [] as InstancePool[],
+      cutawayWalls: [] as InstancePool[],
+      furniture: new Map(),
+      shopPools: {},
+      shopMats: {},
+      decor: [] as InstancePool[],
+      roomPools(): InstancePool[] {
+        return [builtHost.cutawayCaps, builtHost.cutawayLinings, ...(builtHost.furniture?.values() ?? [])].filter(Boolean);
+      },
+    } as unknown as SceneBuildingsHost;
+    buildSceneBuildings(builtHost);
+    cleanup.push(() => {
+      builtOwner.dispose();
+      for (const p of [...builtHost.wallPools, ...builtHost.cutawayWalls, ...builtHost.decor, ...builtHost.roomPools()]) {
+        p?.dispose();
+      }
+      for (const m of builtHost.facadeMats) m.dispose();
+      builtHost.shopMat.dispose();
+    });
+
+    const corniceMat = builtHost.cornice.mesh.material as THREE.MeshStandardMaterial;
+    expect(corniceMat.map).toBeInstanceOf(THREE.Texture);
+    expect(corniceMat.roughness).toBeGreaterThanOrEqual(0.95);
+
+    const wallCol = new THREE.Color(1, 1, 1);
+    const outCol = new THREE.Color();
+    const srgb = { r: 0, g: 0, b: 0 };
+    for (const brickFacade of [0, 1, 2, 4, 8, 12, 13, 15, 17, 19]) {
+      for (const bId of [11, 84, 209, 513]) {
+        trimTintFor(brickFacade, 'commercial', true, bId, wallCol, outCol);
+        outCol.getRGB(srgb, THREE.SRGBColorSpace);
+        const luma = 0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b;
+        expect(luma, `brick facade ${brickFacade} coping sRGB luminance`).toBeLessThan(0.36);
+      }
+    }
+
+    // Also verify actual refreshSceneBuildings cornice instance colours on brick tenements stay < 0.36 sRGB luminance
+    const trimWorld = new Sim({ ...defaultGameOptions(), seed: 1936, citySize: 8 }).world;
+    const trimHost = makeSceneBuildingsHost(trimWorld);
+    for (const b of buildingList(trimWorld)) {
+      b.typeId = 'tenementPoor';
+      b.cls = 'tenement';
+      b.state = 'trading';
+      b.ownerGangId = null;
+    }
+    refreshSceneBuildings(trimHost);
+    expect(trimHost.cornice.count).toBeGreaterThan(20);
+    const instCol = new THREE.Color();
+    for (let i = 0; i < trimHost.cornice.count; i++) {
+      trimHost.cornice.mesh.getColorAt(i, instCol);
+      instCol.getRGB(srgb, THREE.SRGBColorSpace);
+      const luma = 0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b;
+      expect(luma).toBeLessThan(0.36);
     }
 
     // 3D marquee & vertical blade sign geometries have valid attributes and UVs

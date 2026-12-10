@@ -113,7 +113,17 @@ export function streetEdgeOpen(w: WorldState, ax: number, ay: number, bx: number
   return !a || !b || a.id !== b.id;
 }
 
-type StreetGraph = { points: Vec2[]; neighbours: number[][]; throughX: number[]; throughY: number[]; paths: Map<string, Vec2[]> };
+type StreetGraph = {
+  points: Vec2[];
+  neighbours: number[][];
+  throughX: number[];
+  throughY: number[];
+  paths: Map<number, Vec2[]>;
+  seen: Int32Array;
+  previous: Int32Array;
+  queue: Int32Array;
+  stamp: number;
+};
 const graphs = new WeakMap<WorldState, StreetGraph>();
 export function streetGraph(w: WorldState): StreetGraph {
   const old = graphs.get(w);
@@ -128,7 +138,20 @@ export function streetGraph(w: WorldState): StreetGraph {
     .filter(y => Array.from({ length: w.gridW }, (_, x) => streetEdgeOpen(w, x, y, x + 1, y)).every(Boolean));
   const throughY = Array.from({ length: w.gridW + 1 }, (_, x) => x)
     .filter(x => Array.from({ length: w.gridH }, (_, y) => streetEdgeOpen(w, x, y, x, y + 1)).every(Boolean));
-  const graph = { points, neighbours, throughX, throughY, paths: new Map<string, Vec2[]>() }; graphs.set(w, graph); return graph;
+  const nPts = points.length;
+  const graph: StreetGraph = {
+    points,
+    neighbours,
+    throughX,
+    throughY,
+    paths: new Map<number, Vec2[]>(),
+    seen: new Int32Array(nPts),
+    previous: new Int32Array(nPts),
+    queue: new Int32Array(nPts),
+    stamp: 0,
+  };
+  graphs.set(w, graph);
+  return graph;
 }
 
 /** Shortest route through the remaining streets, including T-junctions. */
@@ -140,30 +163,44 @@ export function streetRouteNodes(w: WorldState, from: Vec2, to: Vec2, zig = fals
     const rounded = y * (w.gridW + 1) + x;
     if (g.neighbours[rounded].length) return rounded;
     let best = 0, distance = Infinity;
-    g.points.forEach((n, i) => {
-      if (!g.neighbours[i].length) return;
-      const d = (p.x - n.x) ** 2 + (p.y - n.y) ** 2;
+    for (let i = 0; i < g.points.length; i++) {
+      if (!g.neighbours[i].length) continue;
+      const n = g.points[i];
+      const dx = p.x - n.x, dy = p.y - n.y;
+      const d = dx * dx + dy * dy;
       if (d < distance) { best = i; distance = d; }
-    });
+    }
     return best;
   };
-  const start = nearest(from), end = nearest(to), key = `${start}:${end}:${zig}`;
+  const start = nearest(from), end = nearest(to);
+  const key = (start * g.points.length + end) * 2 + (zig ? 1 : 0);
   const cached = g.paths.get(key); if (cached) return cached;
-  const previous = new Int32Array(g.points.length).fill(-1);
-  const queue = [start]; previous[start] = start;
-  for (let cursor = 0; cursor < queue.length && previous[end] === -1; cursor++) {
+  if (start === end) {
+    const route = [g.points[start]];
+    g.paths.set(key, route);
+    return route;
+  }
+  const { seen, previous, queue } = g;
+  const stamp = ++g.stamp;
+  let tail = 0;
+  seen[start] = stamp;
+  previous[start] = start;
+  queue[tail++] = start;
+  for (let cursor = 0; cursor < tail && seen[end] !== stamp; cursor++) {
     const at = queue[cursor], ns = g.neighbours[at];
     for (let i = 0; i < ns.length; i++) {
       const next = ns[zig ? ns.length - 1 - i : i];
-      if (previous[next] !== -1) continue;
-      previous[next] = at; queue.push(next);
+      if (seen[next] === stamp) continue;
+      seen[next] = stamp;
+      previous[next] = at;
+      queue[tail++] = next;
     }
   }
-  if (previous[end] === -1) throw new Error('Disconnected city streets');
+  if (seen[end] !== stamp) throw new Error('Disconnected city streets');
   const route = [g.points[end]];
   for (let at = end; at !== start;) { at = previous[at]; route.push(g.points[at]); }
   route.reverse();
-  if (g.paths.size >= 4096) g.paths.delete(g.paths.keys().next().value!);
+  if (g.paths.size >= 32768) g.paths.delete(g.paths.keys().next().value!);
   g.paths.set(key, route); return route;
 }
 

@@ -109,15 +109,17 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
   X: (x: number) => number, Y: (y: number) => number, S: (n: number) => number): void {
   const blocks = activeBlocks(w), px = S(1), zones = cityZones(w);
   // Asphalt across the whole city; each block then sits on its pavement.
-  ctx.fillStyle = PLAN.road; ctx.fillRect(X(0), Y(0), S(w.gridW * CELL), S(w.gridH * CELL));
+  ctx.fillStyle = PLAN.road;
+  ctx.fillRect(X(0), Y(0), X(w.gridW * CELL) - X(0), Y(w.gridH * CELL) - Y(0));
   // The original city's wide stone pavements and narrow carriageways.
   const pave = Math.max(1, S(w.cityLayout?.original ? 2.4 : 1.4));
   for (const b of blocks) {
     const use = b.layout?.use;
     if (use === 'avenue' || use === 'water') continue;
     const r = planBlockRect(b);
+    const rx = X(r.x), ry = Y(r.y), rw = X(r.x + r.w) - rx, rh = Y(r.y + r.h) - ry;
     ctx.fillStyle = PLAN.pavement;
-    ctx.fillRect(X(r.x) - pave, Y(r.y) - pave, S(r.w) + pave * 2, S(r.h) + pave * 2);
+    ctx.fillRect(rx - pave, ry - pave, rw + pave * 2, rh + pave * 2);
   }
   // Broad tonal zoning under the parcel roofs: cinder in the heavy belt and
   // salt-weathered stone/gravel on the working waterfront.
@@ -125,10 +127,11 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
     if (!zones.industrialBeltBlocks.has(b.id) && !zones.harborBlocks.has(b.id)) continue;
     if (b.layout?.use === 'water' || b.layout?.use === 'avenue') continue;
     const r = planBlockRect(b);
+    const rx = X(r.x), ry = Y(r.y);
     ctx.fillStyle = zones.harborBlocks.has(b.id) ? PLAN.harbor : PLAN.cinder;
-    ctx.fillRect(X(r.x), Y(r.y), S(r.w), S(r.h));
+    ctx.fillRect(rx, ry, X(r.x + r.w) - rx, Y(r.y + r.h) - ry);
   }
-  // Avenue lane markings (the original's double-width avenues).
+  // Avenue lane markings (the original's streetcar avenues).
   if (px * CELL >= 22) {
     ctx.strokeStyle = PLAN.lane; ctx.lineWidth = Math.max(1, S(.35)); ctx.setLineDash([S(3), S(3)]);
     ctx.beginPath();
@@ -145,7 +148,7 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
   for (const b of blocks) {
     const use = b.layout?.use;
     if (!use || use === 'urban' || use === 'civic' || use === 'avenue' || use === 'water') continue;
-    const r = planBlockRect(b), x = X(r.x), y = Y(r.y), width = S(r.w), height = S(r.h);
+    const r = planBlockRect(b), x = X(r.x), y = Y(r.y), width = X(r.x + r.w) - x, height = Y(r.y + r.h) - y;
     if (use === 'plaza') {
       ctx.fillStyle = PLAN.plaza; ctx.fillRect(x, y, width, height);
       if (width >= 20) {
@@ -221,14 +224,15 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
   for (const b of river) {
     const c = b.original?.content;
     if (c !== 37 && c !== 40) continue;
-    const x = X(b.gx * CELL), y = Y(b.gy * CELL), s = S(CELL);
-    const deckW = c === 40 ? s * .22 : s * .62;
+    const x = X(b.gx * CELL), y = Y(b.gy * CELL);
+    const cellW = X((b.gx + 1) * CELL) - x, cellH = Y((b.gy + 1) * CELL) - y;
+    const deckW = c === 40 ? S(CELL) * .22 : Math.max(S(20), cellW * .92);
     ctx.fillStyle = c === 40 ? PLAN.rail : PLAN.road;
-    ctx.fillRect(x + (s - deckW) / 2, y, deckW, s);
+    ctx.fillRect(x + (cellW - deckW) / 2, y, deckW, cellH);
     ctx.strokeStyle = shade(PLAN.pavement, .25); ctx.lineWidth = Math.max(1, S(.8));
     ctx.beginPath();
-    ctx.moveTo(x + (s - deckW) / 2, y + s * .18); ctx.lineTo(x + (s - deckW) / 2, y + s * .82);
-    ctx.moveTo(x + (s + deckW) / 2, y + s * .18); ctx.lineTo(x + (s + deckW) / 2, y + s * .82);
+    ctx.moveTo(x + (cellW - deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW - deckW) / 2, y + cellH * .82);
+    ctx.moveTo(x + (cellW + deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW + deckW) / 2, y + cellH * .82);
     ctx.stroke();
   }
   // Working quays and finger piers are derived from the same bank edges as the
@@ -236,9 +240,13 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
   for (const b of w.blocks.filter(block => block.layout?.use === 'water')) {
     for (const wharf of riverBank(w, b).quays) {
       const q = wharf.quay;
-      ctx.fillStyle = PLAN.quay; ctx.fillRect(X(q.x), Y(q.y), S(q.w), S(q.h));
+      const qx = X(q.x), qy = Y(q.y);
+      ctx.fillStyle = PLAN.quay; ctx.fillRect(qx, qy, X(q.x + q.w) - qx, Y(q.y + q.h) - qy);
       ctx.fillStyle = PLAN.timber;
-      for (const pier of wharf.piers) ctx.fillRect(X(pier.x), Y(pier.y), S(pier.w), S(pier.h));
+      for (const pier of wharf.piers) {
+        const px0 = X(pier.x), py0 = Y(pier.y);
+        ctx.fillRect(px0, py0, X(pier.x + pier.w) - px0, Y(pier.y + pier.h) - py0);
+      }
       const horizontal = wharf.edge === 'N' || wharf.edge === 'S';
       const cx = X(horizontal ? q.x + q.w * .52 : q.x + q.w / 2);
       const cy = Y(horizontal ? q.y + q.h / 2 : q.y + q.h * .52);
@@ -257,14 +265,15 @@ export function drawElevatedRail(ctx: CanvasRenderingContext2D, w: WorldState,
   const col = w.cityLayout?.original?.railColumn;
   if (col == null) return;
   const x = X((col + .5) * CELL), band = Math.max(2, S(5.5));
-  ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(x - band / 2 + S(1.2), Y(0), band, S(w.gridH * CELL));
-  ctx.fillStyle = PLAN.rail; ctx.fillRect(x - band / 2, Y(0), band, S(w.gridH * CELL));
+  const y0 = Y(0), railH = Y(w.gridH * CELL) - y0;
+  ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(x - band / 2 + S(1.2), y0, band, railH);
+  ctx.fillStyle = PLAN.rail; ctx.fillRect(x - band / 2, y0, band, railH);
   if (S(CELL) >= 20) {
     ctx.strokeStyle = PLAN.sleeper; ctx.lineWidth = Math.max(1, S(.6)); ctx.beginPath();
-    for (let m = 0; m < w.gridH * CELL; m += 2.4) { ctx.moveTo(x - band / 2, Y(m)); ctx.lineTo(x + band / 2, Y(m)); }
+    for (let m = y0; m < y0 + railH; m += Math.max(1.5, S(2.4))) { ctx.moveTo(x - band / 2, m); ctx.lineTo(x + band / 2, m); }
     ctx.stroke();
     ctx.strokeStyle = '#9a9a92'; ctx.lineWidth = Math.max(.6, S(.25)); ctx.beginPath();
-    for (const o of [-.25, .25]) { ctx.moveTo(x + band * o, Y(0)); ctx.lineTo(x + band * o, Y(w.gridH * CELL)); }
+    for (const o of [-.25, .25]) { ctx.moveTo(x + band * o, y0); ctx.lineTo(x + band * o, y0 + railH); }
     ctx.stroke();
   }
   const station = w.cityLayout?.original?.station;

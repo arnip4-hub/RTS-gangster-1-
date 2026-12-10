@@ -105,7 +105,8 @@ const DISTRICT_FACADES: Record<DistrictKind, number[]> = {
 };
 const WATERFRONT_FACADES = [9, 1, 0, 7, 4];
 
-const LOW_INDUSTRIAL = new Set(['warehouse', 'garageDepot', 'docks', 'railroad']);
+const LOW_INDUSTRIAL = new Set(['garageDepot', 'docks', 'railroad']);
+const TALL_TOWER_TYPES = new Set(['hotelLarge', 'bankLarge', 'departmentStore', 'office']);
 const SAWTOOTH = new Set(['warehouse', 'foundry', 'mill', 'cannery', 'garageDepot']);
 const HEAVY_INDUSTRIAL = new Set(['foundry', 'mill', 'slaughterhouse', 'cannery', 'powerPlant', 'waterPlant']);
 export const FREIGHT_BUILDINGS = new Set(['warehouse', 'docks', 'haulageCompany', 'garageDepot']);
@@ -182,19 +183,24 @@ export function profileForLot(
 
     let sy = 1;
     if (!p.ruin && !p.spire) {
-      // Downtown commercial blocks maintain >= 3 storeys for a genuine Loop/Midtown streetwall.
-      if (ctx?.district === 'downtown' && b.cls === 'commercial' && p.height < STOREY_H * 3) {
-        sy = Math.max(sy, (STOREY_H * 3) / p.height);
+      // Downtown commercial/office blocks rise 4 to 7 storeys for a dense Loop / Midtown streetwall.
+      if (ctx?.district === 'downtown' && b.cls === 'commercial') {
+        const minDtH = STOREY_H * (4 + rint(b.id, 131, 4));
+        if (p.height < minDtH) sy = Math.max(sy, minDtH / p.height);
       }
       if (lot.footprint) {
         if (b.cls === 'tenement') {
-          const capStoreys = minDim >= 10 ? 4.5 : 3;
+          const capStoreys = minDim >= 9.5 ? 6 : 5;
           sy = Math.min(sy, (STOREY_H * capStoreys) / p.height);
         }
-        // Cap slenderness on narrow parcels (< 9.5m) so skinny lots never stretch into pencil needles.
+        // Cap slenderness on narrow parcels (< 9.5m): 8m-10m row lots carry 4-5 storey walk-ups without turning into 25m needles.
         if (minDim < 9.5) {
-          const maxNarrowH = Math.max(STOREY_H * 3, minDim * 1.55);
+          const maxNarrowH = Math.max(STOREY_H * 3, minDim * 2.15);
           sy = Math.min(sy, maxNarrowH / p.height);
+        }
+        if (b.cls === 'tenement') {
+          const snappedStoreys = Math.max(3, Math.floor((p.height * sy + 1e-4) / STOREY_H));
+          sy = (snappedStoreys * STOREY_H) / p.height;
         }
       }
     }
@@ -309,6 +315,25 @@ export function profileForLot(
       });
       p.height = Math.max(p.height, headH);
     }
+
+    // Step up wide (>= 20m) low 2-storey commercial bars so one half / corner block rises to 3-4 storeys.
+    if (!p.ruin && !p.spire && !p.dome && b.cls === 'commercial' && p.width >= 20 && p.height < STOREY_H * 3.5) {
+      const side = r01(b.id, 132) < 0.5 ? -1 : 1;
+      const upperW = p.width * 0.48;
+      const m0 = p.masses[0];
+      const upperD = Math.min(p.depth * 0.62, m0.d * 0.96);
+      const upperH = STOREY_H * (3 + rint(b.id, 133, 2));
+      p.masses.push({
+        dx: side * (p.width / 2 - upperW / 2),
+        dz: m0.dz + (m0.d - upperD) / 2,
+        y: 0,
+        w: upperW,
+        d: upperD,
+        h: upperH,
+        cap: true,
+      });
+      p.height = Math.max(p.height, upperH);
+    }
   }
 
   const cornerClass = b.cls === 'commercial' || b.cls === 'tenement' || ctx?.district === 'downtown';
@@ -322,12 +347,12 @@ export function profileForLot(
   ) {
     const side = ctx.cornerSide ?? (r01(b.id, 107) < 0.5 ? -1 : 1);
     const frontD = p.depth * 0.60, returnW = p.width * 0.42, returnD = p.depth * 0.46;
-    const bodyH = p.height;
+    const bodyH = b.cls === 'tenement' ? Math.round(p.height / STOREY_H) * STOREY_H : p.height;
     p.masses = [
       { dx: 0, dz: (p.depth - frontD) / 2, y: 0, w: p.width, d: frontD, h: bodyH, cap: true },
       { dx: side * (p.width - returnW) / 2, dz: -(p.depth - returnD) / 2, y: 0, w: returnW, d: returnD, h: bodyH * 0.96, cap: true },
     ];
-    if (p.height >= STOREY_H * 2.55 && (b.cls === 'commercial' || ctx.district === 'downtown')) {
+    if (p.height >= STOREY_H * 2.55 && (b.cls === 'commercial' || (ctx.district === 'downtown' && b.cls !== 'tenement'))) {
       const pavilionW = p.width * 0.32, pavilionD = p.depth * 0.32;
       const pavilionH = bodyH + STOREY_H * (0.8 + r01(b.id, 108) * 0.4);
       p.masses.push({
@@ -340,6 +365,8 @@ export function profileForLot(
         cap: p.roof === 'flat',
       });
       p.height = pavilionH;
+    } else {
+      p.height = bodyH;
     }
   }
   return p;
@@ -391,26 +418,35 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     storeys = 3 + rint(id, 78, 2); // 3..4 storeys courtyard school
   } else if (cls === 'commercial') {
     const baseStoreys = t?.storeys ?? 2;
-    storeys = special || baseStoreys >= 6
-      ? Math.max(3, baseStoreys)
-      : Math.min(5, Math.max(2, baseStoreys + rint(id, 78, 2))); // strictly 2..5 storeys on ordinary shops; tall towers keep 6..8
+    if (TALL_TOWER_TYPES.has(b.typeId) || baseStoreys >= 6) {
+      storeys = Math.min(8, Math.max(6, Math.max(baseStoreys, 6 + rint(id, 78, 3)))); // 6..8 storeys
+    } else if (baseStoreys >= 3 || special != null) {
+      storeys = 4 + rint(id, 78, 3); // 4..6 storeys
+    } else {
+      const roll = r01(id, 78 + (b.typeId.charCodeAt(0) || 0) + b.typeId.length * 7);
+      storeys = roll < 0.12 ? 2 : roll < 0.52 ? 3 : roll < 0.84 ? 4 : 5; // ~88% are 3..5 storeys
+    }
   } else if (cls === 'tenement') {
-    storeys = Math.min(5, Math.max(3, (t?.storeys ?? 4) - 1 + rint(id, 78, 2))); // strictly 3..5 storeys
+    storeys = b.typeId === 'tenementRich'
+      ? 5 + rint(id, 78, 2) // 5..6 storeys
+      : 4 + rint(id, 78, 2); // 4..5 storeys
   } else if (cls === 'residential') {
-    storeys = 2 + rint(id, 78, 2);
+    storeys = 3 + rint(id, 78, 3); // 3..5 storeys
   } else if (cls === 'municipal' || cls === 'charity') {
-    storeys = Math.max(2, t?.storeys ?? 3);
+    storeys = Math.max(3, Math.min(5, Math.max(t?.storeys ?? 3, 3 + rint(id, 78, 3)))); // 3..5 storeys
+  } else if (cls === 'industrial') {
+    storeys = LOW_INDUSTRIAL.has(b.typeId) ? 2 : 3 + rint(id, 78, 2); // 3..4 lofty industrial storeys, 2 on freight depots
   } else {
     storeys = Math.max(2, t?.storeys ?? 2);
   }
 
-  const jitter = 0.95 + r01(id, 1) * 0.13;
+  const jitter = 0.99 + r01(id, 1) * 0.08;
 
   let w = FULL;
   let d = FULL;
-  let height = storeys * STOREY_H * jitter;
+  let height = cls === 'tenement' ? storeys * STOREY_H : storeys * STOREY_H * jitter;
   if (cls === 'commercial') height = Math.max(STOREY_H * 2, height);
-  else if (cls === 'tenement') height = Math.max(STOREY_H * 3, height);
+  else if (cls === 'tenement') height = storeys * STOREY_H;
 
   if (illegal) {
     // Back-lot sheds and yard buildings, tucked inside the block (< LOT_SIZE * 0.75).
@@ -418,10 +454,9 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     d = FULL * 0.52;
     height = STOREY_H * (0.95 + r01(id, 2) * 0.45);
   } else if (cls === 'tenement') {
-    // Narrow frontage (< LOT_SIZE * 0.75 in profileFor), deep plan, 3..5 storeys.
+    // Narrow frontage (< LOT_SIZE * 0.75 in profileFor), deep plan, 4..6 exact integer storeys.
     w = FULL * (0.6 + r01(id, 4) * 0.12);
     d = FULL * 0.94;
-    height *= 1.04;
   } else if (special === 'church') {
     w = FULL * 0.86;
     d = FULL * 0.96;
@@ -429,14 +464,15 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   } else if (LOW_INDUSTRIAL.has(b.typeId)) {
     w = FULL * 1.0;
     d = FULL * 0.98;
-    height = Math.max(5.4, STOREY_H * (1.45 + r01(id, 5) * 0.45)); // tall 5.4m-8.0m freight bay
+    height = 7.2 + r01(id, 5) * 1.6; // 7.2m-8.8m tall 2-storey freight/depot bay
   } else if (cls === 'industrial') {
     w = FULL * 0.96;
     d = FULL * 0.94;
-    height = Math.max(5.4, height);
+    height = Math.max(10.5, Math.min(14.5, storeys * 3.55 * jitter)); // 10.5m-14.5m lofty 3-4 storey works/warehouse
   } else if (cls === 'municipal' || cls === 'charity') {
     w = FULL * 0.94;
     d = FULL * 0.9;
+    height = Math.max(10.5, height);
   }
 
   const masses: Mass[] = [];
@@ -474,13 +510,13 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     masses.push({ dx: 0, dz: d / 2 - frontD / 2, y: 0, w, d: frontD, h: height, cap: true });
     masses.push({ dx: -(w / 2 - wingW / 2), dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
     masses.push({ dx: w / 2 - wingW / 2, dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
-  } else if (storeys >= 5 && SETBACK_TYPES.has(b.typeId)) {
-    const shoulder = storeys >= 7 ? 0.50 : 0.58;
+  } else if (storeys >= 5 && (SETBACK_TYPES.has(b.typeId) || TALL_TOWER_TYPES.has(b.typeId))) {
+    const shoulder = storeys >= 6 ? 0.50 : 0.58;
     const podiumH = height * shoulder;
     masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true });
     const w2 = w * 0.78;
     const d2 = d * 0.78;
-    if (storeys >= 7) {
+    if (storeys >= 6) {
       const midH = height * 0.26;
       const crownH = Math.max(STOREY_H * 1.1, height - podiumH - midH);
       height = podiumH + midH + crownH;
@@ -631,16 +667,14 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   }
 
   const sawtooth = SAWTOOTH.has(b.typeId) ? 4 : 0;
-  // 1930s Chicago / New York flat tar-and-gravel roof dominance:
-  // ONLY churches and occasional low outer residential cottages carry pitched roofs.
+  // 100% flat tar-and-gravel roofs across all urban residential, tenement, commercial, civic & industrial blocks;
+  // ONLY churches carry pitched gable roofs.
   const roof: Profile['roof'] = sawtooth
     ? 'flat'
     : special === 'church'
       ? 'gable'
-      : cls === 'residential' && storeys <= 2 && r01(id, 91) < 0.22
-        ? 'gable'
-        : 'flat';
-  const roofHeight = roof === 'flat' ? 0 : Math.min(special === 'church' ? 3.2 : 3, w * (special === 'church' ? 0.42 : 0.22));
+      : 'flat';
+  const roofHeight = roof === 'flat' ? 0 : Math.min(3.2, w * 0.42);
 
   const isShop = cls === 'commercial' || (cls === 'tenement' && r01(id, 6) < 0.4);
   const base: BaseKind = illegal ? 'none' : isShop ? 'shop' : 'entry';
