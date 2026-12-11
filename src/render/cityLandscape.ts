@@ -206,10 +206,15 @@ export class CityLandscape {
     const compressed = hasAvenueCompression(w);
     const { width: projCityW, height: projCityH } = projectedCitySize(w);
 
-    // Unmoduled urban industrial, harbor, commercial & downtown blocks receive gritty Belgian cobbles or coal-cinders.
+    // Unmoduled urban industrial, riverfront, harbor, commercial & downtown blocks receive gritty Belgian cobbles or coal-cinders,
+    // plus period 1930s cargo crates, banded oak barrels, and rusted oil drums in open industrial/riverfront freight yards.
+    const barrelGeo = new THREE.CylinderGeometry(0.34, 0.36, 0.96, 10);
+    const barrelHoopGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.08, 10);
+    const oilDrumGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.92, 10);
     for (const b of activeBlocks(w)) {
       if (b.layout?.module || ['water', 'avenue', 'park', 'civic', 'plaza'].includes(b.layout?.use ?? 'urban')) continue;
-      const isInd = zones.industrialBeltBlocks.has(b.id) || b.district === 'industrial';
+      const isRiverInd = zones.riverfrontBlocks.has(b.id);
+      const isInd = isRiverInd || zones.industrialBeltBlocks.has(b.id) || b.district === 'industrial';
       const isHarborOrDense = zones.harborBlocks.has(b.id) || b.district === 'commercial' || b.district === 'downtown';
       if (!isInd && !isHarborOrDense) continue;
       const r = blockRect(b);
@@ -219,8 +224,61 @@ export class CityLandscape {
       for (let i = 0; i < uv.count; i++) {
         uv.setXY(i, (pos.getX(i) + vc.x) / 2.5, (pos.getZ(i) + vc.y) / 2.5);
       }
-      add(g, isInd && !zones.harborBlocks.has(b.id) ? 18 : 9, vc.x, KERB_H + 0.016, vc.y);
+      const useCobbleApron = zones.harborBlocks.has(b.id) || (isRiverInd && (b.id & 1) === 0) || (!isInd && isHarborOrDense);
+      const yardGround = KERB_H + 0.016;
+      add(g, useCobbleApron ? 9 : 18, vc.x, yardGround, vc.y);
+
+      if (isInd) {
+        // Dress open emptyLand freight-yard parcels (and quayside setbacks) with stacked wooden crates, oak barrels & oil drums.
+        const vr = projectRect(w, r);
+        const minSafeX = vr.x + 1.8, maxSafeX = vr.x + vr.w - 1.8;
+        const minSafeZ = vr.y + 1.8, maxSafeZ = vr.y + vr.h - 1.8;
+        for (const lotId of b.lotIds) {
+          const lot = w.lots[lotId];
+          if (!lot?.bounds) continue;
+          const bld = w.buildings[lot.buildingId];
+          if (!bld || bld.cls !== 'empty' || bld.state === 'destroyed') continue;
+          // Keep centre lot clearer (only peripheral cluster) so back-yard sightlines stay tidy
+          if (lot.index === 4 && r01(b.id, lot.id + 301) > 0.45) continue;
+          const lb = projectRect(w, lot.bounds);
+          const cx0 = Math.max(minSafeX, lb.x + 1.4);
+          const cx1 = Math.min(maxSafeX, lb.x + lb.w - 1.4);
+          const cz0 = Math.max(minSafeZ, lb.y + 1.4);
+          const cz1 = Math.min(maxSafeZ, lb.y + lb.h - 1.4);
+          if (cx1 - cx0 < 2.2 || cz1 - cz0 < 2.2) continue;
+
+          const px = cx0 + (cx1 - cx0) * (0.28 + r01(lot.id, 311) * 0.44);
+          const pz = cz0 + (cz1 - cz0) * (0.28 + r01(lot.id, 312) * 0.44);
+          const yaw = (r01(lot.id, 313) - 0.5) * 0.45;
+          const kindRoll = r01(lot.id, 314);
+          if (kindRoll < 0.45) {
+            // Stacked wooden shipping crates with slat battens
+            box(15, px, yardGround + 0.52, pz, 1.85, 1.04, 1.35, yaw);
+            box(10, px, yardGround + 1.06, pz, 1.92, 0.07, 1.42, yaw);
+            box(4, px + 1.25, yardGround + 0.44, pz - 0.35, 1.30, 0.88, 1.15, yaw + 0.18);
+            if (r01(lot.id, 315) < 0.65) {
+              box(10, px - 0.18, yardGround + 1.46, pz + 0.06, 1.22, 0.76, 0.98, yaw - 0.12);
+            }
+          } else if (kindRoll < 0.76) {
+            // Cluster of iron-hooped oak barrels + small crate
+            for (const [ j, [ox, oz] ] of [[0, 0], [0.76, 0.14], [0.36, 0.72]].entries()) {
+              add(barrelGeo.clone(), 4, px + ox - 0.35, yardGround + 0.48, pz + oz - 0.3, yaw + j * 0.3);
+              add(barrelHoopGeo.clone(), 3, px + ox - 0.35, yardGround + 0.72, pz + oz - 0.3);
+              add(barrelHoopGeo.clone(), 3, px + ox - 0.35, yardGround + 0.24, pz + oz - 0.3);
+            }
+            box(15, px - 1.1, yardGround + 0.42, pz + 0.2, 1.25, 0.84, 1.05, yaw);
+          } else {
+            // Rusted steel oil drums + heavy crate
+            for (const [ j, [ox, oz] ] of [[0, 0], [0.70, -0.10], [0.32, 0.64], [1.02, 0.54]].entries()) {
+              add(oilDrumGeo.clone(), j % 2 === 0 ? 17 : 7, px + ox - 0.45, yardGround + 0.46, pz + oz - 0.25);
+            }
+          }
+        }
+      }
     }
+    barrelGeo.dispose();
+    barrelHoopGeo.dispose();
+    oilDrumGeo.dispose();
 
     for (const b of activeBlocks(w)) {
       const placement = b.layout?.module, module = placement && BLOCK_MODULE_BY_ID[placement.id];
@@ -369,7 +427,7 @@ export class CityLandscape {
       }
 
       if (water) {
-        const { water: rawWr, railings, quays } = riverBank(w, b);
+        const { water: rawWr, railings, quays, canalWharves } = riverBank(w, b);
         const wr = projectRect(w, rawWr);
         if (crossing) {
           // Compressed 25m avenue river bridge (content === 37):
@@ -432,6 +490,16 @@ export class CityLandscape {
         }
         for (const wharf of quays) {
           const q = projectRect(w, wharf.quay);
+          if (wharf.edge === 'N' || wharf.edge === 'S') {
+            if (westBridge && Math.abs(wharf.quay.x - rawWr.x) < 0.5) {
+              const right = q.x + q.w;
+              q.x = adjWr.x;
+              q.w = Math.max(0.2, right - adjWr.x);
+            }
+            if (eastBridge && Math.abs(wharf.quay.x + wharf.quay.w - (rawWr.x + rawWr.w)) < 0.5) {
+              q.w = Math.max(0.2, adjWr.x + adjWr.w - q.x);
+            }
+          }
           box(16, q.x + q.w / 2, KERB_H * 0.58, q.y + q.h / 2, q.w, KERB_H * 1.16, q.h);
           for (const rawPier of wharf.piers) {
             const pier = projectRect(w, rawPier);
@@ -453,6 +521,70 @@ export class CityLandscape {
           line(17, bx - dx * 2.2, bz - dz * 2.2, bx + dx * 8.2, bz + dz * 8.2, 7.35, 0.28, 0.3);
           box(17, bx - dx * 2.1, 7.05, bz - dz * 2.1, 1.1, 1.05, 1.1);
           box(17, bx + dx * 7.8, 4.85, bz + dz * 7.8, 0.22, 4.8, 0.22);
+        }
+        // Continuous working canal bulkheads, timber fender pilings, mooring bollards & barge tie-up aprons along the industrial river belt
+        for (const cw of canalWharves) {
+          const bh = projectRect(w, cw.bulkhead);
+          const ap = projectRect(w, cw.apron);
+          const edge = cw.edge;
+          const horizontal = edge === 'N' || edge === 'S';
+          if (horizontal) {
+            if (westBridge && Math.abs(cw.bulkhead.x - rawWr.x) < 0.5) {
+              const right = bh.x + bh.w;
+              bh.x = adjWr.x;
+              bh.w = Math.max(0.2, right - adjWr.x);
+            }
+            if (eastBridge && Math.abs(cw.bulkhead.x + cw.bulkhead.w - (rawWr.x + rawWr.w)) < 0.5) {
+              bh.w = Math.max(0.2, adjWr.x + adjWr.w - bh.x);
+            }
+          }
+          // Heavy dressed-stone canal bulkhead wall + granite coping cap
+          box(16, bh.x + bh.w / 2, KERB_H * 0.54, bh.y + bh.h / 2, bh.w, KERB_H * 1.18, bh.h);
+          box(11, bh.x + bh.w / 2, KERB_H * 1.14, bh.y + bh.h / 2, bh.w, 0.08, bh.h);
+
+          // Flush creosote-timber freight-barge tie-up apron
+          if (ap.w > 1.2 && ap.h > 1.2) {
+            box(15, ap.x + ap.w / 2, 0.14, ap.y + ap.h / 2, ap.w, 0.24, ap.h);
+          }
+
+          // Water-face line for timber rubbing strake, vertical fender pilings & cast-iron mooring bollards
+          const waterLineZ = edge === 'N' ? bh.y + bh.h : edge === 'S' ? bh.y : bh.y + bh.h / 2;
+          const waterLineX = edge === 'W' ? bh.x + bh.w : edge === 'E' ? bh.x : bh.x + bh.w / 2;
+          const intoWaterX = edge === 'W' ? 1 : edge === 'E' ? -1 : 0;
+          const intoWaterZ = edge === 'N' ? 1 : edge === 'S' ? -1 : 0;
+          const span = horizontal ? bh.w : bh.h;
+
+          // Heavy horizontal creosote rubbing strake beam along the canal face
+          if (horizontal) {
+            box(15, bh.x + bh.w / 2, 0.16, waterLineZ + intoWaterZ * 0.14, Math.max(0.4, bh.w - 0.3), 0.22, 0.24);
+          } else {
+            box(15, waterLineX + intoWaterX * 0.14, 0.16, bh.y + bh.h / 2, 0.24, 0.22, Math.max(0.4, bh.h - 0.3));
+          }
+
+          // Driven creosote-timber fender pilings every ~3.8m
+          for (let along = 1.6; along < span - 1.2; along += 3.8) {
+            const px = horizontal ? bh.x + along : waterLineX + intoWaterX * 0.22;
+            const pz = horizontal ? waterLineZ + intoWaterZ * 0.22 : bh.y + along;
+            box(15, px, 0.14, pz, 0.26, 1.22, 0.26);
+          }
+
+          // Cast-iron mooring bollards every ~7.4m along the stone bulkhead cap
+          for (let along = 3.2; along < span - 2.4; along += 7.4) {
+            const bx = horizontal ? bh.x + along : waterLineX - intoWaterX * 0.55;
+            const bz = horizontal ? waterLineZ - intoWaterZ * 0.55 : bh.y + along;
+            box(13, bx, KERB_H + 0.10, bz, 0.52, 0.12, 0.52);
+            add(new THREE.CylinderGeometry(0.15, 0.19, 0.44, 8), 13, bx, KERB_H + 0.34, bz);
+            add(new THREE.CylinderGeometry(0.22, 0.17, 0.10, 8), 13, bx, KERB_H + 0.58, bz);
+          }
+
+          // Occasional quayside stacked freight crates / barrels on the bulkhead apron (clear of streets)
+          if (span >= 14 && r01(b.id, edge.charCodeAt(0) + 401) < 0.62) {
+            const off = span * (0.28 + r01(b.id, edge.charCodeAt(0) + 402) * 0.44);
+            const qx = horizontal ? bh.x + off : waterLineX - intoWaterX * 1.05;
+            const qz = horizontal ? waterLineZ - intoWaterZ * 1.05 : bh.y + off;
+            box(15, qx, KERB_H + 0.44, qz, 1.35, 0.80, 0.96, 0.08);
+            box(10, qx, KERB_H + 0.86, qz, 1.40, 0.06, 1.02, 0.08);
+          }
         }
         continue;
       }

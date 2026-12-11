@@ -19,7 +19,7 @@ import { cityTramLines } from '../sim/trams';
 const DISTRICT_INK: Partial<Record<string, string>> = {
   downtown: '#c7b99a',
   commercial: '#b9a98d',
-  industrial: '#8a857a',
+  industrial: '#76858c',
   residential: '#a1937c',
   civic: '#b5ad9a',
 };

@@ -16,10 +16,11 @@ import { pavementSpawn } from './streetPlacement';
 import { activeBlocks, blockPavement, blockRect, churchCountForSize, hasFootway, layOutCity } from './cityLayout';
 import { ORIGINAL_ECONOMICS } from './data/originalEconomics';
 import { ourTypeForOriginalKind } from './data/originalKinds';
-import { createOriginalBusinessSeeding } from './originalBusinesses';
+import { createOriginalBusinessSeeding, type CellUse, type OriginalBlockFill, type OriginalBusiness } from './originalBusinesses';
 import { originalStartingSites, placeOriginalHeadquarters } from './originalBootstrap';
 import { replenishRecruitPool } from './recruitPool';
-import { C as OC, generateOriginalCitySafe, isParkContent, isRiverContent } from './originalCityGen';
+import { C as OC, generateOriginalCitySafe, isParkContent, isRiverContent, type OriginalCityPlan } from './originalCityGen';
+import { hash32 } from './hash';
 import { originalTramLines } from './trams';
 import { bossFace, heritageOfSurname, sitterFromSeed } from './heritage';
 import { bossName, generatedCityDimensions, isOriginalCity, potentialTerritoryCapacity, validateTerritoryTarget } from './newGameValidation';
@@ -259,6 +260,206 @@ const ORIGINAL_CIVIC_TYPES: Record<number, string> = {
 };
 const ORIGINAL_PARK_NAMES = ['Temperance Park', 'Oak Square', 'Lincoln Park', 'Riverside Gardens'];
 
+function originalKindByName(name: string): number {
+  const rec = ORIGINAL_ECONOMICS.find(r => r.name === name);
+  if (!rec) throw new Error(`Missing original economics record: ${name}`);
+  return rec.index;
+}
+
+const WAREHOUSE_ORIGINAL_KIND = originalKindByName('Warehouse'); // 152
+const RIVER_HEAVY_WORKS_KINDS = [
+  'Freight Forwarding', 'Chandler', 'Wheelwrights',
+  'Ice House', 'Cannery', 'Food Processors', 'Abattoir',
+  'Steel Mill', 'Fabricators', 'Engineers', 'Sheet Workers',
+  'Paper Mill', 'Lumber Yard', 'Packaging Plant', 'Factory',
+].map(originalKindByName);
+const RIVER_FREIGHT_SHED_3_KINDS = [
+  'Cab Company', 'Removals Company', 'Auto Dealers',
+].map(originalKindByName);
+const RIVER_WATERFRONT_SHOP_1_KINDS = [
+  'Gas Station/Mechanic', 'Lumber Merchant', 'Hardware Store', 'Blacksmiths',
+  'Trade Union', 'Printers', 'Ice Store', 'Plumbers', 'Fishmongers',
+].map(originalKindByName);
+const PROTECTED_RECRUIT_KINDS = new Set([
+  'Accountants', 'Gym', 'Bank (Large)', 'Lawyers', 'Pool hall', 'Docks',
+].map(originalKindByName));
+const PROTECTED_LANDMARK_CONTENTS = new Set<number>([
+  OC.RAIL, OC.DEPARTMENT_STORE, OC.BANK_LARGE, OC.HOTEL_LARGE,
+]);
+
+function rezoneOriginalRiverfront(
+  w: WorldState,
+  plan: OriginalCityPlan,
+  fills: Map<number, OriginalBlockFill>,
+): void {
+  if (!plan.river) return;
+  const W = plan.w, H = plan.h;
+  const at = (x: number, y: number) => y * W + x;
+  const det = (gx: number, gy: number, salt: number) =>
+    hash32((Math.imul(w.options.seed ^ 0x52495652, 2654435761) ^ Math.imul(gy * 64 + gx + 1, 2246822519) ^ Math.imul(salt + 1, 3266489917)) >>> 0);
+
+  const isWater = (x: number, y: number) =>
+    x >= 0 && y >= 0 && x < W && y < H && w.blocks[at(x, y)]?.layout?.use === 'water';
+  const isBridgeOrUtility = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    const c = w.blocks[at(x, y)]?.original?.content;
+    return c === OC.BRIDGE || c === OC.RAIL_BRIDGE || c === OC.DOCKS || c === OC.POWER_PLANT || c === OC.WATER_PLANT;
+  };
+
+  // Preserve plenty of row-house tenement HQ candidates (content <= 3, 48 < lv < 63) in each quadrant.
+  const quadrantOf = (gx: number, gy: number) => (gx >= 20 ? 1 : 0) + (gy >= 16 ? 2 : 0);
+  const isHqCandidate = (b: Block) => {
+    const c = b.original?.content ?? 99, lv = b.original?.landValue ?? 0;
+    return b.layout?.use === 'urban' && b.layout.mergedInto == null && c <= 3 && lv > 48 && lv < 63;
+  };
+  const hqReserve = [0, 0, 0, 0];
+  for (const b of w.blocks) if (isHqCandidate(b)) hqReserve[quadrantOf(b.gx, b.gy)]++;
+
+  for (const block of w.blocks) {
+    const l = block.layout!;
+    const gx = block.gx, gy = block.gy;
+    const orig = block.original!;
+    if (l.mergedInto != null || l.use !== 'urban' || l.rail) continue;
+    if (PROTECTED_LANDMARK_CONTENTS.has(orig.content)) continue;
+    const existing = fills.get(at(gx, gy));
+    if (existing?.businesses.some(biz => PROTECTED_RECRUIT_KINDS.has(biz.kind))) continue;
+
+    const waterN = isWater(gx, gy - 1);
+    const waterS = isWater(gx, gy + 1);
+    const waterW = isWater(gx - 1, gy);
+    const waterE = isWater(gx + 1, gy);
+    const ortho = waterN || waterS || waterW || waterE;
+    const diag = !ortho && (isWater(gx - 1, gy - 1) || isWater(gx + 1, gy - 1) || isWater(gx - 1, gy + 1) || isWater(gx + 1, gy + 1));
+
+    let secondRow = false;
+    if (!ortho && !diag) {
+      let nearWater2 = false;
+      for (let dy = -2; dy <= 2 && !nearWater2; dy++) {
+        for (let dx = -2; dx <= 2 && !nearWater2; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) <= 2 && isWater(gx + dx, gy + dy)) nearWater2 = true;
+        }
+      }
+      if (nearWater2) {
+        const bendNear = Boolean(plan.river[gx]?.turned || plan.river[gx - 1]?.turned || plan.river[gx + 1]?.turned);
+        let hubNear = bendNear;
+        for (let dy = -2; dy <= 2 && !hubNear; dy++) {
+          for (let dx = -2; dx <= 2 && !hubNear; dx++) {
+            if (isBridgeOrUtility(gx + dx, gy + dy)) hubNear = true;
+          }
+        }
+        secondRow = hubNear && det(gx, gy, 1) % 100 < 40;
+      }
+    }
+
+    if (!ortho && !diag && !secondRow) continue;
+    if (diag && det(gx, gy, 2) % 100 >= 76) continue;
+    if (ortho && orig.content < 11 && det(gx, gy, 2) % 100 >= 95) continue;
+
+    // Pre-existing industrial single-business block on the river: keep industrial and mix in bonded warehouses.
+    if (orig.content >= 11 && orig.content <= 14) {
+      block.district = 'industrial';
+      if (existing && existing.businesses.length === 1 && det(gx, gy, 3) % 100 < 42) {
+        const cells: CellUse[] = Array.from({ length: 9 }, () => ({ use: 'business', business: 0 }));
+        fills.set(at(gx, gy), {
+          cells,
+          businesses: [{ kind: WAREHOUSE_ORIGINAL_KIND, cells: [0, 1, 2, 3, 4, 5, 6, 7, 8], master: 1 }],
+        });
+      }
+      continue;
+    }
+
+    const q = quadrantOf(gx, gy);
+    const wasHqCand = isHqCandidate(block);
+    if (wasHqCand && hqReserve[q] <= 12) continue;
+    if (wasHqCand) hqReserve[q]--;
+
+    const wholeBlock = det(gx, gy, 4) % 100 < 46;
+    block.district = 'industrial';
+    block.squalor = 35 + (det(gx, gy, 9) % 31);
+    const rawLv = 64 + (det(gx, gy, 10) % 25);
+    orig.landValue = rawLv;
+    block.landValue = Math.round((rawLv * 100) / 255);
+
+    if (wholeBlock) {
+      orig.content = 11 + (det(gx, gy, 5) % 4);
+      const isWarehouse = det(gx, gy, 6) % 100 < 56;
+      const kind = isWarehouse
+        ? WAREHOUSE_ORIGINAL_KIND
+        : RIVER_HEAVY_WORKS_KINDS[det(gx, gy, 7) % RIVER_HEAVY_WORKS_KINDS.length];
+      const cells: CellUse[] = Array.from({ length: 9 }, () => ({ use: 'business', business: 0 }));
+      fills.set(at(gx, gy), {
+        cells,
+        businesses: [{ kind, cells: [0, 1, 2, 3, 4, 5, 6, 7, 8], master: 1 }],
+      });
+    } else {
+      // Multi-shed working-waterfront freight yard (content 15, CENTRE_LOT index 4 preserved as 'emptyLand'!).
+      orig.content = 15;
+      const cells: (CellUse | null)[] = Array.from({ length: 9 }, () => null);
+      const businesses: OriginalBusiness[] = [];
+      const addBiz = (kind: number, span: number[], master: number) => {
+        const idx = businesses.length;
+        businesses.push({ kind, cells: span, master });
+        for (const ci of span) cells[ci] = { use: 'business', business: idx };
+      };
+
+      // Orient primary 3-cell freight shed toward the river edge (or deterministic street front).
+      const facingDir = waterN ? 0 : waterS ? 1 : waterW ? 2 : waterE ? 3 : det(gx, gy, 11) % 4;
+      const primaryShedKind = RIVER_FREIGHT_SHED_3_KINDS[det(gx, gy, 12) % RIVER_FREIGHT_SHED_3_KINDS.length];
+      const dualShed = det(gx, gy, 13) % 100 < 42;
+      const pickShop = (salt: number) =>
+        RIVER_WATERFRONT_SHOP_1_KINDS[det(gx, gy, salt) % RIVER_WATERFRONT_SHOP_1_KINDS.length];
+
+      if (facingDir === 0 || facingDir === 1) {
+        const frontRow = facingDir === 0 ? [0, 1, 2] : [6, 7, 8];
+        const frontMaster = facingDir === 0 ? 1 : 7;
+        const backRow = facingDir === 0 ? [6, 7, 8] : [0, 1, 2];
+        const backMaster = facingDir === 0 ? 7 : 1;
+        addBiz(primaryShedKind, frontRow, frontMaster);
+        if (dualShed) {
+          addBiz(RIVER_FREIGHT_SHED_3_KINDS[det(gx, gy, 14) % RIVER_FREIGHT_SHED_3_KINDS.length], backRow, backMaster);
+          const officeCell = det(gx, gy, 15) % 2 === 0 ? 3 : 5;
+          const yardCell = officeCell === 3 ? 5 : 3;
+          addBiz(pickShop(16), [officeCell], officeCell);
+          cells[yardCell] = { use: 'lot' };
+        } else {
+          addBiz(pickShop(17), [backRow[0]], backRow[0]);
+          addBiz(pickShop(18), [backRow[2]], backRow[2]);
+          const thirdCell = det(gx, gy, 19) % 2 === 0 ? 3 : 5;
+          const openA = thirdCell === 3 ? 5 : 3;
+          addBiz(pickShop(20), [thirdCell], thirdCell);
+          cells[backRow[1]] = { use: 'lot' };
+          cells[openA] = { use: 'lot' };
+        }
+      } else {
+        const frontCol = facingDir === 2 ? [0, 3, 6] : [2, 5, 8];
+        const frontMaster = facingDir === 2 ? 3 : 5;
+        const backCol = facingDir === 2 ? [2, 5, 8] : [0, 3, 6];
+        const backMaster = facingDir === 2 ? 5 : 3;
+        addBiz(primaryShedKind, frontCol, frontMaster);
+        if (dualShed) {
+          addBiz(RIVER_FREIGHT_SHED_3_KINDS[det(gx, gy, 14) % RIVER_FREIGHT_SHED_3_KINDS.length], backCol, backMaster);
+          const officeCell = det(gx, gy, 15) % 2 === 0 ? 1 : 7;
+          const yardCell = officeCell === 1 ? 7 : 1;
+          addBiz(pickShop(16), [officeCell], officeCell);
+          cells[yardCell] = { use: 'lot' };
+        } else {
+          addBiz(pickShop(17), [backCol[0]], backCol[0]);
+          addBiz(pickShop(18), [backCol[2]], backCol[2]);
+          const thirdCell = det(gx, gy, 19) % 2 === 0 ? 1 : 7;
+          const openA = thirdCell === 1 ? 7 : 1;
+          addBiz(pickShop(20), [thirdCell], thirdCell);
+          cells[backCol[1]] = { use: 'lot' };
+          cells[openA] = { use: 'lot' };
+        }
+      }
+
+      // Centre lot (index 4) is always buildable emptyLand for riverfront bootlegging operations!
+      cells[CENTRE_LOT] = { use: 'lot' };
+      fills.set(at(gx, gy), { cells, businesses });
+    }
+  }
+}
+
 function originalBlockUse(c: number): NonNullable<Block['layout']>['use'] {
   if (isParkContent(c)) return 'park';
   if (c === OC.PLAZA) return 'plaza';
@@ -314,6 +515,8 @@ function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
     if (church) root.original = church.original, root.district = 'civic';
     const r = blockRect(root); root.center = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
   }
+
+  rezoneOriginalRiverfront(w, plan, seeding.fills);
 
   const addLot = (block: Block, index: number, rect: { x: number; y: number; w: number; h: number }, typeId: string, originalKind?: number) => {
     const id = newId(w);

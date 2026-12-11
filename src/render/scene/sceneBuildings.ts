@@ -882,7 +882,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     const relX = blk ? (lot.center.x - blk.center.x) * Math.cos(facingYaw) - (lot.center.y - blk.center.y) * Math.sin(facingYaw) : 0;
     const renderContext: LotRenderContext = {
       district: blk?.district,
-      waterfront: renderZones.harborBlocks.has(b.blockId),
+      waterfront: renderZones.harborBlocks.has(b.blockId) || renderZones.riverfrontBlocks.has(b.blockId),
       isCornerLot: lot.index === 0 || lot.index === 2 || lot.index === 6 || lot.index === 8,
       cornerSide: relX < 0 ? -1 : 1,
     };

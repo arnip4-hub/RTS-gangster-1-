@@ -3,11 +3,15 @@ import type { Block, ID, WorldState } from './types';
 export type HarborEdge = 'N' | 'S' | 'W' | 'E';
 
 export interface CityZones {
-  /** Land blocks forming the continuous working waterfront. */
+  /** Land blocks forming the deep-water docks harbor reach (6..10 blocks). */
   harborBlocks: ReadonlySet<ID>;
-  /** Water-block id to the bank sides that touch the working waterfront. */
+  /** Water-block id to the bank sides that touch the docks harbor reach. */
   harborWaterEdges: ReadonlyMap<ID, readonly HarborEdge[]>;
-  /** Heavy works, docks and railway-corridor land. */
+  /** Full river-wide working industrial & warehouse waterfront blocks (both banks). */
+  riverfrontBlocks: ReadonlySet<ID>;
+  /** Water-block id to all bank sides touching the industrial riverfront corridor. */
+  riverfrontWaterEdges: ReadonlyMap<ID, readonly HarborEdge[]>;
+  /** Heavy works, docks, riverfront warehouses and railway-corridor land. */
   industrialBeltBlocks: ReadonlySet<ID>;
   /** Industrial-belt blocks on or immediately beside the elevated rail column. */
   railAdjacent: ReadonlySet<ID>;
@@ -104,17 +108,44 @@ function buildZones(w: WorldState): CityZones {
     }
   }
 
+  const bordersWaterNear = (block: Block) => {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if ((dx !== 0 || dy !== 0) && isOpenWater(at(w, block.gx + dx, block.gy + dy))) return true;
+      }
+    }
+    return false;
+  };
+
+  const riverfrontBlocks = new Set<ID>();
+  for (const block of roots) {
+    if (!eligible(block)) continue;
+    if (
+      bordersWaterNear(block) &&
+      (block.district === 'industrial' || industrialBeltBlocks.has(block.id) || harborBlocks.has(block.id))
+    ) {
+      riverfrontBlocks.add(block.id);
+      industrialBeltBlocks.add(block.id);
+    }
+  }
+  for (const id of harborBlocks) riverfrontBlocks.add(id);
+
   const harborWaterEdges = new Map<ID, readonly HarborEdge[]>();
+  const riverfrontWaterEdges = new Map<ID, readonly HarborEdge[]>();
   for (const water of roots) {
     if (!isOpenWater(water)) continue;
-    const edges: HarborEdge[] = [];
+    const hEdges: HarborEdge[] = [];
+    const rEdges: HarborEdge[] = [];
     for (const [dx, dy, edge] of directions) {
       const land = at(w, water.gx + dx, water.gy + dy);
-      if (land && harborBlocks.has(land.id)) edges.push(edge);
+      if (!land) continue;
+      if (harborBlocks.has(land.id)) hEdges.push(edge);
+      if (riverfrontBlocks.has(land.id)) rEdges.push(edge);
     }
-    if (edges.length) harborWaterEdges.set(water.id, edges);
+    if (hEdges.length) harborWaterEdges.set(water.id, hEdges);
+    if (rEdges.length) riverfrontWaterEdges.set(water.id, rEdges);
   }
-  return { harborBlocks, harborWaterEdges, industrialBeltBlocks, railAdjacent };
+  return { harborBlocks, harborWaterEdges, riverfrontBlocks, riverfrontWaterEdges, industrialBeltBlocks, railAdjacent };
 }
 
 /** Cached render/simulation-neutral city zoning. No fields are added to saves. */
@@ -126,11 +157,18 @@ export function cityZones(w: WorldState): CityZones {
 
 export const harborBlocks = (w: WorldState): ReadonlySet<ID> => cityZones(w).harborBlocks;
 export const harborWaterEdges = (w: WorldState): ReadonlyMap<ID, readonly HarborEdge[]> => cityZones(w).harborWaterEdges;
+export const riverfrontBlocks = (w: WorldState): ReadonlySet<ID> => cityZones(w).riverfrontBlocks;
+export const riverfrontWaterEdges = (w: WorldState): ReadonlyMap<ID, readonly HarborEdge[]> => cityZones(w).riverfrontWaterEdges;
 export const industrialBeltBlocks = (w: WorldState): ReadonlySet<ID> => cityZones(w).industrialBeltBlocks;
 
 export function isHarborBlock(w: WorldState, block: Block | ID | undefined): boolean {
   const id = typeof block === 'number' ? block : block?.id;
   return id != null && cityZones(w).harborBlocks.has(id);
+}
+
+export function isRiverfrontIndustrial(w: WorldState, block: Block | ID | undefined): boolean {
+  const id = typeof block === 'number' ? block : block?.id;
+  return id != null && cityZones(w).riverfrontBlocks.has(id);
 }
 
 export function isIndustrialBeltBlock(w: WorldState, block: Block | ID | undefined): boolean {
@@ -149,5 +187,10 @@ export function harborBanks(w: WorldState, waterBlock: Block | ID): readonly Har
   return cityZones(w).harborWaterEdges.get(id) ?? [];
 }
 
-/** Alias used by facade/profile callers: harbor reach is the waterfront zone. */
-export const waterfront = isHarborBlock;
+export function riverfrontBanks(w: WorldState, waterBlock: Block | ID): readonly HarborEdge[] {
+  const id = typeof waterBlock === 'number' ? waterBlock : waterBlock.id;
+  return cityZones(w).riverfrontWaterEdges.get(id) ?? [];
+}
+
+/** Alias used by facade/profile callers: full industrial riverfront & harbor corridor. */
+export const waterfront = isRiverfrontIndustrial;

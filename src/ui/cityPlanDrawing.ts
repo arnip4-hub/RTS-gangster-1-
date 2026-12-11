@@ -21,7 +21,7 @@ export const PLAN = {
   selected: '#e2338c', target: '#1fb5aa',
   park: '#56643b', parkPath: '#8b8565', tree: '#3c4829', plaza: '#8a8378',
   water: '#2f5f5c', waterLight: '#4c7d78', bank: '#5f5a50', rail: '#2a2724', sleeper: '#7a6248',
-  cinder: '#514f49', harbor: '#5b564c', quay: '#817b6e', timber: '#594536', steel: '#303837',
+  cinder: '#3f4241', harbor: '#494943', quay: '#817b6e', timber: '#594536', steel: '#303837',
 };
 
 /**
@@ -58,7 +58,7 @@ const ROOFS: Record<BuildingClass, string[]> = {
   commercial: ['#8f877d', '#a39a8e', '#6e6259', '#7f7263', '#b0a697', '#5f5852', '#958574', '#c2b8a8'],
   tenement: ['#5e5853', '#6d655d', '#534d48', '#7a7066'],
   residential: ['#7d5f4a', '#6b5647', '#8a6a52', '#5f4b3e', '#94735a'],
-  industrial: ['#5f7680', '#6a8089', '#566b74'],
+  industrial: ['#546b75', '#5f7680', '#6a8089', '#4c6069'],
   municipal: ['#a39b8c', '#9c9486', '#aaa293'],
   charity: ['#8a7f73', '#82776b'],
   illegal: ['#3b3632'],
@@ -124,11 +124,11 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
   // Broad tonal zoning under the parcel roofs: cinder in the heavy belt and
   // salt-weathered stone/gravel on the working waterfront.
   for (const b of blocks) {
-    if (!zones.industrialBeltBlocks.has(b.id) && !zones.harborBlocks.has(b.id)) continue;
+    if (!zones.industrialBeltBlocks.has(b.id) && !zones.harborBlocks.has(b.id) && !zones.riverfrontBlocks.has(b.id)) continue;
     if (b.layout?.use === 'water' || b.layout?.use === 'avenue') continue;
     const r = planBlockRect(b);
     const rx = X(r.x), ry = Y(r.y);
-    ctx.fillStyle = zones.harborBlocks.has(b.id) ? PLAN.harbor : PLAN.cinder;
+    ctx.fillStyle = zones.harborBlocks.has(b.id) || zones.riverfrontBlocks.has(b.id) ? PLAN.harbor : PLAN.cinder;
     ctx.fillRect(rx, ry, X(r.x + r.w) - rx, Y(r.y + r.h) - ry);
   }
   // Avenue lane markings (the original's streetcar avenues).
@@ -235,10 +235,10 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
     ctx.moveTo(x + (cellW + deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW + deckW) / 2, y + cellH * .82);
     ctx.stroke();
   }
-  // Working quays and finger piers are derived from the same bank edges as the
-  // 3D scene, so old saved cities gain the port without stored migration data.
+  // Working quays, finger piers, and continuous industrial canal bulkheads are derived from the same bank edges as the 3D scene.
   for (const b of w.blocks.filter(block => block.layout?.use === 'water')) {
-    for (const wharf of riverBank(w, b).quays) {
+    const rb = riverBank(w, b);
+    for (const wharf of rb.quays) {
       const q = wharf.quay;
       const qx = X(q.x), qy = Y(q.y);
       ctx.fillStyle = PLAN.quay; ctx.fillRect(qx, qy, X(q.x + q.w) - qx, Y(q.y + q.h) - qy);
@@ -255,6 +255,27 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
       ctx.strokeStyle = PLAN.steel; ctx.lineWidth = Math.max(1, S(.55)); ctx.beginPath();
       ctx.moveTo(cx - S(dx * 2), cy - S(dy * 2)); ctx.lineTo(cx + S(dx * 8), cy + S(dy * 8)); ctx.stroke();
       ctx.fillStyle = PLAN.steel; ctx.fillRect(cx - S(.8), cy - S(.8), S(1.6), S(1.6));
+    }
+    for (const cw of rb.canalWharves) {
+      const bh = cw.bulkhead, ap = cw.apron;
+      const bx0 = X(bh.x), by0 = Y(bh.y), bw0 = X(bh.x + bh.w) - bx0, bh0 = Y(bh.y + bh.h) - by0;
+      ctx.fillStyle = PLAN.quay; ctx.fillRect(bx0, by0, bw0, bh0);
+      if (ap.w > 0.5 && ap.h > 0.5) {
+        const ax0 = X(ap.x), ay0 = Y(ap.y);
+        ctx.fillStyle = PLAN.timber;
+        ctx.fillRect(ax0, ay0, X(ap.x + ap.w) - ax0, Y(ap.y + ap.h) - ay0);
+      }
+      if (S(CELL) >= 18) {
+        const horizontal = cw.edge === 'N' || cw.edge === 'S';
+        const span = horizontal ? bh.w : bh.h;
+        ctx.fillStyle = PLAN.steel;
+        const rDot = Math.max(0.8, S(0.45));
+        for (let along = 4; along < span - 3; along += 8) {
+          const px = X(horizontal ? bh.x + along : bh.x + bh.w / 2);
+          const py = Y(horizontal ? bh.y + bh.h / 2 : bh.y + along);
+          ctx.fillRect(px - rDot / 2, py - rDot / 2, rDot, rDot);
+        }
+      }
     }
   }
 }
@@ -286,6 +307,11 @@ export function drawElevatedRail(ctx: CanvasRenderingContext2D, w: WorldState,
 
 // ---------------------------------------------------------------- rooftops
 
+const INDUSTRIAL_ROOF_TYPES = new Set([
+  'warehouse', 'foundry', 'mill', 'cannery', 'iceHouse', 'haulageCompany', 'garageDepot',
+  'docks', 'powerPlant', 'waterPlant', 'autoShop', 'hardwareStore', 'printers', 'plumbers', 'tradeUnion',
+]);
+
 /** One parcel's rooftop, seen from above, with ownership and targeting on top. */
 export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Building,
   x: number, y: number, s: number, viewer: ID, valid: boolean, picked: boolean, heatMap = false, height = s,
@@ -295,24 +321,31 @@ export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Bui
   const owner = intel.ownerGangId != null ? w.gangs[intel.ownerGangId] : null;
   const protector = intel.protectionGangId != null ? w.gangs[intel.protectionGangId] : null;
   // A hidden illegal business looks like the yard it sits in.
-  const cls: BuildingClass = intel.siteKnown ? site.cls : 'empty';
+  const rawCls: BuildingClass = intel.siteKnown ? site.cls : 'empty';
+  const zones = cityZones(w);
+  const block = w.blocks[b.blockId];
+  const inIndustrialZone = block?.district === 'industrial' || zones.industrialBeltBlocks.has(b.blockId) || zones.riverfrontBlocks.has(b.blockId);
+  const cls: BuildingClass =
+    rawCls !== 'empty' && rawCls !== 'illegal' && (INDUSTRIAL_ROOF_TYPES.has(site.typeId) && (rawCls === 'industrial' || inIndustrialZone))
+      ? 'industrial'
+      : rawCls;
   const gap = Math.max(.5, Math.min(1.6, Math.min(s, height) * .05));
   const rx = x + gap, ry = y + gap, rw = s - gap * 2, rh = height - gap * 2;
   if (rw <= 0 || rh <= 0) return;
   let roofRects: Rect[] = [{ x: rx, y: ry, w: rw, h: rh }];
   if (b.state === 'destroyed') drawRubble(ctx, b.id, rx, ry, rw, rh);
   else {
-    const lot = w.lots[b.lotId], block = w.blocks[b.blockId];
+    const lot = w.lots[b.lotId];
     if (lot) {
       const facing = lotFacing(lot, block?.center, b.id), yaw = FACING_YAW[facing];
       const relX = block ? (lot.center.x - block.center.x) * Math.cos(yaw) - (lot.center.y - block.center.y) * Math.sin(yaw) : 0;
       const profile = profileForLot(b, BUILDING_BY_ID[b.typeId], lot, facing, {
-        district: block?.district, waterfront: cityZones(w).harborBlocks.has(b.blockId),
+        district: block?.district, waterfront: zones.harborBlocks.has(b.blockId) || zones.riverfrontBlocks.has(b.blockId),
         isCornerLot: [0, 2, 6, 8].includes(lot.index), cornerSide: relX < 0 ? -1 : 1,
       });
       roofRects = profile.masses.map(mass => planMassRect(mass, profile, facing, rx, ry, rw, rh));
-      drawProfileRoof(ctx, b, cls, rx, ry, rw, rh, profile, facing, roofRects);
-    } else drawRoofMass(ctx, b, cls, rx, ry, rw, rh);
+      drawProfileRoof(ctx, b, cls, rx, ry, rw, rh, profile, facing, roofRects, inIndustrialZone);
+    } else drawRoofMass(ctx, b, cls, rx, ry, rw, rh, inIndustrialZone);
   }
   if (b.state === 'damaged') {
     ctx.fillStyle = 'rgba(20,14,10,.45)'; ctx.beginPath();
@@ -365,11 +398,11 @@ function planMassRect(m: Mass, p: Profile, facing: NonNullable<ReturnType<typeof
 
 function drawProfileRoof(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingClass,
   x: number, y: number, w: number, h: number, profile: Profile, facing: ReturnType<typeof lotFacing>,
-  rects = profile.masses.map(mass => planMassRect(mass, profile, facing, x, y, w, h))): void {
+  rects = profile.masses.map(mass => planMassRect(mass, profile, facing, x, y, w, h)), industrialYard = false): void {
   const masses = profile.masses.slice().sort((a, e) => a.y + a.h - e.y - e.h);
   for (const mass of masses) {
     const r = rects[profile.masses.indexOf(mass)];
-    if (r.w > .4 && r.h > .4) drawRoofMass(ctx, b, cls, r.x, r.y, r.w, r.h);
+    if (r.w > .4 && r.h > .4) drawRoofMass(ctx, b, cls, r.x, r.y, r.w, r.h, industrialYard);
   }
   if (profile.smokestacks > 0) {
     ctx.fillStyle = '#322b28';
@@ -388,27 +421,52 @@ function drawProfileRoof(ctx: CanvasRenderingContext2D, b: Building, cls: Buildi
   }
 }
 
-function drawRoofMass(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingClass, x: number, y: number, w: number, h: number): void {
+function drawRoofMass(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingClass, x: number, y: number, w: number, h: number, industrialYard = false): void {
   const tones = ROOFS[cls] ?? ROOFS.commercial, id = b.id;
-  const base = b.typeId === 'church' ? '#7f766b' : tones[Math.floor(r01(id, 1) * tones.length)];
+  const base = b.typeId === 'church'
+    ? '#7f766b'
+    : cls === 'empty' && industrialYard
+      ? (id & 1 ? '#474947' : '#504e48')
+      : tones[Math.floor(r01(id, 1) * tones.length)];
   ctx.fillStyle = base; ctx.fillRect(x, y, w, h);
   const small = Math.min(w, h);
-  if (small < 5) return;
+  if (small < 4.5) return;
   // Parapet bevel: lit top-left, shadowed bottom-right.
   const lip = Math.max(.8, small * .08);
   ctx.fillStyle = shade(base, .28); ctx.fillRect(x, y, w, lip); ctx.fillRect(x, y, lip, h);
   ctx.fillStyle = shade(base, -.38); ctx.fillRect(x, y + h - lip, w, lip); ctx.fillRect(x + w - lip, y, lip, h);
-  if (small < 9) return;
+  if (small < 6.5) {
+    if (cls === 'industrial') {
+      // Even at wide overview zoom, keep crisp longitudinal freight-shed / monitor ribs readable!
+      const ix0 = x + lip, iy0 = y + lip, iw0 = Math.max(0, w - lip * 2), ih0 = Math.max(0, h - lip * 2);
+      const long0 = iw0 >= ih0;
+      ctx.fillStyle = shade(base, .26);
+      if (long0) ctx.fillRect(ix0, iy0 + ih0 * .28, iw0, Math.max(.8, ih0 * .22));
+      else ctx.fillRect(ix0 + iw0 * .28, iy0, Math.max(.8, iw0 * .22), ih0);
+    }
+    return;
+  }
   const ix = x + lip, iy = y + lip, iw = w - lip * 2, ih = h - lip * 2;
   const long = iw >= ih;
   switch (cls) {
     case 'industrial': {
-      // Sawtooth north lights: alternating lit and shaded bays.
-      const bays = Math.max(3, Math.round((long ? iw : ih) / Math.max(3, small * .16)));
+      // Sawtooth north lights & longitudinal freight-shed monitor ribs.
+      const isFreightShed = b.typeId === 'warehouse' || b.typeId === 'haulageCompany' || b.typeId === 'garageDepot' || b.typeId === 'iceHouse';
+      const bays = Math.max(3, Math.round((long ? iw : ih) / Math.max(2.6, small * .15)));
       for (let i = 0; i < bays; i++) {
-        ctx.fillStyle = i % 2 ? shade(base, -.22) : shade(base, .32);
-        if (long) ctx.fillRect(ix + iw * i / bays, iy, iw / bays * .55, ih);
-        else ctx.fillRect(ix, iy + ih * i / bays, iw, ih / bays * .55);
+        ctx.fillStyle = i % 2 ? shade(base, -.24) : shade(base, .30);
+        if (long) ctx.fillRect(ix + iw * i / bays, iy, iw / bays * .56, ih);
+        else ctx.fillRect(ix, iy + ih * i / bays, iw, ih / bays * .56);
+      }
+      if (isFreightShed) {
+        // Longitudinal raised clerestory ridge monitor along the freight shed spine
+        ctx.fillStyle = shade(base, .38);
+        if (long) ctx.fillRect(ix + iw * .08, iy + ih * .36, iw * .84, Math.max(1, ih * .26));
+        else ctx.fillRect(ix + iw * .36, iy + ih * .08, Math.max(1, iw * .26), ih * .84);
+        ctx.strokeStyle = shade(base, -.35);
+        ctx.lineWidth = Math.max(.6, small * .04);
+        if (long) ctx.strokeRect(ix + iw * .08, iy + ih * .36, iw * .84, Math.max(1, ih * .26));
+        else ctx.strokeRect(ix + iw * .36, iy + ih * .08, Math.max(1, iw * .26), ih * .84);
       }
       break;
     }
@@ -452,10 +510,16 @@ function drawRoofMass(ctx: CanvasRenderingContext2D, b: Building, cls: BuildingC
       break;
     }
     case 'empty': {
-      // Gravel and packed earth.
+      // Gravel and packed earth (or cinder & stacked wooden crates in industrial freight yards).
       for (let i = 0; i < 10; i++) {
         ctx.fillStyle = i % 2 ? shade(base, .12) : shade(base, -.14);
         ctx.fillRect(ix + iw * r01(id, i + 40), iy + ih * r01(id, i + 60), Math.max(1, small * .06), Math.max(1, small * .06));
+      }
+      if (industrialYard && small >= 8) {
+        ctx.fillStyle = PLAN.timber;
+        ctx.fillRect(ix + iw * .24, iy + ih * .30, Math.max(1.4, iw * .22), Math.max(1.2, ih * .18));
+        ctx.fillStyle = shade(PLAN.timber, .22);
+        ctx.fillRect(ix + iw * .52, iy + ih * .52, Math.max(1.2, iw * .16), Math.max(1.2, ih * .16));
       }
       break;
     }

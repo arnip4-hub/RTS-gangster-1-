@@ -86,7 +86,10 @@ const BESPOKE_FACADES: Record<string, readonly number[]> = {
   foundry: [17, 8, 1],
   mill: [17, 12, 8],
   cannery: [17, 12, 19],
-  warehouse: [17, 8, 12, 19],
+  warehouse: [17, 8, 12, 19, 1],
+  haulageCompany: [17, 8, 1, 19],
+  iceHouse: [17, 6, 8, 12],
+  garageDepot: [17, 1, 8, 12],
 };
 
 export interface LotRenderContext {
@@ -107,10 +110,10 @@ const WATERFRONT_FACADES = [9, 1, 0, 7, 4];
 
 const LOW_INDUSTRIAL = new Set(['garageDepot', 'docks', 'railroad']);
 const TALL_TOWER_TYPES = new Set(['hotelLarge', 'bankLarge', 'departmentStore', 'office']);
-const SAWTOOTH = new Set(['warehouse', 'foundry', 'mill', 'cannery', 'garageDepot']);
+const SAWTOOTH = new Set(['warehouse', 'foundry', 'mill', 'cannery', 'garageDepot', 'iceHouse']);
 const HEAVY_INDUSTRIAL = new Set(['foundry', 'mill', 'slaughterhouse', 'cannery', 'powerPlant', 'waterPlant']);
-export const FREIGHT_BUILDINGS = new Set(['warehouse', 'docks', 'haulageCompany', 'garageDepot']);
-const LOADING_CANOPY = new Set(['warehouse', 'docks', 'haulageCompany', 'cannery', 'slaughterhouse', 'mill', 'garageDepot']);
+export const FREIGHT_BUILDINGS = new Set(['warehouse', 'docks', 'haulageCompany', 'garageDepot', 'iceHouse']);
+const LOADING_CANOPY = new Set(['warehouse', 'docks', 'haulageCompany', 'cannery', 'slaughterhouse', 'mill', 'garageDepot', 'iceHouse']);
 const LARGE_SMOKESTACKS = new Set(['foundry', 'mill', 'powerPlant', 'slaughterhouse', 'cannery']);
 const SETBACK_TYPES = new Set([
   'hotelLarge', 'bankLarge', 'departmentStore', 'newspaper', 'hospital',
@@ -163,7 +166,7 @@ export function profileForLot(
   const pal = [...new Set(candidates)];
   if (!p.ruin && pal.length > 1 && t?.special == null && !BESPOKE_FACADES[b.typeId]) {
     p.facade = pal[(rint(lot.blockId, 77, pal.length) + lot.index) % pal.length];
-  } else if (!p.ruin && bespoke && t?.special == null && ctx?.district !== 'downtown' && !ctx?.waterfront) {
+  } else if (!p.ruin && bespoke && t?.special == null && ctx?.district !== 'downtown') {
     p.facade = bespoke[(rint(lot.blockId, 77, bespoke.length) + lot.index) % bespoke.length];
   }
 
@@ -292,6 +295,82 @@ export function profileForLot(
           });
           p.height = H + STOREY_H * 0.45;
         }
+      }
+    } else if (
+      !p.ruin &&
+      (b.cls === 'industrial' || b.typeId === 'autoShop') &&
+      Math.min(p.width, p.depth) >= 24 &&
+      (FREIGHT_BUILDINGS.has(b.typeId) || HEAVY_INDUSTRIAL.has(b.typeId)) &&
+      t?.special == null
+    ) {
+      // Full-block (~32m x 32m) 1930s waterfront warehouse / factory compound (3 to 4 articulated masses):
+      // twin/stepped freight-shed or factory halls + loading-dock wing + raised clerestory monitor + 3-storey corner freight office.
+      const W = p.width;
+      const D = p.depth;
+      const H = p.height;
+      const side = r01(b.id, 114) < 0.5 ? -1 : 1;
+      const variant = rint(b.id, 115, 3);
+      if (variant === 0) {
+        // Twin parallel gable-less flat-roofed bonded warehouse halls + corner 3-storey brick freight office + clerestory monitor
+        const hallAW = W * 0.54;
+        const hallAD = D * 0.92;
+        const hallBW = W * 0.42;
+        const hallBD = D * 0.80;
+        const headW = Math.min(11.2, W * 0.34);
+        const headD = Math.min(10.6, D * 0.34);
+        const headH = Math.max(STOREY_H * 3.1, H * 1.16);
+        const monH = Math.max(1.6, H * 0.18);
+        p.masses = [
+          { dx: -side * (W / 2 - hallAW / 2), dz: D / 2 - hallAD / 2, y: 0, w: hallAW, d: hallAD, h: H, cap: true },
+          { dx: side * (W / 2 - hallBW / 2), dz: -D / 2 + hallBD / 2, y: 0, w: hallBW, d: hallBD, h: H * 0.86, cap: true },
+          { dx: side * (W / 2 - headW / 2), dz: D / 2 - headD / 2, y: 0, w: headW, d: headD, h: headH, cap: true },
+          { dx: -side * (W / 2 - hallAW / 2), dz: D / 2 - hallAD * 0.52, y: H, w: hallAW * 0.46, d: hallAD * 0.64, h: monH, cap: true },
+        ];
+        p.height = Math.max(headH, H + monH);
+      } else if (variant === 1) {
+        // L-shaped mill/warehouse hall + stepped loading-dock bay + 3-storey corner head-house
+        const mainW = W * 0.62;
+        const mainD = D * 0.94;
+        const dockW = W * 0.36;
+        const dockD = D * 0.52;
+        const headW = Math.min(11.0, dockW * 0.96);
+        const headD = Math.min(10.8, D * 0.36);
+        const headH = Math.max(STOREY_H * 3.05, H * 1.14);
+        p.masses = [
+          { dx: -side * (W / 2 - mainW / 2), dz: 0, y: 0, w: mainW, d: mainD, h: H, cap: true },
+          { dx: side * (W / 2 - dockW / 2), dz: -D / 2 + dockD / 2, y: 0, w: dockW, d: dockD, h: H * 0.68, cap: true },
+          { dx: side * (W / 2 - headW / 2), dz: D / 2 - headD / 2, y: 0, w: headW, d: headD, h: headH, cap: true },
+        ];
+        if (b.typeId === 'warehouse' || b.typeId === 'iceHouse' || b.typeId === 'cannery') {
+          const monH = Math.max(1.7, H * 0.20);
+          p.masses.push({
+            dx: -side * (W / 2 - mainW / 2),
+            dz: 0,
+            y: H,
+            w: mainW * 0.44,
+            d: mainD * 0.68,
+            h: monH,
+            cap: true,
+          });
+          p.height = Math.max(headH, H + monH);
+        } else {
+          p.height = Math.max(H, headH);
+        }
+      } else {
+        // U-plan freight terminal framing a truck loading apron + 3-storey corner dispatch tower
+        const frontD = D * 0.46;
+        const wingW = W * 0.32;
+        const wingD = D * 0.50;
+        const headW = Math.min(10.8, W * 0.32);
+        const headD = Math.min(10.4, frontD * 0.94);
+        const headH = Math.max(STOREY_H * 3.15, H * 1.18);
+        p.masses = [
+          { dx: 0, dz: D / 2 - frontD / 2, y: 0, w: W * 0.96, d: frontD, h: H, cap: true },
+          { dx: -(W * 0.96 / 2 - wingW / 2), dz: -D / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: H * 0.88, cap: true },
+          { dx: W * 0.96 / 2 - wingW / 2, dz: -D / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: H * 0.82, cap: true },
+          { dx: side * (W * 0.96 / 2 - headW / 2), dz: D / 2 - headD / 2, y: 0, w: headW, d: headD, h: headH, cap: true },
+        ];
+        p.height = Math.max(H, headH);
       }
     } else if (
       !p.ruin &&

@@ -29,6 +29,7 @@ import { PLAN, SITE_COLORS, drawCityLandscape, drawElevatedRail, drawPlanLot, dr
   planBlockRect, planIcon, toPlanRect, type PlanMarker, type PlanMarkerHit } from './cityPlanDrawing';
 import { peopleList, buildingList } from '../sim/entityLists';
 import { cityTramLines } from '../sim/trams';
+import { cityZones } from '../sim/zones';
 import { blockTypeName } from './blockTypeName';
 import { cameraApi } from './CityView';
 import { cityPlanActivity } from './cityPlanActivity';
@@ -323,6 +324,7 @@ export function Blueprint() {
 
       // ---- building parcels and visible territory
       drawCityLandscape(ctx, w, X, Y, S);
+      const zones = cityZones(w);
       ctx.lineJoin = 'round';
       const markers: PlanMarker[] = [];
       const events = heat === 'events' ? recentEventCounts(w) : null;
@@ -332,7 +334,14 @@ export function Blueprint() {
         if (x + s < area.x || y + h < area.y || x > area.x + area.w || y > area.y + area.h) continue;
         const holderColors = overlays.includes('territory')
           ? (territory.get(blk.id) ?? []).map(id => GANG_COLORS[w.gangs[id].color].hex) : [];
-        if (!blk.layout || blk.layout.use === 'urban') { ctx.fillStyle = '#4f4b45'; ctx.fillRect(x, y, s, h); }
+        if (!blk.layout || blk.layout.use === 'urban') {
+          ctx.fillStyle = zones.harborBlocks.has(blk.id) || zones.riverfrontBlocks.has(blk.id)
+            ? PLAN.harbor
+            : zones.industrialBeltBlocks.has(blk.id) || blk.district === 'industrial'
+              ? PLAN.cinder
+              : '#4f4b45';
+          ctx.fillRect(x, y, s, h);
+        }
         if (holderColors.length === 1) {
           ctx.fillStyle = holderColors[0]; ctx.globalAlpha = .26; ctx.fillRect(x, y, s, h); ctx.globalAlpha = 1;
         }

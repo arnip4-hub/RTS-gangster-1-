@@ -1,19 +1,22 @@
 import { STREET_WIDTH, CELL } from '../sim/constants';
 import { cityStreetInset } from '../sim/cityLayout';
 import type { Block, WorldState } from '../sim/types';
-import { harborBanks, type HarborEdge } from '../sim/zones';
+import { harborBanks, riverfrontBanks, type HarborEdge } from '../sim/zones';
 import { paveWidth } from './util';
 
 export interface Rect { x: number; y: number; w: number; h: number }
+export interface CanalWharf { edge: HarborEdge; bulkhead: Rect; apron: Rect }
 export interface RiverBank {
   /** Open water: to the cell edge where the river continues, to the plot line on land sides. */
   water: Rect;
   /** Raised bank pavements between the kerb and the water, on each land side. */
   banks: Rect[];
-  /** Railings along the water's edge on land sides; at a bridge, its parapets. */
+  /** Railings along the water's edge on non-industrial land sides; at a bridge, its parapets. */
   railings: { x0: number; y0: number; x1: number; y1: number }[];
-  /** Working-waterfront stone edge and timber fingers projecting into water. */
+  /** Deep-water harbor stone edge and timber fingers projecting into water. */
   quays: HarborQuay[];
+  /** Working industrial canal bulkheads and flush barge tie-up aprons outside the docks reach. */
+  canalWharves: CanalWharf[];
 }
 export interface HarborQuay { edge: HarborEdge; quay: Rect; piers: Rect[] }
 
@@ -57,10 +60,12 @@ export function riverBank(w: WorldState, b: Block): RiverBank {
   if (bankE) banks.push({ x: x1 - plot, y: by0, w: plot - kerb, h: by1 - by0 });
   const r = water;
   const harbor = new Set(harborBanks(w, b));
-  if (N && !harbor.has('N')) railings.push({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y });
-  if (S && !harbor.has('S')) railings.push({ x0: r.x, y0: r.y + r.h, x1: r.x + r.w, y1: r.y + r.h });
-  if (W && !harbor.has('W')) railings.push({ x0: r.x, y0: r.y, x1: r.x, y1: r.y + r.h });
-  if (E && !harbor.has('E')) railings.push({ x0: r.x + r.w, y0: r.y, x1: r.x + r.w, y1: r.y + r.h });
+  const riverfront = new Set(riverfrontBanks(w, b));
+  const workingEdge = (e: HarborEdge) => harbor.has(e) || riverfront.has(e);
+  if (N && !workingEdge('N')) railings.push({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y });
+  if (S && !workingEdge('S')) railings.push({ x0: r.x, y0: r.y + r.h, x1: r.x + r.w, y1: r.y + r.h });
+  if (W && !workingEdge('W')) railings.push({ x0: r.x, y0: r.y, x1: r.x, y1: r.y + r.h });
+  if (E && !workingEdge('E')) railings.push({ x0: r.x + r.w, y0: r.y, x1: r.x + r.w, y1: r.y + r.h });
   for (const edge of harbor) {
     const horizontal = edge === 'N' || edge === 'S', along = horizontal ? r.w : r.h;
     const pierLength = Math.min(16, (horizontal ? r.h : r.w) * .36), pierWidth = 3.2;
@@ -78,5 +83,18 @@ export function riverBank(w: WorldState, b: Block): RiverBank {
     }
     quays.push({ edge, quay, piers });
   }
-  return { water, banks, railings, quays };
+  const canalWharves: CanalWharf[] = [];
+  for (const edge of riverfront) {
+    if (harbor.has(edge)) continue;
+    const bulkhead = edge === 'N' ? { x: r.x, y: r.y - 1.9, w: r.w, h: 1.9 }
+      : edge === 'S' ? { x: r.x, y: r.y + r.h, w: r.w, h: 1.9 }
+        : edge === 'W' ? { x: r.x - 1.9, y: r.y, w: 1.9, h: r.h }
+          : { x: r.x + r.w, y: r.y, w: 1.9, h: r.h };
+    const apron = edge === 'N' ? { x: r.x + 1.2, y: r.y, w: Math.max(0, r.w - 2.4), h: 1.35 }
+      : edge === 'S' ? { x: r.x + 1.2, y: r.y + r.h - 1.35, w: Math.max(0, r.w - 2.4), h: 1.35 }
+        : edge === 'W' ? { x: r.x, y: r.y + 1.2, w: 1.35, h: Math.max(0, r.h - 2.4) }
+          : { x: r.x + r.w - 1.35, y: r.y + 1.2, w: 1.35, h: Math.max(0, r.h - 2.4) };
+    canalWharves.push({ edge, bulkhead, apron });
+  }
+  return { water, banks, railings, quays, canalWharves };
 }
