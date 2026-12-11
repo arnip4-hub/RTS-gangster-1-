@@ -1,11 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import { newCampaignOptions } from '../src/app/newGame';
 import { CUT_WALL, sectionMasses, topStoreyFloor } from '../src/render/architecture';
-import { STOREY_H } from '../src/render/util';
+import { BuildingPickBounds } from '../src/render/buildingPickBounds';
+import { InstancePool } from '../src/render/pool';
 import { profileFor } from '../src/render/profile';
 import { CityRenderer } from '../src/render/scene';
+import { buildSceneBuildings, refreshSceneBuildings, type SceneBuildingsHost } from '../src/render/scene/sceneBuildings';
+import { TaggedViews } from '../src/render/taggedView';
+import { TextureOwner } from '../src/render/textureOwnership';
+import { cityTextures } from '../src/render/textures';
+import { KERB_H, STOREY_H } from '../src/render/util';
+import { VIEW_ZOOM, cutawayActiveAtZoom } from '../src/render/viewModes';
+import { createWorld } from '../src/sim/citygen';
 import { BUILDING_TYPES } from '../src/sim/data/buildings';
-import type { Building } from '../src/sim/types';
+import type { Building, Person } from '../src/sim/types';
 
 function building(type: typeof BUILDING_TYPES[number], id: number): Building {
   return { id, typeId: type.id, cls: type.cls, state: 'trading' } as Building;
@@ -140,5 +149,219 @@ describe('automatic foreground visibility',()=>{
       f.state.hiddenRoofs=false; f.update(); expect(f.state.foregroundCutaways.size).toBe(0);
       f.state.hiddenRoofs=true; f.state.selectedBuildingId=null; f.update(); expect(f.state.foregroundCutaways.size).toBe(0);
     } finally { f.dispose(); }
+  });
+
+  it('opens obstructions in front of an off-center selected building, multiple selected crewmates, and camera focus when autoFocusCutaway is on', () => {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(6, 12, 6), new THREE.MeshBasicMaterial(), 3);
+    // Instance 0 (bId 100) obstructs off-center building 300 at (40, 40) along (+1, y, +1)
+    mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(48, 6, 48));
+    // Instance 1 (bId 200) obstructs second selected crewmate at (-40, -40) along (+1, y, +1)
+    mesh.setMatrixAt(1, new THREE.Matrix4().makeTranslation(-32, 6, -32));
+    // Instance 2 (bId 400) obstructs camera focus (0, 0) along (+1, y, +1)
+    mesh.setMatrixAt(2, new THREE.Matrix4().makeTranslation(8, 6, 8));
+    const state = {
+      world: {
+        week: 1,
+        minute: 0,
+        gridW: 10,
+        gridH: 10,
+        blocks: [],
+        buildings: { 300: { id: 300, lotId: 30, blockId: 0 } },
+        lots: { 30: { id: 30, blockId: 0, index: 0, center: { x: 40, y: 40 }, bounds: { x: 34, y: 34, w: 12, h: 12 }, buildingId: 300 } },
+        people: {
+          10: { id: 10, status: 'active', pos: { x: 40, y: 40 }, path: [], dest: null, inVehicle: false },
+          11: { id: 11, status: 'active', pos: { x: -40, y: -40 }, path: [], dest: null, inVehicle: false },
+        },
+      },
+      selectedPersonId: null as number | null,
+      selectedPersonIds: [] as number[],
+      selectedBuildingId: 300 as number | null,
+      hiddenRoofs: true,
+      groundCutawayAll: false,
+      autoFocusCutaway: false,
+      buildingsRemoved: false,
+      streetsOpen: true,
+      subMinute: 0,
+      taggedPreview: { x: 0, y: 0, facing: 0, moving: false },
+      target: new THREE.Vector3(0, 0, 0),
+      foregroundCutaways: new Set<number>(),
+      cutawayRay: new THREE.Raycaster(),
+      cutawayPoint: new THREE.Vector3(Infinity, Infinity, Infinity),
+      cutawayCamera: new THREE.Vector3(Infinity, Infinity, Infinity),
+      cutawayPerson: null,
+      cutawayBuilding: null,
+      cutawayFlipped: false,
+      flipped: false,
+      cutawayRevision: -2,
+      cutawayRadius: -1,
+      buildingSig: 7,
+      buildingViews: new Map(),
+      buildingViewMeshes: new Map(),
+      buildingIds: [100, 200, 400],
+      mat4: new THREE.Matrix4(),
+      picks: { mesh },
+      vehicleProfile: () => ({ width: 2, height: 1.7, length: 4.5, nose: 1, lampY: 0.7 }),
+      useTaggedBuildings: vi.fn(() => null),
+      buildingsDirty: false,
+    };
+    Object.setPrototypeOf(state, CityRenderer.prototype);
+    const update = () => (state as unknown as { updateForegroundCutaways(): void }).updateForegroundCutaways();
+    try {
+      // Off-center selected building at (40, 40) opens its own obstruction (100) even when camera target is (0, 0)
+      update();
+      expect(state.foregroundCutaways.has(100)).toBe(true);
+      expect(state.foregroundCutaways.has(300)).toBe(true);
+      expect(state.foregroundCutaways.has(200)).toBe(false);
+
+      // Multi-unit crew selection opens obstructions in front of BOTH crewmates (10 and 11)
+      state.selectedBuildingId = null;
+      state.selectedPersonId = 10;
+      state.selectedPersonIds = [10, 11];
+      update();
+      expect(state.foregroundCutaways.has(100)).toBe(true);
+      expect(state.foregroundCutaways.has(200)).toBe(true);
+
+      // Camera-focus foreground cutaway works with nothing selected when autoFocusCutaway is enabled
+      state.selectedPersonId = null;
+      state.selectedPersonIds = [];
+      state.autoFocusCutaway = true;
+      update();
+      expect(state.foregroundCutaways.has(400)).toBe(true);
+    } finally {
+      mesh.dispose();
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  });
+
+  it('activates cutaway across all 3D zoom levels, focuses indoor Boss building on select, and cuts all 40x32 buildings to ground level without overflowing pools', () => {
+    expect(cutawayActiveAtZoom(VIEW_ZOOM.street)).toBe(true);
+    expect(cutawayActiveAtZoom(2.2)).toBe(true);
+    expect(cutawayActiveAtZoom(VIEW_ZOOM.roof)).toBe(true);
+    expect(cutawayActiveAtZoom(VIEW_ZOOM.plan)).toBe(false);
+
+    // Indoor Boss selection promotes to the Boss's HQ / hideout building
+    const hqBuilding = { id: 901 } as Building;
+    const boss = {
+      id: 1,
+      role: 'boss',
+      status: 'active',
+      buildingId: 901,
+      inVehicle: false,
+      dest: null,
+      streetOrder: null,
+    } as unknown as Person;
+    const selMock = {
+      world: { buildings: { 901: hqBuilding } },
+      selectedBuildingId: null as number | null,
+      selectedPersonId: null as number | null,
+      buildingsRemoved: false,
+      buildingsDirty: false,
+      buildingsUrgent: false,
+      buildingSig: 1,
+      buildingOutline: { visible: false },
+      selectionRing: { visible: false, position: new THREE.Vector3(), scale: new THREE.Vector3() },
+      personHalo: { visible: false },
+    };
+    Object.setPrototypeOf(selMock, CityRenderer.prototype);
+    (selMock as unknown as CityRenderer).select(null, boss);
+    expect(selMock.selectedBuildingId).toBe(901);
+    expect(selMock.buildingOutline.visible).toBe(true);
+
+    // Full 40x32 city cutaway with groundCutawayAll = true: cuts 100% of buildings to ground level with zero pool overflow
+    const { world: w } = createWorld({ ...newCampaignOptions(), seed: 404 });
+    const owner = new TextureOwner();
+    const tex = cityTextures();
+    const scene = new THREE.Scene();
+    const facadeMats = tex.facades.map(f => new THREE.MeshStandardMaterial({ map: owner.clone(f.map, 1, 1) }));
+    const host = {
+      world: w,
+      scene,
+      ownedTextures: owner,
+      tex,
+      facadeMats,
+      shopMat: new THREE.MeshStandardMaterial(),
+      wallPools: [] as InstancePool[],
+      cutawayWalls: [] as InstancePool[],
+      furniture: new Map(),
+      shopPools: {},
+      shopMats: {},
+      deliveredStorefronts: new Set<string>(),
+      roomCache: [],
+      furnishedAt: new THREE.Vector3(Infinity, 0, Infinity),
+      furnishedRadius: 0,
+      furnishMatrix: new THREE.Matrix4(),
+      furnishColor: new THREE.Color(),
+      streetFurniture: [],
+      furnitureAt: new THREE.Vector3(Infinity, 0, Infinity),
+      furnitureReach: 0,
+      furnitureTagged: '',
+      decor: [] as InstancePool[],
+      buildingIds: [],
+      selectedBuildingId: null,
+      footprints: new Map(),
+      buildingPickBounds: new BuildingPickBounds(),
+      overlays: [],
+      overlayGang: null,
+      overlayTeamBlocks: [],
+      planningAvailable: new Set(),
+      planningSelected: new Set(),
+      planningCrimes: new Set(),
+      planningBlue: new THREE.Color(),
+      planningRed: new THREE.Color(),
+      planningYellow: new THREE.Color(),
+      hiddenRoofs: true,
+      groundCutawayAll: true,
+      buildingsRemoved: false,
+      buildingsDirty: true,
+      makingBuildingView: false,
+      foregroundCutaways: new Set(),
+      target: new THREE.Vector3(900, 0, 750),
+      zoom: 2.0,
+      width: 1280,
+      height: 720,
+      tagged: new TaggedViews(),
+      dummy: new THREE.Object3D(),
+      colorScratch: new THREE.Color(),
+      tintScratch: new THREE.Color(),
+      uvScratch: new THREE.Vector4(),
+      clearBuildingViews() {},
+      roomPools(): InstancePool[] {
+        return [host.cutawayCaps, host.cutawayLinings, ...host.furniture.values()].filter(Boolean);
+      },
+      groundReach: () => 400,
+    } as unknown as SceneBuildingsHost;
+
+    buildSceneBuildings(host);
+    refreshSceneBuildings(host);
+
+    expect(host.wallPools.reduce((sum, p) => sum + p.count, 0)).toBe(0);
+    expect(host.cutawayWalls.reduce((sum, p) => sum + p.count, 0)).toBeGreaterThan(3000);
+    for (const pool of host.cutawayWalls) {
+      expect(pool.count).toBeLessThan(pool.mesh.instanceMatrix.count);
+    }
+    expect(host.interiorRooms.count).toBeGreaterThan(3000);
+    expect(host.interiorRooms.count).toBeLessThan(host.interiorRooms.mesh.instanceMatrix.count);
+    expect(host.interiorWorks.count).toBeGreaterThan(50);
+    expect(host.interiorWorks.count).toBeLessThan(host.interiorWorks.mesh.instanceMatrix.count);
+    expect(host.cutawayCaps.count).toBeGreaterThan(100);
+    expect(host.cutawayCaps.count).toBeLessThan(host.cutawayCaps.mesh.instanceMatrix.count);
+    expect(host.fireEscapes.count).toBe(0);
+    expect(host.spires.count).toBe(0);
+    expect(host.domes.count).toBe(0);
+    expect(host.skylights.count).toBe(0);
+
+    // Every placed cutaway mass stands at <= KERB_H + 1.35m above the road
+    for (const masses of host.footprints.values()) {
+      for (const m of masses) {
+        expect(m.y + m.h).toBeLessThanOrEqual(KERB_H + CUT_WALL + 1e-4);
+      }
+    }
+
+    for (const p of [...host.wallPools, ...host.cutawayWalls, ...host.decor, ...host.roomPools()]) p.dispose();
+    for (const m of facadeMats) m.dispose();
+    host.roofMat.dispose();
+    host.shopMat.dispose();
+    owner.dispose();
   });
 });

@@ -1,10 +1,11 @@
-import { CELL, GANG_COLORS } from '../sim/constants';
+import { CELL, GANG_COLORS, STREET_WIDTH } from '../sim/constants';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { buildingMapIntel } from '../sim/mapIntel';
 import type { Block, Building, BuildingClass, ID, WorldState } from '../sim/types';
-import { activeBlocks, blockRect } from '../sim/cityLayout';
+import { activeBlocks, blockRect, cityStreetInset } from '../sim/cityLayout';
 import { cityTramLines } from '../sim/trams';
-import { riverBank } from '../render/riverBanks';
+import { riverBank, riverCrossing } from '../render/riverBanks';
+import { paveWidth } from '../render/util';
 import { cityZones } from '../sim/zones';
 import { FACING_YAW, lotFacing, profileForLot, type Mass, type Profile } from '../render/profile';
 
@@ -192,54 +193,108 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
   ctx.textAlign = 'left'; ctx.textBaseline = 'top';
 }
 
-/** The river as one channel with rounded bends, and the bridges across it. */
+/** The river channel, raised bank pavements, convex corner railings/bulkheads, and bridges across it. */
 function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
   X: (x: number) => number, Y: (y: number) => number, S: (n: number) => number): void {
-  const wet = (b: Block | undefined) => !!b && (b.layout?.use === 'water' || b.original?.content === 37);
+  const wet = (b: Block | undefined) => !!b && (b.layout?.use === 'water' || riverCrossing(b));
   const at = (x: number, y: number) => x >= 0 && y >= 0 && x < w.gridW && y < w.gridH ? w.blocks[y * w.gridW + x] : undefined;
   const river = w.blocks.filter(wet);
   if (!river.length) return;
-  const centre = (b: Block) => [X((b.gx + .5) * CELL), Y((b.gy + .5) * CELL)] as const;
-  const path = () => {
+
+  const plot = STREET_WIDTH / 2 + cityStreetInset(w);
+  const kerb = plot - paveWidth(w);
+  const eps = 0.45;
+
+  // 1. Raised riverbank pavements (including L-shaped convex corner wraps; zero street-intersection overlap).
+  ctx.fillStyle = PLAN.bank;
+  for (const b of river) {
+    const rb = riverBank(w, b);
+    const crossing = riverCrossing(b);
+    const westBridge = !crossing && riverCrossing(at(b.gx - 1, b.gy));
+    const eastBridge = !crossing && riverCrossing(at(b.gx + 1, b.gy));
+    const x0 = b.gx * CELL, y0 = b.gy * CELL, x1 = x0 + CELL, y1 = y0 + CELL;
+    const bridgeBankY0 = y0 + kerb - 0.1, bridgeBankY1 = y1 - kerb + 0.1;
+
+    for (const rawBank of rb.banks) {
+      let bx0 = rawBank.x, bx1 = rawBank.x + rawBank.w;
+      const by0 = rawBank.y, by1 = rawBank.y + rawBank.h;
+      const inBridgeBanks = by0 >= bridgeBankY0 && by1 <= bridgeBankY1;
+      if ((crossing || westBridge) && inBridgeBanks && Math.abs(bx0 - (x0 + kerb)) < 0.5) bx0 = x0;
+      if ((crossing || eastBridge) && inBridgeBanks && Math.abs(bx1 - (x1 - kerb)) < 0.5) bx1 = x1;
+
+      const px0 = X(bx0) - (bx0 === x0 && b.gx > 0 ? eps : 0);
+      const px1 = X(bx1) + (bx1 === x1 && b.gx + 1 < w.gridW ? eps : 0);
+      const py0 = Y(by0) - (by0 === y0 && b.gy > 0 ? eps : 0);
+      const py1 = Y(by1) + ((by1 === y1 && b.gy + 1 < w.gridH) || Math.abs(by1 - (y0 + kerb)) < 0.05 || Math.abs(by1 - (y1 - kerb)) < 0.05 ? eps : 0);
+      ctx.fillRect(px0, py0, Math.max(0.5, px1 - px0), Math.max(0.5, py1 - py0));
+    }
+  }
+
+  // 2. Notched open river water (never poking into convex 90-degree street intersections).
+  ctx.fillStyle = PLAN.water;
+  for (const b of river) {
+    const rb = riverBank(w, b);
+    const crossing = riverCrossing(b);
+    const westBridge = !crossing && riverCrossing(at(b.gx - 1, b.gy));
+    const eastBridge = !crossing && riverCrossing(at(b.gx + 1, b.gy));
+    const x0 = b.gx * CELL, y0 = b.gy * CELL, x1 = x0 + CELL, y1 = y0 + CELL;
+    const bridgeWaterY0 = y0 + plot - 0.1, bridgeWaterY1 = y1 - plot + 0.1;
+
+    for (const rawSub of rb.waterRects) {
+      let wx0 = rawSub.x, wx1 = rawSub.x + rawSub.w;
+      const wy0 = rawSub.y, wy1 = rawSub.y + rawSub.h;
+      const inBridgeChannel = wy0 >= bridgeWaterY0 && wy1 <= bridgeWaterY1;
+      if ((crossing || westBridge) && inBridgeChannel && Math.abs(wx0 - rb.water.x) < 0.5) wx0 = x0;
+      if ((crossing || eastBridge) && inBridgeChannel && Math.abs(wx1 - (rb.water.x + rb.water.w)) < 0.5) wx1 = x1;
+
+      const px0 = X(wx0) - (wx0 === x0 && b.gx > 0 ? eps : 0);
+      const px1 = X(wx1) + (wx1 === x1 && b.gx + 1 < w.gridW ? eps : 0);
+      const py0 = Y(wy0) - ((wy0 === y0 && b.gy > 0) || wy0 > rb.water.y + 0.05 ? eps : 0);
+      const py1 = Y(wy1) + ((wy1 === y1 && b.gy + 1 < w.gridH) || wy1 < rb.water.y + rb.water.h - 0.05 ? eps : 0);
+      ctx.fillRect(px0, py0, Math.max(0.5, px1 - px0), Math.max(0.5, py1 - py0));
+    }
+  }
+
+  // Mid-channel current dashes when zoomed in.
+  if (S(CELL) >= 28) {
+    const centre = (b: Block) => [X((b.gx + .5) * CELL), Y((b.gy + .5) * CELL)] as const;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.beginPath();
     for (const b of river) {
       const [cx, cy] = centre(b);
-      ctx.moveTo(cx, cy); ctx.lineTo(cx + .01, cy);
       for (const [dx, dy] of [[1, 0], [0, 1]]) {
         const n = at(b.gx + dx, b.gy + dy);
         if (!wet(n)) continue;
-        const [nx, ny] = centre(n!); ctx.moveTo(cx, cy); ctx.lineTo(nx, ny);
+        const [nx, ny] = centre(n!);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(nx, ny);
       }
-      // Channels run to the map edge.
       if (b.gx === 0) { ctx.moveTo(cx, cy); ctx.lineTo(X(0), cy); }
       if (b.gx === w.gridW - 1) { ctx.moveTo(cx, cy); ctx.lineTo(X(w.gridW * CELL), cy); }
     }
-  };
-  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  path(); ctx.strokeStyle = PLAN.bank; ctx.lineWidth = S(CELL * .74); ctx.stroke();
-  path(); ctx.strokeStyle = PLAN.water; ctx.lineWidth = S(CELL * .6); ctx.stroke();
-  if (S(CELL) >= 28) { path(); ctx.strokeStyle = PLAN.waterLight; ctx.lineWidth = Math.max(1, S(.8)); ctx.setLineDash([S(5), S(9)]); ctx.stroke(); }
-  ctx.restore();
-  // Bridges: an avenue deck across the channel.
-  for (const b of river) {
-    const c = b.original?.content;
-    if (c !== 37 && c !== 40) continue;
-    const x = X(b.gx * CELL), y = Y(b.gy * CELL);
-    const cellW = X((b.gx + 1) * CELL) - x, cellH = Y((b.gy + 1) * CELL) - y;
-    const deckW = c === 40 ? S(CELL) * .22 : Math.max(S(20), cellW * .92);
-    ctx.fillStyle = c === 40 ? PLAN.rail : PLAN.road;
-    ctx.fillRect(x + (cellW - deckW) / 2, y, deckW, cellH);
-    ctx.strokeStyle = shade(PLAN.pavement, .25); ctx.lineWidth = Math.max(1, S(.8));
-    ctx.beginPath();
-    ctx.moveTo(x + (cellW - deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW - deckW) / 2, y + cellH * .82);
-    ctx.moveTo(x + (cellW + deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW + deckW) / 2, y + cellH * .82);
+    ctx.strokeStyle = PLAN.waterLight;
+    ctx.lineWidth = Math.max(1, S(.8));
+    ctx.setLineDash([S(5), S(9)]);
     ctx.stroke();
+    ctx.restore();
   }
-  // Working quays, finger piers, and continuous industrial canal bulkheads are derived from the same bank edges as the 3D scene.
+
+  // 3. Working quays, finger piers, industrial canal bulkheads, corner bulkheads, and iron embankment railings.
   for (const b of w.blocks.filter(block => block.layout?.use === 'water')) {
     const rb = riverBank(w, b);
+    const x0 = b.gx * CELL, y0 = b.gy * CELL, x1 = x0 + CELL, y1 = y0 + CELL;
+    const westBridge = riverCrossing(at(b.gx - 1, b.gy));
+    const eastBridge = riverCrossing(at(b.gx + 1, b.gy));
+    const bridgeY0 = y0 + plot - 0.1, bridgeY1 = y1 - plot + 0.1;
+
     for (const wharf of rb.quays) {
-      const q = wharf.quay;
+      const q = { ...wharf.quay };
+      if (wharf.edge === 'N' || wharf.edge === 'S') {
+        if (westBridge && Math.abs(q.x - rb.water.x) < 0.5) { const rEdge = q.x + q.w; q.x = x0; q.w = rEdge - x0; }
+        if (eastBridge && Math.abs(q.x + q.w - (rb.water.x + rb.water.w)) < 0.5) q.w = x1 - q.x;
+      }
       const qx = X(q.x), qy = Y(q.y);
       ctx.fillStyle = PLAN.quay; ctx.fillRect(qx, qy, X(q.x + q.w) - qx, Y(q.y + q.h) - qy);
       ctx.fillStyle = PLAN.timber;
@@ -257,7 +312,11 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
       ctx.fillStyle = PLAN.steel; ctx.fillRect(cx - S(.8), cy - S(.8), S(1.6), S(1.6));
     }
     for (const cw of rb.canalWharves) {
-      const bh = cw.bulkhead, ap = cw.apron;
+      const bh = { ...cw.bulkhead }, ap = cw.apron;
+      if (cw.edge === 'N' || cw.edge === 'S') {
+        if (westBridge && Math.abs(bh.x - rb.water.x) < 0.5) { const rEdge = bh.x + bh.w; bh.x = x0; bh.w = rEdge - x0; }
+        if (eastBridge && Math.abs(bh.x + bh.w - (rb.water.x + rb.water.w)) < 0.5) bh.w = x1 - bh.x;
+      }
       const bx0 = X(bh.x), by0 = Y(bh.y), bw0 = X(bh.x + bh.w) - bx0, bh0 = Y(bh.y + bh.h) - by0;
       ctx.fillStyle = PLAN.quay; ctx.fillRect(bx0, by0, bw0, bh0);
       if (ap.w > 0.5 && ap.h > 0.5) {
@@ -277,6 +336,55 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
         }
       }
     }
+    for (const cb of rb.cornerBulkheads) {
+      const cbx = X(cb.x), cby = Y(cb.y);
+      ctx.fillStyle = PLAN.quay;
+      ctx.fillRect(cbx, cby, X(cb.x + cb.w) - cbx, Y(cb.y + cb.h) - cby);
+    }
+
+    // Iron embankment railings wrapping continuously along non-working banks and around every convex land corner.
+    if (rb.railings.length) {
+      ctx.save();
+      ctx.lineCap = 'square';
+      ctx.strokeStyle = PLAN.ink;
+      ctx.lineWidth = Math.max(0.9, S(0.48));
+      ctx.beginPath();
+      for (const rl of rb.railings) {
+        const isVertical = Math.abs(rl.x1 - rl.x0) < 0.05;
+        const inBridgeSpanY = Math.min(rl.y0, rl.y1) >= bridgeY0 && Math.max(rl.y0, rl.y1) <= bridgeY1;
+        if (isVertical && inBridgeSpanY && westBridge && Math.abs(rl.x0 - rb.water.x) < 0.5) continue;
+        if (isVertical && inBridgeSpanY && eastBridge && Math.abs(rl.x0 - (rb.water.x + rb.water.w)) < 0.5) continue;
+        let rx0 = rl.x0, rx1 = rl.x1;
+        if (!isVertical) {
+          if (westBridge && Math.abs(Math.min(rx0, rx1) - rb.water.x) < 0.5) {
+            if (rx0 <= rx1) rx0 = x0; else rx1 = x0;
+          }
+          if (eastBridge && Math.abs(Math.max(rx0, rx1) - (rb.water.x + rb.water.w)) < 0.5) {
+            if (rx1 >= rx0) rx1 = x1; else rx0 = x1;
+          }
+        }
+        ctx.moveTo(X(rx0), Y(rl.y0));
+        ctx.lineTo(X(rx1), Y(rl.y1));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 4. Bridges: avenue carriageway and elevated rail decks spanning cleanly over the channel.
+  for (const b of river) {
+    const c = b.original?.content;
+    if (c !== 37 && c !== 40) continue;
+    const x = X(b.gx * CELL), y = Y(b.gy * CELL);
+    const cellW = X((b.gx + 1) * CELL) - x, cellH = Y((b.gy + 1) * CELL) - y;
+    const deckW = c === 40 ? S(CELL) * .22 : Math.max(S(20), cellW * .92);
+    ctx.fillStyle = c === 40 ? PLAN.rail : PLAN.road;
+    ctx.fillRect(x + (cellW - deckW) / 2, y, deckW, cellH);
+    ctx.strokeStyle = shade(PLAN.pavement, .25); ctx.lineWidth = Math.max(1, S(.8));
+    ctx.beginPath();
+    ctx.moveTo(x + (cellW - deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW - deckW) / 2, y + cellH * .82);
+    ctx.moveTo(x + (cellW + deckW) / 2, y + cellH * .18); ctx.lineTo(x + (cellW + deckW) / 2, y + cellH * .82);
+    ctx.stroke();
   }
 }
 

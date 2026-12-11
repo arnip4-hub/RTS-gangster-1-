@@ -104,7 +104,7 @@ export function updateSceneCamera(host: SceneCameraHost): void {
   cam.updateProjectionMatrix();
 
   const streetDetail = host.zoom > 0.42;
-  const near = host.zoom > 0.95;
+  const near = host.zoom > 0.8;
   const close = host.zoom > 1.6;
   host.signs.mesh.visible = streetDetail;
   host.awnings.mesh.visible = streetDetail;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { activeBlocks, blockRect, cityBlockAt, cityStreetInset, hasFootway } from '../sim/cityLayout';
-import { CELL } from '../sim/constants';
+import { CELL, STREET_WIDTH } from '../sim/constants';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { BLOCK_MODULE_BY_ID, modulePoint, moduleRect } from '../sim/blockModules';
 import { cityTramLines } from '../sim/trams';
@@ -427,7 +427,7 @@ export class CityLandscape {
       }
 
       if (water) {
-        const { water: rawWr, railings, quays, canalWharves } = riverBank(w, b);
+        const { water: rawWr, waterRects, railings, quays, canalWharves, cornerBulkheads } = riverBank(w, b);
         const wr = projectRect(w, rawWr);
         if (crossing) {
           // Compressed 25m avenue river bridge (content === 37):
@@ -443,8 +443,9 @@ export class CityLandscape {
             const z0 = wr.y, z1 = wr.y + wr.h;
             box(16, px + side * 0.45, KERB_H * 0.55, (z0 + z1) / 2, 0.9, KERB_H * 1.1, wr.h);
             const length = Math.max(0.1, z1 - z0);
-            for (let at = 0; at <= length; at += 3) {
-              const t = at / length;
+            const steps = Math.max(1, Math.round(length / 3));
+            for (let s = 0; s <= steps; s++) {
+              const t = s / steps;
               box(3, px, KERB_H + 0.55, z0 + (z1 - z0) * t, 0.14, 1.1, 0.14);
             }
             line(3, px, z0, px, z1, KERB_H + 1.05, 0.09, 0.09);
@@ -453,36 +454,52 @@ export class CityLandscape {
           continue;
         }
 
-        // Open river block: extend water & bank railings seamlessly up to any adjacent compressed avenue bridge!
-        let wx0 = wr.x;
-        let wx1 = wr.x + wr.w;
+        // Open river block: render each notched water sub-rectangle (so convex 90-degree corners never poke into street intersections)
+        // and extend only the under-bridge channel band seamlessly up to any adjacent compressed avenue bridge!
+        const plot = STREET_WIDTH / 2 + cityStreetInset(w);
+        const bridgeY0 = b.gy * CELL + plot;
+        const bridgeY1 = (b.gy + 1) * CELL - plot;
         const westBridge = compressed && riverCrossing(cityBlockAt(w, b.gx - 1, b.gy));
         const eastBridge = compressed && riverCrossing(cityBlockAt(w, b.gx + 1, b.gy));
-        if (westBridge) wx0 = Math.min(wx0, projectedAvenueCenter(w, 'x', b.gx - 1) + 11.9);
-        if (eastBridge) wx1 = Math.max(wx1, projectedAvenueCenter(w, 'x', b.gx + 1) - 11.9);
-        const adjWr = { x: wx0, y: wr.y, w: Math.max(0.2, wx1 - wx0), h: wr.h };
+        const westBridgeEdgeX = westBridge ? Math.min(wr.x, projectedAvenueCenter(w, 'x', b.gx - 1) + 11.9) : wr.x;
+        const eastBridgeEdgeX = eastBridge ? Math.max(wr.x + wr.w, projectedAvenueCenter(w, 'x', b.gx + 1) - 11.9) : wr.x + wr.w;
+        const adjWr = { x: westBridgeEdgeX, y: wr.y, w: Math.max(0.2, eastBridgeEdgeX - westBridgeEdgeX), h: wr.h };
 
-        const sheet = new THREE.PlaneGeometry(adjWr.w, adjWr.h).rotateX(-Math.PI / 2);
-        add(sheet, 12, adjWr.x + adjWr.w / 2, 0.03, adjWr.y + adjWr.h / 2);
-        riverRects.push(adjWr);
+        for (const rawSub of waterRects) {
+          const pr = projectRect(w, rawSub);
+          const inBridgeChannel = rawSub.y >= bridgeY0 - 0.1 && rawSub.y + rawSub.h <= bridgeY1 + 0.1;
+          let sx0 = pr.x;
+          let sx1 = pr.x + pr.w;
+          if (westBridge && inBridgeChannel && Math.abs(rawSub.x - rawWr.x) < 0.5) sx0 = Math.min(sx0, westBridgeEdgeX);
+          if (eastBridge && inBridgeChannel && Math.abs(rawSub.x + rawSub.w - (rawWr.x + rawWr.w)) < 0.5) sx1 = Math.max(sx1, eastBridgeEdgeX);
+          const adjSub = { x: sx0, y: pr.y, w: Math.max(0.2, sx1 - sx0), h: pr.h };
+          const sheet = new THREE.PlaneGeometry(adjSub.w, adjSub.h).rotateX(-Math.PI / 2);
+          add(sheet, 12, adjSub.x + adjSub.w / 2, 0.03, adjSub.y + adjSub.h / 2);
+          riverRects.push(adjSub);
+        }
+
         for (const rl of railings) {
-          // Skip vertical cross-parapets facing an adjacent bridge (the bridge itself owns the ±11.9m parapets)
+          // Skip vertical cross-parapets facing an adjacent bridge channel (the bridge itself owns the ±11.9m parapets)
           const isVertical = Math.abs(rl.x1 - rl.x0) < 0.05;
-          if (isVertical && westBridge && Math.abs(rl.x0 - rawWr.x) < 0.5) continue;
-          if (isVertical && eastBridge && Math.abs(rl.x0 - (rawWr.x + rawWr.w)) < 0.5) continue;
+          const inBridgeSpanY = Math.min(rl.y0, rl.y1) >= bridgeY0 - 0.1 && Math.max(rl.y0, rl.y1) <= bridgeY1 + 0.1;
+          if (isVertical && inBridgeSpanY && westBridge && Math.abs(rl.x0 - rawWr.x) < 0.5) continue;
+          if (isVertical && inBridgeSpanY && eastBridge && Math.abs(rl.x0 - (rawWr.x + rawWr.w)) < 0.5) continue;
           const p0 = projectPoint(w, { x: rl.x0, y: rl.y0 });
           const p1 = projectPoint(w, { x: rl.x1, y: rl.y1 });
           if (!isVertical) {
-            if (westBridge && Math.abs(Math.min(rl.x0, rl.x1) - rawWr.x) < 0.5) {
-              if (p0.x <= p1.x) p0.x = adjWr.x; else p1.x = adjWr.x;
+            const minSimX = Math.min(rl.x0, rl.x1);
+            const maxSimX = Math.max(rl.x0, rl.x1);
+            if (westBridge && (Math.abs(minSimX - rawWr.x) < 0.5 || Math.abs(minSimX - b.gx * CELL) < 0.5)) {
+              if (p0.x <= p1.x) p0.x = westBridgeEdgeX; else p1.x = westBridgeEdgeX;
             }
-            if (eastBridge && Math.abs(Math.max(rl.x0, rl.x1) - (rawWr.x + rawWr.w)) < 0.5) {
-              if (p1.x >= p0.x) p1.x = adjWr.x + adjWr.w; else p0.x = adjWr.x + adjWr.w;
+            if (eastBridge && (Math.abs(maxSimX - (rawWr.x + rawWr.w)) < 0.5 || Math.abs(maxSimX - (b.gx + 1) * CELL) < 0.5)) {
+              if (p1.x >= p0.x) p1.x = eastBridgeEdgeX; else p0.x = eastBridgeEdgeX;
             }
           }
           const length = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-          for (let at = 0; at <= length; at += 3) {
-            const t = length ? at / length : 0;
+          const steps = Math.max(1, Math.round(length / 3));
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
             box(3, p0.x + (p1.x - p0.x) * t, KERB_H + 0.55, p0.y + (p1.y - p0.y) * t, 0.12, 1.1, 0.12);
           }
           line(3, p0.x, p0.y, p1.x, p1.y, KERB_H + 1.05, 0.08, 0.08);
@@ -585,6 +602,20 @@ export class CityLandscape {
             box(15, qx, KERB_H + 0.44, qz, 1.35, 0.80, 0.96, 0.08);
             box(10, qx, KERB_H + 0.86, qz, 1.40, 0.06, 1.02, 0.08);
           }
+        }
+        // Dressed-stone corner bulkhead coping wrapping smoothly around industrial/harbor 90-degree river bends
+        for (const rawCb of cornerBulkheads) {
+          const cb = projectRect(w, rawCb);
+          if (westBridge && Math.abs(rawCb.x - (b.gx * CELL)) < 0.5) {
+            const right = cb.x + cb.w;
+            cb.x = Math.min(cb.x, westBridgeEdgeX);
+            cb.w = Math.max(0.2, right - cb.x);
+          }
+          if (eastBridge && Math.abs(rawCb.x + rawCb.w - ((b.gx + 1) * CELL)) < 0.5) {
+            cb.w = Math.max(0.2, Math.max(cb.x + cb.w, eastBridgeEdgeX) - cb.x);
+          }
+          box(16, cb.x + cb.w / 2, KERB_H * 0.54, cb.y + cb.h / 2, cb.w, KERB_H * 1.18, cb.h);
+          box(11, cb.x + cb.w / 2, KERB_H * 1.14, cb.y + cb.h / 2, cb.w, 0.08, cb.h);
         }
         continue;
       }

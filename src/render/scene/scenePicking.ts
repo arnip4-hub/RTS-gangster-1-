@@ -29,8 +29,11 @@ export interface ScenePickingHost {
   sightProxies?: InstancePool;
   buildingIds: ID[];
   selectedPersonId: ID | null;
+  selectedPersonIds?: ID[];
   selectedBuildingId: ID | null;
   hiddenRoofs: boolean;
+  groundCutawayAll?: boolean;
+  autoFocusCutaway?: boolean;
   buildingsRemoved: boolean;
   subMinute: number;
   taggedPreview: PreviewActorMotion;
@@ -145,23 +148,56 @@ export function setScenePlanningPeople(host: ScenePickingHost, people: Person[],
 }
 
 export function updateSceneForegroundCutaways(host: ScenePickingHost): void {
+  if (host.hiddenRoofs && host.groundCutawayAll) {
+    if (host.foregroundCutaways.size > 0) {
+      host.foregroundCutaways = new Set();
+      if (typeof host.clearBuildingViews === 'function') host.clearBuildingViews();
+      host.buildingsDirty = true;
+    }
+    host.cutawayPerson = null;
+    host.cutawayBuilding = null;
+    host.cutawayPoint.set(Infinity, Infinity, Infinity);
+    host.cutawayCamera.set(Infinity, Infinity, Infinity);
+    return;
+  }
+
   const person = host.selectedPersonId == null ? null : host.world.people[host.selectedPersonId];
+  const extraIds = host.selectedPersonIds?.length ? host.selectedPersonIds : person ? [person.id] : [];
+  const watchedPeople: Person[] = [];
+  for (const id of extraIds) {
+    const p = host.world.people?.[id];
+    if (p) watchedPeople.push(p);
+  }
+  if (person && !watchedPeople.includes(person)) watchedPeople.unshift(person);
+
+  const selectedBuilding =
+    host.selectedBuildingId != null ? host.world.buildings?.[host.selectedBuildingId] : undefined;
+  const selectedLot = selectedBuilding ? host.world.lots?.[selectedBuilding.lotId] : undefined;
+  const vSelBuilding = selectedLot ? projectPoint(host.world, selectedLot.center) : null;
+
   const next = new Set<ID>();
-  const watching = person != null || host.selectedBuildingId != null;
+  const watching = watchedPeople.length > 0 || host.selectedBuildingId != null || !!host.autoFocusCutaway;
   if (host.hiddenRoofs && !host.buildingsRemoved && host.streetsOpen && watching) {
-    const rawPos = person ? previewStreetPosition(person, host.world, host.subMinute, host.taggedPreview) : null;
+    const lead = watchedPeople[0] ?? person;
+    const rawPos = lead ? previewStreetPosition(lead, host.world, host.subMinute, host.taggedPreview) : null;
     const vPos = rawPos
-      ? person?.inVehicle
+      ? lead?.inVehicle
         ? projectVehiclePose(host.world, rawPos.x, rawPos.y, host.taggedPreview.facing)
         : projectPoint(host.world, rawPos)
       : null;
-    const profile = person && host.vehicleProfile(vehicleForPerson(host.world, person));
-    const radius = person?.inVehicle && profile ? Math.hypot(profile.length, profile.width) / 2 + 0.2 : 0.35 * CHARACTER_SCALE;
-    const h = person?.inVehicle && profile ? profile.height / 2 : CHARACTER_SCALE;
-    const point = rawPos && vPos ? new THREE.Vector3(vPos.x, streetSurfaceHeight(host.world, rawPos.x, rawPos.y) + h, vPos.y) : host.target;
+    const profile = lead && host.vehicleProfile(vehicleForPerson(host.world, lead));
+    const radius = lead?.inVehicle && profile ? Math.hypot(profile.length, profile.width) / 2 + 0.2 : 0.35 * CHARACTER_SCALE;
+    const h = lead?.inVehicle && profile ? profile.height / 2 : CHARACTER_SCALE;
+    const point =
+      rawPos && vPos
+        ? new THREE.Vector3(vPos.x, streetSurfaceHeight(host.world, rawPos.x, rawPos.y) + h, vPos.y)
+        : vSelBuilding
+          ? new THREE.Vector3(vSelBuilding.x, KERB_H + 1.4, vSelBuilding.y)
+          : host.target;
+    const multiSig = watchedPeople.length > 1 ? watchedPeople.reduce((acc, p) => (acc * 31 + p.id) | 0, 7) : (lead?.id ?? null);
     if (
       host.cutawayRadius === radius &&
-      host.cutawayPerson === (person?.id ?? null) &&
+      host.cutawayPerson === multiSig &&
       host.cutawayBuilding === host.selectedBuildingId &&
       host.cutawayFlipped === host.flipped &&
       host.cutawayRevision === host.buildingSig &&
@@ -184,8 +220,24 @@ export function updateSceneForegroundCutaways(host: ScenePickingHost): void {
         localFocus.copy(focus).applyMatrix4(host.mat4.invert());
         if (geometry.boundingBox!.containsPoint(localFocus)) next.add(host.buildingIds[i]);
       }
-      const hits = actorSightlineHits(host.cutawayRay, focus, direction, 6, sight);
-      if (person) hits.push(...actorSightlineHits(host.cutawayRay, point, direction, radius, sight));
+      const focusRadius = host.autoFocusCutaway ? 14 : 6;
+      const hits = actorSightlineHits(host.cutawayRay, focus, direction, focusRadius, sight);
+      if (vSelBuilding) {
+        const bFocus = new THREE.Vector3(vSelBuilding.x, KERB_H + 1.4, vSelBuilding.y);
+        const bRadius = Math.max(6, Math.min(14, (selectedLot?.bounds?.w ?? 12) * 0.45));
+        hits.push(...actorSightlineHits(host.cutawayRay, bFocus, direction, bRadius, sight));
+      }
+      for (const wp of watchedPeople) {
+        const wpRaw = wp === lead && rawPos ? rawPos : previewStreetPosition(wp, host.world, host.subMinute, host.taggedPreview);
+        const wpProj = wp.inVehicle
+          ? projectVehiclePose(host.world, wpRaw.x, wpRaw.y, host.taggedPreview.facing)
+          : projectPoint(host.world, wpRaw);
+        const wpProf = host.vehicleProfile(vehicleForPerson(host.world, wp));
+        const wpRad = wp.inVehicle && wpProf ? Math.hypot(wpProf.length, wpProf.width) / 2 + 0.35 : Math.max(radius, 1.4);
+        const wpH = wp.inVehicle && wpProf ? wpProf.height / 2 : CHARACTER_SCALE;
+        const wpPoint = new THREE.Vector3(wpProj.x, streetSurfaceHeight(host.world, wpRaw.x, wpRaw.y) + wpH, wpProj.y);
+        hits.push(...actorSightlineHits(host.cutawayRay, wpPoint, direction, wpRad, sight));
+      }
       for (const hit of hits) {
         if (hit.instanceId != null) {
           const id = host.buildingIds[hit.instanceId];
@@ -196,7 +248,7 @@ export function updateSceneForegroundCutaways(host: ScenePickingHost): void {
     } finally {
       restore?.();
     }
-    host.cutawayPerson = person?.id ?? null;
+    host.cutawayPerson = multiSig;
     host.cutawayBuilding = host.selectedBuildingId;
     host.cutawayRadius = radius;
     host.cutawayPoint.copy(point);

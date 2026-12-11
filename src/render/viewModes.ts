@@ -12,6 +12,11 @@ export function viewForZoom(zoom: number): CityViewMode {
   return zoom >= 3 ? 'street' : zoom <= .8 ? 'plan' : 'roof';
 }
 
+/** Cutaway applies across all 3D zoom levels (street, tactical mid-zoom, and 3D overview) above the 2D plan threshold. */
+export function cutawayActiveAtZoom(zoom: number): boolean {
+  return viewForZoom(zoom) !== 'plan';
+}
+
 /** New installations should expose the rooms without a trip to Options. */
 export function automaticRoofsPreference(saved: string | null): boolean {
   return saved !== '0';

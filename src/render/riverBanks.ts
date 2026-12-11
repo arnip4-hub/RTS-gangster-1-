@@ -1,22 +1,26 @@
 import { STREET_WIDTH, CELL } from '../sim/constants';
 import { cityStreetInset } from '../sim/cityLayout';
 import type { Block, WorldState } from '../sim/types';
-import { harborBanks, riverfrontBanks, type HarborEdge } from '../sim/zones';
+import { cityZones, harborBanks, riverfrontBanks, type HarborEdge } from '../sim/zones';
 import { paveWidth } from './util';
 
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface CanalWharf { edge: HarborEdge; bulkhead: Rect; apron: Rect }
 export interface RiverBank {
-  /** Open water: to the cell edge where the river continues, to the plot line on land sides. */
+  /** Outer bounding box of open water in this cell (kept for backwards compatibility). */
   water: Rect;
-  /** Raised bank pavements between the kerb and the water, on each land side. */
+  /** Exact non-overlapping water sub-rectangles with 90-degree convex land corners notched out. */
+  waterRects: Rect[];
+  /** Raised bank pavements between the kerb and the water, on each land side and around convex corners. */
   banks: Rect[];
-  /** Railings along the water's edge on non-industrial land sides; at a bridge, its parapets. */
+  /** Railings along the water's edge on non-industrial land sides, bridge parapets, and convex corners. */
   railings: { x0: number; y0: number; x1: number; y1: number }[];
   /** Deep-water harbor stone edge and timber fingers projecting into water. */
   quays: HarborQuay[];
   /** Working industrial canal bulkheads and flush barge tie-up aprons outside the docks reach. */
   canalWharves: CanalWharf[];
+  /** Dressed-stone bulkhead coping L-pieces wrapping around industrial/harbor convex corners. */
+  cornerBulkheads: Rect[];
 }
 export interface HarborQuay { edge: HarborEdge; quay: Rect; piers: Rect[] }
 
@@ -26,6 +30,9 @@ export interface HarborQuay { edge: HarborEdge; quay: Rect; piers: Rect[] }
  * river blocks join into one channel; the map edge leaves the river open.
  * Bridges are avenue blocks, so their side of a river block is a land side: the
  * streets beside a bridge cross on dry deck behind the parapet railings.
+ * At 90-degree river bends, any convex diagonal land corner carves a plot × plot
+ * notch out of the water so the street intersection stays dry and the raised
+ * bank pavement + iron railing wrap continuously around the corner.
  */
 /** An avenue crossing the river (content 37): water under the avenue's two
  * carriageways, which cross on decks at the cell's street edges. */
@@ -41,31 +48,140 @@ export function riverBank(w: WorldState, b: Block): RiverBank {
   // Either side of a crossing is a street deck, so the water stops at the plot
   // line there too, behind a parapet; the bank pavement runs only on land sides.
   const crossing = riverCrossing(b);
+  const deckW = !crossing && riverCrossing(at(b.gx - 1, b.gy));
+  const deckE = !crossing && riverCrossing(at(b.gx + 1, b.gy));
   const deck = (x: number, y: number) => crossing || riverCrossing(at(x, y));
   const N = land(b.gx, b.gy - 1) || deck(b.gx, b.gy - 1), S = land(b.gx, b.gy + 1) || deck(b.gx, b.gy + 1);
   const W = land(b.gx - 1, b.gy) || deck(b.gx - 1, b.gy), E = land(b.gx + 1, b.gy) || deck(b.gx + 1, b.gy);
   const bankN = land(b.gx, b.gy - 1), bankS = land(b.gx, b.gy + 1), bankW = land(b.gx - 1, b.gy), bankE = land(b.gx + 1, b.gy);
-  const plot = STREET_WIDTH / 2 + cityStreetInset(w), kerb = plot - paveWidth(w);
+
+  // Convex diagonal land corners at 90-degree river bends (including bends immediately beside a bridge).
+  const cornerNW = !crossing && !N && !bankW && land(b.gx - 1, b.gy - 1);
+  const cornerNE = !crossing && !N && !bankE && land(b.gx + 1, b.gy - 1);
+  const cornerSW = !crossing && !S && !bankW && land(b.gx - 1, b.gy + 1);
+  const cornerSE = !crossing && !S && !bankE && land(b.gx + 1, b.gy + 1);
+
+  const plot = STREET_WIDTH / 2 + cityStreetInset(w), kerb = plot - paveWidth(w), pave = plot - kerb;
   const x0 = b.gx * CELL, y0 = b.gy * CELL, x1 = x0 + CELL, y1 = y0 + CELL;
-  const water = { x: x0 + (W ? plot : 0), y: y0 + (N ? plot : 0), w: 0, h: 0 };
-  water.w = x1 - (E ? plot : 0) - water.x; water.h = y1 - (S ? plot : 0) - water.y;
-  const banks: Rect[] = [], railings: RiverBank['railings'] = [], quays: HarborQuay[] = [];
+  const water: Rect = { x: x0 + (W ? plot : 0), y: y0 + (N ? plot : 0), w: 0, h: 0 };
+  water.w = x1 - (E ? plot : 0) - water.x;
+  water.h = y1 - (S ? plot : 0) - water.y;
+
+  // Decompose open water into 1..3 non-overlapping horizontal bands with convex corner plot × plot notches removed.
+  const waterRects: Rect[] = [];
+  const wx0 = water.x, wy0 = water.y, wx1 = water.x + water.w, wy1 = water.y + water.h;
+  const topSplit = (cornerNW || cornerNE) ? Math.min(plot, water.h) : 0;
+  const botSplit = (cornerSW || cornerSE) ? Math.min(plot, Math.max(0, water.h - topSplit)) : 0;
+  if (topSplit > 0) {
+    const tx0 = Math.max(wx0, x0 + (cornerNW ? plot : 0));
+    const tx1 = Math.min(wx1, x1 - (cornerNE ? plot : 0));
+    if (tx1 > tx0) waterRects.push({ x: tx0, y: wy0, w: tx1 - tx0, h: topSplit });
+  }
+  const midY0 = wy0 + topSplit, midY1 = wy1 - botSplit;
+  if (midY1 > midY0 && wx1 > wx0) {
+    waterRects.push({ x: wx0, y: midY0, w: wx1 - wx0, h: midY1 - midY0 });
+  }
+  if (botSplit > 0) {
+    const bx0w = Math.max(wx0, x0 + (cornerSW ? plot : 0));
+    const bx1w = Math.min(wx1, x1 - (cornerSE ? plot : 0));
+    if (bx1w > bx0w) waterRects.push({ x: bx0w, y: wy1 - botSplit, w: bx1w - bx0w, h: botSplit });
+  }
+
+  const banks: Rect[] = [], railings: RiverBank['railings'] = [], quays: HarborQuay[] = [], cornerBulkheads: Rect[] = [];
   // North and south banks run between the kerbs of any land to the west or east;
   // west and east banks fill between them.
   const bx0 = x0 + (W ? kerb : 0), bx1 = x1 - (E ? kerb : 0);
-  if (bankN) banks.push({ x: bx0, y: y0 + kerb, w: bx1 - bx0, h: plot - kerb });
-  if (bankS) banks.push({ x: bx0, y: y1 - plot, w: bx1 - bx0, h: plot - kerb });
+  if (bankN) banks.push({ x: bx0, y: y0 + kerb, w: bx1 - bx0, h: pave });
+  if (bankS) banks.push({ x: bx0, y: y1 - plot, w: bx1 - bx0, h: pave });
   const by0 = y0 + (N ? plot : 0), by1 = y1 - (S ? plot : 0);
-  if (bankW) banks.push({ x: x0 + kerb, y: by0, w: plot - kerb, h: by1 - by0 });
-  if (bankE) banks.push({ x: x1 - plot, y: by0, w: plot - kerb, h: by1 - by0 });
+  if (bankW) banks.push({ x: x0 + kerb, y: by0, w: pave, h: by1 - by0 });
+  if (bankE) banks.push({ x: x1 - plot, y: by0, w: pave, h: by1 - by0 });
+
+  // Wrap L-shaped raised bank pavements around each convex land corner, leaving [0..kerb] × [0..kerb] as dry street intersection.
+  if (cornerNW) {
+    const hx0 = deckW ? x0 + kerb : x0;
+    banks.push({ x: hx0, y: y0 + kerb, w: x0 + plot - hx0, h: pave });
+    banks.push({ x: x0 + kerb, y: y0, w: pave, h: kerb });
+  }
+  if (cornerNE) {
+    const hx1 = deckE ? x1 - kerb : x1;
+    banks.push({ x: x1 - plot, y: y0 + kerb, w: hx1 - (x1 - plot), h: pave });
+    banks.push({ x: x1 - plot, y: y0, w: pave, h: kerb });
+  }
+  if (cornerSW) {
+    const hx0 = deckW ? x0 + kerb : x0;
+    banks.push({ x: hx0, y: y1 - plot, w: x0 + plot - hx0, h: pave });
+    banks.push({ x: x0 + kerb, y: y1 - kerb, w: pave, h: kerb });
+  }
+  if (cornerSE) {
+    const hx1 = deckE ? x1 - kerb : x1;
+    banks.push({ x: x1 - plot, y: y1 - plot, w: hx1 - (x1 - plot), h: pave });
+    banks.push({ x: x1 - plot, y: y1 - kerb, w: pave, h: kerb });
+  }
+
   const r = water;
+  const zones = cityZones(w);
   const harbor = new Set(harborBanks(w, b));
   const riverfront = new Set(riverfrontBanks(w, b));
   const workingEdge = (e: HarborEdge) => harbor.has(e) || riverfront.has(e);
   if (N && !workingEdge('N')) railings.push({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y });
   if (S && !workingEdge('S')) railings.push({ x0: r.x, y0: r.y + r.h, x1: r.x + r.w, y1: r.y + r.h });
-  if (W && !workingEdge('W')) railings.push({ x0: r.x, y0: r.y, x1: r.x, y1: r.y + r.h });
-  if (E && !workingEdge('E')) railings.push({ x0: r.x + r.w, y0: r.y, x1: r.x + r.w, y1: r.y + r.h });
+  if (W && !workingEdge('W')) {
+    const ry0 = cornerNW ? y0 + plot : r.y;
+    const ry1 = cornerSW ? y1 - plot : r.y + r.h;
+    if (ry1 > ry0) railings.push({ x0: r.x, y0: ry0, x1: r.x, y1: ry1 });
+  }
+  if (E && !workingEdge('E')) {
+    const ry0 = cornerNE ? y0 + plot : r.y;
+    const ry1 = cornerSE ? y1 - plot : r.y + r.h;
+    if (ry1 > ry0) railings.push({ x0: r.x + r.w, y0: ry0, x1: r.x + r.w, y1: ry1 });
+  }
+
+  // Wrap iron railings (and dressed-stone bulkhead coping on industrial/harbor corners) cleanly around every convex corner.
+  const cornerBulkheadThickness = (gx: number, gy: number): number => {
+    const diag = at(gx, gy);
+    if (!diag) return 0;
+    if (zones.harborBlocks.has(diag.id)) return 2.4;
+    if (zones.riverfrontBlocks.has(diag.id)) return 1.9;
+    return 0;
+  };
+  if (cornerNW) {
+    railings.push({ x0: x0, y0: y0 + plot, x1: x0 + plot, y1: y0 + plot });
+    railings.push({ x0: x0 + plot, y0: y0, x1: x0 + plot, y1: y0 + plot });
+    const t = cornerBulkheadThickness(b.gx - 1, b.gy - 1);
+    if (t > 0) {
+      cornerBulkheads.push({ x: x0, y: y0 + plot - t, w: plot, h: t });
+      cornerBulkheads.push({ x: x0 + plot - t, y: y0, w: t, h: plot - t });
+    }
+  }
+  if (cornerNE) {
+    railings.push({ x0: x1 - plot, y0: y0 + plot, x1: x1, y1: y0 + plot });
+    railings.push({ x0: x1 - plot, y0: y0, x1: x1 - plot, y1: y0 + plot });
+    const t = cornerBulkheadThickness(b.gx + 1, b.gy - 1);
+    if (t > 0) {
+      cornerBulkheads.push({ x: x1 - plot, y: y0 + plot - t, w: plot, h: t });
+      cornerBulkheads.push({ x: x1 - plot, y: y0, w: t, h: plot - t });
+    }
+  }
+  if (cornerSW) {
+    railings.push({ x0: x0, y0: y1 - plot, x1: x0 + plot, y1: y1 - plot });
+    railings.push({ x0: x0 + plot, y0: y1 - plot, x1: x0 + plot, y1: y1 });
+    const t = cornerBulkheadThickness(b.gx - 1, b.gy + 1);
+    if (t > 0) {
+      cornerBulkheads.push({ x: x0, y: y1 - plot, w: plot, h: t });
+      cornerBulkheads.push({ x: x0 + plot - t, y: y1 - plot + t, w: t, h: plot - t });
+    }
+  }
+  if (cornerSE) {
+    railings.push({ x0: x1 - plot, y0: y1 - plot, x1: x1, y1: y1 - plot });
+    railings.push({ x0: x1 - plot, y0: y1 - plot, x1: x1 - plot, y1: y1 });
+    const t = cornerBulkheadThickness(b.gx + 1, b.gy + 1);
+    if (t > 0) {
+      cornerBulkheads.push({ x: x1 - plot, y: y1 - plot, w: plot, h: t });
+      cornerBulkheads.push({ x: x1 - plot, y: y1 - plot + t, w: t, h: plot - t });
+    }
+  }
+
   for (const edge of harbor) {
     const horizontal = edge === 'N' || edge === 'S', along = horizontal ? r.w : r.h;
     const pierLength = Math.min(16, (horizontal ? r.h : r.w) * .36), pierWidth = 3.2;
@@ -96,5 +212,5 @@ export function riverBank(w: WorldState, b: Block): RiverBank {
           : { x: r.x + r.w - 1.35, y: r.y + 1.2, w: 1.35, h: Math.max(0, r.h - 2.4) };
     canalWharves.push({ edge, bulkhead, apron });
   }
-  return { water, banks, railings, quays, canalWharves };
+  return { water, waterRects, banks, railings, quays, canalWharves, cornerBulkheads };
 }

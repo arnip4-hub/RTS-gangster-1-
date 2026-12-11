@@ -177,6 +177,7 @@ export interface SceneBuildingsHost {
   decor: InstancePool[];
   buildingIds: ID[];
   pavement: InstancePool;
+  riverPavement?: InstancePool;
   lamps: InstancePool;
   lampGlow: InstancePool;
   hydrants: InstancePool;
@@ -198,6 +199,7 @@ export interface SceneBuildingsHost {
   planningRed: THREE.Color;
   planningYellow: THREE.Color;
   hiddenRoofs: boolean;
+  groundCutawayAll?: boolean;
   buildingsRemoved: boolean;
   buildingsDirty: boolean;
   makingBuildingView: boolean;
@@ -218,7 +220,8 @@ export interface SceneBuildingsHost {
 
 export function buildSceneBuildings(host: SceneBuildingsHost): void {
   const nB = Math.max(64, Object.keys(host.world.buildings).length);
-  const cap = nB + 800;
+  const cap = Math.max(nB + 800, nB * 4);
+  const openCap = Math.max(nB, nB * 2);
 
   const roofMat = new THREE.MeshStandardMaterial({
     map: host.ownedTextures.clone(host.tex.roof, 1, 1),
@@ -239,7 +242,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     });
     host.wallPools.push(pool);
     host.scene.add(pool.mesh);
-    const openPool = new InstancePool(openShell, mat, nB, { color: true, uv: true, castShadow: true, receiveShadow: true });
+    const openPool = new InstancePool(openShell, mat, openCap, { color: true, uv: true, castShadow: true, receiveShadow: true });
     host.cutawayWalls.push(openPool);
     host.scene.add(openPool.mesh);
   }
@@ -247,8 +250,8 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   openShell.dispose();
 
   const interior = createInteriorMaterials(host.ownedTextures);
-  host.interiorRooms = new InstancePool(interiorGeometry(), interior.rooms, nB, { color: true, receiveShadow: true });
-  host.interiorWorks = new InstancePool(interiorGeometry(true), interior.works, nB, { color: true, receiveShadow: true });
+  host.interiorRooms = new InstancePool(interiorGeometry(), interior.rooms, nB * 4, { color: true, receiveShadow: true });
+  host.interiorWorks = new InstancePool(interiorGeometry(true), interior.works, Math.max(256, nB * 2), { color: true, receiveShadow: true });
   host.interiorMachines = new InstancePool(
     worksMachineGeometry(),
     new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.16, vertexColors: true }),
@@ -262,12 +265,12 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     { castShadow: true, receiveShadow: true },
   );
 
-  const nearRooms = Math.min(nB, 320);
+  const nearRooms = Math.min(Math.max(nB * 3, 320), 960);
   const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   host.cutawayCaps = new InstancePool(
     unitBox,
     new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 }),
-    nearRooms * 90,
+    nearRooms * 75,
     { color: true, castShadow: true, receiveShadow: true },
   );
   host.cutawayLinings = new InstancePool(
@@ -593,8 +596,11 @@ export function buildSceneStreet(host: SceneBuildingsHost): void {
     map: host.ownedTextures.clone(host.tex.kerb, (SLAB_HALF * 2) / 6, 1),
     roughness: 0.9,
   });
-  host.pavement = new InstancePool(slabGeo, [paveTop, kerbSide], nBlocks, { color: true, receiveShadow: true });
+  host.pavement = new InstancePool(slabGeo, [paveTop, kerbSide], nBlocks * 2, { color: true, receiveShadow: true });
   host.scene.add(host.pavement.mesh);
+  const riverSlabGeo = roundedPavementSlabGeometry(SLAB_HALF * 2, SLAB_HALF * 2, KERB_H, 0.02);
+  host.riverPavement = new InstancePool(riverSlabGeo, [paveTop, kerbSide], Math.max(64, nBlocks), { color: true, receiveShadow: true });
+  host.scene.add(host.riverPavement.mesh);
 
   const ironMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.3, vertexColors: true });
   host.lamps = new InstancePool(lampPostGeometry(), ironMat, nBlocks * 6, { castShadow: true });
@@ -610,7 +616,7 @@ export function buildSceneStreet(host: SceneBuildingsHost): void {
 export function computeBuildingSignature(host: SceneBuildingsHost): number {
   const w = host.world;
   const nowMin = w.week != null && w.minute != null ? campaignMinute(w) : 0;
-  let s = ((w.week ?? 0) * 131 + (host.hiddenRoofs ? 7 : 0) + (host.buildingsRemoved ? 13 : 0)) >>> 0;
+  let s = ((w.week ?? 0) * 131 + (host.hiddenRoofs ? 7 : 0) + (host.groundCutawayAll ? 29 : 0) + (host.buildingsRemoved ? 13 : 0)) >>> 0;
   for (const id of host.foregroundCutaways) s = (Math.imul(s, 31) + id) >>> 0;
   for (const o of host.overlays) s = (Math.imul(s, 31) + o.length * 17 + o.charCodeAt(0)) >>> 0;
   s = (Math.imul(s, 31) + (host.overlayGang ?? -1) + host.overlayTeamBlocks.length * 7) >>> 0;
@@ -949,7 +955,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
 
     const edgeLot = !lot.bounds && lot.index !== CENTRE_LOT && lot.index % 2 === 1;
     const { masses: intactMasses, extension: ext } = massesForView(prof, edgeLot, lowered, centreHalfExtents.get(b.blockId));
-    const groundCutaway = lowered && host.foregroundCutaways.has(b.id);
+    const groundCutaway = lowered && (!!host.groundCutawayAll || host.foregroundCutaways.has(b.id));
     const masses = sectionMasses(intactMasses, lowered, groundCutaway);
     const frontCut = groundCutaway || (lowered && masses.length > 0 && masses[0].floorY === 0);
     if (fireStage && host.fireDamageDecor) {
@@ -980,7 +986,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         wallTargetPools[poolIdx].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
       }
       if (m.floorY != null && !prof.ruin) {
-        host.dummy.position.y = KERB_H + m.floorY;
+        host.dummy.position.y = KERB_H + m.floorY + mi * 0.0004;
         host.dummy.scale.set(m.w, 1, m.d);
         host.dummy.updateMatrix();
         host.tintScratch.setRGB(fireStage ? 0.22 : 0.62, fireStage ? 0.2 : 0.6, fireStage ? 0.18 : 0.6);
@@ -1528,7 +1534,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
 
     const pw = Math.max(prof.width, prof.spire ? 4.5 : 0) + 1.2;
     const ph = lowered ? Math.max(top, 1.35) : Math.max(top, prof.height);
-    const sightTop = lowered ? Math.max(ph, ...sectionMasses(intactMasses, true, false).map(m => m.y + m.h)) : ph;
+    const sightTop = lowered && !groundCutaway ? Math.max(ph, ...sectionMasses(intactMasses, true, false).map(m => m.y + m.h)) : ph;
     host.buildingPickBounds.includeBody(pw, prof.depth + 1.2, ext, ph + KERB_H);
     host.buildingPickBounds.writeTransform(host.dummy);
     host.picks.push(host.dummy.matrix);
@@ -1587,6 +1593,7 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
     return { road: true, line: c === 34 || c === 41 ? 'x' : c === 35 || c === 37 ? 'y' : undefined };
   });
   host.pavement.reset();
+  host.riverPavement?.reset();
   host.lamps.reset();
   host.lampGlow.reset();
   host.hydrants.reset();
@@ -1602,7 +1609,7 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
         host.dummy.scale.set(bank.w / (2 * SLAB_HALF), 1, bank.h / (2 * SLAB_HALF));
         host.dummy.updateMatrix();
         host.colorScratch.setRGB(0.92, 0.91, 0.88);
-        host.pavement.push(host.dummy.matrix, host.colorScratch);
+        (host.riverPavement ?? host.pavement).push(host.dummy.matrix, host.colorScratch);
       }
       host.dummy.scale.set(1, 1, 1);
       continue;
@@ -1752,6 +1759,7 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
   }
 
   host.pavement.commit();
+  host.riverPavement?.commit();
   host.lamps.commit();
   host.lampGlow.commit();
   host.hydrants.commit();

@@ -229,6 +229,7 @@ export class CityRenderer implements
 
   // --- street layers
   pavement!: InstancePool;
+  riverPavement?: InstancePool;
   lamps!: InstancePool;
   lampGlow!: InstancePool;
   hydrants!: InstancePool;
@@ -282,6 +283,7 @@ export class CityRenderer implements
   buildingOutline!: BuildingOutline;
   personHalo!: THREE.Mesh;
   selectedPersonId: ID | null = null;
+  selectedPersonIds: ID[] = [];
   selectedBuildingId: ID | null = null;
   footprints = new Map<ID, PlacedMass[]>();
   buildingPickBounds = new BuildingPickBounds();
@@ -330,6 +332,8 @@ export class CityRenderer implements
   peopleGrid: { key: string; cells: Map<number, Person[]> } | null = null;
   buildingsDirty = true;
   hiddenRoofs = false;
+  groundCutawayAll = true;
+  autoFocusCutaway = true;
   buildingsRemoved = false;
   private groundSig: number | null = null;
   buildingSig = -1;
@@ -810,6 +814,18 @@ export class CityRenderer implements
     this.buildingSig = -1;
   }
 
+  setGroundCutawayAll(on: boolean): void {
+    if (this.groundCutawayAll === on) return;
+    this.groundCutawayAll = on;
+    this.buildingsDirty = true; this.buildingsUrgent = true;
+    this.buildingSig = -1;
+  }
+
+  setSelectedPeople(ids: ID[]): void {
+    if (ids.length === this.selectedPersonIds.length && ids.every((id, i) => id === this.selectedPersonIds[i])) return;
+    this.selectedPersonIds = [...ids];
+  }
+
   toggleBuildingsRemoved(): void {
     this.buildingsRemoved = !this.buildingsRemoved;
     this.buildingOutline.visible = false;
@@ -831,7 +847,12 @@ export class CityRenderer implements
   }
 
   select(building: Building | null, person: Person | null): void {
-    if (person && bossInsideOffice(person)) person = null;
+    if (person && bossInsideOffice(person)) {
+      if (!building && person.buildingId != null) {
+        building = this.world.buildings[person.buildingId] ?? null;
+      }
+      person = null;
+    }
     if (this.selectedBuildingId !== (building?.id ?? null)) {
       this.selectedBuildingId = building?.id ?? null;
       this.buildingsDirty = true; this.buildingsUrgent = true; this.buildingSig = -1;
@@ -1304,6 +1325,7 @@ export class CityRenderer implements
     for (const p of [
       ...this.decor,
       this.pavement,
+      this.riverPavement,
       this.lamps,
       this.lampGlow,
       this.hydrants,

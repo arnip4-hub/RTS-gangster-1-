@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CityRenderer } from '../render/scene';
-import { VIEW_ZOOM, viewForZoom } from '../render/viewModes';
+import { VIEW_ZOOM, cutawayActiveAtZoom, viewForZoom } from '../render/viewModes';
 
 /** Lets the HUD drive the camera without threading refs through the tree. */
 export const cameraApi = {
@@ -126,8 +126,8 @@ export function CityView() {
         renderer.setTimeScale(0);
         renderer.setSubMinute(s.subMinute);
         renderer.setStreetsOpen(s.world.phase === 'week');
-        // Street View drops the roofs by itself when the option is on.
-        renderer.setHiddenRoofs(state.autoLowerRoofs && viewForZoom(renderer.getZoom()) === 'street');
+        // Cutaway drops roofs down to ground-floor rooms across all 3D zoom levels when enabled.
+        renderer.setHiddenRoofs(state.autoLowerRoofs && cutawayActiveAtZoom(renderer.getZoom()));
         renderer.setRoadNames(state.roadNames);
 
         // A new week rebuilds the ground plan and the skyline.
@@ -188,6 +188,7 @@ export function CityView() {
         const sel = state.selectedBuildingId != null ? s.world.buildings[state.selectedBuildingId] : null;
         const selectedPersonId = planningMap && state.specialistCard ? state.specialistCard.personId : state.selectedPersonId;
         const selP = selectedPersonId != null ? s.world.people[selectedPersonId] : null;
+        renderer.setSelectedPeople(state.specialistCard ? [] : state.selectedPersonIds);
         renderer.select(state.specialistCard ? null : sel ?? null, state.specialistCard ? null : selP ?? null);
         const tagged = s.world.phase === 'week' ? [...taggedViewApi.views.values()] : [];
         const host = canvas.getBoundingClientRect();

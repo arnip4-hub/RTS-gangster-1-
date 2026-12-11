@@ -103,14 +103,18 @@ export function visualRiverBanks(w: WorldState, b: Block): Rect[] {
   const westBridge = b.layout?.use === 'water' && riverCrossing(cityBlockAt(w, b.gx - 1, b.gy));
   const eastBridge = b.layout?.use === 'water' && riverCrossing(cityBlockAt(w, b.gx + 1, b.gy));
   const bridgeHalf = 11.9;
+  const kerbOffset = STREET_WIDTH / 2 + cityStreetInset(w) - paveWidth(w);
+  const bridgeBankY0 = b.gy * CELL + kerbOffset - 0.1;
+  const bridgeBankY1 = (b.gy + 1) * CELL - kerbOffset + 0.1;
   return raw.map((bank) => {
     const pr = projectRect(w, bank);
     let x0 = pr.x;
     let x1 = pr.x + pr.w;
-    if (westBridge && Math.abs(bank.x - (b.gx * CELL + (STREET_WIDTH / 2 + cityStreetInset(w) - paveWidth(w)))) < 1.0) {
+    const inBridgeChannelBanks = bank.y >= bridgeBankY0 && bank.y + bank.h <= bridgeBankY1;
+    if (westBridge && inBridgeChannelBanks && Math.abs(bank.x - (b.gx * CELL + kerbOffset)) < 1.0) {
       x0 = Math.min(x0, projectedAvenueCenter(w, 'x', b.gx - 1) + bridgeHalf);
     }
-    if (eastBridge && Math.abs((bank.x + bank.w) - ((b.gx + 1) * CELL - (STREET_WIDTH / 2 + cityStreetInset(w) - paveWidth(w)))) < 1.0) {
+    if (eastBridge && inBridgeChannelBanks && Math.abs((bank.x + bank.w) - ((b.gx + 1) * CELL - kerbOffset)) < 1.0) {
       x1 = Math.max(x1, projectedAvenueCenter(w, 'x', b.gx + 1) - bridgeHalf);
     }
     return { x: x0, y: pr.y, w: Math.max(0.1, x1 - x0), h: pr.h };
