@@ -274,6 +274,7 @@ export class CityRenderer implements
   taxiSigns!: InstancePool;
   policeBeacons!: InstancePool;
   lastVehicleYaw = new Map<string, number>();
+  lastVehiclePose = new Map<string, { x: number; z: number; yaw: number }>();
   activeVehicleYaw = new Set<string>();
   sculptModels: SculptReviewLayer | null = null;
   private sculptLoad: Promise<void> | null = null;
@@ -656,8 +657,8 @@ export class CityRenderer implements
     this.sedans.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     this.trucks.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     this.hearses.mesh.visible = this.streetsOpen;
-    this.fireEnginesHigh.mesh.visible = this.streetsOpen;
-    this.fireEnginesLod.mesh.visible = this.streetsOpen;
+    if (this.fireEnginesHigh) this.fireEnginesHigh.mesh.visible = this.streetsOpen;
+    if (this.fireEnginesLod) this.fireEnginesLod.mesh.visible = this.streetsOpen;
     this.speedsters.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     const fittings = this.streetsOpen;
     if (this.taxiSigns) this.taxiSigns.mesh.visible = fittings;
@@ -777,6 +778,7 @@ export class CityRenderer implements
       this.pedestrianFlow?.clear();
       this.corpseFacings?.clear();
       this.lastVehicleYaw?.clear();
+      this.lastVehiclePose?.clear();
     }
     this.world = world;
     const nextSize = projectedCitySize(world);

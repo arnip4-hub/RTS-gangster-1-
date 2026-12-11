@@ -46,6 +46,14 @@ export function applyLiveMovement<T>(w: WorldState, fraction: number, command: (
   for (const old of before) {
     const p = old.person;
     if (w.people[p.id] !== p || (p.status !== 'active' && p.status !== 'beaten')) continue;
+    if (!old.inVehicle && p.inVehicle) {
+      delete p.commandFraction;
+      earlySteps.delete(p);
+      driveFrom.delete(p);
+      const boardedCar = vehicleOf(w, p);
+      if (boardedCar) driveFrom.delete(boardedCar);
+      continue;
+    }
     if (p.pos.x !== old.x || p.pos.y !== old.y) { delete p.commandFraction; earlySteps.delete(p); continue; }
     if (p.path === old.path && p.dest === old.dest && p.inVehicle === old.inVehicle && p.halted === old.halted && transportSpeed(p, w) === old.speed) continue;
     // A car is drawn along the minute it has already driven, behind where it
@@ -81,7 +89,12 @@ export function setDestination(w: WorldState, p: Person, to: Vec2): void {
   p.dest = { x: to.x, y: to.y };
   p.halted = false;
   if (p.inVehicle) {
+    const prevX = p.pos.x, prevY = p.pos.y;
     const route = vehicleRoute(w, p.pos, to, (p.id & 1) === 0, p.vehicleKey ? parkedSpots(w, p.vehicleKey) : []);
+    if (Math.hypot(route.start.x - prevX, route.start.y - prevY) > 0.25) {
+      driveFrom.delete(p);
+      if (car) driveFrom.delete(car);
+    }
     p.pos = route.start;
     p.dest = route.dest;
     p.path = route.path;

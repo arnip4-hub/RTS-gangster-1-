@@ -112,6 +112,7 @@ export interface SceneActorsHost {
   drivers: DriverEntry[];
   standingCars: { x: number; y: number }[];
   pulledIn: Map<string, number>;
+  lastVehicleYaw?: Map<string, number>;
   footRings: InstancePool;
   waitMarks: InstancePool;
   arrestMarks: InstancePool;
@@ -133,6 +134,40 @@ export interface SceneActorsHost {
   wardrobeFor(person: Person): CharacterWardrobe | undefined;
   vehicleProfile(kind: VehicleTypeId): { width: number; height: number; length: number; nose: number; lampY: number };
   pullIn(key: string, pos: { x: number; y: number }, standing: boolean, advance?: boolean): void;
+}
+
+function snapCardinalFacing(facing: number): number {
+  return Math.round(facing / (Math.PI / 2)) * (Math.PI / 2);
+}
+
+/**
+ * Determine a driven vehicle's true road heading:
+ * 1. Sub-minute motion tangent when actively advancing (`preview.moving`),
+ * 2. Next active route waypoint (`driver.path` / `driver.dest`) when paused at an intersection or pedestrian crossing
+ *    (preventing `roadHeading`'s horizontal/vertical tie-breaker at junctions from snapping stopped cars 90° sideways!),
+ * 3. Last driving road axis when arriving/parked at the kerb,
+ * 4. Nearest street lane fallback (`roadHeading`) on cold spawn.
+ */
+function resolveDrivingFacing(
+  w: WorldState,
+  driver: Person,
+  rawPos: { x: number; y: number },
+  preview: PreviewActorMotion,
+  lastYaw?: number,
+): number {
+  if (preview.moving) return preview.facing;
+  for (const wp of driver.path) {
+    const dx = wp.x - driver.pos.x;
+    const dy = wp.y - driver.pos.y;
+    if (dx * dx + dy * dy > 0.04) return Math.atan2(dx, dy);
+  }
+  if (driver.dest) {
+    const dx = driver.dest.x - driver.pos.x;
+    const dy = driver.dest.y - driver.pos.y;
+    if (dx * dx + dy * dy > 0.04) return Math.atan2(dx, dy);
+  }
+  if (lastYaw != null) return snapCardinalFacing(lastYaw + Math.PI / 2);
+  return roadHeading(w, rawPos);
 }
 
 export function findPeopleNear(
@@ -326,10 +361,20 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       const running = walking && !shuttle && (!!burn?.fleeing || isRunningFootMotion(w, p));
       const baseFacing = shuttle
         ? shuttle.facing
-        : preview.moving
-          ? preview.facing
-          : driving
-            ? roadHeading(w, rawPos)
+        : driving
+          ? resolveDrivingFacing(
+              w,
+              vehicleDriver(w, p),
+              rawPos,
+              preview,
+              host.lastVehicleYaw?.get(
+                p.emergencyResponse?.vehicleKind === 'fireEngine'
+                  ? `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`
+                  : p.vehicleKey ?? `p${p.id}`,
+              ),
+            )
+          : preview.moving
+            ? preview.facing
             : r01(p.id, 3) * Math.PI * 2;
       const exempt =
         driving ||
@@ -368,22 +413,30 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     else if (p.status !== 'dead') host.shuttleSeen.delete(p.id);
     const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
     const rawPos = shuttle?.pos ? { ...shuttle.pos } : (fell ? { ...fell } : { ...previewStreetPosition(p, w, host.subMinute, host.taggedPreview) });
+    let activeDriver = p;
+    let activePullKey = p.vehicleKey ?? `p${p.id}`;
     if (p.inVehicle && !shuttle) {
       const fireCoRider =
         p.emergencyResponse?.vehicleKind === 'fireEngine' &&
         p.emergencyResponse.leadResponderId != null &&
         p.emergencyResponse.leadResponderId !== p.id;
-      const driver = fireCoRider
+      activeDriver = fireCoRider
         ? w.people[p.emergencyResponse!.leadResponderId!] ?? p
         : vehicleDriver(w, p);
-      const pullKey =
+      activePullKey =
         p.emergencyResponse?.vehicleKind === 'fireEngine'
           ? `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`
           : p.vehicleKey ?? `p${p.id}`;
-      host.pullIn(pullKey, rawPos, !driver.dest, driver === p);
+      host.pullIn(activePullKey, rawPos, !activeDriver.dest, activeDriver === p);
     }
     const driving = p.inVehicle && !shuttle;
-    const baseRoadFacing = shuttle ? shuttle.facing : preview.moving ? preview.facing : driving ? roadHeading(w, rawPos) : r01(p.id, 3) * Math.PI * 2;
+    const baseRoadFacing = shuttle
+      ? shuttle.facing
+      : driving
+        ? resolveDrivingFacing(w, activeDriver, rawPos, preview, host.lastVehicleYaw?.get(activePullKey))
+        : preview.moving
+          ? preview.facing
+          : r01(p.id, 3) * Math.PI * 2;
     const vRawPos = driving ? projectVehiclePose(w, rawPos.x, rawPos.y, baseRoadFacing) : projectPoint(w, rawPos);
     const inTaggedView = host.tagged.contains(vRawPos.x, vRawPos.y);
     if (!inTaggedView && (Math.abs(vRawPos.x - cx) > reach || Math.abs(vRawPos.y - cz) > reach)) continue;
@@ -656,10 +709,11 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       host.pullIn(p.vehicleKey, at, true);
       const parkedKey = p.vehicleKey ?? `p${p.id}`;
       const parkedPull = host.pulledIn.get(parkedKey) ?? 0;
+      const lastParkedYaw = host.lastVehicleYaw?.get(parkedKey);
       host.drivers.push({
         x: at.x,
         z: at.y,
-        facing: roadHeading(w, car.pos),
+        facing: lastParkedYaw != null ? snapCardinalFacing(lastParkedYaw + Math.PI / 2) : roadHeading(w, car.pos),
         hex: carPaint,
         kind: car.kind,
         role: p.role,
@@ -674,10 +728,11 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });
     host.pullIn(key, at, true);
     const fleetPull = host.pulledIn.get(key) ?? 0;
+    const lastFleetYaw = host.lastVehicleYaw?.get(key);
     host.drivers.push({
       x: at.x,
       z: at.y,
-      facing: roadHeading(w, car.pos),
+      facing: lastFleetYaw != null ? snapCardinalFacing(lastFleetYaw + Math.PI / 2) : roadHeading(w, car.pos),
       hex: vehiclePaintFor(key),
       kind: car.kind,
       carKey: key,
@@ -724,15 +779,18 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (p.status !== 'dead' || !p.bodyRecovery) continue;
     const hearse = hearseAt(p, bodyTime);
     if (!hearse) continue;
-    const vh = projectPoint(w, hearse.pos);
+    const vh = projectVehiclePose(w, hearse.pos.x, hearse.pos.y, hearse.facing);
     if (Math.abs(vh.x - cx) > reach || Math.abs(vh.y - cz) > reach) continue;
+    const hearseMoving =
+      bodyTime < (p.bodyRecovery.hearseArriveAt ?? 0) ||
+      bodyTime >= (p.bodyRecovery.collectedAt ?? Infinity);
     host.drivers.push({
       x: hearse.pos.x,
       z: hearse.pos.y,
       facing: hearse.facing,
       hex: CORONER_VEHICLE_PAINT,
       kind: 'truck',
-      moving: true,
+      moving: hearseMoving,
       coroner: true,
       carKey: `hearse:${p.id}`,
     });

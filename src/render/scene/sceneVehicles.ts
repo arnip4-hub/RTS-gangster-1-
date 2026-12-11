@@ -105,6 +105,7 @@ export interface SceneVehiclesHost {
   pulledIn: Map<string, number>;
   kerbScratch: { x: number; y: number };
   lastVehicleYaw: Map<string, number>;
+  lastVehiclePose?: Map<string, { x: number; z: number; yaw: number }>;
   activeVehicleYaw: Set<string>;
   sedans: InstancePool;
   trucks: InstancePool;
@@ -153,6 +154,80 @@ export function edgeOutVehicle(
     out = Math.max(out, 1.15 * Math.min(1, (8 - along) / 3.5));
   }
   return out * side;
+}
+
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Smoothly steers a rendered vehicle along its actual visual 3D trajectory (corners, `edgeOutVehicle`
+ * passing, avenue crossings, and kerb parking) while rejecting >115° reverse jitter so a vehicle
+ * never snaps 90° sideways or flips 180° backwards.
+ */
+export function resolveVisualVehicleYaw(
+  host: Pick<SceneVehiclesHost, 'actionDelta' | 'lastVehiclePose'>,
+  key: string,
+  x: number,
+  z: number,
+  nominalYaw: number,
+  moving: boolean,
+  pulledProgress = 0,
+): number {
+  const map = host.lastVehiclePose;
+  if (!map) return nominalYaw;
+  const prev = map.get(key);
+  if (!prev) {
+    map.set(key, { x, z, yaw: nominalYaw });
+    return nominalYaw;
+  }
+  const dx = x - prev.x;
+  const dz = z - prev.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist > 14) {
+    prev.x = x;
+    prev.z = z;
+    prev.yaw = nominalYaw;
+    return nominalYaw;
+  }
+
+  const pulling = pulledProgress > 0.04 && pulledProgress < 0.96;
+  let targetYaw = nominalYaw;
+
+  if (pulling) {
+    // Nose gently (~9°) into the right-hand kerb when pulling in, or left out into the lane when pulling out
+    const sign = moving ? 1 : -1;
+    targetYaw = nominalYaw + sign * 0.16 * Math.sin(Math.PI * pulledProgress);
+  } else if (moving && dist > 0.003) {
+    const velYaw = Math.atan2(-dz, dx);
+    const diff = wrapAngle(velYaw - nominalYaw);
+    if (Math.abs(diff) <= Math.PI * 0.64) {
+      targetYaw = velYaw;
+    }
+  }
+
+  const dt = Math.min(0.1, Math.max(0, host.actionDelta || 0));
+  if (moving || pulling) {
+    if (dist > 0.003 || pulling) {
+      const alpha = dt > 0 ? 1 - Math.exp(-11.5 * dt) : 1;
+      prev.yaw = wrapAngle(prev.yaw + wrapAngle(targetYaw - prev.yaw) * alpha);
+      prev.x = x;
+      prev.z = z;
+    }
+  } else {
+    const delta = wrapAngle(targetYaw - prev.yaw);
+    if (Math.abs(delta) > 0.001 && dt > 0) {
+      const alpha = 1 - Math.exp(-10 * dt);
+      prev.yaw = wrapAngle(prev.yaw + delta * alpha);
+    } else if (dt <= 0) {
+      prev.yaw = targetYaw;
+    }
+    prev.x = x;
+    prev.z = z;
+  }
+  return prev.yaw;
 }
 
 export function nextSceneVehicleRoll(
@@ -254,9 +329,10 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const z = vp.y;
     if (mainView && (Math.abs(x - carCx) > carReach || Math.abs(z - carCz) > carReach) && !host.tagged.contains(x, z)) continue;
     const truck = c.truck;
-    const yaw = c.axisX ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+    const nominalYaw = c.axisX ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
 
-    const trafficKey = `t:${carIndex}:${c.line}:${c.dir}`;
+    const trafficKey = `t:${carIndex}`;
+    const yaw = resolveVisualVehicleYaw(host, trafficKey, x, z, nominalYaw, !c.halted, 0);
     if (mainView && host.audioVehicles && !c.halted && Math.abs(x - carCx) <= audioReach && Math.abs(z - carCz) <= audioReach) {
       const mps = Math.max(1.5, c.speed * 1.8);
       host.audioVehicles.push({
@@ -296,7 +372,9 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const vp = projectVehiclePose(w, simX, simZ, d.facing);
     const dx = vp.x;
     const dz = vp.y;
-    const yaw = d.facing - Math.PI / 2;
+    const nominalYaw = d.facing - Math.PI / 2;
+    const pulled = host.pulledIn.get(d.carKey) ?? 0;
+    const yaw = resolveVisualVehicleYaw(host, d.carKey, dx, dz, nominalYaw, !!d.moving, pulled);
     if (mainView && host.audioVehicles && d.moving && !d.pullingIn && Math.abs(dx - carCx) <= audioReach && Math.abs(dz - carCz) <= audioReach) {
       const mps =
         d.kind === 'fireEngine'
@@ -365,6 +443,11 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.taxiSigns.commit();
   host.policeBeacons.commit();
   retainVehicleYaw(host.lastVehicleYaw, host.activeVehicleYaw);
+  if (host.lastVehiclePose) {
+    for (const key of host.lastVehiclePose.keys()) {
+      if (!host.activeVehicleYaw.has(key)) host.lastVehiclePose.delete(key);
+    }
+  }
   const night = dusk > 0.02 && host.streetsOpen;
   host.headlamps.mesh.visible = night;
   host.taillights.mesh.visible = night;

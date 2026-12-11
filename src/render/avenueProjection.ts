@@ -211,83 +211,84 @@ export function projectedAvenueCenter(
   return entry ? entry.vCenter : (avenueIndex + 0.5) * CELL;
 }
 
-function projectTransverseVehicleCoord(axis: AxisMap, coord: number): number {
-  const base = projectAxis(axis, coord);
-  if (!axis.intervals.length) return base;
+/**
+ * Continuous, strictly monotonic (`slope > 0` everywhere) 1D vehicle coordinate projection.
+ *
+ * Within each compressed avenue roadway `[c * CELL - 4.5, (c + 1) * CELL + 4.5]` -> `[v0, v1]`:
+ *   - `c * CELL - 4.5`       -> `v0` (`vCenter - 12.5m`, exact continuity with `projectAxis` outside)
+ *   - `c * CELL - 1.95`      -> `vCenter - 9.4m` (west/north outer driving lane)
+ *   - `c * CELL + 1.95`      -> `vCenter - 6.0m` (west/north inner tram-side lane)
+ *   - `(c + 1) * CELL - 1.95`-> `vCenter + 6.0m` (east/south inner tram-side lane)
+ *   - `(c + 1) * CELL + 1.95`-> `vCenter + 9.4m` (east/south outer driving lane)
+ *   - `(c + 1) * CELL + 4.5` -> `v1` (`vCenter + 12.5m`, exact continuity with `projectAxis` outside)
+ *
+ * Because every piecewise segment has positive slope (`+0.24` to `+1.22`) and the same 1D map applies
+ * independently of `axisX` / heading, vehicles NEVER move visually backwards when pulling into kerbs,
+ * edging around parked cars, or crossing/turning onto an avenue, and NEVER teleport when `axisX` flips!
+ */
+function projectVehicleAxis(axis: AxisMap, u: number): number {
+  const segs = axis.intervals;
+  const n = segs.length;
+  if (n === 0 || u <= segs[0].s0) return u;
+  for (let i = 0; i < n; i++) {
+    const seg = segs[i];
+    if (u < seg.s1) {
+      if (u <= seg.s0) return u + seg.shiftBefore;
+      const c = seg.index;
+      const u0 = seg.s0;
+      const u1 = c * CELL - LANE_OFFSET;
+      const u2 = c * CELL + LANE_OFFSET;
+      const u3 = (c + 1) * CELL - LANE_OFFSET;
+      const u4 = (c + 1) * CELL + LANE_OFFSET;
+      const u5 = seg.s1;
 
-  const line = Math.round(coord / CELL);
-  const offset = coord - line * CELL;
-  const absOff = Math.abs(offset);
-  if (absOff > 4.4) return base;
+      const w0 = seg.v0;
+      const w1 = seg.vCenter - AVENUE_OUTER_CAR_LANE;
+      const w2 = seg.vCenter - AVENUE_INNER_CAR_LANE;
+      const w3 = seg.vCenter + AVENUE_INNER_CAR_LANE;
+      const w4 = seg.vCenter + AVENUE_OUTER_CAR_LANE;
+      const w5 = seg.v1;
 
-  // Check whether `line` is the left/top flank (`c`) or right/bottom flank (`c + 1`) of an avenue
-  const leftFlank = axis.byIndex.get(line);
-  const rightFlank = axis.byIndex.get(line - 1);
-  if (!leftFlank && !rightFlank) return base;
-
-  // Map [-LANE_OFFSET, +LANE_OFFSET] linearly onto two full-width visual lanes:
-  // - left/top flank `line = c`:      -1.95 -> -9.4m, +1.95 -> -6.0m (mid -7.7m, half-sep 1.7m -> 3.4m gap)
-  // - right/bottom flank `line = c+1`: -1.95 -> +6.0m, +1.95 -> +9.4m (mid +7.7m, half-sep 1.7m -> 3.4m gap)
-  const mid = (AVENUE_OUTER_CAR_LANE + AVENUE_INNER_CAR_LANE) * 0.5; // 7.7m
-  const halfSep = (AVENUE_OUTER_CAR_LANE - AVENUE_INNER_CAR_LANE) * 0.5; // 1.7m
-  const norm = Math.max(-1.35, Math.min(1.35, offset / LANE_OFFSET));
-  const laneVisual = leftFlank
-    ? leftFlank.vCenter - mid + norm * halfSep
-    : rightFlank!.vCenter + mid + norm * halfSep;
-
-  if (absOff <= 2.6) return laneVisual;
-  const t = Math.min(1, (absOff - 2.6) / (4.4 - 2.6));
-  const blend = t * t * (3 - 2 * t);
-  return laneVisual + (base - laneVisual) * blend;
+      if (u <= u1) return w0 + ((u - u0) / (u1 - u0)) * (w1 - w0);
+      if (u <= u2) return w1 + ((u - u1) / (u2 - u1)) * (w2 - w1);
+      if (u <= u3) return w2 + ((u - u2) / (u3 - u2)) * (w3 - w2);
+      if (u <= u4) return w3 + ((u - u3) / (u4 - u3)) * (w4 - w3);
+      return w4 + ((u - u4) / (u5 - u4)) * (w5 - w4);
+    }
+    if (i + 1 < n && u <= segs[i + 1].s0) {
+      return u + seg.shiftAfter;
+    }
+  }
+  return u + segs[n - 1].shiftAfter;
 }
 
 /**
  * Projects a motor vehicle (`carsAt` or `DriverEntry`) into compressed visual space while keeping
- * 1:1 rigid vehicle dimensions and 3.4m full-width opposing lane separation along avenue flanks.
- *
- * `axisX`: true when driving primarily East/West, false when North/South, or a continuous heading
- * angle (in radians, `0` = +Z/South, `±π/2` = ±X/East-West) when passed via `projectVehiclePose`.
+ * 1:1 rigid vehicle dimensions, 3.4m full-width opposing lane separation along avenue flanks, and
+ * strict monotonicity (`d(visual)/d(sim) > 0`) across turns, lane changes, and kerb parking.
  */
 export function projectVehiclePoint(
   w: WorldState | null | undefined,
   x: number,
   y: number,
-  axisX: boolean,
+  _axisX?: boolean,
 ): Vec2 {
   const p = getProjection(w);
   if (!p.active) return { x, y };
-  if (axisX) {
-    return {
-      x: projectAxis(p.x, x),
-      y: projectTransverseVehicleCoord(p.y, y),
-    };
-  }
   return {
-    x: projectTransverseVehicleCoord(p.x, x),
-    y: projectAxis(p.y, y),
+    x: projectVehicleAxis(p.x, x),
+    y: projectVehicleAxis(p.y, y),
   };
 }
 
 /**
- * Smoothly blends `projectVehiclePoint` across arbitrary vehicle headings (e.g. cars turning
- * around a street corner or parked/pulling in) so turning cars never snap between X and Y axes.
+ * Projects a motor vehicle at arbitrary heading into compressed visual space with zero corner snapping.
  */
 export function projectVehiclePose(
   w: WorldState | null | undefined,
   x: number,
   y: number,
-  facingRad: number,
+  _facingRad?: number,
 ): Vec2 {
-  const p = getProjection(w);
-  if (!p.active) return { x, y };
-  const s = Math.sin(facingRad);
-  const axWeight = s * s; // 1 when heading ±X (East/West), 0 when heading ±Z (North/South)
-  if (axWeight >= 0.999) return projectVehiclePoint(w, x, y, true);
-  if (axWeight <= 0.001) return projectVehiclePoint(w, x, y, false);
-  const asX = projectVehiclePoint(w, x, y, true);
-  const asZ = projectVehiclePoint(w, x, y, false);
-  return {
-    x: asZ.x + (asX.x - asZ.x) * axWeight,
-    y: asZ.y + (asX.y - asZ.y) * axWeight,
-  };
+  return projectVehiclePoint(w, x, y);
 }
