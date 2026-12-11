@@ -224,11 +224,23 @@ describe('90-degree river bend convex corners (3D & 2D CityPlan)', () => {
           expect(rectsOverlapInterior(wr, bend.notchSim)).toBe(false);
         }
         const [ax, ay] = bend.apexSim;
-        const apexRails = rb.railings.filter(
-          rl => (Math.abs(rl.x0 - ax) < 1e-4 && Math.abs(rl.y0 - ay) < 1e-4) ||
-                (Math.abs(rl.x1 - ax) < 1e-4 && Math.abs(rl.y1 - ay) < 1e-4),
-        );
-        expect(apexRails.length).toBeGreaterThanOrEqual(2);
+        const cEntry = rb.corners.find(c => c.corner === bend.corner);
+        expect(cEntry).toBeDefined();
+        if (cEntry!.kind === 'railing') {
+          const apexRails = rb.railings.filter(
+            rl => (Math.abs(rl.x0 - ax) < 1e-4 && Math.abs(rl.y0 - ay) < 1e-4) ||
+                  (Math.abs(rl.x1 - ax) < 1e-4 && Math.abs(rl.y1 - ay) < 1e-4),
+          );
+          expect(apexRails.length).toBeGreaterThanOrEqual(2);
+        } else {
+          // Industrial canal / harbor corners wrap 2 L-shaped stone bulkhead arms with zero stray park fence
+          expect(cEntry!.bulkheads.length).toBe(2);
+          const strayRails = rb.railings.filter(
+            rl => (Math.abs(rl.x0 - ax) < 1e-4 && Math.abs(rl.y0 - ay) < 1e-4) ||
+                  (Math.abs(rl.x1 - ax) < 1e-4 && Math.abs(rl.y1 - ay) < 1e-4),
+          );
+          expect(strayRails.length).toBe(0);
+        }
 
         // Projected street intersection centre has zero river triangles over it
         const streetSample = projectPoint(w, {
@@ -299,6 +311,7 @@ describe('90-degree river bend convex corners (3D & 2D CityPlan)', () => {
       // 3. Verify 2D CityPlan drawCityLandscape paints zero PLAN.water in bend intersections & paints wrapping banks + railings
       const waterFills: Rect[] = [];
       const bankFills: Rect[] = [];
+      const quayFills: Rect[] = [];
       const inkSegments: { x0: number; y0: number; x1: number; y1: number }[] = [];
       let curSegs: { x0: number; y0: number; x1: number; y1: number }[] = [];
       let penX = 0, penY = 0;
@@ -329,6 +342,7 @@ describe('90-degree river bend convex corners (3D & 2D CityPlan)', () => {
         fillRect(x: number, y: number, rw: number, rh: number) {
           if (mockCtxObj.fillStyle === PLAN.water) waterFills.push({ x, y, w: rw, h: rh });
           else if (mockCtxObj.fillStyle === PLAN.bank) bankFills.push({ x, y, w: rw, h: rh });
+          else if (mockCtxObj.fillStyle === PLAN.quay) quayFills.push({ x, y, w: rw, h: rh });
         },
       };
       const mockCtx = mockCtxObj as unknown as CanvasRenderingContext2D;
@@ -340,7 +354,6 @@ describe('90-degree river bend convex corners (3D & 2D CityPlan)', () => {
 
       expect(waterFills.length).toBeGreaterThan(0);
       expect(bankFills.length).toBeGreaterThan(0);
-      expect(inkSegments.length).toBeGreaterThan(0);
 
       for (const bend of convexBends) {
         const sx = X(bend.streetSim.x + bend.streetSim.w * 0.5);
@@ -349,11 +362,18 @@ describe('90-degree river bend convex corners (3D & 2D CityPlan)', () => {
           expect(pointInRect(sx, sy, wf, -0.05), `seed ${seed} 2D PLAN.water enters ${bend.corner} street intersection`).toBe(false);
         }
         const ax = X(bend.apexSim[0]), ay = Y(bend.apexSim[1]);
-        const apexStrokes = inkSegments.filter(
-          seg => (Math.abs(seg.x0 - ax) < 0.1 && Math.abs(seg.y0 - ay) < 0.1) ||
-                 (Math.abs(seg.x1 - ax) < 0.1 && Math.abs(seg.y1 - ay) < 0.1),
-        );
-        expect(apexStrokes.length, `seed ${seed} 2D railing wraps ${bend.corner} apex`).toBeGreaterThanOrEqual(2);
+        const rb = riverBank(w, bend.waterBlock);
+        const cEntry = rb.corners.find(c => c.corner === bend.corner)!;
+        if (cEntry.kind === 'railing') {
+          const apexStrokes = inkSegments.filter(
+            seg => (Math.abs(seg.x0 - ax) < 0.1 && Math.abs(seg.y0 - ay) < 0.1) ||
+                   (Math.abs(seg.x1 - ax) < 0.1 && Math.abs(seg.y1 - ay) < 0.1),
+          );
+          expect(apexStrokes.length, `seed ${seed} 2D railing wraps ${bend.corner} apex`).toBeGreaterThanOrEqual(2);
+        } else {
+          const apexQuays = quayFills.filter(qf => pointInRect(ax, ay, qf, 0.25));
+          expect(apexQuays.length, `seed ${seed} 2D stone quay wraps ${bend.corner} apex`).toBeGreaterThanOrEqual(1);
+        }
       }
     }
   });

@@ -113,6 +113,9 @@ async function restoreReleasedContext(canvas: HTMLCanvasElement): Promise<void> 
   });
 }
 
+/** Fresh identity token whenever Vite HMR re-evaluates `src/render/*`, prompting `CityView` to rebuild its WebGL scene in place. */
+export const CITY_RENDERER_HMR_TOKEN = {};
+
 export class CityRenderer implements
   SceneBuildingsHost,
   SceneActorsHost,

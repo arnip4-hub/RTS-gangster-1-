@@ -81,3 +81,19 @@ export function patchRoofUv(mat: Material): void {
   };
   mat.customProgramCacheKey = () => 'og-roof-world-uv-v3';
 }
+
+/** World-space planar XZ UVs so arbitrary scaled horizontal slabs tile uniformly without stretching. */
+export function patchWorldPlanarUv(mat: Material, tileMetres = 3): void {
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+      #ifdef USE_MAP
+        vec4 planarWorld = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          planarWorld = instanceMatrix * planarWorld;
+        #endif
+        planarWorld = modelMatrix * planarWorld;
+        vMapUv = planarWorld.xz / ${tileMetres.toFixed(2)};
+      #endif`);
+  };
+  mat.customProgramCacheKey = () => `og-world-planar-uv-v1-${tileMetres.toFixed(2)}`;
+}

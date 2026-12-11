@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CityRenderer } from '../render/scene';
+import { CITY_RENDERER_HMR_TOKEN, CityRenderer } from '../render/scene';
 import { VIEW_ZOOM, cutawayActiveAtZoom, viewForZoom } from '../render/viewModes';
 
 /** Lets the HUD drive the camera without threading refs through the tree. */
@@ -48,6 +48,7 @@ export function CityView() {
   const boxStart = useRef({ x: 0, y: 0 });
   const boxRef = useRef<HTMLDivElement | null>(null);
   const lastPointer = useRef({ x: 0, y: 0 });
+  const hmrCameraRef = useRef<{ sim: unknown; x: number; y: number; zoom: number; flipped: boolean } | null>(null);
 
   const sim = useGame((s) => s.sim);
   const streetLoading = useGame((s) => s.streetLoading);
@@ -84,13 +85,19 @@ export function CityView() {
       const player = sim.playerGang;
       let lastCard: unknown = undefined, lastTargetVersion = -1, lastPlanningView = '';
       let lastStaff: unknown, lastPick: unknown, lastArea: unknown, lastOrganizerOpen: boolean | undefined;
-      const hq = Object.values(sim.world.buildings).find((b) => b.ownerGangId === player.id && b.isHQ);
-      if (hq) {
-        const lot = sim.world.lots[hq.lotId];
-        renderer.centerOn(lot.center.x, lot.center.y);
+      if (hmrCameraRef.current?.sim === sim) {
+        const saved = hmrCameraRef.current;
+        renderer.setZoom(saved.zoom);
+        if (saved.flipped !== renderer.isFlipped()) renderer.flipView();
+        renderer.centerOn(saved.x, saved.y);
+      } else {
+        const hq = Object.values(sim.world.buildings).find((b) => b.ownerGangId === player.id && b.isHQ);
+        if (hq) {
+          const lot = sim.world.lots[hq.lotId];
+          renderer.centerOn(lot.center.x, lot.center.y);
+        }
+        if (sim.world.phase === 'week') renderer.setZoom(VIEW_ZOOM.street);
       }
-
-      if (sim.world.phase === 'week') renderer.setZoom(VIEW_ZOOM.street);
 
       const resize = () => {
         const el = canvasRef.current;
@@ -306,6 +313,16 @@ export function CityView() {
       cancelAnimationFrame(raf);
       ro?.disconnect();
       removeResizeListener?.();
+      if (ownedRenderer && useGame.getState().sim === sim) {
+        const t = ownedRenderer.getTarget();
+        hmrCameraRef.current = {
+          sim,
+          x: t.x,
+          y: t.y,
+          zoom: ownedRenderer.getZoom(),
+          flipped: ownedRenderer.isFlipped(),
+        };
+      }
       ownedRenderer?.dispose();
       if (rendererRef.current === ownedRenderer) rendererRef.current = null;
       if (cameraApi.ref === ownedRenderer) cameraApi.ref = null;
@@ -314,7 +331,7 @@ export function CityView() {
         if (dev.__sim === sim) delete dev.__sim;
       }
     };
-  }, [sim, renderAttempt]);
+  }, [sim, renderAttempt, CITY_RENDERER_HMR_TOKEN]);
 
   // The menu's demonstration city has nobody to choose what to do about a
   // street view that will not open: it simply goes back to the menu.

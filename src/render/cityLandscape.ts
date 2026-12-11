@@ -427,7 +427,7 @@ export class CityLandscape {
       }
 
       if (water) {
-        const { water: rawWr, waterRects, railings, quays, canalWharves, cornerBulkheads } = riverBank(w, b);
+        const { water: rawWr, waterRects, railings, quays, canalWharves, corners } = riverBank(w, b);
         const wr = projectRect(w, rawWr);
         if (crossing) {
           // Compressed 25m avenue river bridge (content === 37):
@@ -571,11 +571,11 @@ export class CityLandscape {
           const intoWaterZ = edge === 'N' ? 1 : edge === 'S' ? -1 : 0;
           const span = horizontal ? bh.w : bh.h;
 
-          // Heavy horizontal creosote rubbing strake beam along the canal face
+          // Heavy horizontal creosote rubbing strake beam along the full canal face (zero end gap across block seams)
           if (horizontal) {
-            box(15, bh.x + bh.w / 2, 0.16, waterLineZ + intoWaterZ * 0.14, Math.max(0.4, bh.w - 0.3), 0.22, 0.24);
+            box(15, bh.x + bh.w / 2, 0.16, waterLineZ + intoWaterZ * 0.14, Math.max(0.4, bh.w), 0.22, 0.24);
           } else {
-            box(15, waterLineX + intoWaterX * 0.14, 0.16, bh.y + bh.h / 2, 0.24, 0.22, Math.max(0.4, bh.h - 0.3));
+            box(15, waterLineX + intoWaterX * 0.14, 0.16, bh.y + bh.h / 2, 0.24, 0.22, Math.max(0.4, bh.h));
           }
 
           // Driven creosote-timber fender pilings every ~3.8m
@@ -603,19 +603,68 @@ export class CityLandscape {
             box(10, qx, KERB_H + 0.86, qz, 1.40, 0.06, 1.02, 0.08);
           }
         }
-        // Dressed-stone corner bulkhead coping wrapping smoothly around industrial/harbor 90-degree river bends
-        for (const rawCb of cornerBulkheads) {
-          const cb = projectRect(w, rawCb);
-          if (westBridge && Math.abs(rawCb.x - (b.gx * CELL)) < 0.5) {
-            const right = cb.x + cb.w;
-            cb.x = Math.min(cb.x, westBridgeEdgeX);
-            cb.w = Math.max(0.2, right - cb.x);
+        // Seamless 90-degree convex corner embankments matching adjacent harbor quays or industrial canal wharves
+        const addMooringBollard = (bx: number, bz: number) => {
+          box(13, bx, KERB_H + 0.10, bz, 0.52, 0.12, 0.52);
+          add(new THREE.CylinderGeometry(0.15, 0.19, 0.44, 8), 13, bx, KERB_H + 0.34, bz);
+          add(new THREE.CylinderGeometry(0.22, 0.17, 0.10, 8), 13, bx, KERB_H + 0.58, bz);
+        };
+        for (const cInfo of corners) {
+          if (cInfo.kind === 'railing') continue;
+          const vCell = projectPoint(w, { x: cInfo.cellX, y: cInfo.cellY });
+          const vApex = projectPoint(w, { x: cInfo.apexX, y: cInfo.apexY });
+          if (westBridge && Math.abs(cInfo.cellX - b.gx * CELL) < 0.5) vCell.x = Math.min(vCell.x, westBridgeEdgeX);
+          if (eastBridge && Math.abs(cInfo.cellX - (b.gx + 1) * CELL) < 0.5) vCell.x = Math.max(vCell.x, eastBridgeEdgeX);
+          const intoWaterX = cInfo.apexX > cInfo.cellX ? 1 : -1;
+          const intoWaterZ = cInfo.apexY > cInfo.cellY ? 1 : -1;
+
+          for (const rawCb of cInfo.bulkheads) {
+            const cb = projectRect(w, rawCb);
+            if (westBridge && Math.abs(rawCb.x - b.gx * CELL) < 0.5) {
+              const right = cb.x + cb.w;
+              cb.x = Math.min(cb.x, westBridgeEdgeX);
+              cb.w = Math.max(0.2, right - cb.x);
+            }
+            if (eastBridge && Math.abs(rawCb.x + rawCb.w - (b.gx + 1) * CELL) < 0.5) {
+              cb.w = Math.max(0.2, Math.max(cb.x + cb.w, eastBridgeEdgeX) - cb.x);
+            }
+            if (cInfo.kind === 'harbor') {
+              box(16, cb.x + cb.w / 2, KERB_H * 0.58, cb.y + cb.h / 2, cb.w, KERB_H * 1.16, cb.h);
+            } else {
+              box(16, cb.x + cb.w / 2, KERB_H * 0.54, cb.y + cb.h / 2, cb.w, KERB_H * 1.18, cb.h);
+              box(11, cb.x + cb.w / 2, KERB_H * 1.14, cb.y + cb.h / 2, cb.w, 0.08, cb.h);
+            }
           }
-          if (eastBridge && Math.abs(rawCb.x + rawCb.w - ((b.gx + 1) * CELL)) < 0.5) {
-            cb.w = Math.max(0.2, Math.max(cb.x + cb.w, eastBridgeEdgeX) - cb.x);
+
+          if (cInfo.kind === 'canal') {
+            // Mitered L-shaped creosote rubbing strake beams wrapping around both water faces of the 90-degree bend
+            const hx0 = Math.min(vCell.x, vApex.x + (intoWaterX > 0 ? 0.26 : 0));
+            const hx1 = Math.max(vCell.x, vApex.x + (intoWaterX > 0 ? 0.26 : -0.26));
+            const hMin = Math.min(vCell.x, vApex.x), hMax = Math.max(vCell.x, vApex.x);
+            const hStart = intoWaterX < 0 ? hMin - 0.26 : hMin;
+            const hEnd = intoWaterX > 0 ? hMax + 0.26 : hMax;
+            void hx0; void hx1;
+            box(15, (hStart + hEnd) / 2, 0.16, vApex.y + intoWaterZ * 0.14, Math.max(0.4, hEnd - hStart), 0.22, 0.24);
+
+            const zMin = Math.min(vCell.y, vApex.y), zMax = Math.max(vCell.y, vApex.y);
+            const zStart = intoWaterZ < 0 ? zMin - 0.26 : zMin;
+            const zEnd = intoWaterZ > 0 ? zMax + 0.26 : zMax;
+            box(15, vApex.x + intoWaterX * 0.14, 0.16, (zStart + zEnd) / 2, 0.24, 0.22, Math.max(0.4, zEnd - zStart));
+
+            // Corner apex & intermediate creosote fender pilings
+            box(15, vApex.x + intoWaterX * 0.22, 0.14, vApex.y + intoWaterZ * 0.22, 0.28, 1.24, 0.28);
+            for (const frac of [0.35, 0.70]) {
+              box(15, vCell.x + (vApex.x - vCell.x) * frac, 0.14, vApex.y + intoWaterZ * 0.22, 0.26, 1.22, 0.26);
+              box(15, vApex.x + intoWaterX * 0.22, 0.14, vCell.y + (vApex.y - vCell.y) * frac, 0.26, 1.22, 0.26);
+            }
+
+            // Corner & mid-arm cast-iron mooring bollards on the tan granite coping
+            addMooringBollard(vApex.x - intoWaterX * 0.62, vApex.y - intoWaterZ * 0.62);
+            addMooringBollard((vCell.x + vApex.x) * 0.5 - intoWaterX * 0.15, vApex.y - intoWaterZ * 0.55);
+            addMooringBollard(vApex.x - intoWaterX * 0.55, (vCell.y + vApex.y) * 0.5 - intoWaterZ * 0.15);
+          } else {
+            addMooringBollard(vApex.x - intoWaterX * 0.78, vApex.y - intoWaterZ * 0.78);
           }
-          box(16, cb.x + cb.w / 2, KERB_H * 0.54, cb.y + cb.h / 2, cb.w, KERB_H * 1.18, cb.h);
-          box(11, cb.x + cb.w / 2, KERB_H * 1.14, cb.y + cb.h / 2, cb.w, 0.08, cb.h);
         }
         continue;
       }

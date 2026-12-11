@@ -341,6 +341,18 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
       ctx.fillStyle = PLAN.quay;
       ctx.fillRect(cbx, cby, X(cb.x + cb.w) - cbx, Y(cb.y + cb.h) - cby);
     }
+    if (S(CELL) >= 18) {
+      const rDot = Math.max(0.8, S(0.45));
+      ctx.fillStyle = PLAN.steel;
+      for (const cInfo of rb.corners) {
+        if (cInfo.kind === 'railing') continue;
+        const intoX = cInfo.apexX > cInfo.cellX ? 1 : -1;
+        const intoY = cInfo.apexY > cInfo.cellY ? 1 : -1;
+        const bx = X(cInfo.apexX - intoX * 0.72);
+        const by = Y(cInfo.apexY - intoY * 0.72);
+        ctx.fillRect(bx - rDot / 2, by - rDot / 2, rDot, rDot);
+      }
+    }
 
     // Iron embankment railings wrapping continuously along non-working banks and around every convex land corner.
     if (rb.railings.length) {

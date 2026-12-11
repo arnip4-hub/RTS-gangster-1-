@@ -65,7 +65,7 @@ import {
 } from '../geometry';
 import { industrialFixtureFor, industrialFixtureOffsets } from '../interiorFixtures';
 import { createInteriorMaterials } from '../interiorMaterials';
-import { patchInstancedUv, patchRoofUv } from '../materialUv';
+import { patchInstancedUv, patchRoofUv, patchWorldPlanarUv } from '../materialUv';
 import { churchBelfryLayout, CIVIC_STONE, civicDomeLayout, porticoColumnScale } from '../ornamentLayout';
 import { InstancePool } from '../pool';
 import { FACING_YAW, lotFacing, profileFor, profileForLot, storefrontStyle, type LotRenderContext } from '../profile';
@@ -598,8 +598,14 @@ export function buildSceneStreet(host: SceneBuildingsHost): void {
   });
   host.pavement = new InstancePool(slabGeo, [paveTop, kerbSide], nBlocks * 2, { color: true, receiveShadow: true });
   host.scene.add(host.pavement.mesh);
+  const riverPaveTop = new THREE.MeshStandardMaterial({
+    map: host.ownedTextures.clone(host.tex.pavement, 1, 1),
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  patchWorldPlanarUv(riverPaveTop, 3);
   const riverSlabGeo = roundedPavementSlabGeometry(SLAB_HALF * 2, SLAB_HALF * 2, KERB_H, 0.02);
-  host.riverPavement = new InstancePool(riverSlabGeo, [paveTop, kerbSide], Math.max(64, nBlocks), { color: true, receiveShadow: true });
+  host.riverPavement = new InstancePool(riverSlabGeo, [riverPaveTop, kerbSide], Math.max(64, nBlocks), { color: true, receiveShadow: true });
   host.scene.add(host.riverPavement.mesh);
 
   const ironMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.3, vertexColors: true });
