@@ -70,7 +70,7 @@ function liveOrderProgress(o: Order, w: WorldState): string {
   const where = site ? `${placeName(w, site)}${stop ? ` · ${stop}` : ''}` : stop || 'the assigned location';
   if (o.state === 'travelling') return `On the way to ${where}`;
   if (o.state === 'executing') return `Working at ${where}`;
-  if (o.state === 'waiting') return `Waiting at ${where}`;
+  if (o.state === 'waiting') return o.businessHold ? o.businessHold.label : `Waiting at ${where}`;
   return '';
 }
 

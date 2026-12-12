@@ -688,6 +688,8 @@ export interface Order {
   waitReleased?: boolean;
   /** Resume the same phase and remaining work after a live pause. */
   waitResumeState?: 'travelling' | 'executing';
+  /** Holding (state `waiting`) until proprietors open: the crew waits at base, never fails. */
+  businessHold?: { untilMinute: number; label: string };
   /** Queued until the complete party or required vehicle is available; persisted to avoid repeat alerts. */
   dispatchWaitReason?: string;
   /** Last reported active party size, so casualties/interruption report once. */

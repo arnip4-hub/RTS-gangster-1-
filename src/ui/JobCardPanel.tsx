@@ -471,6 +471,12 @@ export function JobCardPanel() {
 
           {dispatchIssue && <p className="tiny" role="status">{dispatchIssue}</p>}
 
+          {jc.type === 'extort' && (jc.blockIds.length >= 2 || targetCount >= 6) && (
+            <p className="tiny muted" role="note" data-testid="extort-pacing-tip">
+              Tip: Large extortion sweeps take multiple days of open shop hours. Taking 1 block (or a few shops) at a time finishes faster and leaves your crew free to Intimidate or Smash Up refusers.
+            </p>
+          )}
+
           {team && (
             <div>
               <Kicker style={{ marginBottom: 6 }}>Send somebody in particular?</Kicker>

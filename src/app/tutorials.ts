@@ -62,10 +62,10 @@ export const TUTORIALS: Tutorial[] = [
     options: { ...QUIET, seed: 101 },
     steps: [
       { text: 'Open the Lieutenants page and look at your crew', hint: 'Press Book [O] or F1 to open the Organizer on the Lieutenants page. The dial beside the lieutenant fills as you give him work.', done: (w) => !!w.tutorialActions?.lieutenantsViewed },
-      { text: 'Give the crew an Extort order on a nearby block', hint: 'Minor Crimes → Extort, then click a block on the plan. Shift-click takes a single site.', done: (w, g) => hasOrder(w, g, ['extort']) },
+      { text: 'Give the crew an Extort order on a nearby block', hint: 'Minor Crimes → Extort, then click a single block (or Shift-click a few shops). Work in bite-sized areas rather than sweeping a huge district at once: crews can only shake down proprietors during open business hours, and smaller batches leave you time and muscle to deal with refusers.', done: (w, g) => hasOrder(w, g, ['extort']) },
       { text: 'Return to the streets and watch your crew set out', hint: 'Click Back to the City or press Esc / [O] to watch the live street view. Speed the clock with > and slow it with <.', done: (w, g) => hasOrder(w, g, ['extort']) && (w.phase === 'week' || w.week > 1) },
-      { text: 'Carry out the Extort order on the streets', hint: 'Watch your crew visit the target businesses in real time (use > to speed the clock). Once the order finishes, open Book [O] to check the report.', done: (w, g) => hasExecutedExtort(w, g) || protectedBuildings(w, g).length > startingProtectedCount(w) || w.week > 1 },
-      { text: 'Read the results on the Reports panel', hint: 'Open Book [O] → Lieutenants → Reports. Refusers can be intimidated back into line.', done: (w) => !!w.tutorialActions?.reportsViewed },
+      { text: 'Carry out the Extort order on the streets', hint: 'Watch your crew visit open businesses in real time (use > to speed the clock; if night falls after closing time, they wait until morning opening). Once the route finishes, open Book [O] to check the report.', done: (w, g) => hasExecutedExtort(w, g) || protectedBuildings(w, g).length > startingProtectedCount(w) || w.week > 1 },
+      { text: 'Read the results on the Reports panel', hint: 'Open Book [O] → Lieutenants → Reports. Pacing one block at a time lets you answer refusers right away — send Intimidate (even to their home at night) or Smash Up / Torch after hours before expanding to the next block.', done: (w) => !!w.tutorialActions?.reportsViewed },
     ],
   },
   {

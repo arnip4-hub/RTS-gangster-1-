@@ -77,7 +77,7 @@ function currentOrder(p:Person,w:WorldState) {
   if (p.tramTrip?.phase === 'waiting') return 'Waiting for tram';
   if(p.streetOrder)return p.streetOrder.type==='hideOut'&&p.buildingId!=null?'Laying low':p.streetOrder.type==='enterBuilding'&&p.buildingId!=null?'Inside building':({goTo:'Go to',enterBuilding:'Entering building',hideOut:'Going to ground',guard:'Guard',patrol:'Patrol',kill:'Kill',assault:'Assault',tail:'Tail',boardVehicle:'Boarding car',pickUp:'Picking up'} as const)[p.streetOrder.type];
   const order=p.orderId==null?null:w.orders[p.orderId];
-  return order?.state==='waiting'?'Waiting':cargoActivity(w,p)??(order?ORDERS[order.type].name:restingStatus(w,p));
+  return order?.state==='waiting'?(order.businessHold?order.businessHold.label:'Waiting'):cargoActivity(w,p)??(order?ORDERS[order.type].name:restingStatus(w,p));
 }
 const ALERT_LABELS: Record<LiveAlertKind, string> = {
   gunfight: 'Gunfight',

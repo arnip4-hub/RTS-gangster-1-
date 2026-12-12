@@ -40,6 +40,14 @@ import { divertHijackedDelivery } from '../goodsDelivery';
 import { goodsRoom, isStorageSite } from '../goodsStorage';
 import { clearDestination, setDestination, stepPerson } from '../movement';
 import { buildingMapIntel, isConcealedFromGang, personMapPosition } from '../mapIntel';
+import {
+  OPENING_DEPARTURE_LEAD,
+  PROPRIETOR_ORDERS,
+  isBusinessOpen,
+  isBusinessOpenSoon,
+  minutesUntilBusinessOpens,
+  nextOpeningLabel,
+} from '../businessHours';
 import { ensureOwnerRelative, kidnappableBy } from '../officialFamilies';
 import { crewOrderSkill } from '../orderSkills';
 import { crewDriveBySeatCapacity, crewHasFirearm, orderStaffing } from '../orderStaffing';
@@ -279,7 +287,112 @@ function targetPos(w: WorldState, order: Order): Vec2 | null {
   if (bId == null) return null;
   const b = w.buildings[bId];
   if (!b) return null;
-  return buildingDoor(w, b);
+  return buildingDoor(w, visitSite(w, order, b));
+}
+
+/**
+ * Where the crew physically goes for this stop. After hours an `intimidate` visit is a late-night knock
+ * on the proprietor's own door when he is home indoors; everything else deals with the premises itself.
+ */
+function visitSite(w: WorldState, order: Order, b: Building): Building {
+  if (order.type !== 'intimidate' || isBusinessOpen(w, b)) return b;
+  const owner = b.ownerPersonId != null ? w.people[b.ownerPersonId] : null;
+  if (!owner || owner.status !== 'active' || owner.homeBuildingId == null || owner.buildingId !== owner.homeBuildingId) return b;
+  const home = w.buildings[owner.homeBuildingId];
+  return home && home.state !== 'destroyed' && home.id !== b.id ? home : b;
+}
+
+function isProprietorOrder(order: Order): boolean {
+  return PROPRIETOR_ORDERS.has(order.type) && !order.hunting && !order.exportDelivery && !order.raidDelivery &&
+    !order.kidnapDelivery && !order.waitReleased;
+}
+
+/**
+ * Proprietor-facing orders deal with the owner at the counter: pick the next stop that is open (or opens
+ * within the departure lead), pulling it to the cursor. `ok` is false when every remaining stop is closed.
+ */
+function selectOpenStop(w: WorldState, order: Order): { ok: boolean; swapped: boolean } {
+  const ids = order.targetBuildingIds;
+  for (let j = order.cursor; j < ids.length; j++) {
+    const b = w.buildings[ids[j]];
+    // A vanished, destroyed or already-shut site resolves through its normal "closed" message.
+    if (!b || b.state !== 'trading' || isBusinessOpenSoon(w, b)) {
+      if (j === order.cursor) return { ok: true, swapped: false };
+      [ids[order.cursor], ids[j]] = [ids[j], ids[order.cursor]];
+      return { ok: true, swapped: true };
+    }
+  }
+  return { ok: ids.length <= order.cursor, swapped: false };
+}
+
+/** Park the order in `waiting` until the first remaining proprietor is about to open. Never a failure. */
+function startBusinessHold(w: WorldState, order: Order): void {
+  let wait = Infinity;
+  let first: Building | null = null;
+  for (let j = order.cursor; j < order.targetBuildingIds.length; j++) {
+    const b = w.buildings[order.targetBuildingIds[j]];
+    if (!b) continue;
+    const m = minutesUntilBusinessOpens(w, b);
+    if (m < wait) { wait = m; first = b; }
+  }
+  const label = first ? `Waiting for business hours (opens ${nextOpeningLabel(w, first)})` : 'Waiting for business hours';
+  const wasHolding = !!order.businessHold;
+  order.businessHold = {
+    untilMinute: campaignMinute(w) + Math.max(0, (Number.isFinite(wait) ? wait : 0) - OPENING_DEPARTURE_LEAD),
+    label,
+  };
+  order.state = 'waiting';
+  if (!wasHolding) reportToGang(w, order.gangId, 'waiting', `${ORDERS[order.type].name}: ${label.toLowerCase()}.`);
+}
+
+/** Crew comes out of base and the order goes back on the road (also used when the player forces Continue). */
+function releaseBusinessHold(w: WorldState, order: Order, actors: Person[]): void {
+  const team = w.teams[order.teamId];
+  for (const a of actors) {
+    if (a.buildingId != null) {
+      const inside = w.buildings[a.buildingId];
+      if (inside) a.pos = buildingDoor(w, inside);
+      a.buildingId = null;
+    }
+    clearDestination(a);
+  }
+  delete order.businessHold;
+  order.state = 'travelling';
+  selectOpenStop(w, order);
+  const tp = targetPos(w, order);
+  if (tp && team) allocateTransport(w, team, actors, tp, order.id, order.type);
+}
+
+/**
+ * Overnight hold: the crew returns to base and waits inside; released in time to reach the door as it
+ * opens. Returns true once released (the order is travelling again), false while still holding.
+ */
+function tickBusinessHold(w: WorldState, order: Order, actors: Person[], minutes: number): boolean {
+  const hold = order.businessHold;
+  if (!hold) return true;
+  const remaining = order.targetBuildingIds.length > order.cursor;
+  if (campaignMinute(w) >= hold.untilMinute || !remaining) {
+    releaseBusinessHold(w, order, actors);
+    return true;
+  }
+  const office = nearestOffice(w, order.gangId, actors[0].pos);
+  for (const a of actors) {
+    if (a.buildingId != null || !office) { if (!office) clearDestination(a); continue; }
+    const door = buildingDoor(w, office);
+    const reach = a.inVehicle ? 14 : 4;
+    if (dist(a.pos, door) > reach) {
+      if (!a.dest && !a.tramTrip) setDestination(w, a, door);
+      stepPerson(a, minutes, trafficContext(w));
+      if (a.tramTrip) { arriveAtTramPlatformIfClose(w, a); continue; }
+    }
+    if (dist(a.pos, door) <= reach) {
+      if (a.vehicleKey) dismount(w, a);
+      clearDestination(a);
+      a.inVehicle = false;
+      a.pos = { ...door };
+    }
+  }
+  return false;
 }
 
 const HUNT_SIGHT = 30;
@@ -384,6 +497,8 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
 
   orderExtortionStops(w, order);
 
+  delete order.businessHold;
+  const holding = isProprietorOrder(order) && !selectOpenStop(w, order).ok;
   const tp = targetPos(w, order);
   for (const p of chosen) {
     if (atWeekStart && tp) {
@@ -392,6 +507,11 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
         p.pos = buildingDoor(w, office);
       }
     }
+  }
+  if (holding) {
+    // Every proprietor is shut: the crew waits at base (state `waiting`), never fails because it is night.
+    startBusinessHold(w, order);
+    return true;
   }
   if (tp) allocateTransport(w, team, chosen, tp, order.id, order.type);
   return true;
@@ -685,6 +805,23 @@ export function keepContactDistance(actors: readonly Person[], target: Person): 
 function blastAtVictim(w: WorldState, gangId: ID, victim: Person, damage: number): void {
   const blockId = blockAtPos(w, victim.pos);
   if (blockId != null) blastFear(w, gangId, { blockId, ownerPersonId: victim.id }, damage);
+}
+
+/**
+ * Why an order that achieved nothing is reported as failed. An extortion where every visited proprietor
+ * said no is spelled out as a refusal (the crew DID reach the owner), never as a vague "nothing came of it".
+ */
+function orderFailureReason(w: WorldState, order: Order): string {
+  const refusals = order.refusals ?? [];
+  if (order.type === 'extort' && refusals.length > 0 && order.completedTargets === 0) {
+    if (refusals.length === 1) {
+      const site = w.buildings[refusals[0].buildingId];
+      const shop = site ? placeName(w, site) : 'The proprietor';
+      return `${shop} refused protection — send Intimidate, Smash Up, or Torch after closing`;
+    }
+    return `All ${refusals.length} proprietors refused protection (use Intimidate, Smash Up, or Torch after closing)`;
+  }
+  return order.lastMiss ?? 'Nothing came of it.';
 }
 
 function resolveTarget(
@@ -2177,6 +2314,13 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         }
       }
 
+      if (order.businessHold && order.state !== 'waiting') {
+        // The player forced Continue (crew leaves base now); any other state change just ends the hold.
+        if (order.waitReleased && order.state === 'travelling') releaseBusinessHold(w, order, actors);
+        else delete order.businessHold;
+      }
+      if (order.businessHold && !tickBusinessHold(w, order, actors, minutes)) continue;
+
       if (order.state === 'waiting') {
         for (const a of actors) a.dest = null;
         continue;
@@ -2196,6 +2340,14 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
       }
 
       if (order.state === 'travelling') {
+        if (isProprietorOrder(order)) {
+          const stop = selectOpenStop(w, order);
+          if (!stop.ok) { startBusinessHold(w, order); continue; }
+          if (stop.swapped) {
+            const nextTp = targetPos(w, order);
+            if (nextTp) reboardOrRouteActors(w, actors, nextTp);
+          }
+        }
         const isPersonDriveBy = order.type === 'driveBy' && order.targetPersonId != null;
         const quarry =
           (order.type === 'kill' || isPersonDriveBy) && order.targetPersonId != null
@@ -2446,6 +2598,15 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
               continue;
             }
           }
+        if (isProprietorOrder(order)) {
+          // At the door but the proprietor is not in: wait for him to unlock if that is imminent,
+          // otherwise (closing time passed mid-journey) go back to base and hold until morning.
+          const doorSite = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
+          if (doorSite && doorSite.state === 'trading' && !isBusinessOpen(w, doorSite)) {
+            if (minutesUntilBusinessOpens(w, doorSite) > OPENING_DEPARTURE_LEAD) startBusinessHold(w, order);
+            continue;
+          }
+        }
           if (!def.wholeWeek) for (const a of actors) if (!a.inVehicle && a.dest) clearDestination(a);
           if (!(def.target === 'person' && order.workLeft > 0)) order.workLeft = workForTarget(w, order, actors, loadout);
           if (order.opts.wait && !order.waitReleased) {
@@ -2557,7 +2718,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             }
           }
           if (order.state === 'executing') {
-            finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
+            finishOrder(w, order, order.completedTargets > 0 ? null : orderFailureReason(w, order));
           }
           freedSomething = true;
           continue;
@@ -2736,7 +2897,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
                 }
               }
             } else {
-              finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
+              finishOrder(w, order, order.completedTargets > 0 ? null : orderFailureReason(w, order));
               freedSomething = true;
             }
           } else {

@@ -1,4 +1,5 @@
-import { BLOCK_SIZE, CELL, DRIVE_MIN_DISTANCE } from '../constants';
+import { BLOCK_SIZE, CELL, DRIVE_MIN_DISTANCE, WALK_SPEED, movementScale } from '../constants';
+import { minutesUntilBusinessOpens } from '../businessHours';
 import { FULL_DAY_MINUTES, campaignMinute, hourOfDay } from '../calendar';
 import { isWeekend, policeOnDuty } from '../duty';
 import { addMessage } from '../events';
@@ -832,9 +833,17 @@ function officialRoutine(
  * and leisure schedule. The workplace search is cached and rechecked on sale. */
 function ownerRoutine(w: WorldState, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>, t: AmbientTime): void {
   const work = ownerWorkplace(w, p, t.now);
-  if (!t.weekend && t.hour >= 8 && t.hour < 18 && work?.state === 'trading') {
-    commuteToWork(w, p, work, minutes, traffic);
-    return;
+  if (work?.state === 'trading') {
+    // On site while the doors are open; leave home early enough to unlock ~15 minutes before opening.
+    const untilOpen = minutesUntilBusinessOpens(w, work, w.minute);
+    const home = homeFor(w, p);
+    const walkMinutes = home && home.id !== work.id
+      ? dist(w.lots[home.lotId].center, w.lots[work.lotId].center) / Math.max(0.5, WALK_SPEED * movementScale())
+      : 0;
+    if (untilOpen <= 15 + Math.ceil(walkMinutes)) {
+      commuteToWork(w, p, work, minutes, traffic);
+      return;
+    }
   }
   homeAtNight(w, p, true, minutes, traffic, t);
 }

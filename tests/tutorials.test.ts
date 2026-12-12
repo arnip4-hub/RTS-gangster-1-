@@ -142,3 +142,13 @@ describe('War tutorial action tracking', () => {
     expect(exploreDone(restored.world, restored.playerGang.id)).toBe(false);
   });
 });
+
+describe('Organizer lesson pacing guidance', () => {
+  it('keeps 5 steps and teaches pacing, business hours and refusers', () => {
+    const lesson = TUTORIALS.find((l) => l.id === 1)!;
+    expect(lesson.steps).toHaveLength(5);
+    expect(lesson.steps[1].hint).toMatch(/bite-sized.*business hours.*refusers/);
+    expect(lesson.steps[3].hint).toMatch(/open businesses.*opening/);
+    expect(lesson.steps[4].hint).toMatch(/one block at a time.*Intimidate.*Smash Up/);
+  });
+});

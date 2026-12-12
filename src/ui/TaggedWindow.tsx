@@ -316,7 +316,7 @@ export function TaggedWindow({id}: {id: number}) {
     person.streetOrder?.type === 'tail' ? 'Watching' : 'Attacking' : null;
   const orderName = person.streetOrder
     ? ({ goTo: 'Go to', enterBuilding: person.buildingId != null ? 'Inside building' : 'Entering building', hideOut: person.buildingId != null ? 'Laying low' : 'Going to ground', boardVehicle: 'Boarding car', pickUp: 'Picking up ally', guard: 'Guard', patrol: 'Patrol', kill: 'Kill', assault: 'Assault', tail: 'Tail' }[person.streetOrder.type] ?? person.streetOrder.type)
-    : cargoActivity(w,person) ?? (order ? ORDERS[order.type].name : staff ? SPECIALIST_JOB_NAMES[staff.type] : restingStatus(w, person));
+    : cargoActivity(w,person) ?? (order ? (order.state === 'waiting' && order.businessHold ? order.businessHold.label : ORDERS[order.type].name) : staff ? SPECIALIST_JOB_NAMES[staff.type] : restingStatus(w, person));
   const cargo=person.vehicleKey?w.vehicleFleet?.[person.vehicleKey]?.cargo:undefined;
   const ownCar = person.vehicleKey ? w.vehicleFleet?.[person.vehicleKey] : undefined;
   const ownCarHasFreeSeat =

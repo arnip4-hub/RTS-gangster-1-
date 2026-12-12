@@ -439,6 +439,9 @@ export function setWaiting(w: WorldState, orderId: ID, waiting: boolean): ApiRes
       clearDestination(person);
     }
   } else if (order.state === 'waiting') {
+    // A player-forced Continue overrides an overnight business hold: the crew goes out regardless.
+    // (the tick then brings them out of base and back on the road).
+    if (order.businessHold) { order.waitReleased = true; order.state = 'travelling'; return ok(); }
     order.waitReleased = true;
     order.state = order.waitResumeState ?? 'travelling';
     delete order.waitResumeState;
