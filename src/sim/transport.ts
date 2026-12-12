@@ -401,6 +401,108 @@ export function stepOut(w:WorldState,p:Person,toward:Vec2):void {
 }
 /** Minutes a man who steps out for a job at the kerb stays out (a throw, a blow). */
 export const STEP_OUT_MINUTES = 3;
+
+/**
+ * Step out beside a parked car and stride directly across/along the street's
+ * sidewalk up to `door` for an indoor premises job (Raid, Smash Up, Extort, etc.),
+ * keeping the vehicle reserved (`v.boarding = true`) for the getaway or next stop.
+ */
+export function stepOutToDoor(w: WorldState, p: Person, door: Vec2): void {
+  const v = vehicleOf(w, p);
+  if (!v || !p.inVehicle) return;
+  const kerbPav = onRoad(w, v.pos) ? pavementBeside(w, v.pos) : { ...v.pos };
+  const idx = Math.max(0, v.occupantIds.indexOf(p.id));
+  const spread = v.occupantIds.length > 1 ? (idx - (v.occupantIds.length - 1) * 0.5) * 0.65 : 0;
+  const nx = kerbPav.x - v.pos.x;
+  const ny = kerbPav.y - v.pos.y;
+  const nl = Math.hypot(nx, ny);
+  const horizontalRoad = Math.abs(ny) >= Math.abs(nx);
+  const tx = nl > 1e-4 ? -ny / nl : 1;
+  const ty = nl > 1e-4 ? nx / nl : 0;
+  p.inVehicle = false;
+  p.pos = { x: kerbPav.x + tx * spread, y: kerbPav.y + ty * spread };
+  clearDestination(p);
+  v.boarding = true;
+  v.destination = null;
+  delete v.boardAfter;
+  if (dist(p.pos, door) <= 2.5) {
+    p.pos = { ...door };
+    return;
+  }
+  const sameCorridor = horizontalRoad
+    ? Math.abs(door.y - v.pos.y) <= 16 && Math.abs(door.x - v.pos.x) <= 42
+    : Math.abs(door.x - v.pos.x) <= 16 && Math.abs(door.y - v.pos.y) <= 42;
+  if (sameCorridor) {
+    const alignOnDoorSidewalk = horizontalRoad
+      ? { x: p.pos.x, y: door.y }
+      : { x: door.x, y: p.pos.y };
+    p.dest = { ...door };
+    p.halted = false;
+    p.path =
+      dist(p.pos, alignOnDoorSidewalk) > 0.5 && dist(alignOnDoorSidewalk, door) > 0.5
+        ? [alignOnDoorSidewalk, { ...door }]
+        : [{ ...door }];
+  } else {
+    setDestination(w, p, door);
+  }
+}
+
+/**
+ * Walk a crew member back from a building door along the sidewalk to a waiting
+ * parked vehicle `v` without detouring around street corners.
+ */
+export function walkToParkedVehicle(w: WorldState, p: Person, v: FleetVehicle): void {
+  if (dist(p.pos, v.pos) <= 8) {
+    p.pos = { ...v.pos };
+    clearDestination(p);
+    return;
+  }
+  const kerb = onRoad(w, v.pos) ? pavementBeside(w, v.pos) : v.pos;
+  const horizontalRoad = Math.abs(kerb.y - v.pos.y) >= Math.abs(kerb.x - v.pos.x);
+  const sameCorridor = horizontalRoad
+    ? Math.abs(p.pos.y - v.pos.y) <= 16 && Math.abs(p.pos.x - v.pos.x) <= 42
+    : Math.abs(p.pos.x - v.pos.x) <= 16 && Math.abs(p.pos.y - v.pos.y) <= 42;
+  if (sameCorridor) {
+    const alignByCar = horizontalRoad
+      ? { x: v.pos.x, y: p.pos.y }
+      : { x: p.pos.x, y: v.pos.y };
+    p.dest = { x: v.pos.x, y: v.pos.y };
+    p.halted = false;
+    p.path =
+      dist(p.pos, alignByCar) > 0.5
+        ? [alignByCar, { x: v.pos.x, y: v.pos.y }]
+        : [{ x: v.pos.x, y: v.pos.y }];
+    return;
+  }
+  setDestination(w, p, kerb);
+  if (!p.tramTrip) {
+    p.dest = { x: v.pos.x, y: v.pos.y };
+    p.path.push({ x: v.pos.x, y: v.pos.y });
+  }
+}
+
+/**
+ * Route actors to `to`, first walking back to and re-boarding any waiting
+ * reserved vehicle (`v.boarding`) they stepped out of for an indoor job.
+ */
+export function reboardOrRouteActors(w: WorldState, actors: Person[], to: Vec2): void {
+  const waitingVehicles = new Set<FleetVehicle>();
+  for (const a of actors) {
+    const v = vehicleOf(w, a);
+    if (v && !a.inVehicle && v.boarding) {
+      delete v.boardAfter;
+      v.returning = false;
+      v.destination = { ...to };
+      walkToParkedVehicle(w, a, v);
+      waitingVehicles.add(v);
+    } else {
+      setDestination(w, a, to);
+    }
+  }
+  for (const v of waitingVehicles) {
+    tryBoard(w, v);
+  }
+}
 export function sendHome(w:WorldState,p:Person):void {
   if(p.status!=='active'||p.gangId==null)return;
   const destination=base(w,p.gangId,p.pos),v=vehicleOf(w,p);
@@ -411,8 +513,7 @@ export function sendHome(w:WorldState,p:Person):void {
     v.returning=true;
     if(!v.cargo)v.orderId=null;
     v.destination=parkingSpot(w,destination,parkedSpots(w,p.vehicleKey!));
-    if(dist(p.pos,v.pos)<=8){p.pos={...v.pos};clearDestination(p);}
-    else setDestination(w,p,v.pos);
+    walkToParkedVehicle(w,p,v);
     tryBoard(w,v);
     return;
   }
@@ -568,12 +669,18 @@ const STRANDED_DISTANCE=25;
 /** How long a car left out stands before somebody fetches it, in minutes. */
 const STRANDED_MINUTES=60;
 function stranded(w:WorldState,v:FleetVehicle):boolean{return dist(v.pos,base(w,v.gangId,v.pos))>STRANDED_DISTANCE;}
+function hasAccompanyingVehicle(w: WorldState, p: Person): boolean {
+  if (!p.vehicleKey) return false;
+  if (p.inVehicle) return true;
+  const v = w.vehicleFleet?.[p.vehicleKey];
+  return !!v && v.boarding && v.occupantIds.includes(p.id);
+}
 export function orderVehicles(w:WorldState,people:Person[]):FleetVehicle[]{
-  const keys=new Set(people.filter(p=>p.inVehicle).map(p=>p.vehicleKey).filter((k):k is string=>!!k));
+  const keys=new Set(people.filter(p=>hasAccompanyingVehicle(w,p)).map(p=>p.vehicleKey).filter((k):k is string=>!!k));
   return [...keys].map(k=>w.vehicleFleet?.[k]).filter((v):v is FleetVehicle=>!!v);
 }
 export function cargoCapacity(w:WorldState,people:Person[]):number {
-  return orderVehicles(w,people).reduce((n,v)=>n+VEHICLES[v.kind].cargo,0)+people.filter(p=>!p.inVehicle).length*FOOT_CARGO;
+  return orderVehicles(w,people).reduce((n,v)=>n+VEHICLES[v.kind].cargo,0)+people.filter(p=>!hasAccompanyingVehicle(w,p)).length*FOOT_CARGO;
 }
 /** Can only dispose of a car which has actually returned and is unreserved. */
 export function removeFleetVehicle(w:WorldState,owner:Team|Gang,kind:VehicleId):boolean {

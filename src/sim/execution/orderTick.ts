@@ -9,7 +9,7 @@ import {
   recordTruckHijacked,
 } from '../ai/memory';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
-import { validAmbushTarget } from '../ambush';
+import { INDOOR_ORDERS, validAmbushTarget } from '../ambush';
 import {
   BLAST_DAMAGE,
   blastFear,
@@ -62,11 +62,14 @@ import {
   availableVehicle,
   dismount,
   orderVehicles,
+  reboardOrRouteActors,
   reconcileTransport,
   resetWeekTransport,
   sendHome,
   stepOut,
+  stepOutToDoor,
   transportPlan,
+  walkToParkedVehicle,
 } from '../transport';
 import type { Building, Gang, ID, Order, OrderType, Person, Skills, Team, Vec2, WorldState } from '../types';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
@@ -1267,17 +1270,21 @@ function resolveTarget(
         }
         const captive = knownCaptive;
         if (captive) {
+          const rescueMsg = `Rescued ${captive.name} from ${placeName(w, building)}.`;
           freeCaptive(w, captive, `${captive.name} was rescued from ${placeName(w, building)}.`);
-          say(`Rescued ${captive.name} from ${placeName(w, building)}.`);
+          say(rescueMsg);
+          reportToGang(w, gang.id, 'waiting', rescueMsg, here, captive.id, undefined, building.id);
           order.completedTargets++; order.targetPaid = true;
           break;
         }
         const haul = Math.round(((t?.profit ?? 200) * 1.6 + blk.landValue * 12) * rng.range(0.6, 1.5));
         receiveOrderCash(w, gang, order, 'other', haul);
-        say(`Raided ${placeName(w, building)} for $${haul.toLocaleString('en-US')}.`);
+        const haulMsg = `Raided ${placeName(w, building)} for $${haul.toLocaleString('en-US')}.`;
+        say(haulMsg);
         order.completedTargets++;
         order.targetPaid = true;
 
+        let loadedGoodsMsg: string | null = null;
         if (orderVehicles(w, actors).some(v => v.kind === 'truck') && t?.stores?.length) {
           const kind = rng.pick(t.stores);
           const desired = rng.int(10, 40);
@@ -1286,14 +1293,25 @@ function resolveTarget(
             orderVehicles(w, actors).filter(v => v.kind === 'truck' && !v.cargo).length * VEHICLES.truck.cargo);
           const goods = { ...emptyGoods(), [kind]: amount };
           const store = cargoWarehouse(w, gang.id, lead.pos, goods);
-          if (store) {
+          if (store && amount > 0) {
             loadCargo(w, order, actors, building, goods, 'raid');
             if (tracked) building.stock[kind] -= amount;
             order.raidDelivery = { warehouseId: store.id }; order.state = 'travelling';
-            for (const a of actors) setDestination(w, a, buildingDoor(w, store));
-            say(`Loaded ${amount} cases of ${kind}; delivering to ${placeName(w, store)}.`);
+            reboardOrRouteActors(w, actors, buildingDoor(w, store));
+            loadedGoodsMsg = `Loaded ${amount} cases of ${kind}; delivering to ${placeName(w, store)}.`;
+            say(loadedGoodsMsg);
           }
         }
+        reportToGang(
+          w,
+          gang.id,
+          'waiting',
+          loadedGoodsMsg ? `${haulMsg} ${loadedGoodsMsg}` : haulMsg,
+          here,
+          lead.id,
+          undefined,
+          building.id,
+        );
         if (rng.chance(0.4) && !building.guardIds.includes(-1)) {
           building.guardIds.push(-1);
         }
@@ -2094,7 +2112,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         finishOrder(w, order, 'The export truck is no longer with the couriers.'); freedSomething = true; continue;
       }
       if (order.raidDelivery && order.state !== 'waiting') {
-        for (const v of cargoVehicles(w, order.id)) if (!v.occupantIds.some(id => order.assignedIds.includes(id) && w.people[id]?.status === 'active' && w.people[id].inVehicle)) {
+        for (const v of cargoVehicles(w, order.id)) if (!v.occupantIds.some(id => order.assignedIds.includes(id) && w.people[id]?.status === 'active' && (w.people[id].inVehicle || v.boarding))) {
           v.cargo!.purpose = 'return'; v.cargo!.orderId = null; v.orderId = null;
         }
         const loads = cargoVehicles(w, order.id), goods = emptyGoods();
@@ -2105,7 +2123,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         if (warehouse.id !== order.raidDelivery.warehouseId) {
           order.raidDelivery.warehouseId = warehouse.id;
           order.state = 'travelling';
-          for (const a of actors) setDestination(w, a, buildingDoor(w, warehouse));
+          reboardOrRouteActors(w, actors, buildingDoor(w, warehouse));
         }
       }
 
@@ -2249,7 +2267,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             (isPersonDriveBy || actors.some(a => dist(a.pos, tp) > DRIVE_MIN_DISTANCE)) && transportPlan(w, orderTeam, actors, order.type).cars.length)
           allocateTransport(w, orderTeam, actors, tp, order.id, order.type);
         let arrived = 0;
-        const reachDist = isPersonDriveBy ? 18 : def.target === 'person' ? 16 : 26;
+        const reachDist = isPersonDriveBy ? 18 : def.target === 'person' ? 16 : 36;
         const steppingActors = [...actors].sort(
           (a, b) =>
             Number(w.vehicleFleet?.[b.vehicleKey ?? '']?.driverId === b.id) -
@@ -2263,7 +2281,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           else if (!boarding && def.target === 'person' && (!a.dest || !asked || dist(asked, tp) > 12)) replanPursuit(w, a, tp);
           else if (!boarding && !a.dest && !a.tramTrip && dist(a.pos, tp) > (a.inVehicle ? reachDist : 6)) setDestination(w, a, tp);
           else if (boarding && !a.inVehicle && !a.dest && car) {
-            if (dist(a.pos, car.pos) > 3) setDestination(w, a, car.pos);
+            if (dist(a.pos, car.pos) > 3) walkToParkedVehicle(w, a, car);
             else afterTransportStep(w, a, true);
           }
           const stepped = stepPerson(a, minutes, trafficContext(w));
@@ -2390,6 +2408,10 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
               const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
               const toward = site ? w.lots[site.lotId].center : tp;
               for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
+            } else if (INDOOR_ORDERS.has(order.type) && !order.raidDelivery) {
+              const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
+              const door = site ? buildingDoor(w, site) : tp;
+              for (const a of actors) if (a.inVehicle) stepOutToDoor(w, a, door);
             }
             if (order.type === 'raid') {
               const raidSite = w.buildings[order.targetBuildingIds[order.cursor]];
@@ -2430,10 +2452,32 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           tickStandingOrder(w, rng, order, actors, minutes, loadout);
           continue;
         }
+        let workingActors = actors.length;
         if (order.type === 'torch' || order.type === 'bomb') {
           const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
           const toward = site ? w.lots[site.lotId].center : actors[0].pos;
           for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
+        } else if (INDOOR_ORDERS.has(order.type) && !order.raidDelivery) {
+          const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
+          if (site && site.state !== 'destroyed') {
+            const door = buildingDoor(w, site);
+            workingActors = 0;
+            for (const a of actors) {
+              if (a.inVehicle) stepOutToDoor(w, a, door);
+              if (dist(a.pos, door) > 2.5) {
+                if (!a.dest && !a.tramTrip) setDestination(w, a, door);
+                stepPerson(a, minutes, trafficContext(w));
+                if (a.tramTrip) arriveAtTramPlatformIfClose(w, a);
+              }
+              if (dist(a.pos, door) <= 2.5) {
+                a.pos = { ...door };
+                if (a.dest) clearDestination(a);
+              }
+              if (!a.inVehicle && dist(a.pos, door) <= 6.5) {
+                workingActors++;
+              }
+            }
+          }
         }
         if (order.type === 'driveBy' && order.targetPersonId != null) {
           const victim = w.people[order.targetPersonId];
@@ -2456,8 +2500,8 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             continue;
           }
         }
-        order.workLeft -= actors.length * minutes;
-        if (order.workLeft <= 0) {
+        order.workLeft -= workingActors * minutes;
+        if (workingActors > 0 && order.workLeft <= 0) {
           const missed = resolveTarget(w, rng, team, order, actors, loadout);
           const resolvedState = order.state as Order['state'];
           if (resolvedState === 'travelling') continue;
@@ -2469,7 +2513,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           if (more && order.state === 'executing') {
             order.state = 'travelling';
             const tp = targetPos(w, order);
-            for (const a of actors) if (tp) setDestination(w, a, tp);
+            if (tp) reboardOrRouteActors(w, actors, tp);
           } else if (order.state === 'executing') {
             finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
             freedSomething = true;

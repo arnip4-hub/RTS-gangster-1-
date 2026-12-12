@@ -5,7 +5,10 @@ import { atOffice } from './transport';
 import type { Order, OrderType, Person, Vec2, WorldState } from './types';
 import { buildingDoor } from './world';
 
-const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set([
+export const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set([
+  'raid',
+  'smashUp',
+  'explore',
   'extort',
   'collectProtection',
   'adjustProtection',
@@ -20,7 +23,7 @@ const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set([
 function workingInsideOrder(w: WorldState, p: Person): boolean {
   if (p.orderId == null || p.inVehicle) return false;
   const order = w.orders[p.orderId];
-  if (!order || order.state !== 'executing' || !INDOOR_ORDERS.has(order.type)) return false;
+  if (!order || order.state !== 'executing' || order.raidDelivery || !INDOOR_ORDERS.has(order.type)) return false;
   const b = w.buildings[order.targetBuildingIds[order.cursor]];
   if (!b || b.state === 'destroyed') return false;
   const door = buildingDoor(w, b);

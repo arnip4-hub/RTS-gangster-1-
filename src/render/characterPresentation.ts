@@ -1,4 +1,5 @@
-import type { OrderType, Person, PersonRole, WorldState } from '../sim/types';
+import { INDOOR_ORDERS } from '../sim/ambush';
+import type { Person, PersonRole, WorldState } from '../sim/types';
 import { buildingDoor } from '../sim/world';
 import type { ActorStyle } from './actors';
 import { serviceWeapon } from '../sim/weapons';
@@ -26,20 +27,16 @@ export function characterStyle(person: Pick<Person,'female'|'role'|'gangId'|'id'
   return person.id%3===0?'fedora':'worker';
 }
 
-/** Jobs done across a counter or an office desk: the crew goes in to do them. */
-const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set(['extort', 'collectProtection', 'adjustProtection', 'intimidate',
-  'buyPremises', 'setUpBusiness', 'runBusiness', 'donate', 'recruit']);
-
 /**
  * A hood at work on an indoor job is inside the premises, as in the original:
  * he goes in at the door, is off the street while the job takes, and comes
- * back out at the door when it resolves. (A crew a car left further along
- * the kerb is still on the street.)
+ * back out at the door when it resolves. (A crew still walking from a car
+ * parked further along the kerb stays visible on the sidewalk until reaching the door.)
  */
 export function workingInside(world: WorldState, person: Person): boolean {
   if (person.orderId == null || person.inVehicle) return false;
   const order = world.orders[person.orderId];
-  if (!order || order.state !== 'executing' || !INDOOR_ORDERS.has(order.type)) return false;
+  if (!order || order.state !== 'executing' || order.raidDelivery || !INDOOR_ORDERS.has(order.type)) return false;
   const b = world.buildings[order.targetBuildingIds[order.cursor]];
   if (!b || b.state === 'destroyed') return false;
   const door = buildingDoor(world, b);

@@ -29,9 +29,9 @@ function report(w:WorldState,v:FleetVehicle,message:string):void {
 export function cargoVehicles(w:WorldState,orderId:ID):FleetVehicle[] {
   return Object.values(w.vehicleFleet??{}).filter(v=>v.cargo?.orderId===orderId);
 }
-/** Split a load among the trucks which physically accompanied these hoods. */
+/** Split a load among the trucks which physically accompanied these hoods (seated or waiting outside at the kerb). */
 export function loadCargo(w:WorldState,order:Order,actors:Person[],source:Building,goods:Record<GoodsKind,number>,purpose:'export'|'raid'):string[] {
-  const keys=[...new Set(actors.filter(p=>p.inVehicle).map(p=>p.vehicleKey).filter((k):k is string=>!!k))];
+  const keys=[...new Set(actors.filter(p=>p.inVehicle||(!!p.vehicleKey&&!!w.vehicleFleet?.[p.vehicleKey]?.boarding&&w.vehicleFleet[p.vehicleKey].occupantIds.includes(p.id))).map(p=>p.vehicleKey).filter((k):k is string=>!!k))];
   const left={...goods},loaded:string[]=[];
   for(const key of keys){
     const v=w.vehicleFleet?.[key];if(!v||v.kind!=='truck'||v.cargo)continue;
@@ -84,7 +84,7 @@ export function recoverOrderCargo(w:WorldState,order:Order,lost:boolean):void {
   // (playtest, 14 October: lost in both); a crewed truck brings it back.
   let left=false;
   for(const v of vehicles){
-    const crewed=v.occupantIds.some(id=>w.people[id]?.status==='active'&&w.people[id].inVehicle);
+    const crewed=v.occupantIds.some(id=>w.people[id]?.status==='active'&&(w.people[id].inVehicle||v.boarding));
     if(lost||!crewed){delete v.cargo;v.orderId=null;left||=!lost;continue;}
     v.cargo!.purpose='return';v.cargo!.orderId=null;v.orderId=null;v.returning=false;
     routeCargoReturn(w,v);
