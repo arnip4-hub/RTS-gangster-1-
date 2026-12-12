@@ -1,3 +1,4 @@
+import {campaignMinute} from '../calendar';
 import {blockRect} from '../cityLayout';
 import {createPerson} from '../citygen';
 import {addMessage,recordCrime} from '../events';
@@ -5,14 +6,14 @@ import {killPerson} from '../execution';
 import {clearDestination,setDestination,stepPerson} from '../movement';
 import {presentPhoto} from '../presentationEvents';
 import {trafficContext} from '../traffic';
-import {parkingSpot,roadHeading} from '../vehicleNavigation';
+import {onRoad,parkingSpot,pavementBeside,roadHeading} from '../vehicleNavigation';
 import {buildingDoor,dist} from '../world';
 import {escapeSample} from '../burningEscape';
 import type {Rng} from '../rng';
 import { minuteRate } from '../constants';
 import { policeOnDuty } from '../duty';
 import { policeRescueArrival } from '../captivity';
-import type {Building,ID,Person,Vec2,WorldState} from '../types';
+import type {Building,EmergencyResponse,ID,Person,Vec2,WorldState} from '../types';
 import { peopleList, buildingList } from '../entityLists';
 import { recordPoliceObservation } from '../policeCases';
 
@@ -351,6 +352,79 @@ function beginFireEngineReturn(w: WorldState, lead: Person, extinguished = false
   syncFireCrewToLead(w, lead);
 }
 
+function uncollectedBodyForResponse(w: WorldState, response: EmergencyResponse): Person | undefined {
+  const now = campaignMinute(w);
+  const crime = response.crimeId != null ? w.crimes.find((c) => c.id === response.crimeId) : undefined;
+  const named = crime?.victimId != null ? w.people[crime.victimId] : undefined;
+  if (
+    named &&
+    named.status === 'dead' &&
+    named.bodyRecovery != null &&
+    (named.bodyRecovery.collectedAt == null || now < named.bodyRecovery.collectedAt + 1)
+  ) {
+    return named;
+  }
+  return peopleList(w).find(
+    (q) =>
+      q.status === 'dead' &&
+      q.bodyRecovery != null &&
+      (q.bodyRecovery.collectedAt == null || now < q.bodyRecovery.collectedAt + 1) &&
+      dist(q.pos, response.lookAt) <= 14,
+  );
+}
+
+const CORDON_OFFSETS: readonly [number, number][] = [
+  [-2.0, -0.75],
+  [2.0, 0.75],
+  [-0.9, 1.85],
+  [0.9, -1.85],
+];
+
+function cordonPostForOfficer(w: WorldState, officer: Person, response: EmergencyResponse): Vec2 {
+  const peers = w.policeIds
+    .map((id) => w.people[id])
+    .filter(
+      (q): q is Person =>
+        !!q &&
+        q.status === 'active' &&
+        q.emergencyResponse?.week === w.week &&
+        (response.crimeId != null
+          ? q.emergencyResponse.crimeId === response.crimeId
+          : dist(q.emergencyResponse.lookAt, response.lookAt) <= 6),
+    )
+    .sort((a, b) => a.id - b.id);
+  const slot = Math.max(0, peers.findIndex((q) => q.id === officer.id));
+  const basePav = onRoad(w, response.lookAt) ? pavementBeside(w, response.lookAt) : { ...response.lookAt };
+  const [ox, oy] = CORDON_OFFSETS[slot % CORDON_OFFSETS.length];
+  const candidate = { x: basePav.x + ox, y: basePav.y + oy };
+  return onRoad(w, candidate) ? pavementBeside(w, candidate) : candidate;
+}
+
+function routeResponderFootStep(w: WorldState, p: Person, goal: Vec2): void {
+  if (dist(p.pos, goal) <= 0.8) {
+    p.pos = { ...goal };
+    clearDestination(p);
+    return;
+  }
+  const dx = Math.abs(goal.x - p.pos.x);
+  const dy = Math.abs(goal.y - p.pos.y);
+  if (dx <= 42 && dy <= 16) {
+    const mid = { x: p.pos.x, y: goal.y };
+    p.dest = { ...goal };
+    p.halted = false;
+    p.path = dist(p.pos, mid) > 0.5 && dist(mid, goal) > 0.5 ? [mid, { ...goal }] : [{ ...goal }];
+    return;
+  }
+  if (dy <= 42 && dx <= 16) {
+    const mid = { x: goal.x, y: p.pos.y };
+    p.dest = { ...goal };
+    p.halted = false;
+    p.path = dist(p.pos, mid) > 0.5 && dist(mid, goal) > 0.5 ? [mid, { ...goal }] : [{ ...goal }];
+    return;
+  }
+  setDestination(w, p, goal);
+}
+
 export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):void{
   const secs = (seconds: number) => seconds * minuteRate();
   const traffic=trafficContext(w);
@@ -438,8 +512,46 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
     if(w.minute<response.startMinute)continue;
     if(response.stage==='working'){
       if(response.kind==='reporter'&&Math.floor(w.minute-(response.arrivedMinute??0))%Math.round(secs(20))===0)presentPhoto(w,p);
-      if(w.minute-(response.arrivedMinute??0)>=secs(response.crimeId == null ? 53 : 18)){
-        response.stage='returning';setDestination(w,p,response.home);
+      const waitingForBody =
+        response.kind === 'police' &&
+        response.crimeId != null &&
+        !!uncollectedBodyForResponse(w, response) &&
+        w.minute - response.startMinute < secs(360);
+      if (waitingForBody) {
+        response.untilMinute = Math.max(response.untilMinute, w.minute + secs(30));
+        if (p.dest) stepPerson(p, minutes, traffic);
+        if (response.crimeId != null && dist(p.pos, response.lookAt) <= 14) {
+          recordPoliceObservation(w, response.crimeId, p.id);
+        }
+        continue;
+      }
+      const readyToLeave = w.minute - (response.arrivedMinute ?? 0) >= secs(response.crimeId == null ? 53 : 18);
+      if (!readyToLeave) {
+        if (p.dest) stepPerson(p, minutes, traffic);
+        if (response.kind === 'police' && response.crimeId != null && dist(p.pos, response.lookAt) <= 14) {
+          recordPoliceObservation(w, response.crimeId, p.id);
+        }
+      } else if (response.vehicle && response.curbSpot && dist(p.pos, response.curbSpot) > 3.0) {
+        response.untilMinute = Math.max(response.untilMinute, w.minute + secs(20));
+        if (!p.dest || dist(p.dest, response.curbSpot) > 1.2) {
+          routeResponderFootStep(w, p, response.curbSpot);
+        }
+        stepPerson(p, minutes, traffic);
+        if (dist(p.pos, response.curbSpot) <= 3.0) {
+          response.stage = 'returning';
+          p.pos = { ...response.curbSpot };
+          p.inVehicle = true;
+          clearDestination(p);
+          setDestination(w, p, response.home);
+        }
+      } else {
+        response.stage='returning';
+        if(response.vehicle){
+          if(response.curbSpot)p.pos={...response.curbSpot};
+          p.inVehicle=true;
+          clearDestination(p);
+        }
+        setDestination(w,p,response.home);
       }
     }else if(p.dest&&stepPerson(p,Math.min(minutes,w.minute-response.startMinute),traffic)){
       if(response.stage==='returning'){
@@ -448,10 +560,19 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
         if(home){clearDestination(p);p.buildingId=home.id;p.pos={...w.lots[home.lotId].center};}
         delete p.emergencyResponse;
       } else {
-        if(response.vehicle)p.inVehicle=false;
+        if(response.vehicle){
+          const curb={...p.pos};
+          response.curbSpot=curb;
+          response.parkedFacing=roadHeading(w,curb);
+          p.inVehicle=false;
+          if(onRoad(w,p.pos))p.pos=pavementBeside(w,p.pos);
+        }
         response.stage='working';response.arrivedMinute=w.minute;if(response.kind==='reporter')presentPhoto(w,p);
-        if (response.kind === 'police' && response.crimeId != null)
+        if (response.kind === 'police' && response.crimeId != null) {
           recordPoliceObservation(w,response.crimeId,p.id);
+          const post = cordonPostForOfficer(w, p, response);
+          if (dist(p.pos, post) > 1.2) routeResponderFootStep(w, p, post);
+        }
         if (response.rescueCaptiveId != null) policeRescueArrival(w,rng,response.rescueCaptiveId);
       }
     }
@@ -460,7 +581,11 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
     // home (and, for a night call, re-enter that home) after the deadline.
     if(w.minute>response.untilMinute && response.stage!=='returning'){
       response.stage='returning';
-      if(response.vehicle)p.inVehicle=false;
+      if(response.vehicle){
+        if(response.curbSpot)p.pos={...response.curbSpot};
+        p.inVehicle=true;
+        clearDestination(p);
+      }
       setDestination(w,p,response.home);
     }
   }

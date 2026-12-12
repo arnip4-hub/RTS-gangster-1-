@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { streetSound } from '../audio/streetSound';
+import { campaignMinute } from '../sim/calendar';
 import { cityStreetInset } from '../sim/cityLayout';
+import { peopleList } from '../sim/entityLists';
 import { MAX_CARS } from '../sim/traffic';
 import type { Building, ID, Person, VehicleTypeId, WorldState } from '../sim/types';
 import { roadHeading } from '../sim/vehicleNavigation';
@@ -274,7 +276,7 @@ export class CityRenderer implements
   taxiSigns!: InstancePool;
   policeBeacons!: InstancePool;
   lastVehicleYaw = new Map<string, number>();
-  lastVehiclePose = new Map<string, { x: number; z: number; yaw: number }>();
+  lastVehiclePose = new Map<string, { x: number; z: number; yaw: number; pulling?: boolean }>();
   activeVehicleYaw = new Set<string>();
   sculptModels: SculptReviewLayer | null = null;
   private sculptLoad: Promise<void> | null = null;
@@ -1039,13 +1041,25 @@ export class CityRenderer implements
     this.simClock += dt * this.timeScale;
     this.landscape?.updateTrains(this.simClock);
     this.landscape?.updateTrams(this.world.minute + this.subMinute);
-    if (this.clock - this.deathMarksChecked > 0.5) {
+    const bodyNow = campaignMinute(this.world, this.world.minute + this.subMinute);
+    const activeHearsePickup = peopleList(this.world).some(
+      (p) =>
+        p.status === 'dead' &&
+        p.bodyRecovery?.hearseArriveAt != null &&
+        p.bodyRecovery.collectedAt != null &&
+        bodyNow >= p.bodyRecovery.hearseArriveAt &&
+        bodyNow < p.bodyRecovery.collectedAt,
+    );
+    if (activeHearsePickup || this.clock - this.deathMarksChecked > 0.25) {
       this.deathMarksChecked = this.clock;
       if (!this.deathMarks) { this.deathMarks = new DeathMarks(256); this.scene.add(this.deathMarks.group); }
       this.deathMarks.update(
         this.world,
         (x, y) => visualStreetSurfaceHeight(this.world, x, y),
         p => projectPoint(this.world, this.shuttleSeen.get(p.id) ?? p.pos),
+        this.subMinute,
+        pt => projectPoint(this.world, pt),
+        p => this.corpseFacings.get(p.id),
       );
     }
     this.actionDelta = dt;

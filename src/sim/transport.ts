@@ -682,6 +682,85 @@ export function orderVehicles(w:WorldState,people:Person[]):FleetVehicle[]{
 export function cargoCapacity(w:WorldState,people:Person[]):number {
   return orderVehicles(w,people).reduce((n,v)=>n+VEHICLES[v.kind].cargo,0)+people.filter(p=>!hasAccompanyingVehicle(w,p)).length*FOOT_CARGO;
 }
+/**
+ * Seat `p` directly aboard an existing friendly non-staff `w.vehicleFleet[vehicleKey]` car
+ * when an open seat is available, electing a driver if empty and rejoining the car's active
+ * crew mission or live street destination seamlessly.
+ */
+export function boardPersonIntoVehicle(w: WorldState, p: Person, vehicleKey: string): boolean {
+  const v = w.vehicleFleet?.[vehicleKey];
+  if (!v || p.gangId == null || v.gangId !== p.gangId || v.staffId != null || p.status !== 'active') return false;
+  if (p.role === 'accountant' || p.role === 'lawyer') return false;
+  if (p.inVehicle && p.vehicleKey === vehicleKey && v.occupantIds.includes(p.id)) {
+    p.streetOrder = null;
+    return true;
+  }
+  const seatedCount = v.occupantIds.filter((id) => id !== p.id && !!w.people[id]?.inVehicle).length;
+  if (seatedCount >= VEHICLES[v.kind].capacity) return false;
+  if (v.occupantIds.length >= VEHICLES[v.kind].capacity && !v.occupantIds.includes(p.id)) {
+    // Evict any stale unseated reservation only if not actively boarding at the kerb
+    const stale = v.occupantIds.find((id) => !w.people[id]?.inVehicle);
+    if (!stale) return false;
+    const stalePerson = w.people[stale];
+    if (stalePerson) alight(w, stalePerson);
+    if (v.occupantIds.length >= VEHICLES[v.kind].capacity) return false;
+  }
+  if (p.vehicleKey && p.vehicleKey !== vehicleKey) {
+    alight(w, p);
+  }
+  p.buildingId = null;
+  delete p.layingLow;
+  delete p.sprintLeg;
+  if (p.streetOrder?.running && !p.runMode) delete p.streetOrder.running;
+  p.streetOrder = null;
+  if (!v.occupantIds.includes(p.id)) v.occupantIds.push(p.id);
+  p.vehicleKey = vehicleKey;
+  p.inVehicle = true;
+  p.pos = { ...v.pos };
+  clearDestination(p);
+
+  const currentDriver = v.driverId != null ? w.people[v.driverId] : null;
+  if (!currentDriver || !currentDriver.inVehicle || currentDriver.vehicleKey !== vehicleKey) {
+    const seatedIds = v.occupantIds.filter((id) => !!w.people[id]?.inVehicle);
+    v.driverId = bestDriver(w, seatedIds.length ? seatedIds : v.occupantIds);
+  }
+  if (v.occupantIds.every((id) => !!w.people[id]?.inVehicle)) {
+    v.boarding = false;
+    delete v.boardAfter;
+  }
+  delete v.idleSince;
+
+  // Rejoin the car's active planned crew mission if `p` belongs to that crew or stepped off it earlier.
+  const driver = v.driverId != null ? w.people[v.driverId] : null;
+  const activeOrderId = v.orderId ?? driver?.orderId ?? null;
+  const activeOrder = activeOrderId != null ? w.orders[activeOrderId] : null;
+  if (
+    activeOrder &&
+    ['travelling', 'executing', 'waiting'].includes(activeOrder.state) &&
+    (p.resumeOrderId === activeOrder.id || p.teamId === activeOrder.teamId) &&
+    (p.role === 'hood' || p.role === 'lieutenant')
+  ) {
+    delete p.resumeOrderId;
+    p.orderId = activeOrder.id;
+    if (!activeOrder.assignedIds.includes(p.id)) activeOrder.assignedIds.push(p.id);
+    activeOrder.reportedCrewSize = activeOrder.assignedIds.length;
+    v.orderId = activeOrder.id;
+  } else if (driver && driver.id !== p.id && driver.streetOrder) {
+    const dso = driver.streetOrder;
+    if (['goTo', 'enterBuilding', 'hideOut', 'guard'].includes(dso.type)) {
+      p.streetOrder = {
+        type: dso.type,
+        targetPersonId: dso.targetPersonId,
+        pos: dso.pos ? { ...dso.pos } : null,
+        buildingId: dso.buildingId ?? null,
+      };
+    }
+  }
+
+  syncVehicle(w, v);
+  return true;
+}
+
 /** Can only dispose of a car which has actually returned and is unreserved. */
 export function removeFleetVehicle(w:WorldState,owner:Team|Gang,kind:VehicleId):boolean {
   const count=owner.vehicles[kind]??0,prefix='lieutenantId' in owner?`team:${owner.id}`:`cache:${owner.id}`;
@@ -690,6 +769,10 @@ export function removeFleetVehicle(w:WorldState,owner:Team|Gang,kind:VehicleId):
     if(busy(v))continue;
     const lastKey=`${prefix}:${kind}:${count-1}`,last=w.vehicleFleet?.[lastKey];
     if(w.vehicleFleet){delete w.vehicleFleet[key];delete w.vehicleFleet[lastKey];
+      for(const p of Object.values(w.people)){
+        if(p.streetOrder?.targetVehicleKey===key)p.streetOrder=null;
+        else if(last&&last!==v&&p.streetOrder?.targetVehicleKey===lastKey)p.streetOrder.targetVehicleKey=key;
+      }
       if(last&&last!==v){last.slot=slot;w.vehicleFleet[key]=last;for(const id of last.occupantIds)w.people[id].vehicleKey=key;
         for(const o of Object.values(w.orders))if(o.exportDelivery?.vehicleKeys)o.exportDelivery.vehicleKeys=o.exportDelivery.vehicleKeys.map(k=>k===lastKey?key:k);}}
     return true;

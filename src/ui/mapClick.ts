@@ -1,6 +1,16 @@
 import { act, useGame } from '../app/store';
 import type { PickResult } from '../render/scene';
-import { BUY_REACH_BLOCKS, CENTRE_LOT_NEEDS_FRONT, allocateBlocks, issueOrder, issueStreetOrder, nearTerritory } from '../sim/api';
+import {
+  BUY_REACH_BLOCKS,
+  CENTRE_LOT_NEEDS_FRONT,
+  allocateBlocks,
+  findGangVehicleAtPoint,
+  issueOrder,
+  issueStreetOrder,
+  nearTerritory,
+  orderBoardVehicle,
+  orderVehiclePickup,
+} from '../sim/api';
 import { crewDriveBySeatCapacity } from '../sim/orderStaffing';
 import { centreLotNeedsFront, purchasablePremisesType, siteBuilding } from '../sim/premises';
 import { ORDERS } from '../sim/constants';
@@ -9,6 +19,10 @@ import type { ID } from '../sim/types';
 import { toggleOrderBlocks, orderPersonAtSite, selectableOrderPerson, selectableOrderSite } from '../app/orderSelection';
 import { specialistPeopleBySite } from '../app/specialistSelection';
 import { canonicalAreaBlocks, lieutenantAreaChoices } from '../sim/lieutenantAreas';
+import { buildingList } from '../sim/entityLists';
+import { isConcealedFromGang } from '../sim/mapIntel';
+import { typeOf } from '../sim/world';
+import type { Building, WorldState } from '../sim/types';
 
 export interface MapClickOptions {
   /** For an area order: this click means one site, not the whole block. */
@@ -74,6 +88,46 @@ export function handleStreetRightClick(
     ? null
     : { at: now, point: { x: hit.point.x, y: hit.point.y } };
 
+  const activeActors = activeIds.map((id) => w.people[id]);
+
+  // 1. Selected footmen right-clicking a friendly gang car (occupied with free seats, or empty parked) board it!
+  if (activeActors.every((a) => !a.inVehicle)) {
+    const carKey = findGangVehicleAtPoint(w, gang.id, hit.point, hit.personId, 5.8);
+    if (carKey) {
+      const res = act((sim) =>
+        orderBoardVehicle(
+          sim.world,
+          sim.playerGang.id,
+          activeIds,
+          carKey,
+          sprint ? { running: true } : undefined,
+        ),
+      );
+      if (res) state.notify(res);
+      return !!res?.ok;
+    }
+  }
+
+  // 2. Selected car riders right-clicking a friendly gang member on foot drive over to pick them up!
+  const carRider = activeActors.find((a) => a.inVehicle && !!a.vehicleKey);
+  if (carRider?.vehicleKey && hit.personId != null && !activeIds.includes(hit.personId)) {
+    const ally = w.people[hit.personId];
+    if (
+      ally &&
+      ally.gangId === gang.id &&
+      ally.status === 'active' &&
+      !ally.inVehicle &&
+      ally.role !== 'accountant' &&
+      ally.role !== 'lawyer'
+    ) {
+      const res = act((sim) =>
+        orderVehiclePickup(sim.world, sim.playerGang.id, carRider.vehicleKey!, ally.id),
+      );
+      if (res) state.notify(res);
+      return !!res?.ok;
+    }
+  }
+
   const res = act((sim) =>
     issueStreetOrder(
       sim.world,
@@ -96,6 +150,19 @@ export function handleStreetRightClick(
  * card's targets, allocates a lieutenant's blocks, gives a street order, or
  * simply selects what was clicked.
  */
+function resolveOrderSiteFromPerson(w: WorldState, gangId: ID, personId: ID | null): Building | null {
+  if (personId == null) return null;
+  const p = w.people[personId];
+  if (!p) return null;
+  if (p.gangId != null && p.gangId !== gangId && isConcealedFromGang(w, gangId, p)) return null;
+  if (p.buildingId != null && w.buildings[p.buildingId]) {
+    const raw = w.buildings[p.buildingId];
+    return typeOf(raw)?.recruit ? raw : siteBuilding(w, raw);
+  }
+  const ownedOrManaged = buildingList(w).find((b) => b.ownerPersonId === p.id || b.managerId === p.id);
+  return ownedOrManaged ? siteBuilding(w, ownedOrManaged) : null;
+}
+
 export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void {
   const state = useGame.getState();
   const s = state.sim;
@@ -141,14 +208,15 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
         if (person && selectableOrderPerson(s.world, s.playerGang.id, state.jobCard.type, person)) state.updateJobCard({ personId: person.id });
         break;
       }
-      case 'building':
+      case 'building': {
         // One site at a time: a second click chooses somewhere else.
-        if (hit.buildingId != null && s.world.buildings[hit.buildingId] &&
-          selectableOrderSite(s.world, s.playerGang.id, state.jobCard, s.world.buildings[hit.buildingId]))
-          state.updateJobCard({ buildingIds: [hit.buildingId] });
-        else if (hit.buildingId != null && state.jobCard.type === 'buyPremises') {
+        const targetSiteId = hit.buildingId ?? resolveOrderSiteFromPerson(s.world, s.playerGang.id, hit.personId)?.id ?? null;
+        if (targetSiteId != null && s.world.buildings[targetSiteId] &&
+          selectableOrderSite(s.world, s.playerGang.id, state.jobCard, s.world.buildings[targetSiteId]))
+          state.updateJobCard({ buildingIds: [targetSiteId] });
+        else if (targetSiteId != null && state.jobCard.type === 'buyPremises') {
           // A site that looks for sale and is not: say which rule is in the way.
-          const site = s.world.buildings[hit.buildingId];
+          const site = s.world.buildings[targetSiteId];
           if (site && site.ownerGangId == null && site.state !== 'destroyed' && purchasablePremisesType(site)) {
             if (centreLotNeedsFront(s.world, s.playerGang.id, site)) state.notify({ ok: false, error: CENTRE_LOT_NEEDS_FRONT });
             else if (!nearTerritory(s.world, s.playerGang.id, site.blockId, BUY_REACH_BLOCKS))
@@ -156,11 +224,34 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
           }
         }
         break;
-      case 'area':
-        // A click takes the whole block; a shift-click takes just the one site.
-        if (hit.buildingId != null && opts.site) state.toggleJobTargetBuilding(hit.buildingId);
-        else if (hit.blockId != null) state.toggleJobTargetBlock(hit.blockId);
+      }
+      case 'area': {
+        // A click takes the whole block; a shift-click (or ticking a person at a haunt/business) takes just that site.
+        if (hit.buildingId != null && opts.site) {
+          state.toggleJobTargetBuilding(hit.buildingId);
+          break;
+        }
+        if (hit.personId != null) {
+          const hitPerson = s.world.people[hit.personId];
+          if (
+            state.jobCard.type === 'recruit' &&
+            hitPerson &&
+            hitPerson.gangId == null &&
+            (hitPerson.role === 'hood' || hitPerson.role === 'accountant' || hitPerson.role === 'lawyer') &&
+            (state.jobCard.opts.recruitKind ?? 'hood') !== hitPerson.role
+          ) {
+            state.updateJobOpts({ recruitKind: hitPerson.role });
+          }
+          const latestCard = useGame.getState().jobCard;
+          const personSite = resolveOrderSiteFromPerson(s.world, s.playerGang.id, hit.personId);
+          if (personSite && latestCard && selectableOrderSite(s.world, s.playerGang.id, latestCard, personSite)) {
+            useGame.getState().toggleJobTargetBuilding(personSite.id);
+            break;
+          }
+        }
+        if (hit.blockId != null) state.toggleJobTargetBlock(hit.blockId);
         break;
+      }
       case 'point':
         if (!onMap) break;
         state.updateJobCard({ pos: hit.point });
@@ -253,7 +344,41 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
   // ---- live street orders
   if (mode?.kind === 'streetOrder') {
     let res;
-    if (mode.orderType === 'enterBuilding' || mode.orderType === 'hideOut') {
+    if (mode.orderType === 'boardVehicle') {
+      const carKey = findGangVehicleAtPoint(
+        s.world,
+        s.playerGang.id,
+        onMap ? hit.point : null,
+        hit.personId,
+        6.8,
+      );
+      if (!carKey) {
+        state.notify("Click one of your gang's vehicles on the street to climb in.");
+        return;
+      }
+      res = act((sim) => orderBoardVehicle(sim.world, sim.playerGang.id, mode.personIds, carKey));
+    } else if (mode.orderType === 'pickUp') {
+      const ally = hit.personId != null ? s.world.people[hit.personId] : null;
+      if (
+        !ally ||
+        ally.gangId !== s.playerGang.id ||
+        ally.status !== 'active' ||
+        ally.inVehicle ||
+        ally.role === 'accountant' ||
+        ally.role === 'lawyer'
+      ) {
+        state.notify('Click one of your gang members on foot to drive over and pick them up.');
+        return;
+      }
+      const carKey = mode.personIds
+        .map((id) => s.world.people[id]?.vehicleKey)
+        .find((k): k is string => !!k && !!s.world.vehicleFleet?.[k]);
+      if (!carKey) {
+        state.notify("Select one of your gang's occupied cars first.");
+        return;
+      }
+      res = act((sim) => orderVehiclePickup(sim.world, sim.playerGang.id, carKey, ally.id));
+    } else if (mode.orderType === 'enterBuilding' || mode.orderType === 'hideOut') {
       if (hit.buildingId == null) {
         state.notify(
           mode.orderType === 'hideOut'

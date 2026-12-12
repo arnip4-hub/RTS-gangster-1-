@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { hearseAt } from '../../sim/bodyRecovery';
+import { coronerPickupAt, hearseAt } from '../../sim/bodyRecovery';
 import { BURNING_TIMING, escapeSample } from '../../sim/burningEscape';
 import { campaignMinute } from '../../sim/calendar';
 import { BLOCK_SIZE, GANG_COLORS, MINUTES_PER_SECOND } from '../../sim/constants';
 import { peopleList } from '../../sim/entityLists';
 import { previewGoodsDelivery } from '../../sim/goodsDelivery';
-import { previewVehicle } from '../../sim/movement';
+import { driveFrom, previewVehicle } from '../../sim/movement';
 import { specialistParticipants } from '../../sim/specialistJobs';
 import { atOffice, officeDoors, vehicleDriver } from '../../sim/transport';
 import type { ID, Person, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
@@ -148,7 +148,7 @@ function snapCardinalFacing(facing: number): number {
  * 3. Last driving road axis when arriving/parked at the kerb,
  * 4. Nearest street lane fallback (`roadHeading`) on cold spawn.
  */
-function resolveDrivingFacing(
+export function resolveDrivingFacing(
   w: WorldState,
   driver: Person,
   rawPos: { x: number; y: number },
@@ -156,6 +156,22 @@ function resolveDrivingFacing(
   lastYaw?: number,
 ): number {
   if (preview.moving) return preview.facing;
+  const trail = driveFrom.get(driver);
+  if (trail && trail.length > 0) {
+    const lastPt = trail[trail.length - 1];
+    const tdx = driver.pos.x - lastPt.x;
+    const tdy = driver.pos.y - lastPt.y;
+    if (tdx * tdx + tdy * tdy > 0.04) return Math.atan2(tdx, tdy);
+  }
+  if (driver.path.length >= 2) {
+    const hop0x = driver.path[0].x - driver.pos.x;
+    const hop0y = driver.path[0].y - driver.pos.y;
+    const leg1x = driver.path[1].x - driver.path[0].x;
+    const leg1y = driver.path[1].y - driver.path[0].y;
+    if (hop0x * hop0x + hop0y * hop0y <= 18 && leg1x * leg1x + leg1y * leg1y > 20) {
+      return Math.atan2(leg1x, leg1y);
+    }
+  }
   for (const wp of driver.path) {
     const dx = wp.x - driver.pos.x;
     const dy = wp.y - driver.pos.y;
@@ -430,10 +446,14 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       host.pullIn(activePullKey, rawPos, !activeDriver.dest, activeDriver === p);
     }
     const driving = p.inVehicle && !shuttle;
+    const driverPreview =
+      driving && activeDriver !== p
+        ? previewActorMotion(activeDriver, host.subMinute, { x: 0, y: 0, facing: 0, moving: false }, w)
+        : preview;
     const baseRoadFacing = shuttle
       ? shuttle.facing
       : driving
-        ? resolveDrivingFacing(w, activeDriver, rawPos, preview, host.lastVehicleYaw?.get(activePullKey))
+        ? resolveDrivingFacing(w, activeDriver, rawPos, driverPreview, host.lastVehicleYaw?.get(activePullKey))
         : preview.moving
           ? preview.facing
           : r01(p.id, 3) * Math.PI * 2;
@@ -499,7 +519,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       smoothTurnDt,
       gaitProfile?.strideScale ?? 1,
     );
-    if (!shuttle && (!driving || preview.moving || p.dest)) facing = motion.facing;
+    if (!driving && !shuttle) facing = motion.facing;
     if (burn) facing = burn.facing;
     else if (shock) {
       const victim = w.people[shock.victimId];
@@ -698,10 +718,43 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         hex: carPaint,
         kind: vehicle,
         role: p.role,
-        moving: pulled === 0,
+        moving: pulled === 0 && (driverPreview.moving || (!!activeDriver.dest && !activeDriver.halted)),
         carKey,
         emergency: !!p.emergencyResponse || !!p.streetOrder,
         pullingIn: pulled > 0.05 && pulled < 0.95,
+      });
+    } else if (
+      !driving &&
+      !p.vehicleKey &&
+      ((p.emergencyResponse?.vehicle && p.emergencyResponse.stage === 'working' && p.emergencyResponse.curbSpot) ||
+        p.policeTask?.parkedCarPos)
+    ) {
+      const parkedSpot =
+        p.emergencyResponse?.vehicle && p.emergencyResponse.stage === 'working' && p.emergencyResponse.curbSpot
+          ? p.emergencyResponse.curbSpot
+          : p.policeTask!.parkedCarPos!;
+      const savedFacing =
+        p.emergencyResponse?.vehicle && p.emergencyResponse.stage === 'working' && p.emergencyResponse.curbSpot
+          ? p.emergencyResponse.parkedFacing
+          : p.policeTask?.parkedCarFacing;
+      const carKey = `p${p.id}`;
+      const parkedPos = { x: parkedSpot.x, y: parkedSpot.y };
+      host.pullIn(carKey, parkedPos, true);
+      const parkedPull = host.pulledIn.get(carKey) ?? 1;
+      const lastYaw = host.lastVehicleYaw?.get(carKey);
+      host.drivers.push({
+        x: parkedPos.x,
+        z: parkedPos.y,
+        facing:
+          savedFacing ??
+          (lastYaw != null ? snapCardinalFacing(lastYaw + Math.PI / 2) : roadHeading(w, parkedPos)),
+        hex: vehiclePaintFor(carKey, p.role),
+        kind: vehicle,
+        role: p.role,
+        moving: false,
+        carKey,
+        emergency: !!p.emergencyResponse,
+        pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
       });
     } else if (shuttle && p.vehicleKey && w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id) {
       const car = w.vehicleFleet[p.vehicleKey];
@@ -784,6 +837,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     const hearseMoving =
       bodyTime < (p.bodyRecovery.hearseArriveAt ?? 0) ||
       bodyTime >= (p.bodyRecovery.collectedAt ?? Infinity);
+    const hearseKey = `hearse:${p.id}`;
+    host.pullIn(hearseKey, hearse.pos, !hearseMoving);
+    const hearsePull = host.pulledIn.get(hearseKey) ?? 0;
     host.drivers.push({
       x: hearse.pos.x,
       z: hearse.pos.y,
@@ -792,8 +848,53 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       kind: 'truck',
       moving: hearseMoving,
       coroner: true,
-      carKey: `hearse:${p.id}`,
+      carKey: hearseKey,
+      pullingIn: !hearseMoving && hearsePull > 0.05 && hearsePull < 0.95,
     });
+    const pickup = coronerPickupAt(p, bodyTime);
+    if (pickup) {
+      for (const att of pickup.attendants) {
+        const vAtt = projectPoint(w, att.pos);
+        const motion = host.actorMotion.sample(
+          att.id,
+          vAtt.x,
+          vAtt.y,
+          att.walking,
+          att.facing,
+          false,
+          host.actionDelta,
+        );
+        const attSurface = visualStreetSurfaceHeight(w, vAtt.x, vAtt.y) + 0.008;
+        host.dummy.position.set(vAtt.x, attSurface, vAtt.y);
+        host.dummy.rotation.set(0, motion.facing, 0);
+        host.dummy.scale.setScalar(CHARACTER_SCALE);
+        host.dummy.updateMatrix();
+        const detailed = host.sculptModels?.pushCharacter(
+          att.id,
+          'fedora',
+          host.dummy.matrix,
+          motion.phase,
+          att.walking,
+          { role: 'citizen', coat: 0x1c1f26 },
+          {
+            clock: host.simClock,
+            delta: host.actionDelta,
+            gait: att.carrying ? 'carry' : undefined,
+          },
+        );
+        if (!detailed) {
+          host.colorScratch.setHex(0x1c1f26);
+          host.actors.push(
+            { id: att.id, female: false, role: 'citizen', gangId: null } as Person,
+            host.dummy.matrix,
+            host.colorScratch,
+            motion.phase,
+            att.walking ? 1 : 0,
+          );
+        }
+        host.agentIds.push(att.id);
+      }
+    }
   }
   host.burningPeople?.commit();
   host.emergencyHoses?.commit();

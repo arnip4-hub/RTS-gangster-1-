@@ -3480,6 +3480,26 @@
               }
             ]
           }
+        },
+        "parkedCarPos": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        },
+        "parkedCarFacing": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -4211,6 +4231,12 @@
               },
               {
                 "literal": "hideOut"
+              },
+              {
+                "literal": "boardVehicle"
+              },
+              {
+                "literal": "pickUp"
               }
             ]
           }
@@ -4250,6 +4276,19 @@
               },
               {
                 "type": "number"
+              }
+            ]
+          }
+        },
+        "targetVehicleKey": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "string"
               }
             ]
           }
@@ -6445,6 +6484,32 @@
           }
         },
         "checkedHqForTarget": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "getawayToVehicle": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "fusePlanted": {
           "optional": true,
           "shape": {
             "union": [

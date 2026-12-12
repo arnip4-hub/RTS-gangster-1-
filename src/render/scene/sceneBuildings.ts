@@ -1583,6 +1583,8 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
   const w = host.world;
   host.landscape?.dispose();
   host.landscape = new CityLandscape(w, host.treeModels?.ready);
+  const currentDusk = Math.min(1, Math.max(0, (host.glowMat?.opacity ?? 0) / 0.95));
+  host.landscape.updateTimeOfDay(currentDusk, currentDusk);
   host.scene.add(host.landscape.group);
   const treePlacements: TreePlacement[] = [...host.landscape.trees];
   const groundMat = host.ground.material as RoadSurfaceMaterial;

@@ -77,6 +77,8 @@ export function finishOrder(w: WorldState, order: Order, failReason: string | nu
   delete order.ambushTargetId;
   delete order.targetPaid;
   delete order.driveByLurkUntil;
+  delete order.getawayToVehicle;
+  delete order.fusePlanted;
   if (failReason) {
     reportToGang(w, order.gangId, 'failed', `${partly ? 'Order cut short' : 'Order failed'}: ${ORDERS[order.type].name} — ${failReason}`);
   }
@@ -84,6 +86,7 @@ export function finishOrder(w: WorldState, order: Order, failReason: string | nu
     const p = w.people[id];
     if (!p || p.orderId !== order.id) continue;
     if (order.type === 'guardBusiness') releaseGuardPost(w, p.id);
+    delete p.sprintLeg;
     p.orderId = null;
     if (p.status === 'active' && p.buildingId == null) {
       sendHome(w, p);

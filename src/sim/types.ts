@@ -273,12 +273,14 @@ export interface Person {
   };
   /** Live order given directly on the street during the working week. */
   streetOrder: {
-    type: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut';
+    type: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut' | 'boardVehicle' | 'pickUp';
     targetPersonId: ID | null;
     /** Go-to destination, or the last target position used to route a pursuit. */
     pos: Vec2 | null;
     /** Owned premises to enter and remain inside until another direct order. */
     buildingId?: ID | null;
+    /** Target fleet vehicle key (`team:` / `cache:`) for `boardVehicle` or `pickUp`. */
+    targetVehicleKey?: string | null;
     /** First damaging hit already caused the Bureau response; survives save/load. */
     bureauResponseApplied?: boolean;
     /** First position in a two-point live street patrol. */
@@ -731,6 +733,10 @@ export interface Order {
   driveByLurkUntil?: number;
   /** True once a hit squad checked a known rival HQ and found the target hiding elsewhere, forcing an honest street hunt. */
   checkedHqForTarget?: boolean;
+  /** True after planting/throwing a bomb or torch while the crew sprints back to a parked getaway vehicle. */
+  getawayToVehicle?: boolean;
+  /** True when a lit bomb fuse or thrown firebomb at the target door will detonate upon reaching the getaway car. */
+  fusePlanted?: boolean;
 }
 
 export interface Team {
@@ -1135,6 +1141,10 @@ export interface PoliceTask {
   observedAt?: number;
   /** Bounded local search around the last reported position. */
   searchPoint?: number;
+  /** Kerbside road position where the officer's squad car stands while working on foot. */
+  parkedCarPos?: Vec2;
+  /** Facing angle of the parked squad car along its lane. */
+  parkedCarFacing?: number;
 }
 
 export interface PoliceCustody {

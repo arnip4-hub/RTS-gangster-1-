@@ -6,8 +6,10 @@ import { act, useGame } from '../app/store';
 import { bossDeploymentStatus } from '../app/streetRoster';
 import {
   attachBossEscort,
+  callNearestVehiclePickup,
   clearStreetOrder,
   dismissBossEscort,
+  leaveVehicle,
   returnToBase,
   setBossLayLow,
   stepBossOutside,
@@ -24,6 +26,8 @@ const ORDER_NAMES = {
   goTo: 'Moving',
   enterBuilding: 'Entering building',
   hideOut: 'Going to ground',
+  boardVehicle: 'Boarding car',
+  pickUp: 'Picking up ally',
   guard: 'Guarding',
   patrol: 'Patrolling',
   tail: 'Tailing',
@@ -92,6 +96,15 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     .filter((p): p is Person => !!p && p.gangId === gang.id && p.status !== 'dead');
   const movable = ownSelected.filter(p => p.status === 'active');
   const fighters = movable.filter(isFighter);
+  const footFighters = fighters.filter(p => !p.inVehicle);
+  const seatedRiders = fighters.filter(p => p.inVehicle && !!p.vehicleKey);
+  const hasAvailableFleetCar = Object.values(w.vehicleFleet ?? {}).some(
+    v =>
+      v.gangId === gang.id &&
+      v.staffId == null &&
+      !v.cargo &&
+      v.occupantIds.filter(id => !!w.people[id]?.inVehicle).length < VEHICLES[v.kind].capacity,
+  );
   const runningActive = movable.some(p => !!(p.runMode || p.streetOrder?.running || p.sprintLeg));
   const streetOrders = ownSelected.filter(p => !!p.streetOrder || !!p.layingLow);
   const activePick = useGame(s => s.pickMode);
@@ -154,18 +167,35 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   const startCommand = (kind: LiveCommand) => {
     if (activePick?.kind === 'streetOrder' && activePick.orderType === kind) { game().setPickMode(null); return; }
     const targeted = kind === 'kill' || kind === 'assault' || kind === 'tail';
-    const actors = targeted ? fighters : movable;
+    const actors =
+      kind === 'boardVehicle'
+        ? footFighters
+        : kind === 'pickUp'
+          ? seatedRiders
+          : targeted
+            ? fighters
+            : movable;
     if (!actors.length) {
-      game().notify(targeted ? 'Select at least one available hood, lieutenant, or your Boss.' : 'Select an available member of your gang.');
+      game().notify(
+        kind === 'boardVehicle'
+          ? 'Select at least one gang member on foot to board a car.'
+          : kind === 'pickUp'
+            ? 'Select a gang car with riders aboard first.'
+            : targeted
+              ? 'Select at least one available hood, lieutenant, or your Boss.'
+              : 'Select an available member of your gang.',
+      );
       return;
     }
-    if (targeted && weekPlanOpen) {
+    if ((targeted || kind === 'boardVehicle' || kind === 'pickUp') && weekPlanOpen) {
       game().setWeekPlanOpen(false);
       cameraApi.ref?.setZoom(VIEW_ZOOM.roof);
     }
     game().setPickMode({ kind: 'streetOrder', orderType: kind, personIds: actors.map(p => p.id) });
     game().notify(targeted
       ? `Click a person to ${kind} with ${actors.length} selected.`
+      : kind === 'boardVehicle' ? "Click one of your gang's cars on the street to climb in."
+      : kind === 'pickUp' ? 'Click one of your gang members on foot to drive over and pick them up.'
       : kind === 'patrol' ? 'Click the other end of the patrol route.'
       : kind === 'guard' ? 'Click the position to guard.'
       : kind === 'hideOut' ? "Click one of your gang's buildings or back-room safehouses to hide out inside."
@@ -382,6 +412,63 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
               >
                 Drive-By
               </button>
+            )}
+            {footFighters.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="hood-action"
+                  disabled={!hasAvailableFleetCar}
+                  aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'boardVehicle'}
+                  onClick={() => startCommand('boardVehicle')}
+                  onContextMenu={(e) => { e.preventDefault(); game().setPickMode(null); }}
+                  title="Click one of your gang's cars on the street (or right-click it directly) to walk over and get in"
+                >
+                  Board Car
+                </button>
+                <button
+                  type="button"
+                  className="hood-action"
+                  disabled={!hasAvailableFleetCar}
+                  onClick={() => {
+                    const res = act((s) =>
+                      callNearestVehiclePickup(s.world, s.playerGang.id, footFighters.map((p) => p.id)),
+                    );
+                    if (res) game().notify(res);
+                  }}
+                  title="Summon the nearest occupied gang car with an open seat to drive over and pick them up"
+                >
+                  Call Pickup
+                </button>
+              </>
+            )}
+            {seatedRiders.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="hood-action"
+                  aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'pickUp'}
+                  onClick={() => startCommand('pickUp')}
+                  onContextMenu={(e) => { e.preventDefault(); game().setPickMode(null); }}
+                  title="Click one of your gang members on foot (or right-click them directly) to drive over and pick them up"
+                >
+                  Pick Up
+                </button>
+                <button
+                  type="button"
+                  className="hood-action"
+                  onClick={() => {
+                    const results = act((s) =>
+                      seatedRiders.map((p) => leaveVehicle(s.world, s.playerGang.id, p.id)),
+                    );
+                    const last = results?.at(-1);
+                    if (last) game().notify(last);
+                  }}
+                  title="Step out of the vehicle onto the sidewalk"
+                >
+                  Get Out
+                </button>
+              </>
             )}
             <button className="hood-action" onClick={() => openPanel('vehicles')}>Vehicle</button>
             <button className="hood-action hood-action-retreat" disabled={!movable.length} onClick={flee}

@@ -201,7 +201,8 @@ export function CityView() {
         const host = canvas.getBoundingClientRect();
         renderer.setTaggedViews(tagged.map(view => {
           const r = view.element.getBoundingClientRect();
-          const container = view.element.closest('.week-windows');
+          const floating = !!view.element.closest('.tagged-window.is-floating');
+          const container = floating ? null : view.element.closest('.week-windows');
           const hud = container?.getBoundingClientRect() ?? host;
           return {
             personId: view.personId, mode: view.mode,

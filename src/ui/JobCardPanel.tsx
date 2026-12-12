@@ -13,6 +13,7 @@ import { crewDriveBySeatCapacity, crewHasFirearm, crewPeople, crewWeaponLoadout,
 import { orderSkill, orderSkillText } from '../sim/orderSkills';
 import { buildingName, buildingsOfBlock, money, placeName } from '../sim/world';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
+import { peopleList } from '../sim/entityLists';
 import { Icon, Kicker, Rivets, Stars } from './common';
 
 /** Who a Recruit order can look for, and where each kind is found. */
@@ -276,7 +277,21 @@ export function JobCardPanel() {
                   const holder = intel.ownerGangId != null ? (intel.ownerGangId === gang.id ? 'yours' : w.gangs[intel.ownerGangId]?.name)
                     : intel.protectionGangId != null ? `pays ${intel.protectionGangId === gang.id ? 'you' : w.gangs[intel.protectionGangId]?.name}` : null;
                   const manager = intel.ownerGangId === gang.id && b.managerId != null ? w.people[b.managerId] : null;
-                  const owner = manager ? `run by ${manager.name}` : knownShopkeeper(w, b, gang.id)?.name ?? null;
+                  const recruitNames =
+                    jc.type === 'recruit'
+                      ? peopleList(w)
+                          .filter(
+                            (p) =>
+                              p.gangId == null &&
+                              p.status === 'active' &&
+                              p.buildingId === b.id &&
+                              p.role === (jc.opts.recruitKind ?? 'hood'),
+                          )
+                          .slice(0, 3)
+                          .map((p) => p.name)
+                          .join(', ') || null
+                      : null;
+                  const owner = recruitNames ?? (manager ? `run by ${manager.name}` : knownShopkeeper(w, b, gang.id)?.name ?? null);
                   return <li key={id}>
                     <button className="order-target-link" title="Show on the map" onClick={() => useGame.getState().requestCamera({ ...w.lots[b.lotId].center })}>{placeName(w, b)}</button>
                     {(holder || owner) && <span className="muted"> · {[holder, owner].filter(Boolean).join(' · ')}</span>}

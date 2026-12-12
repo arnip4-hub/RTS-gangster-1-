@@ -1,3 +1,4 @@
+import { VEHICLES } from '../constants';
 import { peopleList } from '../entityLists';
 import { addMessage } from '../events';
 import { finishOrder, nearestOffice, releaseGuardPost } from '../execution';
@@ -7,8 +8,9 @@ import { cancelSpecialistVisits } from '../specialistJobs';
 import { leaveStreetBuilding } from '../streetBuilding';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
 import { cancelTramTrip } from '../tramCommute';
-import { alight, allocateStreetOrderTransport, sendHome } from '../transport';
+import { alight, allocateStreetOrderTransport, boardPersonIntoVehicle, sendHome, syncVehicle } from '../transport';
 import type { ID, Person, Vec2, WorldState } from '../types';
+import { onRoad, pavementBeside } from '../vehicleNavigation';
 import { allocateWeapons } from '../weapons';
 import { buildingDoor, buildingName, dist } from '../world';
 import { fail, ok, validPoint, type ApiResult } from './types';
@@ -21,7 +23,9 @@ export type StreetOrderType =
   | 'guard'
   | 'patrol'
   | 'enterBuilding'
-  | 'hideOut';
+  | 'hideOut'
+  | 'boardVehicle'
+  | 'pickUp';
 
 export interface StreetOrderOptions {
   running?: boolean;
@@ -545,12 +549,27 @@ export function clearStreetOrder(w: WorldState, personIds: ID[]): ApiResult {
   for (const id of expanded) {
     const p = w.people[id];
     if (!p?.streetOrder && !p?.layingLow) continue;
+    const wasPickup = p.streetOrder?.type === 'pickUp';
     leaveStreetBuilding(w, p);
     delete p.layingLow;
     if (p.tramTrip) cancelTramTrip(w, p);
     delete p.sprintLeg;
     p.streetOrder = null;
     clearDestination(p);
+    if (wasPickup) {
+      const pickupCar = p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
+      if (pickupCar) {
+        for (const occId of pickupCar.occupantIds) {
+          const occ = w.people[occId];
+          if (occ?.streetOrder?.type === 'pickUp') {
+            occ.streetOrder = null;
+            clearDestination(occ);
+          }
+        }
+        syncVehicle(w, pickupCar);
+      }
+      continue;
+    }
     const car = p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
     const wasSeatedDriver = car?.driverId === p.id && p.inVehicle;
     if (p.vehicleKey || p.inVehicle) alight(w, p);
@@ -572,4 +591,323 @@ export function clearStreetOrder(w: WorldState, personIds: ID[]): ApiResult {
     }
   }
   return ok();
+}
+
+/**
+ * Locate a friendly non-staff `w.vehicleFleet` car clicked on the map — either via
+ * an occupant `personId` seated in the car or by ground distance (`<= maxDist`) to
+ * an occupied or empty parked gang vehicle.
+ */
+export function findGangVehicleAtPoint(
+  w: WorldState,
+  gangId: ID,
+  point: Vec2 | null,
+  personId: ID | null = null,
+  maxDist = 6,
+): string | null {
+  if (personId != null) {
+    const clicked = w.people[personId];
+    if (clicked && clicked.gangId === gangId && clicked.vehicleKey) {
+      const car = w.vehicleFleet?.[clicked.vehicleKey];
+      if (car && car.gangId === gangId && car.staffId == null) {
+        return clicked.vehicleKey;
+      }
+    }
+  }
+  if (!point) return null;
+  let bestKey: string | null = null;
+  let bestDist = maxDist;
+  for (const [key, car] of Object.entries(w.vehicleFleet ?? {})) {
+    if (car.gangId !== gangId || car.staffId != null) continue;
+    const d = dist(car.pos, point);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestKey = key;
+    }
+  }
+  return bestKey;
+}
+
+/**
+ * Order one or more on-foot gang members to walk/sprint to a friendly gang car
+ * (occupied with open seats, or empty parked on the street) and climb inside.
+ */
+export function orderBoardVehicle(
+  w: WorldState,
+  gangId: ID,
+  personIds: ID[],
+  vehicleKey: string,
+  opts?: StreetOrderOptions,
+): ApiResult {
+  const gang = w.gangs[gangId];
+  if (!gang) return fail('No such gang.');
+  const car = w.vehicleFleet?.[vehicleKey];
+  if (!car || car.gangId !== gangId || car.staffId != null) {
+    return fail("Choose one of your gang's vehicles.");
+  }
+
+  let effectiveIds = [...new Set(personIds)];
+  if (!opts?.skipEscortSync && effectiveIds.includes(gang.bossId)) {
+    for (const guardId of bossEscortIds(w, gangId)) {
+      if (!effectiveIds.includes(guardId)) effectiveIds.push(guardId);
+    }
+  }
+
+  const candidates = effectiveIds
+    .map((id) => w.people[id])
+    .filter(
+      (p): p is Person =>
+        !!p &&
+        p.gangId === gangId &&
+        p.status === 'active' &&
+        p.role !== 'accountant' &&
+        p.role !== 'lawyer' &&
+        !(p.inVehicle && p.vehicleKey === vehicleKey),
+    );
+  if (!candidates.length) {
+    return fail('Already aboard that vehicle.');
+  }
+
+  const seatedCount = car.occupantIds.filter((id) => !!w.people[id]?.inVehicle).length;
+  const freeSeats = VEHICLES[car.kind].capacity - seatedCount;
+  if (freeSeats <= 0) {
+    return fail(`That ${VEHICLES[car.kind].name} has no empty seats (${VEHICLES[car.kind].capacity}/${VEHICLES[car.kind].capacity}).`);
+  }
+
+  const chosen = candidates.slice(0, freeSeats);
+  let boardedNow = 0;
+  for (const a of chosen) {
+    cancelSpecialistVisits(w, a.id);
+    detachActorFromPlannedOrder(w, a, true);
+    if (a.tramTrip) cancelTramTrip(w, a);
+    leaveStreetBuilding(w, a);
+    a.buildingId = null;
+    delete a.layingLow;
+    delete a.sprintLeg;
+    if (a.vehicleKey && a.vehicleKey !== vehicleKey) {
+      alight(w, a);
+    }
+
+    if (dist(a.pos, car.pos) <= 7.2 && boardPersonIntoVehicle(w, a, vehicleKey)) {
+      boardedNow++;
+      continue;
+    }
+
+    // If the car already has a driver aboard and is > 28m away (or actively driving off),
+    // coordinate a kerbside pickup so the car doesn't outrun the footman across town!
+    const activeDriver = car.driverId != null ? w.people[car.driverId] : null;
+    if (
+      chosen.length === 1 &&
+      activeDriver &&
+      activeDriver.inVehicle &&
+      !car.cargo &&
+      dist(a.pos, car.pos) > 30
+    ) {
+      return orderVehiclePickup(w, gangId, vehicleKey, a.id);
+    }
+    if (
+      activeDriver &&
+      activeDriver.inVehicle &&
+      activeDriver.streetOrder?.type !== 'pickUp' &&
+      dist(a.pos, car.pos) <= 30 &&
+      (activeDriver.orderId == null || w.orders[activeDriver.orderId]?.type !== 'driveBy')
+    ) {
+      clearDestination(activeDriver);
+      syncVehicle(w, car);
+    }
+
+    const orderRunning = opts?.running !== undefined ? opts.running : !!a.runMode;
+    const approach = onRoad(w, car.pos) ? pavementBeside(w, car.pos) : { ...car.pos };
+    a.streetOrder = {
+      type: 'boardVehicle',
+      targetPersonId: null,
+      pos: approach,
+      targetVehicleKey: vehicleKey,
+      ...(orderRunning ? { running: true } : {}),
+    };
+    setDestination(w, a, approach);
+  }
+
+  const subject = chosen.length === 1 ? chosen[0].name : `${chosen.length} of your people`;
+  const carName = VEHICLES[car.kind].name;
+  const msg =
+    boardedNow === chosen.length
+      ? `${subject} climbed into the ${carName}.`
+      : `${subject}: heading to board the ${carName}.`;
+  addMessage(w, 'waiting', msg, car.pos, chosen[0].id);
+  return ok(msg);
+}
+
+/**
+ * Order an occupied friendly gang vehicle to drive over to an on-foot gang member,
+ * stop at the kerb without current riders stepping out, pull the ally aboard,
+ * and resume any paused crew mission.
+ */
+export function orderVehiclePickup(
+  w: WorldState,
+  gangId: ID,
+  vehicleKey: string,
+  passengerId: ID,
+): ApiResult {
+  const gang = w.gangs[gangId];
+  if (!gang) return fail('No such gang.');
+  const car = w.vehicleFleet?.[vehicleKey];
+  if (!car || car.gangId !== gangId || car.staffId != null) {
+    return fail("Choose one of your gang's vehicles.");
+  }
+  if (car.cargo) {
+    return fail('That truck is hauling cargo right now.');
+  }
+  const passenger = w.people[passengerId];
+  if (
+    !passenger ||
+    passenger.gangId !== gangId ||
+    passenger.status !== 'active' ||
+    passenger.role === 'accountant' ||
+    passenger.role === 'lawyer'
+  ) {
+    return fail('Choose an active gang member on foot to pick up.');
+  }
+  if (passenger.inVehicle && passenger.vehicleKey === vehicleKey) {
+    return ok(`${passenger.name} is already in that ${VEHICLES[car.kind].name}.`);
+  }
+
+  const seatedIds = car.occupantIds.filter((id) => !!w.people[id]?.inVehicle);
+  if (seatedIds.length >= VEHICLES[car.kind].capacity) {
+    return fail(`That ${VEHICLES[car.kind].name} is already full (${VEHICLES[car.kind].capacity}/${VEHICLES[car.kind].capacity}).`);
+  }
+
+  // Empty parked car has nobody at the wheel to drive over — send the footman to board it directly.
+  if (!seatedIds.length) {
+    return orderBoardVehicle(w, gangId, [passenger.id], vehicleKey);
+  }
+
+  // Already right beside the car: pull them straight in!
+  if (passenger.buildingId == null && dist(passenger.pos, car.pos) <= 7.2) {
+    cancelSpecialistVisits(w, passenger.id);
+    detachActorFromPlannedOrder(w, passenger, true);
+    if (passenger.tramTrip) cancelTramTrip(w, passenger);
+    if (boardPersonIntoVehicle(w, passenger, vehicleKey)) {
+      const msg = `${passenger.name} climbed into the ${VEHICLES[car.kind].name}.`;
+      addMessage(w, 'waiting', msg, car.pos, passenger.id);
+      return ok(msg);
+    }
+  }
+
+  // Prepare the passenger to meet the pickup car at its kerbside pull-up spot (not chase its old position!).
+  cancelSpecialistVisits(w, passenger.id);
+  detachActorFromPlannedOrder(w, passenger, true);
+  if (passenger.tramTrip) cancelTramTrip(w, passenger);
+  if (passenger.vehicleKey && passenger.vehicleKey !== vehicleKey) alight(w, passenger);
+  if (passenger.buildingId != null) leaveStreetBuilding(w, passenger);
+  passenger.buildingId = null;
+  delete passenger.layingLow;
+  delete passenger.sprintLeg;
+
+  // Keep ALL seated riders inside the car and route the driver to the passenger's position first
+  // so `driver.dest` gives the exact road kerb point where the car will pull up.
+  car.returning = false;
+  car.boarding = false;
+  delete car.boardAfter;
+  const driver = car.driverId != null ? w.people[car.driverId] : w.people[seatedIds[0]];
+  if (!driver) return fail('Nobody is at the wheel of that car.');
+  car.driverId = driver.id;
+
+  for (const id of seatedIds) {
+    const rider = w.people[id];
+    if (!rider) continue;
+    detachActorFromPlannedOrder(w, rider, true);
+  }
+  setDestination(w, driver, passenger.pos);
+  const pullUpRoadSpot = driver.dest ? { ...driver.dest } : { ...car.pos };
+  const pullUpKerb = onRoad(w, pullUpRoadSpot) ? pavementBeside(w, pullUpRoadSpot) : { ...pullUpRoadSpot };
+
+  for (const id of seatedIds) {
+    const rider = w.people[id];
+    if (!rider) continue;
+    rider.streetOrder = {
+      type: 'pickUp',
+      targetPersonId: passenger.id,
+      pos: { ...pullUpKerb },
+      targetVehicleKey: vehicleKey,
+    };
+  }
+  syncVehicle(w, car);
+
+  passenger.streetOrder = {
+    type: 'boardVehicle',
+    targetPersonId: null,
+    pos: { ...pullUpKerb },
+    targetVehicleKey: vehicleKey,
+  };
+  if (dist(passenger.pos, pullUpKerb) > 2.5) {
+    setDestination(w, passenger, pullUpKerb);
+  } else {
+    clearDestination(passenger);
+  }
+
+  const msg = `${VEHICLES[car.kind].name} is heading to pick up ${passenger.name}.`;
+  addMessage(w, 'waiting', msg, car.pos, driver.id);
+  return ok(msg);
+}
+
+/**
+ * One-click helper for a stranded on-foot gang member: summons the nearest occupied
+ * gang vehicle with an open seat to drive over and pick them up (or directs them to
+ * a nearby parked empty gang car if one is standing close by).
+ */
+export function callNearestVehiclePickup(
+  w: WorldState,
+  gangId: ID,
+  personIds: ID[],
+): ApiResult {
+  const gang = w.gangs[gangId];
+  if (!gang) return fail('No such gang.');
+  const footmen = [...new Set(personIds)]
+    .map((id) => w.people[id])
+    .filter(
+      (p): p is Person =>
+        !!p &&
+        p.gangId === gangId &&
+        p.status === 'active' &&
+        !p.inVehicle &&
+        p.role !== 'accountant' &&
+        p.role !== 'lawyer',
+    );
+  if (!footmen.length) return fail('Select a gang member on foot first.');
+  const target = footmen[0];
+  const anchor =
+    target.buildingId != null && w.buildings[target.buildingId]
+      ? buildingDoor(w, w.buildings[target.buildingId])
+      : target.pos;
+
+  const occupiedCandidates = Object.entries(w.vehicleFleet ?? [])
+    .filter(([, car]) => {
+      if (car.gangId !== gangId || car.staffId != null || car.cargo) return false;
+      const seated = car.occupantIds.filter((id) => !!w.people[id]?.inVehicle);
+      return seated.length > 0 && seated.length < VEHICLES[car.kind].capacity;
+    })
+    .sort(
+      ([, a], [, b]) =>
+        Number(b.teamId != null && b.teamId === target.teamId) -
+          Number(a.teamId != null && a.teamId === target.teamId) ||
+        dist(a.pos, anchor) - dist(b.pos, anchor),
+    );
+
+  if (occupiedCandidates.length) {
+    return orderVehiclePickup(w, gangId, occupiedCandidates[0][0], target.id);
+  }
+
+  const parkedCandidates = Object.entries(w.vehicleFleet ?? [])
+    .filter(([, car]) => {
+      if (car.gangId !== gangId || car.staffId != null || car.cargo || car.orderId != null) return false;
+      return car.occupantIds.length === 0;
+    })
+    .sort(([, a], [, b]) => dist(a.pos, anchor) - dist(b.pos, anchor));
+
+  if (parkedCandidates.length) {
+    return orderBoardVehicle(w, gangId, footmen.map((p) => p.id), parkedCandidates[0][0]);
+  }
+
+  return fail('No gang car with an open seat is out on the streets right now.');
 }

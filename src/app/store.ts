@@ -7,6 +7,7 @@ import { recordScorePeaks } from '../sim/scoring';
 import { observeTargetRace } from '../sim/targetRace';
 import { FLAT_OUT_BUDGET_MS, SPEED_STAGES, isFlatOut, nearestStage, stageIndex } from './speed';
 import { VIEW_ZOOM, automaticRoofsPreference } from '../render/viewModes';
+import { bossInsideOffice } from '../render/characterPresentation';
 import { create } from 'zustand';
 import { fitAreaToWeek, setRunMode, siteAlreadyOrdered, type ApiResult } from '../sim/api';
 import { ORDERS } from '../sim/constants';
@@ -139,7 +140,7 @@ export type PickMode =
   | { kind: 'lieutenantArea'; teamId: ID }
   | { kind: 'policeArea' }
   | { kind: 'specialist' }
-  | { kind: 'streetOrder'; orderType: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut'; personIds: ID[] };
+  | { kind: 'streetOrder'; orderType: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut' | 'boardVehicle' | 'pickUp'; personIds: ID[] };
 
 interface GameState {
   sim: Sim | null;
@@ -688,7 +689,7 @@ export const useGame = create<GameState>((set, get) => ({
   tagPerson: (id) => {
     const {sim, taggedPersonIds} = get();
     const person = sim?.world.people[id];
-    if (sim?.world.phase !== 'week' || !person || taggedPersonIds.includes(id)) return;
+    if (sim?.world.phase !== 'week' || !person || bossInsideOffice(person) || taggedPersonIds.includes(id)) return;
     set({taggedPersonIds: [...taggedPersonIds, id]});
   },
   closeTaggedPerson: (id) => set(s => ({taggedPersonIds: s.taggedPersonIds.filter(p => p !== id)})),

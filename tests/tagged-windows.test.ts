@@ -3,6 +3,14 @@ import * as THREE from 'three';
 import { useGame } from '../src/app/store';
 import { defaultGameOptions } from '../src/app/newGame';
 import { TaggedViews, type TaggedViewRect } from '../src/render/taggedView';
+import {
+  applyTaggedResizeDelta,
+  clampTaggedWindowBox,
+  DEFAULT_TAGGED_VIEWPORT_H,
+  DEFAULT_TAGGED_WIDTH,
+  MIN_TAGGED_VIEWPORT_H,
+  MIN_TAGGED_WIDTH,
+} from '../src/ui/TaggedWindow';
 
 const initial = useGame.getState();
 afterEach(() => useGame.setState(initial, true));
@@ -47,7 +55,8 @@ describe('independent watched characters', () => {
     state.tagPerson(ids[0]);
     state.startGame({...defaultGameOptions(),seed:405,citySize:10});
     expect(useGame.getState().taggedPersonIds).toEqual([]);
-    state.tagPerson(ids[0]); // planning cannot leave a stale watch for Monday
+    useGame.getState().sim!.world.phase = 'planning';
+    state.tagPerson(ids[0]); // non-week phase cannot leave a stale watch
     expect(useGame.getState().taggedPersonIds).toEqual([]);
   });
 });
@@ -83,5 +92,57 @@ describe('shared-scene watched cameras', () => {
     expect(views.views.get(3)).toBe(third); expect(third.side).toBe(-1);
     expect(views.watchedIds()).toEqual(new Set([1,3]));
     views.set([],false); expect(views.views.size).toBe(0);
+  });
+
+  it('expands the 3D camera frustum and actor cull radius smoothly when widened and heightened', () => {
+    const views = new TaggedViews();
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 1);
+    mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(500, 1, 500));
+
+    views.set([rect(7, { mode: 'street', width: DEFAULT_TAGGED_WIDTH, height: DEFAULT_TAGGED_VIEWPORT_H })], false);
+    const view = views.views.get(7)!;
+    view.update(10, 1, 10, mesh, 1);
+    const defaultRight = view.camera.right;
+    const defaultTop = view.camera.top;
+    expect(defaultTop).toBe(4);
+
+    // Widen and heighten the window (e.g. 640x360) and verify both horizontal and vertical frustums expand.
+    views.set([rect(7, { mode: 'street', width: 640, height: 360, clipBottom: 360, clipRight: 640 })], false);
+    view.update(10, 1, 10, mesh, 1);
+    expect(view.camera.top).toBeGreaterThan(defaultTop);
+    expect(view.camera.right).toBeGreaterThan(defaultRight);
+    expect(view.contains(10 + view.camera.right, 10)).toBe(true);
+
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+  });
+});
+
+describe('draggable and resizable TaggedWindow geometry', () => {
+  const base = { x: 200, y: 120, width: DEFAULT_TAGGED_WIDTH, viewportHeight: DEFAULT_TAGGED_VIEWPORT_H };
+
+  it('widens and heightens from south-east and north-west corners while respecting minimums and screen bounds', () => {
+    const expanded = applyTaggedResizeDelta(base, 'se', 180, 140, 1440, 900);
+    expect(expanded.x).toBe(200);
+    expect(expanded.y).toBe(120);
+    expect(expanded.width).toBe(DEFAULT_TAGGED_WIDTH + 180);
+    expect(expanded.viewportHeight).toBe(DEFAULT_TAGGED_VIEWPORT_H + 140);
+
+    // Pulling the top-left ('nw') corner outward shifts (x, y) while keeping the bottom-right corner anchored.
+    const fromTopLeft = applyTaggedResizeDelta(base, 'nw', -80, -60, 1440, 900);
+    expect(fromTopLeft.width).toBe(DEFAULT_TAGGED_WIDTH + 80);
+    expect(fromTopLeft.viewportHeight).toBe(DEFAULT_TAGGED_VIEWPORT_H + 60);
+    expect(fromTopLeft.x).toBe(base.x - 80);
+    expect(fromTopLeft.y).toBe(base.y - 60);
+
+    // Shrinking past minimums clamps cleanly at MIN_TAGGED_WIDTH and MIN_TAGGED_VIEWPORT_H.
+    const shrunk = applyTaggedResizeDelta(base, 'se', -500, -500, 1440, 900);
+    expect(shrunk.width).toBe(MIN_TAGGED_WIDTH);
+    expect(shrunk.viewportHeight).toBe(MIN_TAGGED_VIEWPORT_H);
+
+    // Dragging offscreen clamps so the titlebar always stays reachable.
+    const clamped = clampTaggedWindowBox({ ...base, x: 5000, y: -200 }, 1280, 800);
+    expect(clamped.x).toBeLessThanOrEqual(1280 - 96);
+    expect(clamped.y).toBeGreaterThanOrEqual(4);
   });
 });

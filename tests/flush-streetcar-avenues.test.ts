@@ -171,6 +171,31 @@ describe('1930s flush street-running streetcar avenues', () => {
     }
     expect(graniteTrackVertices).toBeGreaterThan(100);
     expect(brightWireframeVertices).toBe(0);
+
+    // Tall boulevard lampposts have frosted milk-glass globes by day and warm glow + light pools at night
+    const glassMeshes = landscape.group.children.filter(
+      (c): c is THREE.Mesh =>
+        c instanceof THREE.Mesh &&
+        c.material instanceof THREE.MeshStandardMaterial &&
+        c.material.color.getHex() === 0xd8ceb4,
+    );
+    expect(glassMeshes.length).toBe(1);
+    expect(glassMeshes[0].geometry.getAttribute('position').count).toBeGreaterThan(1000);
+
+    const basicGlowMeshes = landscape.group.children.filter(
+      (c): c is THREE.Mesh =>
+        c instanceof THREE.Mesh &&
+        c.material instanceof THREE.MeshBasicMaterial &&
+        (c.material.color.getHex() === 0xffdf9e || c.material.color.getHex() === 0xffd28a),
+    );
+    expect(basicGlowMeshes.length).toBe(2);
+    expect(basicGlowMeshes.every((m) => !m.visible)).toBe(true);
+    landscape.updateTimeOfDay(1, 1);
+    expect(basicGlowMeshes.every((m) => m.visible)).toBe(true);
+    expect((glassMeshes[0].material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(1);
+    landscape.updateTimeOfDay(0, 0);
+    expect(basicGlowMeshes.every((m) => !m.visible)).toBe(true);
+
     landscape.dispose();
   });
 

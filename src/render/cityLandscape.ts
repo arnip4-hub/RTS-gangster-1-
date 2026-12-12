@@ -70,6 +70,11 @@ export class CityLandscape {
   readonly trees: TreePlacement[] = [];
   private materials: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
+  private boulevardGlassMat?: THREE.MeshStandardMaterial;
+  private boulevardGlowMat?: THREE.MeshBasicMaterial;
+  private boulevardGlowMesh?: THREE.Mesh;
+  private boulevardPoolMat?: THREE.MeshBasicMaterial;
+  private boulevardPoolMesh?: THREE.Mesh;
   private water?: PondWaterMaterial;
   private river?: PondWaterMaterial;
   private trains?: ElevatedTrains;
@@ -80,11 +85,12 @@ export class CityLandscape {
     if (!w.cityLayout) return;
     // 0: park lawn, 1: gravel walk, 2: pond water, 9: Belgian cobble/alley brick,
     // 12: river, 13: elevated/trolley iron, 14: dressed civic plaza stone, 18: dark coal-cinder yard,
-    // 19: churchyard emerald lawn, 20: subtle dark soot-grey (#2b2a28) Belgian-block granite tramway setts.
+    // 19: churchyard emerald lawn, 20: subtle dark soot-grey (#2b2a28) Belgian-block granite tramway setts,
+    // 21: warm frosted milk-glass boulevard streetlamp globes.
     const materials = [
       0x7f9067, 0xb9b29b, 0x416b69, 0x414c43, 0x695847, 0x394b35, 0x526347, 0x484b49, 0x242625,
       0x7c746b, 0x75695b, 0xaaa18d, 0x416b69, 0x2c302d, 0xb8b2a2, 0x594536, 0x77736a, 0x343b3b, 0x42403d,
-      0x3e5c3e, 0x565450,
+      0x3e5c3e, 0x565450, 0xd8ceb4,
     ].map((color, i) =>
       i === 2
         ? new PondWaterMaterial()
@@ -92,17 +98,54 @@ export class CityLandscape {
           ? new PondWaterMaterial(true)
           : new THREE.MeshStandardMaterial({
               color,
-              roughness: i === 13 || i === 17 ? 0.7 : i === 7 ? 0.55 : i === 20 ? 0.94 : i === 9 ? 0.88 : 0.93,
-              metalness: i === 7 ? 0.45 : i === 13 || i === 17 ? 0.3 : 0,
+              roughness: i === 21 ? 0.32 : i === 13 || i === 17 ? 0.7 : i === 7 ? 0.55 : i === 20 ? 0.94 : i === 9 ? 0.88 : 0.93,
+              metalness: i === 21 ? 0.04 : i === 7 ? 0.45 : i === 13 || i === 17 ? 0.3 : 0,
+              ...(i === 21 ? { emissive: new THREE.Color(0xffcf86), emissiveIntensity: 0 } : {}),
             }),
     );
     this.materials = materials;
+    this.boulevardGlassMat = materials[21] as THREE.MeshStandardMaterial;
     this.water = materials[2] as PondWaterMaterial;
     this.river = materials[12] as PondWaterMaterial;
     const batches = materials.map(() => [] as THREE.BufferGeometry[]);
+    const boulevardGlowBatches: THREE.BufferGeometry[] = [];
+    const boulevardPoolBatches: THREE.BufferGeometry[] = [];
     const add = (g: THREE.BufferGeometry, kind: number, x: number, y: number, z: number, angle = 0) => {
       if (g.index) { const source = g; g = source.toNonIndexed(); source.dispose(); }
       g.rotateY(angle); g.translate(x, y, z); batches[kind].push(g);
+    };
+    const addBoulevardGlow = (g: THREE.BufferGeometry, x: number, y: number, z: number) => {
+      if (g.index) { const source = g; g = source.toNonIndexed(); source.dispose(); }
+      g.translate(x, y, z); boulevardGlowBatches.push(g);
+    };
+    const addBoulevardPool = (x: number, y: number, z: number, pw: number, pd: number) => {
+      const g = new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2);
+      const nonIdx = g.index ? g.toNonIndexed() : g;
+      if (g.index) g.dispose();
+      nonIdx.translate(x, y, z);
+      boulevardPoolBatches.push(nonIdx);
+    };
+    const strut = (
+      kind: number,
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      thickness: number,
+    ) => {
+      const dx = bx - ax, dy = by - ay, dz = bz - az;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.001) return;
+      const horiz = Math.hypot(dx, dz);
+      const g = new THREE.BoxGeometry(thickness, thickness, len);
+      const nonIdx = g.index ? g.toNonIndexed() : g;
+      if (g.index) g.dispose();
+      nonIdx.rotateX(-Math.atan2(dy, horiz));
+      nonIdx.rotateY(Math.atan2(dx, dz));
+      nonIdx.translate((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+      batches[kind].push(nonIdx);
     };
     const box = (kind: number, x: number, y: number, z: number, width: number, height: number, depth: number, angle = 0) =>
       add(new THREE.BoxGeometry(width, height, depth), kind, x, y, z, angle);
@@ -343,6 +386,94 @@ export class CityLandscape {
       add(g, 20, px, yLevel, pz, angle);
     };
 
+    // 1930s Chicago / New York combination trolley & twin-pendant boulevard mast-arm streetlamp standard
+    const addBoulevardLampPole = (
+      px: number,
+      pz: number,
+      roadDirX: number,
+      roadDirZ: number,
+      hasSidewalkArm = true,
+    ) => {
+      // Stepped cast-iron plinth, tapered 5.8m shaft, bracket collars, and acorn finial
+      add(new THREE.CylinderGeometry(0.155, 0.205, 0.24, 8), 13, px, KERB_H + 0.12, pz);
+      add(new THREE.CylinderGeometry(0.118, 0.155, 0.34, 8), 13, px, KERB_H + 0.41, pz);
+      add(new THREE.CylinderGeometry(0.062, 0.108, 5.46, 8), 13, px, KERB_H + 3.28, pz);
+      add(new THREE.CylinderGeometry(0.105, 0.105, 0.12, 8), 13, px, KERB_H + 4.72, pz);
+      add(new THREE.CylinderGeometry(0.116, 0.116, 0.14, 8), 13, px, KERB_H + 5.48, pz);
+      add(new THREE.SphereGeometry(0.068, 8, 6), 13, px, KERB_H + 6.02, pz);
+      add(new THREE.CylinderGeometry(0.022, 0.072, 0.34, 8), 13, px, KERB_H + 6.18, pz);
+
+      // Primary overhanging street-side mast arm (+1.06m over the avenue kerb/roadway) + diagonal scroll brace
+      const armReach = 1.12;
+      const lampReach = 1.05;
+      const sx = px + roadDirX * lampReach;
+      const sz = pz + roadDirZ * lampReach;
+      line(13, px, pz, px + roadDirX * armReach, pz + roadDirZ * armReach, KERB_H + 5.48, 0.065, 0.065);
+      strut(
+        13,
+        px + roadDirX * 0.08,
+        KERB_H + 4.74,
+        pz + roadDirZ * 0.08,
+        px + roadDirX * 0.78,
+        KERB_H + 5.45,
+        pz + roadDirZ * 0.78,
+        0.048,
+      );
+      add(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 6), 13, sx, KERB_H + 5.40, sz);
+      add(new THREE.CylinderGeometry(0.08, 0.27, 0.16, 10), 13, sx, KERB_H + 5.26, sz);
+      const streetGlobe = new THREE.SphereGeometry(0.20, 12, 10);
+      streetGlobe.scale(1, 1.24, 1);
+      add(streetGlobe, 21, sx, KERB_H + 5.02, sz);
+      const streetGlow = new THREE.SphereGeometry(0.225, 12, 10);
+      streetGlow.scale(1, 1.24, 1);
+      addBoulevardGlow(streetGlow, sx, KERB_H + 5.02, sz);
+
+      // Flush warm golden night light pool on the avenue asphalt beneath the overhanging streetlamp
+      const acrossRoad = Math.abs(roadDirX) > 0.5;
+      addBoulevardPool(
+        px + roadDirX * 2.95,
+        0.007,
+        pz + roadDirZ * 2.95,
+        acrossRoad ? 4.3 : 5.4,
+        acrossRoad ? 5.4 : 4.3,
+      );
+
+      // Companion sidewalk-side luminaire bracket (-0.66m over the avenue pavement)
+      if (hasSidewalkArm) {
+        const walkArm = 0.72;
+        const walkLamp = 0.66;
+        const wx = px - roadDirX * walkLamp;
+        const wz = pz - roadDirZ * walkLamp;
+        line(13, px, pz, px - roadDirX * walkArm, pz - roadDirZ * walkArm, KERB_H + 5.22, 0.058, 0.058);
+        strut(
+          13,
+          px - roadDirX * 0.07,
+          KERB_H + 4.70,
+          pz - roadDirZ * 0.07,
+          px - roadDirX * 0.50,
+          KERB_H + 5.19,
+          pz - roadDirZ * 0.50,
+          0.044,
+        );
+        add(new THREE.CylinderGeometry(0.028, 0.028, 0.14, 6), 13, wx, KERB_H + 5.15, wz);
+        add(new THREE.CylinderGeometry(0.07, 0.23, 0.14, 10), 13, wx, KERB_H + 5.03, wz);
+        const walkGlobe = new THREE.SphereGeometry(0.175, 12, 10);
+        walkGlobe.scale(1, 1.22, 1);
+        add(walkGlobe, 21, wx, KERB_H + 4.82, wz);
+        const walkGlow = new THREE.SphereGeometry(0.198, 12, 10);
+        walkGlow.scale(1, 1.22, 1);
+        addBoulevardGlow(walkGlow, wx, KERB_H + 4.82, wz);
+
+        addBoulevardPool(
+          px - roadDirX * 1.65,
+          KERB_H + 0.006,
+          pz - roadDirZ * 1.65,
+          acrossRoad ? 3.0 : 4.4,
+          acrossRoad ? 4.4 : 3.0,
+        );
+      }
+    };
+
     const riverRects: { x: number; y: number; w: number; h: number }[] = [];
     for (const b of activeBlocks(w)) {
       if (!b.layout || b.layout.use === 'urban') continue;
@@ -396,13 +527,8 @@ export class CityLandscape {
             const nb = cityBlockAt(w, gx, gy);
             return !!nb && hasFootway(nb);
           };
-          // Slim cast-iron trolley span-wire poles strictly on outer building sidewalks (behind ±11.8m kerb)
+          // 1930s cast-iron boulevard mast-arm streetlamp & trolley standards strictly on outer building sidewalks (behind ±11.8m kerb)
           const poleDist = compressed ? 12.45 : CELL / 2 + 4.52;
-          const addTrolleyPole = (px: number, pz: number) => {
-            add(new THREE.CylinderGeometry(0.13, 0.16, 0.42, 8), 13, px, KERB_H + 0.21, pz);
-            add(new THREE.CylinderGeometry(0.065, 0.105, 5.8, 8), 13, px, KERB_H + 3.1, pz);
-            add(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 8), 13, px, KERB_H + 5.75, pz);
-          };
           if (alongX) {
             for (const [sideSign, ngy] of [[-1, b.gy - 1], [1, b.gy + 1]] as const) {
               if (!hasFootwayAt(b.gx, ngy)) continue;
@@ -410,7 +536,7 @@ export class CityLandscape {
               for (const alongSign of [-1, 1] as const) {
                 const px = cx + alongSign * (r.w * 0.36);
                 if (railX != null && Math.abs(px - railX) < 6) continue;
-                addTrolleyPole(px, pz);
+                addBoulevardLampPole(px, pz, 0, -sideSign, true);
               }
             }
           } else {
@@ -418,7 +544,7 @@ export class CityLandscape {
               if (!hasFootwayAt(ngx, b.gy)) continue;
               const px = aveCenterX + sideSign * poleDist;
               for (const alongSign of [-1, 1] as const) {
-                addTrolleyPole(px, cz + alongSign * (r.h * 0.36));
+                addBoulevardLampPole(px, cz + alongSign * (r.h * 0.36), -sideSign, 0, true);
               }
             }
           }
@@ -450,6 +576,9 @@ export class CityLandscape {
             }
             line(3, px, z0, px, z1, KERB_H + 1.05, 0.09, 0.09);
             line(3, px, z0, px, z1, KERB_H + 0.5, 0.08, 0.08);
+            for (const alongSign of [-1, 1] as const) {
+              addBoulevardLampPole(px + side * 0.32, (z0 + z1) / 2 + alongSign * (wr.h * 0.30), -side, 0, false);
+            }
           }
           continue;
         }
@@ -1100,7 +1229,66 @@ export class CityLandscape {
       const mesh = new THREE.Mesh(geometry, materials[i]); mesh.receiveShadow = true;
       mesh.castShadow = [3, 4, 5, 6, 10, 11, 13, 15, 16, 17].includes(i); this.group.add(mesh);
     });
+    if (boulevardGlowBatches.length) {
+      const glowGeo = mergeGeometries(boulevardGlowBatches);
+      boulevardGlowBatches.forEach(g => g.dispose());
+      if (glowGeo) {
+        this.boulevardGlowMat = new THREE.MeshBasicMaterial({
+          color: 0xffdf9e,
+          transparent: true,
+          opacity: 0,
+        });
+        this.boulevardGlowMesh = new THREE.Mesh(glowGeo, this.boulevardGlowMat);
+        this.boulevardGlowMesh.visible = false;
+        this.group.add(this.boulevardGlowMesh);
+      }
+    }
+    if (boulevardPoolBatches.length) {
+      const poolGeo = mergeGeometries(boulevardPoolBatches);
+      boulevardPoolBatches.forEach(g => g.dispose());
+      if (poolGeo) {
+        const poolTex = createSurfaceTexture(128, (ctx, sz) => {
+          const half = sz / 2;
+          ctx.clearRect(0, 0, sz, sz);
+          const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+          grad.addColorStop(0, 'rgba(255, 224, 156, 0.92)');
+          grad.addColorStop(0.38, 'rgba(255, 200, 116, 0.44)');
+          grad.addColorStop(0.72, 'rgba(255, 180, 92, 0.12)');
+          grad.addColorStop(1, 'rgba(255, 170, 80, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, sz, sz);
+        });
+        poolTex.wrapS = poolTex.wrapT = THREE.ClampToEdgeWrapping;
+        this.textures.push(poolTex);
+        this.boulevardPoolMat = new THREE.MeshBasicMaterial({
+          map: poolTex,
+          color: 0xffd28a,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        this.boulevardPoolMesh = new THREE.Mesh(poolGeo, this.boulevardPoolMat);
+        this.boulevardPoolMesh.visible = false;
+        this.boulevardPoolMesh.renderOrder = 2;
+        this.group.add(this.boulevardPoolMesh);
+      }
+    }
     if (cityTramLines(w).length) { this.trams = new StreetTrams(w); this.group.add(this.trams.group); }
+  }
+
+  updateTimeOfDay(dusk: number, lightUp = dusk): void {
+    if (this.boulevardGlassMat) {
+      this.boulevardGlassMat.emissiveIntensity = lightUp * 1.35;
+    }
+    const lit = dusk > 0.02;
+    if (this.boulevardGlowMat) this.boulevardGlowMat.opacity = dusk * 0.96;
+    if (this.boulevardGlowMesh) this.boulevardGlowMesh.visible = lit;
+    if (this.boulevardPoolMat) this.boulevardPoolMat.opacity = dusk * 0.28;
+    if (this.boulevardPoolMesh) this.boulevardPoolMesh.visible = lit;
   }
 
   updateWater(seconds: number): void {
@@ -1125,7 +1313,11 @@ export class CityLandscape {
     this.trams?.dispose(); this.trams = undefined;
     this.group.removeFromParent();
     for (const child of this.group.children) (child as THREE.Mesh).geometry.dispose();
-    this.materials.forEach(m => m.dispose()); this.textures.forEach(t => t.dispose()); this.group.clear();
+    this.materials.forEach(m => m.dispose());
+    this.boulevardGlowMat?.dispose(); this.boulevardGlowMat = undefined; this.boulevardGlowMesh = undefined;
+    this.boulevardPoolMat?.dispose(); this.boulevardPoolMat = undefined; this.boulevardPoolMesh = undefined;
+    this.boulevardGlassMat = undefined;
+    this.textures.forEach(t => t.dispose()); this.group.clear();
   }
 }
 

@@ -12,7 +12,7 @@ import { alight } from './transport';
 import type { CrimeRecord, ID, OrderType, Person, PoliceTask, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { canObservePerson } from './witnessStatements';
-import { pavementBeside } from './vehicleNavigation';
+import { pavementBeside, roadHeading } from './vehicleNavigation';
 import { plateRegistration } from './licensePlates';
 import { recordServiceCase, recordServiceMistake, serviceQuality } from './publicService';
 
@@ -128,6 +128,13 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
       addMessage(w, 'police', `${suspect.name} escaped an attempted arrest.`, suspect.pos, suspect.id);
     return false;
   }
+  const priorParked = officer.inVehicle
+    ? { pos: { ...officer.pos }, facing: roadHeading(w, officer.pos) }
+    : officer.policeTask?.parkedCarPos
+      ? { pos: { ...officer.policeTask.parkedCarPos }, facing: officer.policeTask.parkedCarFacing ?? roadHeading(w, officer.policeTask.parkedCarPos) }
+      : officer.emergencyResponse?.curbSpot
+        ? { pos: { ...officer.emergencyResponse.curbSpot }, facing: officer.emergencyResponse.parkedFacing ?? roadHeading(w, officer.emergencyResponse.curbSpot) }
+        : undefined;
   alight(w, suspect); clearDestination(suspect);
   alight(w, officer); clearDestination(officer);
   delete officer.emergencyResponse;
@@ -137,8 +144,16 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
     releaseAt: now + FULL_DAY_MINUTES, transport: 'scene' };
   // Keep the arresting officer physically present for a brief handcuffing beat.
   // The police task is saved so the following journey survives a reload.
-  officer.policeTask = { crimeId: crime.id, kind: 'arrest', phase: 'securing', target: { ...officer.pos },
-    until: now + 720, workLeft: 2, suspectId: suspect.id };
+  officer.policeTask = {
+    crimeId: crime.id,
+    kind: 'arrest',
+    phase: 'securing',
+    target: { ...officer.pos },
+    until: now + 720,
+    workLeft: 2,
+    suspectId: suspect.id,
+    ...(priorParked ? { parkedCarPos: priorParked.pos, parkedCarFacing: priorParked.facing } : {}),
+  };
   f.suspectId = suspect.id; f.identityConfidence = Math.max(f.identityConfidence, 85);
   delete f.warrantAt; delete f.warrantExpiresAt;
   f.prosecutorDecision = 'pending'; f.reviewDueAt = suspect.custody.reviewAt;
@@ -203,6 +218,16 @@ function leaveBuilding(w: WorldState, p: Person): void {
 
 function routeTask(w: WorldState, p: Person, task: PoliceTask): void {
   leaveBuilding(w, p); clearDestination(p);
+  if (task.parkedCarPos && dist(p.pos, task.parkedCarPos) <= 45) {
+    p.pos = { ...task.parkedCarPos };
+    delete task.parkedCarPos;
+    delete task.parkedCarFacing;
+    p.inVehicle = true;
+    setDestination(w, p, task.target);
+    return;
+  }
+  delete task.parkedCarPos;
+  delete task.parkedCarFacing;
   p.inVehicle = dist(p.pos, task.target) > 45;
   setDestination(w, p, task.target);
 }
@@ -341,12 +366,21 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
           if (tryCaseArrest(w, rng, p, suspect, c.id)) continue;
           continue;
         }
-        if (p.inVehicle && dist(p.pos, suspect.pos) < 15) { alight(w, p); clearDestination(p); }
+        if (p.inVehicle && dist(p.pos, suspect.pos) < 15) {
+          t.parkedCarPos = { ...p.pos };
+          t.parkedCarFacing = roadHeading(w, p.pos);
+          alight(w, p);
+          clearDestination(p);
+        }
         if (!p.dest || dist(p.dest, t.target) > 4) setDestination(w, p, t.target);
       }
     }
     if (t.phase === 'travelling') {
       if (p.dest && !stepPerson(p, minutes, traffic)) continue;
+      if (p.inVehicle) {
+        t.parkedCarPos = { ...p.pos };
+        t.parkedCarFacing = roadHeading(w, p.pos);
+      }
       alight(w, p); clearDestination(p);
       t.phase = t.kind === 'arrest' ? 'searching' : 'working';
     }
@@ -367,6 +401,18 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
       continue;
     }
     t.workLeft = Math.max(0, t.workLeft - minutes);
+    if (t.kind === 'surveillance' && c.victimId != null) {
+      const victim = w.people[c.victimId];
+      if (
+        victim?.status === 'dead' &&
+        victim.bodyRecovery != null &&
+        (victim.bodyRecovery.collectedAt == null || now < victim.bodyRecovery.collectedAt + 1) &&
+        now < t.until - 30
+      ) {
+        t.workLeft = Math.max(t.workLeft, 1);
+        continue;
+      }
+    }
     if (t.workLeft > 0) continue;
     if (t.kind === 'interview' && t.witnessId != null) finishInterview(w, c, p, t.witnessId);
     else recordPoliceObservation(w, c.id, p.id);

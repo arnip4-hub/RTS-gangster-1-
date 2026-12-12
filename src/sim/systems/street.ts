@@ -11,9 +11,10 @@ import { absoluteMinute, UNDER_FIRE_MINUTES } from './combat';
 import { clearDestination, setDestination, stepPerson } from '../movement';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { trafficContext } from '../traffic';
+import { ORDERS, VEHICLES } from '../constants';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
-import { alight, sendHome, vehicleOf } from '../transport';
-import { roadPosition } from '../vehicleNavigation';
+import { alight, boardPersonIntoVehicle, sendHome, syncVehicle, vehicleOf, walkToParkedVehicle } from '../transport';
+import { onRoad, pavementBeside, roadPosition } from '../vehicleNavigation';
 import { leaveStreetBuilding } from '../streetBuilding';
 import type { Rng } from '../rng';
 import type { Person, WorldState } from '../types';
@@ -90,6 +91,51 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       }
     }
   }
+  const completeCarPickup = (car: NonNullable<WorldState['vehicleFleet']>[string], pickedUp?: Person) => {
+    let resumeOrdId: number | null = car.orderId;
+    for (const id of car.occupantIds) {
+      const occ = w.people[id];
+      if (!occ) continue;
+      if (occ.streetOrder?.type === 'pickUp' || occ.streetOrder?.type === 'boardVehicle') {
+        occ.streetOrder = null;
+      }
+      if (resumeOrdId == null && occ.resumeOrderId != null) {
+        const cand = w.orders[occ.resumeOrderId];
+        if (cand && ['travelling', 'executing', 'waiting'].includes(cand.state)) {
+          resumeOrdId = cand.id;
+        }
+      }
+    }
+    const drv = car.driverId != null ? w.people[car.driverId] : null;
+    if (drv) clearDestination(drv);
+    const resumeOrd = resumeOrdId != null ? w.orders[resumeOrdId] : null;
+    if (resumeOrd && ['travelling', 'executing', 'waiting'].includes(resumeOrd.state)) {
+      car.orderId = resumeOrd.id;
+      for (const id of car.occupantIds) {
+        const occ = w.people[id];
+        if (!occ || !occ.inVehicle) continue;
+        if (occ.resumeOrderId === resumeOrd.id || occ.teamId === resumeOrd.teamId) {
+          if (occ.orderId == null) occ.resumeOrderId = resumeOrd.id;
+          if (!resumeOrd.assignedIds.includes(occ.id)) {
+            resumeOrd.assignedIds.push(occ.id);
+          }
+        }
+      }
+      resumeOrd.reportedCrewSize = resumeOrd.assignedIds.length;
+    }
+    syncVehicle(w, car);
+    if (pickedUp) {
+      const suffix = resumeOrd ? ` — resuming ${ORDERS[resumeOrd.type].name}` : '';
+      addMessage(
+        w,
+        'waiting',
+        `${pickedUp.name} was picked up in the ${VEHICLES[car.kind].name}${suffix}.`,
+        car.pos,
+        pickedUp.id,
+      );
+    }
+  };
+
   for (const p of allPeople) {
     // A fight that has gone quiet is over: the man gets back on his feet.
     const blow = p.closeCombat?.lastBlow;
@@ -181,6 +227,203 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       if (so.running && !p.runMode) delete so.running;
       p.pos = { ...w.lots[building.lotId].center };
       clearDestination(p);
+      continue;
+    }
+
+    if (so.type === 'boardVehicle') {
+      const carKey = so.targetVehicleKey ?? null;
+      const car = carKey ? w.vehicleFleet?.[carKey] : undefined;
+      if (p.inVehicle && p.vehicleKey === carKey) {
+        p.streetOrder = null;
+        continue;
+      }
+      const seatedCount = car ? car.occupantIds.filter((id) => !!w.people[id]?.inVehicle).length : 0;
+      if (!car || car.gangId !== p.gangId || car.staffId != null || seatedCount >= VEHICLES[car.kind].capacity) {
+        p.streetOrder = null;
+        clearDestination(p);
+        standDown(w, p);
+        continue;
+      }
+      if (p.buildingId != null) {
+        leaveStreetBuilding(w, p);
+        p.buildingId = null;
+      }
+      const drv = car.driverId != null ? w.people[car.driverId] : null;
+      const incomingPickup =
+        !!drv &&
+        drv.inVehicle &&
+        drv.streetOrder?.type === 'pickUp' &&
+        drv.streetOrder.targetPersonId === p.id;
+
+      // If a seated teammate is driving this car nearby (and not specifically pulling up on `pickUp`),
+      // hold the car at the kerb (or have it pull over) so it never drives off and strands `p` on foot!
+      if (
+        drv &&
+        drv.inVehicle &&
+        !incomingPickup &&
+        drv.streetOrder?.type !== 'pickUp' &&
+        !car.cargo &&
+        (drv.orderId == null || w.orders[drv.orderId]?.type !== 'driveBy')
+      ) {
+        if (dist(p.pos, car.pos) <= 30) {
+          clearDestination(drv);
+          syncVehicle(w, car);
+        } else if (drv.dest || drv.orderId != null) {
+          // Car started driving away after `boardVehicle` was issued — turn it back to pick `p` up!
+          for (const occId of car.occupantIds) {
+            const occ = w.people[occId];
+            if (!occ?.inVehicle) continue;
+            if (occ.orderId != null) {
+              const ord = w.orders[occ.orderId];
+              if (ord && !ord.exportDelivery && !ord.raidDelivery) occ.resumeOrderId = ord.id;
+              occ.orderId = null;
+            }
+          }
+          setDestination(w, drv, p.pos);
+          const pullUpSpot = drv.dest ? { ...drv.dest } : { ...car.pos };
+          const pullUpKerb = onRoad(w, pullUpSpot) ? pavementBeside(w, pullUpSpot) : pullUpSpot;
+          for (const occId of car.occupantIds) {
+            const occ = w.people[occId];
+            if (!occ?.inVehicle) continue;
+            occ.streetOrder = {
+              type: 'pickUp',
+              targetPersonId: p.id,
+              pos: { ...pullUpKerb },
+              targetVehicleKey: carKey,
+            };
+          }
+          syncVehicle(w, car);
+          so.pos = { ...pullUpKerb };
+          if (dist(p.pos, pullUpKerb) > 2.5) setDestination(w, p, pullUpKerb);
+          else clearDestination(p);
+          continue;
+        }
+      }
+
+      if (dist(p.pos, car.pos) <= 8.5 && boardPersonIntoVehicle(w, p, carKey!)) {
+        if (incomingPickup) completeCarPickup(car, p);
+        else addMessage(w, 'waiting', `${p.name} climbed into the ${VEHICLES[car.kind].name}.`, car.pos, p.id);
+        continue;
+      }
+
+      // While a pickup car is en route from further away, walk to the car's planned kerbside pull-up spot
+      // and wait there — never chase the car's old road position around the block!
+      if (incomingPickup && drv?.dest && dist(p.pos, car.pos) > 13) {
+        const pullUpKerb = onRoad(w, drv.dest) ? pavementBeside(w, drv.dest) : drv.dest;
+        if (dist(p.pos, pullUpKerb) <= 2.5) {
+          clearDestination(p);
+          continue;
+        }
+        if (!p.dest || !so.pos || dist(so.pos, pullUpKerb) > 5) {
+          so.pos = { ...pullUpKerb };
+          setDestination(w, p, pullUpKerb);
+        }
+        stepPerson(p, minutes, trafficContext(w));
+        if (p.tramTrip) arriveAtTramPlatformIfClose(w, p);
+        if (dist(p.pos, car.pos) <= 8.5 && boardPersonIntoVehicle(w, p, carKey!)) {
+          completeCarPickup(car, p);
+        }
+        continue;
+      }
+
+      const approach = onRoad(w, car.pos) ? pavementBeside(w, car.pos) : car.pos;
+      if (!p.dest && !p.tramTrip) {
+        so.pos = { ...approach };
+        if (dist(p.pos, approach) <= 2.5) {
+          p.dest = { ...car.pos };
+          p.path = [{ ...car.pos }];
+        } else {
+          setDestination(w, p, approach);
+        }
+      } else if (!p.tramTrip && so.pos && dist(so.pos, approach) > 5) {
+        so.pos = { ...approach };
+        setDestination(w, p, approach);
+      }
+
+      stepPerson(p, minutes, trafficContext(w));
+      if (p.tramTrip) {
+        arriveAtTramPlatformIfClose(w, p);
+        continue;
+      }
+      if (dist(p.pos, approach) <= 2.5 && dist(p.pos, car.pos) > 8.5) {
+        p.dest = { ...car.pos };
+        p.path = [{ ...car.pos }];
+      }
+      if (dist(p.pos, car.pos) <= 8.5 && boardPersonIntoVehicle(w, p, carKey!)) {
+        if (incomingPickup) completeCarPickup(car, p);
+        else addMessage(w, 'waiting', `${p.name} climbed into the ${VEHICLES[car.kind].name}.`, car.pos, p.id);
+      }
+      continue;
+    }
+
+    if (so.type === 'pickUp') {
+      const carKey = p.vehicleKey ?? so.targetVehicleKey ?? null;
+      const car = carKey ? w.vehicleFleet?.[carKey] : undefined;
+      if (!car || !p.inVehicle || car.gangId !== p.gangId) {
+        p.streetOrder = null;
+        clearDestination(p);
+        continue;
+      }
+      if (car.driverId !== p.id) {
+        syncVehicle(w, car);
+        continue;
+      }
+
+      const passenger = so.targetPersonId != null ? w.people[so.targetPersonId] : null;
+      const seatedCount = car.occupantIds.filter((id) => !!w.people[id]?.inVehicle).length;
+      if (
+        !passenger ||
+        passenger.status !== 'active' ||
+        passenger.gangId !== p.gangId ||
+        (passenger.inVehicle && passenger.vehicleKey === carKey) ||
+        seatedCount >= VEHICLES[car.kind].capacity
+      ) {
+        completeCarPickup(car, passenger && passenger.vehicleKey === carKey ? passenger : undefined);
+        continue;
+      }
+
+      if (passenger.buildingId != null) {
+        leaveStreetBuilding(w, passenger);
+        passenger.buildingId = null;
+      }
+
+      const atPullUpKerb = !!so.pos && dist(car.pos, so.pos) <= 10;
+      const passengerMovedAway = !!so.pos && dist(passenger.pos, so.pos) > 28;
+      if (dist(car.pos, passenger.pos) > 8.5 && (p.dest != null || !atPullUpKerb || passengerMovedAway)) {
+        if (!p.dest || !so.pos || passengerMovedAway) {
+          setDestination(w, p, passenger.pos);
+          const pullUpSpot = p.dest ? { ...p.dest } : { ...car.pos };
+          so.pos = onRoad(w, pullUpSpot) ? pavementBeside(w, pullUpSpot) : pullUpSpot;
+        }
+        const reached = stepPerson(p, minutes, trafficContext(w));
+        if (!reached && dist(car.pos, passenger.pos) > 8.5) {
+          continue;
+        }
+      }
+
+      // Car has pulled up at the kerb — hold parked here while the passenger climbs aboard!
+      clearDestination(p);
+      syncVehicle(w, car);
+      so.pos = onRoad(w, car.pos) ? pavementBeside(w, car.pos) : { ...car.pos };
+
+      if (dist(passenger.pos, car.pos) <= 8.5) {
+        if (boardPersonIntoVehicle(w, passenger, carKey!)) {
+          completeCarPickup(car, passenger);
+          continue;
+        }
+      }
+
+      if (passenger.streetOrder?.type !== 'boardVehicle' || passenger.streetOrder.targetVehicleKey !== carKey) {
+        passenger.streetOrder = {
+          type: 'boardVehicle',
+          targetPersonId: null,
+          pos: { ...so.pos },
+          targetVehicleKey: carKey,
+        };
+      }
+      if (!passenger.dest) {
+        walkToParkedVehicle(w, passenger, car);
+      }
       continue;
     }
 

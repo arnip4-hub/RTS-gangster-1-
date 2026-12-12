@@ -105,7 +105,7 @@ export interface SceneVehiclesHost {
   pulledIn: Map<string, number>;
   kerbScratch: { x: number; y: number };
   lastVehicleYaw: Map<string, number>;
-  lastVehiclePose?: Map<string, { x: number; z: number; yaw: number }>;
+  lastVehiclePose?: Map<string, { x: number; z: number; yaw: number; pulling?: boolean }>;
   activeVehicleYaw: Set<string>;
   sedans: InstancePool;
   trucks: InstancePool;
@@ -193,14 +193,16 @@ export function resolveVisualVehicleYaw(
     return nominalYaw;
   }
 
-  const pulling = pulledProgress > 0.04 && pulledProgress < 0.96;
+  const pulling = pulledProgress > 0.005 && pulledProgress < 0.995;
+  const wasPulling = !!prev.pulling;
+  prev.pulling = pulling;
   let targetYaw = nominalYaw;
 
   if (pulling) {
     // Nose gently (~9°) into the right-hand kerb when pulling in, or left out into the lane when pulling out
     const sign = moving ? 1 : -1;
     targetYaw = nominalYaw + sign * 0.16 * Math.sin(Math.PI * pulledProgress);
-  } else if (moving && dist > 0.003) {
+  } else if (moving && !wasPulling && dist > 0.003) {
     const velYaw = Math.atan2(-dz, dx);
     const diff = wrapAngle(velYaw - nominalYaw);
     if (Math.abs(diff) <= Math.PI * 0.64) {

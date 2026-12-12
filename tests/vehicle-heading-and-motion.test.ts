@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { newCampaignOptions } from '../src/app/newGame';
+import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
+import { useGame } from '../src/app/store';
+import { ActorMotion } from '../src/render/actorLayer';
 import { projectVehiclePoint, projectVehiclePose } from '../src/render/avenueProjection';
-import { resolveVisualVehicleYaw } from '../src/render/scene/sceneVehicles';
+import { previewActorMotion, previewStreetPosition, type PreviewActorMotion } from '../src/render/previewActorMotion';
+import { resolveDrivingFacing } from '../src/render/scene/sceneActors';
+import { pullInVehicle, resolveVisualVehicleYaw } from '../src/render/scene/sceneVehicles';
+import { issueStreetOrder } from '../src/sim/api';
 import { createWorld } from '../src/sim/citygen';
 import { CELL, LANE_OFFSET } from '../src/sim/constants';
 import { applyLiveMovement, driveFrom, noteDrive, previewPosition, setDestination } from '../src/sim/movement';
 import { carsAt } from '../src/sim/traffic';
+import { vehicleDriver } from '../src/sim/transport';
 import { roadHeading } from '../src/sim/vehicleNavigation';
+import { buildingDoor } from '../src/sim/world';
 
 const world = createWorld({ ...newCampaignOptions(), seed: 404 }).world;
 
@@ -118,5 +125,130 @@ describe('vehicle forward motion, corner steering, and avenue projection monoton
     const nextWp = { x: col * CELL - LANE_OFFSET, y: (row + 1) * CELL };
     const routeFacing = Math.atan2(nextWp.x - cornerPos.x, nextWp.y - cornerPos.y);
     expect(routeFacing).toBeCloseTo(0, 6);
+  });
+
+  it('never drives a gang car backwards or sideways after walking on foot, boarding, and reversing 180° mid-drive', () => {
+    useGame.getState().startGame({ ...defaultGameOptions(), seed: 808, citySize: 12, startHoods: 4 });
+    const sim = useGame.getState().sim!;
+    const w = sim.world;
+    const gang = sim.playerGang;
+    const team = w.teams[gang.teamIds[0]];
+    w.orders = {};
+    for (const t of Object.values(w.teams)) t.orderIds = [];
+    w.vehicleFleet = {};
+    team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+    const hood = w.people[team.lieutenantId];
+    hood.buildingId = null;
+    hood.orderId = null;
+    hood.streetOrder = null;
+    delete hood.resumeOrderId;
+    delete hood.vehicleKey;
+    hood.inVehicle = false;
+
+    // 1. Seed ActorMotion with a Westward on-foot walk (-pi/2) right before boarding the car!
+    const actorMotion = new ActorMotion();
+    actorMotion.sample(hood.id, 500, 300, true, -Math.PI / 2);
+    actorMotion.sample(hood.id, 498, 300, true, -Math.PI / 2);
+
+    // 2. Place hood at HQ door (beside the crew coupe), drive across town, then reverse 180° mid-drive!
+    const hq = Object.values(w.buildings).find((b) => b.ownerGangId === gang.id && b.isHQ)!;
+    const hqDoor = buildingDoor(w, hq);
+    const farA = Object.values(w.buildings).find(
+      (b) => b.cls === 'commercial' && Math.hypot(buildingDoor(w, b).x - hqDoor.x, buildingDoor(w, b).y - hqDoor.y) > 5 * CELL,
+    )!;
+    hood.pos = { ...hqDoor };
+    const westTarget = buildingDoor(w, farA);
+    const eastTarget = { ...hqDoor };
+
+    expect(issueStreetOrder(w, gang.id, [hood.id], 'goTo', null, westTarget).ok).toBe(true);
+
+    const poseHost = {
+      world: w,
+      actionDelta: 1 / 30,
+      pulledIn: new Map<string, number>(),
+      kerbScratch: { x: 0, y: 0 },
+      standingCars: [] as { x: number; y: number }[],
+      lastVehicleYaw: new Map<string, number>(),
+      lastVehiclePose: new Map<string, { x: number; z: number; yaw: number; pulling?: boolean }>(),
+    };
+    const previewScratch: PreviewActorMotion = { x: 0, y: 0, facing: 0, moving: false };
+    const rawScratch = { x: 0, y: 0 };
+
+    let prevRenderPos: { x: number; z: number } | null = null;
+    let drivenFrames = 0;
+    let backwardFrames = 0;
+    let sidewaysFrames = 0;
+    let reversedIssued = false;
+
+    // Run 80 RTS minutes at 30 FPS (speed 2x -> 1,200 frames), reversing 180° mid-drive just like in the user's video!
+    const dt = 1 / 30;
+    for (let frame = 0; frame < 1200; frame++) {
+      sim.advance(dt, 2);
+      const subMinute = sim.subMinute ?? 0;
+
+      if (!reversedIssued && drivenFrames >= 60 && hood.inVehicle) {
+        reversedIssued = true;
+        applyLiveMovement(w, subMinute, () => {
+          expect(issueStreetOrder(w, gang.id, [hood.id], 'goTo', null, eastTarget).ok).toBe(true);
+        });
+        prevRenderPos = null; // Reset across explicit lane-change command click
+      }
+
+      if (!hood.inVehicle) {
+        prevRenderPos = null;
+        continue;
+      }
+
+      const activeDriver = vehicleDriver(w, hood);
+      const carKey = hood.vehicleKey ?? `p${hood.id}`;
+      const preview = previewActorMotion(hood, subMinute, previewScratch, w);
+      const rawPos = { ...previewStreetPosition(hood, w, subMinute, rawScratch) };
+      poseHost.standingCars.length = 0;
+      pullInVehicle(poseHost, carKey, rawPos, !activeDriver.dest, true);
+
+      const baseRoadFacing = resolveDrivingFacing(
+        w,
+        activeDriver,
+        rawPos,
+        preview,
+        poseHost.lastVehicleYaw.get(carKey),
+      );
+      const vPos = projectVehiclePose(w, rawPos.x, rawPos.y, baseRoadFacing);
+
+      // Simulate sceneActors' exact ActorMotion call (moving = false while driving)
+      const motion = actorMotion.sample(hood.id, vPos.x, vPos.y, false, baseRoadFacing);
+      // Stale pedestrian motion.facing is still -pi/2 (West), which previously overwrote Eastward driving!
+      expect(motion.facing).toBeCloseTo(-Math.PI / 2, 5);
+
+      const driving = true;
+      let facing = baseRoadFacing;
+      if (!driving) facing = motion.facing;
+
+      const pulled = poseHost.pulledIn.get(carKey) ?? 0;
+      const moving = pulled === 0 && (preview.moving || (!!activeDriver.dest && !activeDriver.halted));
+      const nominalYaw = facing - Math.PI / 2;
+      const yaw = resolveVisualVehicleYaw(poseHost, carKey, vPos.x, vPos.y, nominalYaw, moving, pulled);
+      poseHost.lastVehicleYaw.set(carKey, yaw);
+
+      if (prevRenderPos && moving && pulled === 0) {
+        const dx = vPos.x - prevRenderPos.x;
+        const dz = vPos.y - prevRenderPos.z;
+        const stepDist = Math.hypot(dx, dz);
+        if (stepDist > 0.008 && stepDist < 3.0) {
+          const fwdX = Math.cos(yaw);
+          const fwdZ = -Math.sin(yaw);
+          const cosAlign = (dx * fwdX + dz * fwdZ) / stepDist;
+          drivenFrames++;
+          if (cosAlign < 0) backwardFrames++;
+          if (cosAlign < 0.15) sidewaysFrames++;
+        }
+      }
+      prevRenderPos = { x: vPos.x, z: vPos.y };
+    }
+
+    expect(reversedIssued).toBe(true);
+    expect(drivenFrames).toBeGreaterThan(200);
+    expect(backwardFrames).toBe(0);
+    expect(sidewaysFrames).toBe(0);
   });
 });

@@ -36,7 +36,26 @@
 .week-windows { position: absolute; inset: 88px 10px auto; display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; align-content: flex-start; max-height: calc(100% - 285px); overflow: auto; pointer-events: none; padding: 0 0 5px; }
 .week-windows > * { pointer-events: auto; min-width: 0; }
 .interface-window, .classic-hud .tagged-window { border: 2px solid #938163; outline: 1px solid #423a2b; box-shadow: 2px 3px 7px #0007; background: #ded3b7; }
-.classic-hud .tagged-window { flex: 0 0 auto; width: 294px; max-width: 100%; background: transparent; }
+.classic-hud .tagged-window { position: relative; flex: 0 0 auto; width: 294px; max-width: 100%; background: transparent; }
+.classic-hud .tagged-window.is-floating { position: fixed; max-width: calc(100vw - 16px); margin: 0; pointer-events: auto; }
+.classic-hud .tagged-heading { cursor: grab; user-select: none; touch-action: none; }
+.classic-hud .tagged-window.is-dragging .tagged-heading { cursor: grabbing; }
+.classic-hud .tagged-heading .tagged-dock-reset { flex: 0 0 22px; width: 22px; height: 22px; font-size: 14px; line-height: 20px; padding: 0; cursor: pointer; }
+.tagged-resize-handle { position: absolute; z-index: 4; touch-action: none; user-select: none; }
+.tagged-resize-n { top: -4px; left: 10px; right: 10px; height: 7px; cursor: ns-resize; }
+.tagged-resize-s { bottom: -4px; left: 10px; right: 10px; height: 7px; cursor: ns-resize; }
+.tagged-resize-e { top: 10px; bottom: 10px; right: -4px; width: 7px; cursor: ew-resize; }
+.tagged-resize-w { top: 10px; bottom: 10px; left: -4px; width: 7px; cursor: ew-resize; }
+.tagged-resize-nw { top: -5px; left: -5px; width: 13px; height: 13px; cursor: nwse-resize; }
+.tagged-resize-ne { top: -5px; right: -5px; width: 13px; height: 13px; cursor: nesw-resize; }
+.tagged-resize-sw { bottom: -5px; left: -5px; width: 13px; height: 13px; cursor: nesw-resize; }
+.tagged-resize-se {
+  bottom: -4px; right: -4px; width: 16px; height: 16px; cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 48%, #7a5716 49%, #f0d489 55%, transparent 57%),
+    linear-gradient(135deg, transparent 66%, #7a5716 67%, #f0d489 73%, transparent 75%),
+    linear-gradient(135deg, transparent 83%, #7a5716 84%, #f0d489 90%, transparent 92%);
+}
 .interface-window-heading { display: flex; align-items: center; gap: 7px; min-height: 29px; padding: 3px 5px; background: linear-gradient(#77684f,#594d3d); color: #fff2d2; border-bottom: 1px solid #322b20; }
 .interface-window-heading h3, .interface-window-heading h4 { font: 600 16px/1.15 var(--font-heading); margin: 0; }
 .interface-window-heading > button { flex: 0 0 22px; font: 20px/20px var(--font-body); width: 22px; height: 22px; padding: 0; background: var(--control-face,linear-gradient(#d8cbae,#b6a585)); color: #382e20; border: 1px solid #cabb9a; }

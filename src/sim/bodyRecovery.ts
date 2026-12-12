@@ -4,7 +4,8 @@ import { buildingDoor, dist } from './world';
 import { parkingSpot, vehicleRoute } from './vehicleNavigation';
 import type { CrimeRecord, Person, Vec2, WorldState } from './types';
 import { addCaseEvidence, ensurePoliceFile } from './caseEvidence';
-import { addNews } from './events';
+import { minuteRate } from './constants';
+import { addNews, dispatchCrimePolice } from './events';
 import { hasWitnessLineOfSight } from './witnessStatements';
 
 const HEARSE_METRES_PER_MINUTE = 9;
@@ -63,7 +64,7 @@ export function tickBodyRecovery(w: WorldState): void {
     p.bodyRecovery.coveredAt = now;
     p.bodyRecovery.hearseStartAt = now + 5;
     p.bodyRecovery.hearseArriveAt = now + 5 + travel;
-    p.bodyRecovery.collectedAt = now + 5 + travel + 6;
+    p.bodyRecovery.collectedAt = now + 5 + travel + 9;
     p.bodyRecovery.hearseRoute = points;
   }
 }
@@ -80,6 +81,34 @@ function reportDiscoveredBody(w: WorldState, victim: Person, officer: Person): v
   ensurePoliceFile(w, crime, victim.pos);
   addCaseEvidence(w, crime, { kind: 'scene', strength: 18, collectedAt: campaignMinute(w),
     note: 'Police documented a body at the scene. The offender is not identified by the discovery.' });
+
+  // Hold the discovering officer at the body scene and summon backup to form a full 4-officer cordon.
+  if (
+    officer.role === 'police' &&
+    officer.status === 'active' &&
+    !officer.emergencyResponse &&
+    !officer.policeTask &&
+    !officer.streetOrder &&
+    officer.orderId == null
+  ) {
+    officer.inVehicle = false;
+    officer.emergencyResponse = {
+      week: w.week,
+      buildingId: crime.buildingId,
+      crimeId: crime.id,
+      startMinute: w.minute,
+      untilMinute: w.minute + 240 * minuteRate(),
+      kind: 'police',
+      stage: 'working',
+      arrivedMinute: w.minute,
+      target: { ...victim.pos },
+      lookAt: { ...victim.pos },
+      home: { ...officer.pos },
+      ...(officer.homeBuildingId != null ? { homeBuildingId: officer.homeBuildingId } : {}),
+      vehicle: false,
+    };
+  }
+  dispatchCrimePolice(w, crime, victim.pos, 4);
 }
 
 function crimeForBody(w: WorldState, victim: Person): CrimeRecord | undefined {
@@ -124,4 +153,147 @@ export function hearseAt(p: Person, now: number): { pos: Vec2; facing: number } 
     remaining -= leg;
   }
   return { pos: points[0], facing: 0 };
+}
+
+export interface CoronerAttendantSample {
+  id: number;
+  pos: Vec2;
+  facing: number;
+  walking: boolean;
+  carrying: boolean;
+}
+
+export interface CoronerPickupSample {
+  attendants: [CoronerAttendantSample, CoronerAttendantSample];
+  sheetPos: Vec2;
+  sheetLiftY: number;
+  /** World-space rotation around +Y aligning the sheet's +X length axis. */
+  sheetYaw: number | null;
+  sheetLoaded: boolean;
+}
+
+function smooth01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
+function lerpVec(a: Vec2, b: Vec2, t: number): Vec2 {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+/**
+ * Deterministic 2-man coroner crew pickup while the hearse stands at the scene
+ * (`hearseArriveAt <= now < collectedAt`): two attendants step out of the hearse,
+ * walk to the sheet-covered body, lift it together, carry it into the rear doors,
+ * and step back into the cab before departure.
+ */
+export function coronerPickupAt(p: Person, now: number): CoronerPickupSample | null {
+  const rec = p.bodyRecovery;
+  if (!rec || rec.hearseArriveAt == null || rec.collectedAt == null) return null;
+  if (now < rec.hearseArriveAt || now >= rec.collectedAt) return null;
+  const hearse = hearseAt(p, now);
+  if (!hearse) return null;
+
+  const duration = Math.max(0.01, rec.collectedAt - rec.hearseArriveAt);
+  const u = Math.max(0, Math.min(0.9999, (now - rec.hearseArriveAt) / duration));
+
+  const fx = Math.sin(hearse.facing);
+  const fy = Math.cos(hearse.facing);
+  const rx = Math.cos(hearse.facing);
+  const ry = -Math.sin(hearse.facing);
+  const sideSign = (p.pos.x - hearse.pos.x) * rx + (p.pos.y - hearse.pos.y) * ry >= 0 ? 1 : -1;
+
+  const rearDoor: Vec2 = { x: hearse.pos.x - fx * 2.55, y: hearse.pos.y - fy * 2.55 };
+  const rearCorner: Vec2 = {
+    x: rearDoor.x + rx * sideSign * 1.05,
+    y: rearDoor.y + ry * sideSign * 1.05,
+  };
+  const cabDoor0: Vec2 = {
+    x: hearse.pos.x + fx * 0.48 + rx * sideSign * 1.12,
+    y: hearse.pos.y + fy * 0.48 + ry * sideSign * 1.12,
+  };
+  const cabDoor1: Vec2 = {
+    x: hearse.pos.x - fx * 0.36 + rx * sideSign * 1.12,
+    y: hearse.pos.y - fy * 0.36 + ry * sideSign * 1.12,
+  };
+
+  const dx = rearDoor.x - p.pos.x;
+  const dy = rearDoor.y - p.pos.y;
+  const dl = Math.hypot(dx, dy);
+  const ux = dl > 1e-4 ? dx / dl : -fx;
+  const uy = dl > 1e-4 ? dy / dl : -fy;
+  const carryFacing = Math.atan2(ux, uy);
+  const faceTowardBodyLead = Math.atan2(-ux, -uy);
+  const carrySheetYaw = Math.atan2(-uy, ux);
+
+  const bodyHead: Vec2 = { x: p.pos.x + ux * 0.72, y: p.pos.y + uy * 0.72 };
+  const bodyFoot: Vec2 = { x: p.pos.x - ux * 0.72, y: p.pos.y - uy * 0.72 };
+  const id0 = -900_000 - p.id * 2;
+  const id1 = -900_000 - p.id * 2 - 1;
+
+  // Phase 1 (0.00..0.34): step out of hearse cab and walk over to the covered body.
+  if (u < 0.34) {
+    const k = smooth01(u / 0.34);
+    const pos0 = lerpVec(cabDoor0, bodyHead, k);
+    const pos1 = lerpVec(cabDoor1, bodyFoot, k);
+    const f0 = dist(cabDoor0, bodyHead) > 0.05 ? Math.atan2(bodyHead.x - cabDoor0.x, bodyHead.y - cabDoor0.y) : faceTowardBodyLead;
+    const f1 = dist(cabDoor1, bodyFoot) > 0.05 ? Math.atan2(bodyFoot.x - cabDoor1.x, bodyFoot.y - cabDoor1.y) : carryFacing;
+    return {
+      attendants: [
+        { id: id0, pos: pos0, facing: f0, walking: true, carrying: false },
+        { id: id1, pos: pos1, facing: f1, walking: true, carrying: false },
+      ],
+      sheetPos: { ...p.pos },
+      sheetLiftY: 0,
+      sheetYaw: null,
+      sheetLoaded: false,
+    };
+  }
+
+  // Phase 2 (0.34..0.48): lift the sheet-wrapped body together onto stretcher carry height.
+  if (u < 0.48) {
+    const k = smooth01((u - 0.34) / 0.14);
+    return {
+      attendants: [
+        { id: id0, pos: bodyHead, facing: faceTowardBodyLead, walking: false, carrying: k > 0.35 },
+        { id: id1, pos: bodyFoot, facing: carryFacing, walking: false, carrying: k > 0.35 },
+      ],
+      sheetPos: { ...p.pos },
+      sheetLiftY: k * 0.62,
+      sheetYaw: carrySheetYaw,
+      sheetLoaded: false,
+    };
+  }
+
+  // Phase 3 (0.48..0.86): carry the draped body between both attendants into the rear hearse doors.
+  if (u < 0.86) {
+    const k = (u - 0.48) / 0.38;
+    const center = lerpVec(p.pos, rearDoor, k);
+    return {
+      attendants: [
+        { id: id0, pos: { x: center.x + ux * 0.68, y: center.y + uy * 0.68 }, facing: carryFacing, walking: true, carrying: true },
+        { id: id1, pos: { x: center.x - ux * 0.68, y: center.y - uy * 0.68 }, facing: carryFacing, walking: true, carrying: true },
+      ],
+      sheetPos: center,
+      sheetLiftY: 0.62 * (k > 0.82 ? 1 - (k - 0.82) / 0.18 * 0.15 : 1),
+      sheetYaw: carrySheetYaw,
+      sheetLoaded: false,
+    };
+  }
+
+  // Phase 4 (0.86..1.00): body loaded inside hearse; attendants walk around the side back into the cab.
+  const k = smooth01((u - 0.86) / 0.14);
+  const pos0 = k < 0.45 ? lerpVec(rearDoor, rearCorner, k / 0.45) : lerpVec(rearCorner, cabDoor0, (k - 0.45) / 0.55);
+  const pos1 = k < 0.55 ? lerpVec(rearDoor, rearCorner, k / 0.55) : lerpVec(rearCorner, cabDoor1, (k - 0.55) / 0.45);
+  const fReturn = Math.atan2(cabDoor0.x - rearCorner.x, cabDoor0.y - rearCorner.y);
+  return {
+    attendants: [
+      { id: id0, pos: pos0, facing: fReturn, walking: true, carrying: false },
+      { id: id1, pos: pos1, facing: fReturn, walking: true, carrying: false },
+    ],
+    sheetPos: rearDoor,
+    sheetLiftY: 0.52,
+    sheetYaw: carrySheetYaw,
+    sheetLoaded: true,
+  };
 }

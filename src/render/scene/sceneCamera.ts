@@ -176,7 +176,9 @@ export function renderSceneTaggedView(host: SceneCameraHost, t: TaggedView): voi
     host.bounce.position.set(t.side * 720, 120, t.side * 560);
     host.sun.updateMatrixWorld();
     host.bounce.updateMatrixWorld();
-    const extent = r.mode === 'street' ? 36 : 90;
+    const baseExtent = r.mode === 'street' ? 36 : 90;
+    const frustumExtent = Math.ceil(Math.max(Math.abs(t.camera.right), Math.abs(t.camera.top)) * 1.5);
+    const extent = Math.max(baseExtent, frustumExtent);
     shadowCamera.left = -extent; shadowCamera.right = extent;
     shadowCamera.top = extent; shadowCamera.bottom = -extent;
     shadowCamera.updateProjectionMatrix();

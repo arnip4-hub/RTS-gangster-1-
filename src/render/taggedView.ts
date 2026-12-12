@@ -72,7 +72,9 @@ export class TaggedView {
       this.revision = revision;
       this.radius = radius;
     }
-    const h = this.rect.mode === 'street' ? 8 : 46;
+    const baseH = this.rect.mode === 'street' ? 8 : 46;
+    const heightRatio = this.rect.height > 0 ? this.rect.height / 154 : 1;
+    const h = Math.abs(heightRatio - 1) < 1e-3 ? baseH : baseH * Math.pow(Math.max(0.5, heightRatio), 0.82);
     const w = h * this.rect.width / this.rect.height;
     this.camera.left = -w / 2; this.camera.right = w / 2;
     this.camera.top = h / 2; this.camera.bottom = -h / 2;
@@ -85,7 +87,9 @@ export class TaggedView {
 
   contains(x: number, z: number): boolean {
     if (!this.rect || !this.visible) return false;
-    const radius = this.rect.mode === 'street' ? 25 : 80;
+    const baseRadius = this.rect.mode === 'street' ? 25 : 80;
+    const frustumSpan = Math.max(Math.abs(this.camera.right), Math.abs(this.camera.top)) * 1.65;
+    const radius = Math.max(baseRadius, frustumSpan);
     return Math.abs(x - this.target.x) <= radius && Math.abs(z - this.target.z) <= radius;
   }
 }

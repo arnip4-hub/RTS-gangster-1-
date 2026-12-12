@@ -480,6 +480,7 @@ export interface TimeOfDayHost {
   headlampMat: THREE.MeshBasicMaterial;
   taillightMat: THREE.MeshBasicMaterial;
   lampGlow: { mesh: { visible: boolean } };
+  landscape?: { updateTimeOfDay?(dusk: number, lightUp?: number): void };
   groundMat: RoadSurfaceMaterial;
 }
 
@@ -526,6 +527,7 @@ export function applySceneTimeOfDay(host: TimeOfDayHost): number {
   host.headlampMat.opacity = dusk * 0.9;
   host.taillightMat.opacity = dusk * 0.75;
   host.lampGlow.mesh.visible = dusk > 0.02;
+  host.landscape?.updateTimeOfDay?.(dusk, lightUp);
 
   host.groundMat.roughness = 0.93 - dusk * 0.3;
   host.groundMat.metalness = 0.02 + dusk * 0.16;

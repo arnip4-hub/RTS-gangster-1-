@@ -330,6 +330,8 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
   delete order.dispatchWaitReason;
   delete order.driveByLurkUntil;
   delete order.checkedHqForTarget;
+  delete order.getawayToVehicle;
+  delete order.fusePlanted;
   if ((ORDERS[order.type].target === 'person' || order.type === 'driveBy') && order.targetPersonId != null) {
     const target = w.people[order.targetPersonId], gang = w.gangs[order.gangId];
     const concealed = !!target && isConcealedFromGang(w, order.gangId, target);
@@ -437,6 +439,24 @@ function rejoinPlannedOrders(w: WorldState): void {
 const awaitingStreetCrew = (w: WorldState, order: Order) =>
   order.assignedIds.some((id) => w.people[id]?.resumeOrderId === order.id && w.people[id].status === 'active');
 
+function throwStandSpot(w: WorldState, site: Building, index = 0, count = 1): Vec2 {
+  const door = buildingDoor(w, site);
+  const entrance = site.frontId != null ? w.buildings[site.frontId] ?? site : site;
+  const center = w.lots[entrance.lotId]?.center ?? door;
+  const dx = door.x - center.x;
+  const dy = door.y - center.y;
+  const dl = Math.hypot(dx, dy);
+  const nx = dl > 1e-4 ? dx / dl : 0;
+  const ny = dl > 1e-4 ? dy / dl : 1;
+  const tx = -ny;
+  const ty = nx;
+  const spread = count > 1 ? (index - (count - 1) * 0.5) * 0.68 : 0;
+  return {
+    x: door.x + nx * 0.25 + tx * spread,
+    y: door.y + ny * 0.25 + ty * spread,
+  };
+}
+
 function workForTarget(w: WorldState, order: Order, actors: Person[], loadout: Loadout): number {
   if (order.raidDelivery) return 10;
   if (order.kidnapDelivery) return 10;
@@ -444,6 +464,9 @@ function workForTarget(w: WorldState, order: Order, actors: Person[], loadout: L
   const def = ORDERS[order.type];
   const skill = starFactor(orderCrewSkill(actors, order.type, loadout));
   void w;
+  if (order.type === 'bomb') {
+    return Math.max(12, 24 * (1.35 - skill * 0.5));
+  }
   const stage = order.type === 'export' ? (order.exportDelivery ? 0.25 : 0.75) : 1;
   return Math.max(20, def.minutesPerTarget * (1.35 - skill * 0.5) * stage);
 }
@@ -670,6 +693,8 @@ function resolveTarget(
   order: Order,
   actors: Person[],
   loadout: Loadout,
+  preRolledSuccess?: boolean,
+  skipThrowCue = false,
 ): string | null | void {
   const gang = w.gangs[order.gangId];
   if (!gang) return;
@@ -1876,8 +1901,12 @@ function resolveTarget(
       if (!building) return;
       if (building.state === 'destroyed') return finishOrder(w, order, 'The site is gone.');
       const defGangId = building.ownerGangId ?? building.protection?.gangId ?? null;
-      if (lead.inVehicle) stepOut(w, lead, here); presentThrow(w, lead, here, 'molotov');
-      const success = rng.chance(orderChance(actors, 'torch', loadout, 0.24 + standingGuards(w, building) * 0.12));
+      if (!skipThrowCue) {
+        if (lead.inVehicle) stepOut(w, lead, here);
+        presentThrow(w, lead, here, 'molotov');
+      }
+      const effectDelay = skipThrowCue ? 0 : THROW_TIMING.release + THROW_TIMING.flight;
+      const success = preRolledSuccess ?? rng.chance(orderChance(actors, 'torch', loadout, 0.24 + standingGuards(w, building) * 0.12));
       recordCrime(w, rng, {
         gangId: gang.id,
         perpetratorId: lead.id,
@@ -1906,10 +1935,10 @@ function resolveTarget(
       }
       if (success) {
         const before = structuredClone(building);
-        startBuildingEmergency(w, rng, building, 'fire', THROW_TIMING.release + THROW_TIMING.flight, lead);
+        startBuildingEmergency(w, rng, building, 'fire', effectDelay, lead);
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.torch);
         burnBuilding(w, building);
-        presentBuildingEffect(w, 'fire', here, building.id, THROW_TIMING.release + THROW_TIMING.flight, before);
+        presentBuildingEffect(w, 'fire', here, building.id, effectDelay, before);
         say(`Put ${placeName(w, building)} to the torch.`);
         shiftLocalOpinion(w, here, order.opts.isPublic ? 70 : 36, gang.id, -6);
         if (defGangId != null && defGangId !== gang.id) {
@@ -1939,9 +1968,13 @@ function resolveTarget(
         breakTruceIfActive(w, gang.id, defGangId);
       }
       const siteLabel = placeName(w, building);
-      if (lead.inVehicle) stepOut(w, lead, here); presentThrow(w, lead, here, 'bomb');
+      if (!skipThrowCue) {
+        if (lead.inVehicle) stepOut(w, lead, here);
+        presentThrow(w, lead, here, 'bomb');
+      }
+      const effectDelay = skipThrowCue ? 0 : THROW_TIMING.release + THROW_TIMING.flight;
 
-      const success = rng.chance(orderChance(actors, 'bomb', loadout, 0.3));
+      const success = preRolledSuccess ?? rng.chance(orderChance(actors, 'bomb', loadout, 0.14 + standingGuards(w, building) * 0.08));
       recordCrime(w, rng, {
         gangId: gang.id,
         perpetratorId: lead.id,
@@ -1955,11 +1988,12 @@ function resolveTarget(
           recordPremisesAttacked(w, defGangId, bombAttributed ? gang.id : null, 24);
         }
         const before = structuredClone(building);
-        startBuildingEmergency(w, rng, building, 'explosion', THROW_TIMING.release + THROW_TIMING.flight, lead);
+        startBuildingEmergency(w, rng, building, 'explosion', effectDelay, lead);
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.bomb);
         destroyBuilding(w, building);
-        presentBuildingEffect(w, 'explosion', here, building.id, THROW_TIMING.release + THROW_TIMING.flight, before);
+        presentBuildingEffect(w, 'explosion', here, building.id, effectDelay, before);
         say(`${siteLabel} is a pile of rubble.`);
+        reportToGang(w, gang.id, 'combat', `Your crew bombed ${siteLabel} to rubble!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
         shiftLocalOpinion(w, here, order.opts.isPublic ? 90 : 50, gang.id, -12);
         if (defGangId != null && defGangId !== gang.id) {
           reportToGang(w, defGangId, 'combat', `${siteLabel} was bombed to rubble by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
@@ -1991,13 +2025,16 @@ function resolveTarget(
         }
         miss('The bomb went off early.');
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.bombFailed);
-        presentBuildingEffect(w, 'explosion', lead.pos);
         const bomber = lead;
-        bomber.hp -= 80;
-        if (bomber.hp <= 0) {
-          killPerson(w, bomber, 'blown up by his own bomb');
-          reportToGang(w, gang.id, 'combat', `${bomber.name} was killed by his own explosives.`, here, bomber.id, undefined, building.id, 'buildingAttack');
+        const blastPos = { ...bomber.pos };
+        presentBuildingEffect(w, 'explosion', blastPos);
+        for (const mate of actors) {
+          if (mate.id !== bomber.id && mate.status === 'active' && dist(mate.pos, blastPos) <= 4.5) {
+            mate.hp = Math.max(18, mate.hp - rng.int(24, 42));
+          }
         }
+        killPerson(w, bomber, 'blown up by his own bomb', gang.id);
+        reportToGang(w, gang.id, 'combat', `${bomber.name} was killed when his own bomb went off early outside ${siteLabel}!`, blastPos, bomber.id, undefined, building.id, 'buildingAttack', building.blockId);
       }
       break;
     }
@@ -2404,10 +2441,17 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             reportToGang(w, order.gangId, 'waiting', `${actors[0].name} is in position and waiting for the word.`, actors[0].pos, actors[0].id);
           } else {
             order.state = 'executing';
+            delete order.getawayToVehicle;
+            delete order.fusePlanted;
             if (order.type === 'torch' || order.type === 'bomb') {
               const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
-              const toward = site ? w.lots[site.lotId].center : tp;
-              for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
+              for (let i = 0; i < actors.length; i++) {
+                const a = actors[i];
+                const spot = site ? throwStandSpot(w, site, i, actors.length) : tp;
+                if (a.inVehicle) stepOutToDoor(w, a, spot);
+                else if (site && dist(a.pos, spot) > 1.8) setDestination(w, a, spot);
+                if (dist(a.pos, spot) > 1.8) a.sprintLeg = true;
+              }
             } else if (INDOOR_ORDERS.has(order.type) && !order.raidDelivery) {
               const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
               const door = site ? buildingDoor(w, site) : tp;
@@ -2452,14 +2496,96 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           tickStandingOrder(w, rng, order, actors, minutes, loadout);
           continue;
         }
+        if (order.getawayToVehicle) {
+          let allNearVehicle = true;
+          for (const a of actors) {
+            const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+            if (!car || !car.boarding || a.inVehicle) continue;
+            if (dist(a.pos, car.pos) > 7.5) {
+              allNearVehicle = false;
+              a.sprintLeg = true;
+              if (!a.dest) walkToParkedVehicle(w, a, car);
+              stepPerson(a, minutes, trafficContext(w));
+              if (dist(a.pos, car.pos) <= 7.5) {
+                clearDestination(a);
+              }
+            }
+          }
+          const stillRunning = actors.some((a) => {
+            const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+            return !!car && car.boarding && !a.inVehicle && dist(a.pos, car.pos) > 7.5;
+          });
+          if (!allNearVehicle && stillRunning) continue;
+          delete order.getawayToVehicle;
+          if (order.fusePlanted) {
+            delete order.fusePlanted;
+            const missed = resolveTarget(
+              w,
+              rng,
+              team,
+              order,
+              actors,
+              loadout,
+              order.type === 'bomb' ? true : undefined,
+              true,
+            );
+            const resolvedState = order.state as Order['state'];
+            if (resolvedState === 'travelling') continue;
+            if (resolvedState !== 'failed' && !order.targetPaid && !missed) order.completedTargets++;
+            delete order.targetPaid;
+            if (missed) order.lastMiss = missed;
+            order.cursor++;
+            const more = def.target === 'area' && order.cursor < order.targetBuildingIds.length;
+            if (more && order.state === 'executing') {
+              order.state = 'travelling';
+              const tp = targetPos(w, order);
+              if (tp) reboardOrRouteActors(w, orderActors(w, order), tp);
+              continue;
+            }
+          }
+          if (order.state === 'executing') {
+            finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
+          }
+          freedSomething = true;
+          continue;
+        }
         let workingActors = actors.length;
         if (order.type === 'torch' || order.type === 'bomb') {
           const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
-          const toward = site ? w.lots[site.lotId].center : actors[0].pos;
-          for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
+          if (site && site.state !== 'destroyed' && order.workLeft > 0) {
+            const door = buildingDoor(w, site);
+            workingActors = 0;
+            for (let i = 0; i < actors.length; i++) {
+              const a = actors[i];
+              const spot = throwStandSpot(w, site, i, actors.length);
+              if (a.inVehicle) {
+                stepOutToDoor(w, a, spot);
+                if (dist(a.pos, spot) > 1.8) a.sprintLeg = true;
+              }
+              if (dist(a.pos, spot) > 1.8) {
+                if (!a.dest && !a.tramTrip) {
+                  setDestination(w, a, spot);
+                  a.sprintLeg = true;
+                }
+                stepPerson(a, minutes, trafficContext(w));
+                if (a.tramTrip) arriveAtTramPlatformIfClose(w, a);
+              }
+              if (dist(a.pos, spot) <= 1.8) {
+                a.pos = { ...spot };
+                delete a.sprintLeg;
+                if (a.dest) clearDestination(a);
+              }
+              if (!a.inVehicle && dist(a.pos, door) <= 5.5) {
+                workingActors++;
+              }
+            }
+          } else {
+            const toward = site ? w.lots[site.lotId].center : actors[0].pos;
+            for (const a of actors) if (a.inVehicle) stepOut(w, a, toward);
+          }
         } else if (INDOOR_ORDERS.has(order.type) && !order.raidDelivery) {
           const site = order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
-          if (site && site.state !== 'destroyed') {
+          if (site && site.state !== 'destroyed' && order.workLeft > 0) {
             const door = buildingDoor(w, site);
             workingActors = 0;
             for (const a of actors) {
@@ -2502,7 +2628,66 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         }
         order.workLeft -= workingActors * minutes;
         if (workingActors > 0 && order.workLeft <= 0) {
-          const missed = resolveTarget(w, rng, team, order, actors, loadout);
+          const siteAtDoor =
+            order.targetBuildingIds[order.cursor] != null ? w.buildings[order.targetBuildingIds[order.cursor]] : null;
+          const getawayNeededAtDoor =
+            (order.type === 'bomb' || order.type === 'torch') &&
+            !!siteAtDoor &&
+            siteAtDoor.state !== 'destroyed' &&
+            actors.some((a) => {
+              const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+              return !!car && car.boarding && !a.inVehicle && dist(a.pos, car.pos) > 7.5;
+            });
+          let forcedEarlyBombFailure = false;
+          if (getawayNeededAtDoor && siteAtDoor) {
+            const gang = w.gangs[order.gangId];
+            if (order.type === 'bomb') {
+              const hasExplosives = (team.weapons.explosives ?? 0) > 0 || ((gang?.weapons.explosives ?? 0) > 0);
+              if (hasExplosives) {
+                const plantOk = rng.chance(
+                  orderChance(actors, 'bomb', loadout, 0.14 + standingGuards(w, siteAtDoor) * 0.08),
+                );
+                if (plantOk) {
+                  presentThrow(w, actors[0], w.lots[siteAtDoor.lotId].center, 'bomb');
+                  order.fusePlanted = true;
+                  order.getawayToVehicle = true;
+                  for (const a of actors) {
+                    const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+                    if (car && car.boarding && !a.inVehicle) {
+                      delete car.boardAfter;
+                      a.sprintLeg = true;
+                      walkToParkedVehicle(w, a, car);
+                    }
+                  }
+                  continue;
+                }
+                forcedEarlyBombFailure = true;
+              }
+            } else if (order.type === 'torch') {
+              presentThrow(w, actors[0], w.lots[siteAtDoor.lotId].center, 'molotov');
+              order.fusePlanted = true;
+              order.getawayToVehicle = true;
+              for (const a of actors) {
+                const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+                if (car && car.boarding && !a.inVehicle) {
+                  delete car.boardAfter;
+                  a.sprintLeg = true;
+                  walkToParkedVehicle(w, a, car);
+                }
+              }
+              continue;
+            }
+          }
+
+          const missed = resolveTarget(
+            w,
+            rng,
+            team,
+            order,
+            actors,
+            loadout,
+            forcedEarlyBombFailure ? false : undefined,
+          );
           const resolvedState = order.state as Order['state'];
           if (resolvedState === 'travelling') continue;
           if (resolvedState !== 'failed' && !order.targetPaid && !missed) order.completedTargets++;
@@ -2513,10 +2698,34 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           if (more && order.state === 'executing') {
             order.state = 'travelling';
             const tp = targetPos(w, order);
-            if (tp) reboardOrRouteActors(w, actors, tp);
+            if (tp) {
+              if (order.type === 'bomb' || order.type === 'torch') {
+                for (const a of orderActors(w, order)) a.sprintLeg = true;
+              }
+              reboardOrRouteActors(w, orderActors(w, order), tp);
+            }
           } else if (order.state === 'executing') {
-            finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
-            freedSomething = true;
+            const remainingActors = orderActors(w, order);
+            const needsVehicleGetaway =
+              (order.type === 'bomb' || order.type === 'torch') &&
+              remainingActors.some((a) => {
+                const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+                return !!car && car.boarding && !a.inVehicle && dist(a.pos, car.pos) > 7.5;
+              });
+            if (needsVehicleGetaway) {
+              order.getawayToVehicle = true;
+              for (const a of remainingActors) {
+                const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
+                if (car && car.boarding && !a.inVehicle) {
+                  delete car.boardAfter;
+                  a.sprintLeg = true;
+                  walkToParkedVehicle(w, a, car);
+                }
+              }
+            } else {
+              finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
+              freedSomething = true;
+            }
           } else {
             freedSomething = true;
           }

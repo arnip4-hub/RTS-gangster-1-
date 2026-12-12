@@ -118,39 +118,123 @@ export interface CrimeParams {
 
 
 
-/** How much one citizen's word is worth against an owner's or an officer's. */
-/** Keep police calls rare enough to read as a response, not a second crowd of
- * people wandering the map. One available officer is sent for each reported
- * witnessed crime; everyone else remains at home/on call. */
-function dispatchWitnessedCrime(w: WorldState, crime: CrimeRecord, pos: Vec2): Person | undefined {
-  if (w.phase !== 'week' || !crime.reported || !crime.witnesses.length) return undefined;
-  const officer = w.policeIds.map(id => w.people[id]).filter((p): p is Person => !!p &&
-    p.status === 'active' && p.role === 'police' && policeOnDuty(w, p) && !p.emergencyResponse &&
-    !p.streetOrder && p.orderId == null && !p.inVehicle && !p.policeTask)
-    .sort((a, b) => dist2(a.pos, pos) - dist2(b.pos, pos))[0];
-  if (!officer) return undefined;
-
-  // An officer may be indoors at home when the call comes in. Put him at the
-  // door first; the actual route then uses the same road graph as every other
-  // car, instead of teleporting from a living room to the incident.
-  const home = officer.buildingId != null ? w.buildings[officer.buildingId] : undefined;
-  const homeBuildingId = home?.id;
-  const homePos = home ? buildingDoor(w, home) : { ...officer.pos };
-  if (home) {
-    officer.buildingId = null;
-    officer.pos = { ...homePos };
+/** Collect currently occupied or targeted kerb spots so responding squad cars park neatly in line. */
+function activeRoadSpots(w: WorldState): Vec2[] {
+  const spots: Vec2[] = [];
+  for (const v of Object.values(w.vehicleFleet ?? {})) spots.push(v.pos);
+  for (const d of Object.values(w.goodsDeliveries ?? {})) spots.push(d.path.at(-1) ?? d.pos);
+  for (const q of peopleList(w)) {
+    if (q.emergencyResponse?.curbSpot) spots.push(q.emergencyResponse.curbSpot);
+    else if (q.emergencyResponse?.vehicle && q.emergencyResponse.stage === 'approaching') spots.push(q.emergencyResponse.target);
+    if (q.policeTask?.parkedCarPos) spots.push(q.policeTask.parkedCarPos);
   }
-  const target = parkingSpot(w, pos, []);
-  officer.inVehicle = true;
-  clearDestination(officer);
-  setDestination(w, officer, target);
-  officer.emergencyResponse = {
-    week: w.week, buildingId: crime.buildingId, crimeId: crime.id,
-    startMinute: w.minute, untilMinute: w.minute + 90 * minuteRate(),
-    kind: 'police', stage: 'approaching', target, lookAt: { ...pos },
-    home: homePos, ...(homeBuildingId == null ? {} : { homeBuildingId }), vehicle: true,
-  };
-  return officer;
+  return spots;
+}
+
+function isBodySceneCrime(w: WorldState, crime: CrimeRecord, pos: Vec2): boolean {
+  if (crime.kind === 'kill' || crime.kind === 'streetKill' || crime.kind === 'suspiciousDeath') return true;
+  if (crime.victimId != null) {
+    const v = w.people[crime.victimId];
+    if (v?.status === 'dead' && v.bodyRecovery !== null) return true;
+  }
+  return peopleList(w).some(
+    (q) =>
+      q.status === 'dead' &&
+      q.bodyRecovery != null &&
+      q.bodyRecovery.collectedAt == null &&
+      dist2(q.pos, pos) <= 14 * 14,
+  );
+}
+
+/**
+ * Dispatch responding police cars to a reported crime or discovered street body:
+ * - Standard non-lethal calls send 1 on-duty officer by car.
+ * - Homicide / street-corpse scenes send 4 officers by car (calling out reserve
+ *   precinct officers if fewer than 4 are on the current shift) so a full 4-man
+ *   cordon secures the body until the coroner's hearse collects it.
+ */
+export function dispatchCrimePolice(
+  w: WorldState,
+  crime: CrimeRecord,
+  pos: Vec2,
+  desiredOverride?: number,
+): Person[] {
+  if (w.phase !== 'week') return [];
+  const homicide = isBodySceneCrime(w, crime, pos);
+  const desired = desiredOverride ?? (homicide ? 4 : 1);
+  const existing = w.policeIds
+    .map((id) => w.people[id])
+    .filter(
+      (p): p is Person =>
+        !!p &&
+        p.status === 'active' &&
+        p.emergencyResponse?.week === w.week &&
+        p.emergencyResponse.crimeId === crime.id &&
+        p.emergencyResponse.stage !== 'returning',
+    );
+  const needed = Math.max(0, desired - existing.length);
+  if (needed <= 0) return existing;
+
+  const candidates = w.policeIds
+    .map((id) => w.people[id])
+    .filter(
+      (p): p is Person =>
+        !!p &&
+        p.status === 'active' &&
+        p.role === 'police' &&
+        (homicide || policeOnDuty(w, p)) &&
+        !p.emergencyResponse &&
+        !p.streetOrder &&
+        p.orderId == null &&
+        !p.inVehicle &&
+        !p.policeTask,
+    )
+    .sort(
+      (a, b) =>
+        Number(policeOnDuty(w, b)) - Number(policeOnDuty(w, a)) ||
+        dist2(a.pos, pos) - dist2(b.pos, pos) ||
+        a.id - b.id,
+    )
+    .slice(0, needed);
+
+  if (!candidates.length) return existing;
+
+  const taken = activeRoadSpots(w);
+  const dispatched: Person[] = [...existing];
+  const durationMinutes = (homicide ? 240 : 90) * minuteRate();
+
+  for (const officer of candidates) {
+    // An officer may be indoors at home or the station when the call comes in.
+    // Put him at the door first; the actual route uses the normal road graph.
+    const home = officer.buildingId != null ? w.buildings[officer.buildingId] : undefined;
+    const homeBuildingId = home?.id;
+    const homePos = home ? buildingDoor(w, home) : { ...officer.pos };
+    if (home) {
+      officer.buildingId = null;
+      officer.pos = { ...homePos };
+    }
+    const target = parkingSpot(w, pos, taken);
+    taken.push(target);
+    officer.inVehicle = true;
+    clearDestination(officer);
+    setDestination(w, officer, target);
+    officer.emergencyResponse = {
+      week: w.week,
+      buildingId: crime.buildingId,
+      crimeId: crime.id,
+      startMinute: w.minute,
+      untilMinute: w.minute + durationMinutes,
+      kind: 'police',
+      stage: 'approaching',
+      target,
+      lookAt: { ...pos },
+      home: homePos,
+      ...(homeBuildingId == null ? {} : { homeBuildingId }),
+      vehicle: true,
+    };
+    dispatched.push(officer);
+  }
+  return dispatched;
 }
 
 /**
@@ -303,7 +387,41 @@ function publishWitnessReports(w: WorldState, crime: CrimeRecord): void {
     const officer = w.people[s.witnessId];
     return s.observation === 'direct' && (officer?.role === 'fbi' || officer?.role === 'police' && policeOnDuty(w, officer));
   });
-  const responder = direct ? undefined : dispatchWitnessedCrime(w, crime, file.pos);
+  const homicide = isBodySceneCrime(w, crime, file.pos);
+  if (direct && homicide) {
+    const directCop = w.people[direct.witnessId];
+    if (
+      directCop &&
+      directCop.role === 'police' &&
+      directCop.status === 'active' &&
+      !directCop.emergencyResponse &&
+      !directCop.policeTask &&
+      !directCop.streetOrder &&
+      directCop.orderId == null
+    ) {
+      if (directCop.inVehicle) directCop.inVehicle = false;
+      clearDestination(directCop);
+      directCop.emergencyResponse = {
+        week: w.week,
+        buildingId: crime.buildingId,
+        crimeId: crime.id,
+        startMinute: w.minute,
+        untilMinute: w.minute + 240 * minuteRate(),
+        kind: 'police',
+        stage: 'working',
+        arrivedMinute: w.minute,
+        target: { ...directCop.pos },
+        lookAt: { ...file.pos },
+        home: { ...directCop.pos },
+        ...(directCop.homeBuildingId != null ? { homeBuildingId: directCop.homeBuildingId } : {}),
+        vehicle: false,
+      };
+    }
+  }
+  const responder =
+    direct && !homicide
+      ? undefined
+      : dispatchCrimePolice(w, crime, file.pos)[0];
   crime.investigatorId ??= direct?.witnessId ?? responder?.id;
   if (responder) {
     const { label, siteId } = formatReportedCrimeSubject(w, crime);
