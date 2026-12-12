@@ -27,7 +27,7 @@ const absoluteMinute = stampedMinute;
 export const SPRINT_PACE = 1.65;
 /** A pursuer on foot moves this much faster than a walker. */
 export const PURSUIT_PACE = SPRINT_PACE;
-/** The original runs 1 in 64 civilian errand legs (POP §4.1, rand 0x281 → run
+/** The original runs 1 in 64 civilian errand legs (POP Â§4.1, rand 0x281 â†’ run
  * flag). Chosen from the person and the leg's destination, so nothing extra is
  * saved and a restored game makes the same choice. */
 export function runningCivilian(p: Person): boolean {
@@ -148,12 +148,14 @@ export function syncVehicle(w: WorldState, v: FleetVehicle): void {
     p.path = d.path.map(x => ({...x})); p.halted = d.halted;
   }
 }
+/** A walker on the pavement beside a car parked in the lane is ~3.5-5m away. */
+export const BOARDING_REACH_M = 5.5;
 export function tryBoard(w: WorldState, v: FleetVehicle): void {
   if (!v.boarding || !v.occupantIds.length) return;
   const people = v.occupantIds.map(id => w.people[id]);
   if (people.some(p => p?.orderId != null && ['executing', 'waiting'].includes(w.orders[p.orderId]?.state))) return;
   if (v.boardAfter != null) { if (absoluteMinute(w) < v.boardAfter) return; delete v.boardAfter; }
-  if (people.some(p => !p || dist(p.pos, v.pos) > 3)) return;
+  if (people.some(p => !p || dist(p.pos, v.pos) > BOARDING_REACH_M)) return;
   v.boarding = false;
   for(const p of people){
     p.inVehicle=true;
@@ -369,7 +371,7 @@ function bestDriver(w:WorldState,ids:ID[]):ID|null{
   for(const id of ids){const p=w.people[id];if(p&&(!best||p.skills.driving>best.skills.driving||p.skills.driving===best.skills.driving&&p.id<best.id))best=p;}
   return best?.id??null;
 }
-/** Out of the car — or out of a reservation on one he was walking to — and
+/** Out of the car â€” or out of a reservation on one he was walking to â€” and
  *  onto the pavement beside it, not left standing in the traffic lane. */
 export function alight(w:WorldState,p:Person):void {
   const seated=p.inVehicle;

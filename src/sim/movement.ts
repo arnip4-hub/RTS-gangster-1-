@@ -186,7 +186,34 @@ export function walkRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): Pat
   // Straight along one footway; not across a block from one side to the other
   // (two footways of a block can share a line and a cell).
   if (sameFootway(from, to) && !precinct({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, w)?.inside) return [{ x: to.x, y: to.y }];
+  const kerb = kerbStepRoute(from, to, w);
+  if (kerb) return kerb;
   return trimDoubling(from, footwayRoute(from, to, id, w));
+}
+
+/**
+ * A walker on a footway heading for a point in the roadway beside it (a parked car at the kerb):
+ * walk along the pavement, then one short step off the kerb, instead of round by the corner.
+ */
+function kerbStepRoute(from: Vec2, to: Vec2, w?: WorldState): PathPoint[] | null {
+  if (!w || precinct(to, w)) return null;
+  const pavement = K + cityStreetInset(w);
+  for (const vertical of [true, false]) {
+    const along = vertical ? 'y' : 'x', across = vertical ? 'x' : 'y';
+    const line = Math.round(to[across] / CELL) * CELL;
+    if (Math.abs(to[across] - line) > 3.6) continue;
+    const side = from[across] - line;
+    if (Math.abs(Math.abs(side) - pavement) > FOOTWAY_SPREAD + 1.2) continue;
+    if (Math.abs(from[along] - to[along]) > 28 || precinct(from, w)?.inside) continue;
+    const beside = { x: to.x, y: to.y };
+    beside[across] = line + Math.sign(side) * pavement;
+    if (precinct({ x: (from.x + beside.x) / 2, y: (from.y + beside.y) / 2 }, w)?.inside) continue;
+    const route: PathPoint[] = [];
+    if (dist(from, beside) > 1.5) route.push({ x: beside.x, y: beside.y });
+    route.push({ x: to.x, y: to.y });
+    return route;
+  }
+  return null;
 }
 
 /** Whether `p` lies on the stretch from `a` to `b` (within a walker's line of it). */

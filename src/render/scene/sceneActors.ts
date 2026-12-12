@@ -7,7 +7,7 @@ import { peopleList } from '../../sim/entityLists';
 import { previewGoodsDelivery } from '../../sim/goodsDelivery';
 import { driveFrom, previewVehicle } from '../../sim/movement';
 import { specialistParticipants } from '../../sim/specialistJobs';
-import { atOffice, officeDoors, vehicleDriver } from '../../sim/transport';
+import { atOffice, officeDoors, vehicleDriver, vehicleOf } from '../../sim/transport';
 import type { ID, Person, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
 import { roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
@@ -144,7 +144,7 @@ function snapCardinalFacing(facing: number): number {
  * Determine a driven vehicle's true road heading:
  * 1. Sub-minute motion tangent when actively advancing (`preview.moving`),
  * 2. Next active route waypoint (`driver.path` / `driver.dest`) when paused at an intersection or pedestrian crossing
- *    (preventing `roadHeading`'s horizontal/vertical tie-breaker at junctions from snapping stopped cars 90° sideways!),
+ *    (preventing `roadHeading`'s horizontal/vertical tie-breaker at junctions from snapping stopped cars 90Â° sideways!),
  * 3. Last driving road axis when arriving/parked at the kerb,
  * 4. Nearest street lane fallback (`roadHeading`) on cold spawn.
  */
@@ -399,7 +399,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         !!shuttle ||
         (shock != null && shockTime >= 0) ||
         p.emergencyResponse?.stage === 'working' ||
-        p.closeCombat != null;
+        p.closeCombat != null ||
+        boardingBeside(w, p);
       flowInputs.push({
         id: p.id,
         person: p,
@@ -910,4 +911,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   host.arrestMarks.commit();
   host.agentMesh.instanceMatrix.needsUpdate = true;
   host.agentMesh.boundingSphere = null;
+}
+
+function boardingBeside(w: WorldState, p: Person): boolean {
+  const v = vehicleOf(w, p);
+  return !!v && v.boarding && Math.hypot(p.pos.x - v.pos.x, p.pos.y - v.pos.y) <= 8;
 }
