@@ -4,6 +4,7 @@ import { bribePrice } from '../sim/api';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
 import { buildingName, money } from '../sim/world';
 import { Empty, Hint, Modal, Panel, Pill } from './common';
+import { hitLocationPill } from './HitPlanModal';
 import { activeWarrants, lawDeadline, OBSERVATION_LABELS, policeCaseView } from './policeCaseView';
 
 interface Props {
@@ -135,8 +136,9 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
                         Pressure
                       </button>
                     )}
+                    <span className="pill tiny" data-testid="witness-location">{hitLocationPill(w, witness.id)}</span>
                     <button type="button" className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(witness.id)}>
-                      Plan hit
+                      Hit
                     </button>
                   </div>
                 )}

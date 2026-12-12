@@ -21,6 +21,57 @@ import type { Person, WorldState } from '../types';
 import { closeCombatBlow, endCloseCombat, meleeWeapon, spendLostTurn, type Blow } from '../closeCombat';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
 import { peopleList } from '../entityLists';
+import { BUILDING_BY_ID } from '../data/buildings';
+import { isCoastClearForHit, isFortifiedLawBuilding, policeWithin, resolveHitApproach, tailPoint, vantagePoint } from '../hitTactics';
+import type { Building } from '../types';
+
+/** Going in after a man indoors: walk to the door, spend a few minutes inside, then settle it there. */
+function breachStep(w: WorldState, rng: Rng, p: Person, so: NonNullable<Person['streetOrder']>, target: Person, building: Building, loadout: Loadout, minutes: number): void {
+  const gangId = p.gangId;
+  if (gangId == null) return;
+  const door = buildingDoor(w, building);
+  if (dist(p.pos, door) > 3.5) {
+    so.hitStatus = `Heading for ${BUILDING_BY_ID[building.typeId]?.name ?? 'the building'} to get ${target.name}`;
+    if (!p.dest && !p.tramTrip && !vehicleOf(w, p)?.boarding) setDestination(w, p, door);
+    if (p.inVehicle && dist(p.pos, roadPosition(w, door)) <= 2) { alight(w, p); clearDestination(p); }
+    else stepPerson(p, minutes, trafficContext(w));
+    return;
+  }
+  if (p.inVehicle || p.vehicleKey) alight(w, p);
+  clearDestination(p);
+  p.pos = { ...door };
+  so.indoorBreachLeft = (so.indoorBreachLeft ?? 8) - minutes;
+  so.hitStatus = `Inside ${BUILDING_BY_ID[building.typeId]?.name ?? 'the building'} after ${target.name}`;
+  if (so.indoorBreachLeft > 0) return;
+  // Settled indoors: only that building's occupants can have seen it.
+  const { weapon, spec, skill } = attackProfile(loadout, p);
+  const guards = building.guardIds.filter((id) => id === -1 || w.people[id]?.status === 'active').length;
+  const chance = (weapon ? Math.min(0.92, spec.accuracy * (0.55 + skill * 0.14)) : 0.5) * Math.pow(0.85, guards);
+  if (target.gangId != null && target.gangId !== gangId && w.gangs[target.gangId] &&
+    evaluateHonestAttribution(w, w.gangs[target.gangId], gangId, target.pos, p.id, target.id).attributed) {
+    breakTruceIfActive(w, gangId, target.gangId);
+  }
+  if (!rng.chance(chance)) {
+    so.indoorBreachLeft = 3; // try again
+    recordCrime(w, rng, { gangId: gangId, perpetratorId: p.id, type: weapon ? 'shootout' : 'streetAssault', pos: target.pos, buildingId: building.id, severity: 5 });
+    return;
+  }
+  if (so.type === 'kill') {
+    killPerson(w, target, weapon ? 'shot dead in a hit' : 'killed in close combat', gangId, p.id);
+    recordCrime(w, rng, { gangId: gangId, perpetratorId: p.id, type: 'streetKill', pos: target.pos, buildingId: building.id, victimId: target.id, severity: 10 });
+    addMessage(w, 'combat', `${target.name} was ${weapon ? 'shot dead' : 'killed'} inside ${BUILDING_BY_ID[building.typeId]?.name ?? 'the building'} by ${p.name}.`, door, p.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
+  } else {
+    target.hp = Math.max(5, target.hp - 45);
+    knockDown(w, target);
+    recordCrime(w, rng, { gangId: gangId, perpetratorId: p.id, type: 'streetAssault', pos: target.pos, buildingId: building.id, victimId: target.id, severity: 5 });
+    addMessage(w, 'combat', `${p.name} gave ${target.name} a beating inside ${BUILDING_BY_ID[building.typeId]?.name ?? 'the building'}.`, door, p.id);
+  }
+  respondToBureauViolence(w, gangId, target);
+  delete so.indoorBreachLeft; delete so.hitStatus;
+  p.pos = { ...door };
+  p.streetOrder = null;
+  standDown(w, p);
+}
 
 /**
  * Orders given directly to hoods during the working week: kill, assault, tail
@@ -609,8 +660,36 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
 
     const { weapon, spec, skill } = attackProfile(loadout, p);
     const range = streetOrderRange(p,loadout);
+    const isHit = so.type === 'kill' || so.type === 'assault';
+    const approach = isHit ? resolveHitApproach(w, so.hitApproach, target) : 'breach';
+    // A man sheltering in a police station is stalked from then on, even once he steps outside.
+    if (isHit && approach === 'stakeoutTail') so.hitApproach = 'stakeoutTail';
+    if (isHit && !so.indoorBreachLeft && so.hitStatus) delete so.hitStatus;
     if (!isOnStreet(target, w)) {
       const targetBuilding = target.buildingId != null ? w.buildings[target.buildingId] : null;
+      const live = !!targetBuilding && targetBuilding.state !== 'destroyed';
+      if (isHit && live && approach === 'stakeoutTail') {
+        const door = buildingDoor(w, targetBuilding!);
+        // A man ducking into an ordinary building well away from the law can simply be followed in.
+        if (!isFortifiedLawBuilding(targetBuilding) && isCoastClearForHit(w, door, [p.id]).clear && !policeWithin(w, door, 25, [p.id])) {
+          so.hitApproach = 'breach';
+          continue;
+        }
+        so.hitStatus = `Staking out ${BUILDING_BY_ID[targetBuilding!.typeId]?.name ?? 'the building'} for ${target.name}`;
+        const vantage = vantagePoint(door, p.pos, 20);
+        if (dist(p.pos, vantage) > 3) {
+          if (!p.dest && !p.tramTrip && !vehicleOf(w, p)?.boarding) setDestination(w, p, vantage);
+          stepPerson(p, minutes, trafficContext(w));
+        } else {
+          if (p.inVehicle || p.vehicleKey) alight(w, p);
+          clearDestination(p);
+        }
+        continue;
+      }
+      if (isHit && live && approach === 'breach' && !isFortifiedLawBuilding(targetBuilding)) {
+        breachStep(w, rng, p, so, target, targetBuilding!, loadout, minutes);
+        continue;
+      }
       const waitDoor = targetBuilding && targetBuilding.state !== 'destroyed' ? buildingDoor(w, targetBuilding) : target.pos;
       const car = vehicleOf(w, p);
       if (p.inVehicle && dist(p.pos, roadPosition(w, waitDoor)) <= 2) {
@@ -625,6 +704,20 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         clearDestination(p);
       }
       continue;
+    }
+    if (isHit && approach === 'stakeoutTail') {
+      // Out on the street: follow quietly until neither a law building nor a patrolling officer is near.
+      if (!isCoastClearForHit(w, target.pos, [p.id]).clear) {
+        so.shadowing = true;
+        so.hitStatus = `Tailing ${target.name} — waiting until clear of police`;
+        const gap = dist(p.pos, target.pos);
+        if (gap > 22) {
+          if (!p.dest || gap > 30) setDestination(w, p, tailPoint(p.pos, target.pos, 18));
+          stepPerson(p, minutes, trafficContext(w));
+        } else if (gap < 14) clearDestination(p);
+        continue;
+      }
+      if (so.shadowing) { so.shadowing = false; delete so.hitStatus; }
     }
     if (!prepareStreetPursuit(w,p,target,range)) {
       stepPerson(p, minutes, trafficContext(w));

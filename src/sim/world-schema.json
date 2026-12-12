@@ -4351,6 +4351,52 @@
               }
             ]
           }
+        },
+        "hitApproach": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "breach"
+              },
+              {
+                "literal": "stakeoutTail"
+              }
+            ]
+          }
+        },
+        "indoorBreachLeft": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "shadowing": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "hitStatus": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "string"
+              }
+            ]
+          }
         }
       }
     },
@@ -6195,6 +6241,26 @@
             "type": "number"
           }
         },
+        "hitStatus": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "holdFireSince": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "estimatedMinutes": {
           "optional": false,
           "shape": {
@@ -6631,6 +6697,19 @@
               },
               {
                 "literal": "lawyer"
+              }
+            ]
+          }
+        },
+        "hitApproach": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "breach"
+              },
+              {
+                "literal": "stakeoutTail"
               }
             ]
           }

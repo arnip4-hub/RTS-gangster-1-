@@ -291,6 +291,14 @@ export interface Person {
     running?: boolean;
     /** Optional week-relative minute when an automated street order expires. */
     untilMinute?: number;
+    /** Hit tactics for `kill` / `assault`: storm the building or stake out, tail and strike clear of police. */
+    hitApproach?: 'breach' | 'stakeoutTail';
+    /** Minutes left inside the target's building during a breach. */
+    indoorBreachLeft?: number;
+    /** Following the target at a distance, weapons concealed, until the street is clear of police. */
+    shadowing?: boolean;
+    /** Live status line shown on the actor (`Tailing X - waiting until clear of police`). */
+    hitStatus?: string;
   } | null;
   /** Concealed indoors ("going to the mattresses") inside `buildingId` against street patrols and unscouted hit squads. */
   layingLow?: boolean;
@@ -647,6 +655,8 @@ export interface OrderOptions {
   /** recruit: only the haunts of this kind of recruit. Absent (older saves,
    * the computer's gangs) takes whoever each place has. */
   recruitKind?: 'hood' | 'accountant' | 'lawyer';
+  /** kill / assault / pressureWitness: how the crew reaches the target. */
+  hitApproach?: 'breach' | 'stakeoutTail';
 }
 
 export type OrderState =
@@ -675,6 +685,10 @@ export interface Order {
   cursor: number;
   /** Minutes left on the current target. */
   workLeft: number;
+  /** Live line for a hit in its stakeout / tail phases. */
+  hitStatus?: string;
+  /** Minute a drive-by first held fire for police (it fires anyway after 45 minutes). */
+  holdFireSince?: number;
   estimatedMinutes: number;
   results: string[];
   /** The report lines that are an owner's refusal, and the premises each came from. */

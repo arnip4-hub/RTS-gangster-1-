@@ -6,6 +6,7 @@ import {
   cancelOrder,
   clearStreetOrder,
   issueOrder,
+  issueStreetOrder,
   leaveVehicle,
   returnToBase,
   setWaiting,
@@ -23,6 +24,7 @@ import { personProfile } from '../sim/personProfile';
 import { personListIds, togglePersonList } from '../sim/personLists';
 import { FULL_DAY_MINUTES } from '../sim/calendar';
 import type { PersonalMemory, WorldState } from '../sim/types';
+import { HitPlanModal, type HitExecutor } from './HitPlanModal';
 
 export const DEFAULT_TAGGED_WIDTH = 294;
 export const DEFAULT_TAGGED_VIEWPORT_H = 154;
@@ -130,6 +132,7 @@ export function TaggedWindow({id}: {id: number}) {
   useGame(s => s.version);
   const [mode, setMode] = useState<'street' | 'roof'>('street');
   const [showProfile, setShowProfile] = useState(false);
+  const [hitPlanOpen, setHitPlanOpen] = useState(false);
   const [layout, setLayout] = useState<TaggedWindowLayout>(() =>
     savedLayouts.get(id) ?? {
       floating: false,
@@ -456,6 +459,7 @@ export function TaggedWindow({id}: {id: number}) {
           onClick={()=>notify(act(s=>togglePersonList(s.world,sim.playerGang.id,person.id,'watch')))}>Watch list</button>
         <button aria-pressed={personListIds(w,sim.playerGang.id,'hit').includes(person.id)}
           onClick={()=>notify(act(s=>togglePersonList(s.world,sim.playerGang.id,person.id,'hit')))}>Hit list</button>
+        {!mine && active && <button className="danger" onClick={() => setHitPlanOpen(true)}>Hit</button>}
       </div>
       <small>Children and unlinked spouses live off the city map.</small>
     </div>}
@@ -533,6 +537,50 @@ export function TaggedWindow({id}: {id: number}) {
         />
       </div>
     </div>}
+    {hitPlanOpen && (
+      <HitPlanModal
+        world={w}
+        gangId={sim.playerGang.id}
+        targetId={person.id}
+        onClose={() => setHitPlanOpen(false)}
+        onChoose={(method, executor?: HitExecutor) => {
+          setHitPlanOpen(false);
+          if (executor?.kind === 'selected') {
+            if (method === 'driveBy') {
+              const team = Object.values(w.teams).find((candidate) =>
+                candidate.gangId === sim.playerGang.id &&
+                executor.personIds.every((personId) => candidate.memberIds.includes(personId)));
+              if (team) notify(act((s) => issueOrder(s.world, s.playerGang.id, {
+                teamId: team.id,
+                type: 'driveBy',
+                personId: person.id,
+                opts: { manpower: executor.personIds.length },
+              })));
+            } else {
+              notify(act((s) => issueStreetOrder(s.world, s.playerGang.id, executor.personIds,
+                'kill', person.id, null, { hitApproach: method === 'breach' ? 'breach' : 'stakeoutTail' })));
+            }
+            return;
+          }
+          if (executor?.kind === 'team') {
+            if (method === 'driveBy') {
+              notify(act((s) => issueOrder(s.world, s.playerGang.id, {
+                teamId: executor.teamId,
+                type: 'driveBy',
+                personId: person.id,
+                opts: { manpower: Math.max(1, w.teams[executor.teamId]?.memberIds.length ?? 1) },
+              })));
+            } else {
+              const state = useGame.getState();
+              state.beginOrder('kill', executor.teamId);
+              state.updateJobCard({ personId: person.id });
+              state.updateJobOpts({ hitApproach: method });
+              state.setOrganizerOpen(true);
+            }
+          }
+        }}
+      />
+    )}
     {RESIZE_DIRS.map((dir) => (
       <span
         key={dir}

@@ -80,6 +80,7 @@ import {
   walkToParkedVehicle,
 } from '../transport';
 import type { Building, Gang, ID, Order, OrderType, Person, Skills, Team, Vec2, WorldState } from '../types';
+import { isCoastClearForHit, isFortifiedLawBuilding, policeWithin, resolveHitApproach, tailPoint, vantagePoint } from '../hitTactics';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
 import {
   allBuildings,
@@ -164,6 +165,35 @@ function spend(w: WorldState, gang: Gang, amount: number, treatment: 'operating'
 
 function onTheStreet(p: Person): boolean {
   return p.status === 'active' || p.status === 'beaten';
+}
+
+const HIT_ORDERS: ReadonlySet<OrderType> = new Set<OrderType>(['kill', 'assault']);
+
+/**
+ * A stakeout hit holds while its target is inside a building, or out on the street within reach of the
+ * police. A target who walks into an ordinary building clear of the law is followed in (breach).
+ */
+function stakeoutHolds(w: WorldState, order: Order): boolean {
+  const victim = order.targetPersonId != null ? w.people[order.targetPersonId] : undefined;
+  if (!victim || resolveHitApproach(w, order.opts.hitApproach, victim) !== 'stakeoutTail') return false;
+  order.opts.hitApproach = 'stakeoutTail';
+  const inside = victim.buildingId != null ? w.buildings[victim.buildingId] : undefined;
+  if (inside && inside.state !== 'destroyed') {
+    const door = buildingDoor(w, inside);
+    if (!isFortifiedLawBuilding(inside) && isCoastClearForHit(w, door, order.assignedIds).clear && !policeWithin(w, door, 25, order.assignedIds)) {
+      order.opts.hitApproach = 'breach';
+      delete order.hitStatus;
+      return false;
+    }
+    order.hitStatus = `Staking out ${inside.typeId} for ${victim.name}`;
+    return true;
+  }
+  if (!isCoastClearForHit(w, victim.pos, order.assignedIds).clear) {
+    order.hitStatus = `Tailing ${victim.name} — waiting until clear of police`;
+    return true;
+  }
+  delete order.hitStatus;
+  return false;
 }
 
 /**
@@ -266,6 +296,14 @@ function targetPos(w: WorldState, order: Order): Vec2 | null {
   if (def.target === 'person') {
     const p = order.targetPersonId != null ? w.people[order.targetPersonId] : null;
     if (!p || !onTheStreet(p)) return null;
+    const hitLead = HIT_ORDERS.has(order.type) ? w.people[order.assignedIds[0]] : undefined;
+    if (hitLead && resolveHitApproach(w, order.opts.hitApproach, p) === 'stakeoutTail') {
+      order.opts.hitApproach = 'stakeoutTail'; // stays a stakeout once the target steps outside
+      // Stake out the door from across the street; tail at a distance while police are about.
+      const inside = p.buildingId != null ? w.buildings[p.buildingId] : undefined;
+      if (inside && inside.state !== 'destroyed') return vantagePoint(buildingDoor(w, inside), hitLead.pos, 20);
+      if (!inside && !isCoastClearForHit(w, p.pos, order.assignedIds).clear) return tailPoint(hitLead.pos, p.pos, 18);
+    }
     if (p.gangId != null && p.gangId !== order.gangId && isConcealedFromGang(w, order.gangId, p)) {
       const knownHq = !order.checkedHqForTarget ? knownTargetGangHq(w, order.gangId, p.gangId) : null;
       if (knownHq) return buildingDoor(w, knownHq);
@@ -526,7 +564,7 @@ export function beginWeekOrders(w: WorldState): void {
   for (const team of Object.values(w.teams)) {
     for (const oid of team.orderIds) {
       const order = w.orders[oid];
-      if (!order || order.state === 'cancelled') continue;
+      if (!order || ['done', 'failed', 'cancelled'].includes(order.state)) continue;
       order.state = 'queued';
       order.assignedIds = [];
     }
@@ -582,6 +620,9 @@ function workForTarget(w: WorldState, order: Order, actors: Person[], loadout: L
   if (order.raidDelivery) return 10;
   if (order.kidnapDelivery) return 10;
   if (order.type === 'driveBy') return Math.max(1, actors.length);
+  // A hit is over in minutes once the crew is at the door, not hours (planning budgets keep `minutesPerTarget`).
+  if (order.type === 'kill' || order.type === 'assault') return 10 + (order.id % 7);
+  if (order.type === 'pressureWitness' || order.type === 'kidnap') return 12 + (order.id % 9);
   const def = ORDERS[order.type];
   const skill = starFactor(orderCrewSkill(actors, order.type, loadout));
   void w;
@@ -1669,6 +1710,19 @@ function resolveTarget(
           order.driveByLurkUntil ??= campaignMinute(w) + 60;
           return;
         }
+        // Hold fire in front of a police station or beside a patrolling officer; cruise on until the street clears
+        // (never for more than 45 minutes of the lurk window).
+        const lurkElapsed = order.holdFireSince != null ? campaignMinute(w) - order.holdFireSince : 0;
+        if (lurkElapsed < 45) {
+          const lawNear = Object.values(w.buildings).some((b) => isFortifiedLawBuilding(b) && b.state !== 'destroyed' && dist(victim.pos, buildingDoor(w, b)) < 35);
+          if (lawNear || policeWithin(w, victim.pos, 28, order.assignedIds)) {
+            order.holdFireSince ??= campaignMinute(w);
+            order.state = 'travelling';
+            order.hitStatus = `Cruising \u2014 holding fire on ${victim.name} until the street is clear of police`;
+            return;
+          }
+        }
+        delete order.hitStatus; delete order.holdFireSince;
         const victimGangId = victim.gangId;
         const difficulty = Math.max(
           0.04,
@@ -1852,7 +1906,9 @@ function resolveTarget(
         0.04,
         0.16 + Math.min(0.16, standingGuards(w, building) * 0.04) - (hasTommy ? 0.12 : 0),
       );
-      const success = rng.chance(orderChance(actors, 'driveBy', loadout, difficulty));
+      const success = hasTommy
+        ? rng.chance(Math.max(0.9, orderChance(actors, 'driveBy', loadout, difficulty)))
+        : rng.chance(orderChance(actors, 'driveBy', loadout, difficulty));
 
       const exposedGuards = building.guardIds
         .filter((id) => id >= 0)
@@ -2607,6 +2663,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             continue;
           }
         }
+          if (HIT_ORDERS.has(order.type) && stakeoutHolds(w, order)) continue;
           if (!def.wholeWeek) for (const a of actors) if (!a.inVehicle && a.dest) clearDestination(a);
           if (!(def.target === 'person' && order.workLeft > 0)) order.workLeft = workForTarget(w, order, actors, loadout);
           if (order.opts.wait && !order.waitReleased) {

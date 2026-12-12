@@ -31,6 +31,8 @@ export interface StreetOrderOptions {
   running?: boolean;
   /** Internal flag preventing recursive escort expansion. */
   skipEscortSync?: boolean;
+  /** kill / assault: storm the building, or stake out and tail until clear of police. */
+  hitApproach?: 'breach' | 'stakeoutTail';
 }
 
 export function bossEscortIds(w: WorldState, gangId: ID): ID[] {
@@ -167,6 +169,7 @@ export function issueStreetOrder(
       buildingId: building?.id ?? null,
       ...(type === 'patrol' ? { patrolOrigin: { ...a.pos }, patrolReturning: false } : {}),
       ...(orderRunning && !a.inVehicle ? { running: true } : {}),
+      ...(resolvedOpts?.hitApproach && (type === 'kill' || type === 'assault') ? { hitApproach: resolvedOpts.hitApproach } : {}),
     };
     clearDestination(a);
     travellingActors.push(a);

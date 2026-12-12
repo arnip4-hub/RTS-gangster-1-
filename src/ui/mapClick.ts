@@ -1,4 +1,5 @@
 import { act, useGame } from '../app/store';
+import { isFortifiedLawBuilding } from '../sim/hitTactics';
 import type { PickResult } from '../render/scene';
 import {
   BUY_REACH_BLOCKS,
@@ -408,7 +409,14 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
         ),
       );
     } else if (hit.personId != null) {
-      res = act((sim) => issueStreetOrder(sim.world, sim.playerGang.id, mode.personIds, mode.orderType, hit.personId, null));
+      let hitApproach = mode.hitApproach;
+      const victim = s.world.people[hit.personId];
+      const insideLaw = victim?.buildingId != null && isFortifiedLawBuilding(s.world.buildings[victim.buildingId]);
+      if (mode.orderType === 'kill' && insideLaw && hitApproach !== 'stakeoutTail') {
+        hitApproach = 'stakeoutTail';
+        state.notify('Target is inside a guarded law building \u2014 switching to Stakeout & Tail.');
+      }
+      res = act((sim) => issueStreetOrder(sim.world, sim.playerGang.id, mode.personIds, mode.orderType, hit.personId, null, hitApproach && (mode.orderType === 'kill' || mode.orderType === 'assault') ? { hitApproach } : undefined));
     } else {
       state.notify('Click on a person to complete that order.');
       return;

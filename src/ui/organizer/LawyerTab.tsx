@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { HitPlanModal } from '../HitPlanModal';
 import { act, useGame } from '../../app/store';
 import {
   assignStaffVehicle,
@@ -8,6 +9,8 @@ import {
   fileCourtAppeal,
   policeTourCapacity,
   hireRecruit,
+  issueOrder,
+  issueStreetOrder,
   sackPerson,
   setGoStraight,
   setPay,
@@ -86,8 +89,8 @@ export function LawyerTab() {
     const lot = w.lots[site.lotId];
     if (lot) state.requestCamera(lot.center);
   };
-  const planAgainst = (type: OrderType, personId: number) => {
-    const teamId = gang.teamIds[0];
+  const [hitTarget, setHitTarget] = useState<number | null>(null);
+  const planAgainst = (type: OrderType, personId: number, teamId = gang.teamIds[0]) => {
     if (teamId == null) return;
     setTab('lieutenants');
     beginOrder(type, teamId);
@@ -460,7 +463,7 @@ export function LawyerTab() {
       {continuous ? <PoliceCaseFiles world={w} viewer={gang.id} crimes={investigations}
         canInquire={!!lawyer} canHit={gang.teamIds.length > 0} investigationStatus={lawyerInquiryStatus}
         onInquiry={crimeId => notify(act(s => queueCrimeInquiry(s.world, gang.id, crimeId)))}
-        onBribeOfficer={id => beginSpecialistOrder('bribeOfficials', id)} onPlanHit={id => planAgainst('kill', id)}
+        onBribeOfficer={id => beginSpecialistOrder('bribeOfficials', id)} onPlanHit={id => setHitTarget(id)}
         onBribeCitizen={id => planAgainst('bribe', id)}
         onPressureCitizen={id => planAgainst('pressureWitness', id)}
         onIntimidateSite={buildingId => planAgainstSite('intimidate', buildingId)}
@@ -475,7 +478,7 @@ export function LawyerTab() {
               {known && officer ? <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
                 <span style={{ flex: 1 }}>Officer: {officer.name}{officer.employedBy === gang.id ? ' · on your payroll' : ''}</span>
                 <button className="btn sm" disabled={!lawyer} onClick={() => beginSpecialistOrder('bribeOfficials', officer.id)}>Bribe</button>
-                <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => planAgainst('kill', officer.id)}>Plan hit</button>
+                <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(officer.id)}>Plan hit</button>
               </div> : <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
                 <span style={{ flex: 1 }}>Lead officer unknown</span>
                 <button className="btn sm" disabled={!lawyer || lawyerInvestigating(crime.id)}
@@ -529,7 +532,7 @@ export function LawyerTab() {
               {['awaiting', 'onTrial'].includes(c.status) && <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
                 <span style={{ flex: 1 }}>Prosecutor: {w.people[c.daId]?.name ?? 'Unknown'}</span>
                 <button className="btn sm" disabled={!lawyer} onClick={() => beginSpecialistOrder('bribeOfficials', c.daId)}>Bribe</button>
-                <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => planAgainst('kill', c.daId)}>Plan hit</button>
+                <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(c.daId)}>Plan hit</button>
               </div>}
               {c.investigatorId != null && (() => {
                 const officer = w.people[c.investigatorId];
@@ -537,7 +540,7 @@ export function LawyerTab() {
                   <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
                     <span style={{ flex: 1 }}>Investigating officer: {officer.name}</span>
                     <button className="btn sm" disabled={!lawyer} onClick={() => beginSpecialistOrder('bribeOfficials', officer.id)}>Bribe</button>
-                    <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => planAgainst('kill', officer.id)}>Plan hit</button>
+                    <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(officer.id)}>Plan hit</button>
                   </div> : null;
               })()}
               {c.knowsWitnesses && (
@@ -550,7 +553,7 @@ export function LawyerTab() {
                       <button className="btn sm" disabled={!gang.teamIds.length || !!c.silencedWitnessIds?.includes(p.id)} onClick={() => planAgainst('bribe', p.id)}>Bribe</button>
                       <button className="btn sm" disabled={!gang.teamIds.length || !!c.bribedWitnessIds?.includes(p.id) || !!c.silencedWitnessIds?.includes(p.id)}
                         onClick={() => planAgainst('pressureWitness', p.id)}>Pressure</button>
-                      <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => planAgainst('kill', p.id)}>Plan hit</button>
+                      <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(p.id)}>Plan hit</button>
                     </div>
                   ))}
                 </div>
@@ -562,7 +565,7 @@ export function LawyerTab() {
                     <div key={p.id} className="row wrap" style={{ gap: 5, marginTop: 3 }}>
                       <span style={{ flex: 1 }}>{p.name}{c.bribedJurorIds?.includes(p.id) ? ' · bought' : ''}</span>
                       <button className="btn sm" disabled={!gang.teamIds.length} onClick={() => planAgainst('bribe', p.id)}>Bribe</button>
-                      <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => planAgainst('kill', p.id)}>Plan hit</button>
+                      <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(p.id)}>Plan hit</button>
                     </div>
                   ))}
                 </div>
@@ -601,7 +604,7 @@ export function LawyerTab() {
               <button className="btn sm" onClick={() => notify(act(s => togglePersonList(s.world, gang.id, p.id, 'hit')))}>
                 {personListIds(w, gang.id, 'hit').includes(p.id) ? 'Unmark' : 'Hit list'}
               </button>
-              <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => planAgainst('kill', p.id)}>Plan hit</button>
+              <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(p.id)}>Plan hit</button>
             </div>;
           })
         )}
@@ -622,6 +625,41 @@ export function LawyerTab() {
           ))
         )}
       </Panel>
+      {hitTarget != null && (
+        <HitPlanModal world={w} gangId={gang.id} targetId={hitTarget} onClose={() => setHitTarget(null)}
+          onChoose={(method, executor) => {
+            const id = hitTarget;
+            setHitTarget(null);
+            if (executor?.kind === 'selected') {
+              if (method === 'driveBy') {
+                const team = Object.values(w.teams).find((candidate) => candidate.gangId === gang.id &&
+                  executor.personIds.every((personId) => candidate.memberIds.includes(personId)));
+                if (team) {
+                  act((s) => issueOrder(s.world, gang.id, {
+                    teamId: team.id, type: 'driveBy', personId: id, opts: { manpower: executor.personIds.length },
+                  }));
+                }
+              } else {
+                act((s) => issueStreetOrder(s.world, gang.id, executor.personIds, method === 'breach' ? 'kill' : 'kill',
+                  id, null, { hitApproach: method }));
+              }
+              return;
+            }
+            if (executor?.kind === 'team') {
+              const teamId = executor.teamId;
+              if (method === 'driveBy') {
+                planAgainst('driveBy', id, teamId);
+                return;
+              }
+              planAgainst('kill', id, teamId);
+              useGame.getState().updateJobOpts({ hitApproach: method });
+              return;
+            }
+            if (method === 'driveBy') { planAgainst('driveBy', id); return; }
+            planAgainst('kill', id);
+            useGame.getState().updateJobOpts({ hitApproach: method });
+          }} />
+      )}
     </div>
   );
 }

@@ -203,6 +203,14 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
       : `Click the destination for ${actors.length} selected.`);
   };
 
+  /** Stakeout & Tail: wait across the street, shadow the target, strike only once clear of police. */
+  const startStakeoutTail = () => {
+    if (!fighters.length) { game().notify('Select at least one available hood, lieutenant, or your Boss.'); return; }
+    if (activePick?.kind === 'streetOrder' && activePick.hitApproach === 'stakeoutTail') { game().setPickMode(null); return; }
+    game().setPickMode({ kind: 'streetOrder', orderType: 'kill', personIds: fighters.map(p => p.id), hitApproach: 'stakeoutTail' });
+    game().notify(`Click the person to stake out and tail with ${fighters.length} selected.`);
+  };
+
   const flee = () => {
     if (!movable.length) { game().notify('Nobody available to retreat.'); return; }
     const result = act(s => movable.map(p => returnToBase(s.world, s.playerGang.id, p.id)));
@@ -387,6 +395,9 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
                   kind === 'hideOut' ? 'Slip inside an owned premise or back-room safehouse and lay low out of sight' :
                   kind === 'enterBuilding' ? 'Enter a gang-owned building and stay until given another command' :
                   kind === 'goTo' ? 'Move selected people to a location' : `${label} a selected target`}>{label}</button>)}
+            <button className="hood-action" disabled={!fighters.length}
+              aria-pressed={activePick?.kind === 'streetOrder' && activePick.hitApproach === 'stakeoutTail'}
+              onClick={startStakeoutTail} title="Wait across the street, shadow the target and strike only once clear of police">Stakeout &amp; Tail</button>
             {driveByTeam && (
               <button
                 type="button"

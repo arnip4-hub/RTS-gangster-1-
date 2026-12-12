@@ -140,7 +140,7 @@ export type PickMode =
   | { kind: 'lieutenantArea'; teamId: ID }
   | { kind: 'policeArea' }
   | { kind: 'specialist' }
-  | { kind: 'streetOrder'; orderType: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut' | 'boardVehicle' | 'pickUp'; personIds: ID[] };
+  | { kind: 'streetOrder'; orderType: 'kill' | 'assault' | 'tail' | 'goTo' | 'guard' | 'patrol' | 'enterBuilding' | 'hideOut' | 'boardVehicle' | 'pickUp'; personIds: ID[]; hitApproach?: 'breach' | 'stakeoutTail' };
 
 interface GameState {
   sim: Sim | null;

@@ -194,6 +194,11 @@ export class Sim {
 
   launchWeek(): void {
     const w = this.world;
+    if (w.phase === 'week') {
+      beginWeekOrders(w);
+      beginSpecialistJobs(w);
+      return;
+    }
     if (w.phase !== 'planning') return;
     observeTargetRace(w, undefined, 'boundary');
     if (this.resolveImmediateOutcome()) return;

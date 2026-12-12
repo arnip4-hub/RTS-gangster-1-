@@ -4,6 +4,7 @@ import { buildingList } from './entityLists';
 import { atOffice } from './transport';
 import type { Order, OrderType, Person, Vec2, WorldState } from './types';
 import { buildingDoor } from './world';
+import { isFortifiedLawBuilding } from './hitTactics';
 
 export const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set([
   'raid',
@@ -23,6 +24,15 @@ export const INDOOR_ORDERS: ReadonlySet<OrderType> = new Set([
 function workingInsideOrder(w: WorldState, p: Person): boolean {
   if (p.orderId == null || p.inVehicle) return false;
   const order = w.orders[p.orderId];
+  // A hit crew works inside an ordinary building (never a police station or courthouse) while it settles the job.
+  if (order && order.state === 'executing' && (order.type === 'kill' || order.type === 'assault' || order.type === 'pressureWitness') && order.targetPersonId != null) {
+    const victim = w.people[order.targetPersonId];
+    const inside = victim?.buildingId != null ? w.buildings[victim.buildingId] : undefined;
+    if (inside && inside.state !== 'destroyed' && !isFortifiedLawBuilding(inside)) {
+      const door = buildingDoor(w, inside);
+      return Math.hypot(p.pos.x - door.x, p.pos.y - door.y) <= 6.5;
+    }
+  }
   if (!order || order.state !== 'executing' || order.raidDelivery || !INDOOR_ORDERS.has(order.type)) return false;
   const b = w.buildings[order.targetBuildingIds[order.cursor]];
   if (!b || b.state === 'destroyed') return false;

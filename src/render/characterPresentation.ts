@@ -75,6 +75,8 @@ export function streetPersonVisible(person:Person,selected:number|null):boolean 
   if(person.tram?.phase==='riding' || person.tramTrip?.phase==='riding') return false;
   // The boss or a hiding crew member indoors is off the street until they step back out.
   if (bossInsideOffice(person)) return false;
+  // A hitman who has gone in through the target's door is off the pavement until the job is done.
+  if (person.streetOrder?.indoorBreachLeft != null && person.id !== selected) return false;
   if (person.layingLow && person.buildingId != null && !person.dest && !person.inVehicle) return false;
   if (person.role === 'boss' || (person.escortOfId != null && person.buildingId == null)) return true;
   if(person.id===selected || person.dest || person.streetOrder || person.inVehicle) return true;

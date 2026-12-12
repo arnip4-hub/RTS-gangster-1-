@@ -212,7 +212,7 @@ function reviewCustody(w: WorldState, rng: Rng): void {
   }
 }
 
-function closeCase(w: WorldState, court: CourtCase, status: CourtCase['status']): void {
+export function closeCourtCase(w: WorldState, court: CourtCase, status: CourtCase['status']): void {
   court.status = status;
   court.reviewAt = campaignMinute(w) + (status === 'convicted' ? 7 : 2) * FULL_DAY_MINUTES;
   const source = court.sourceCrimeId == null ? undefined : w.crimes.find(c => c.id === court.sourceCrimeId);
@@ -246,7 +246,7 @@ function reviewAppeal(w: WorldState, rng: Rng, court: CourtCase, defendant: Pers
   const chance = Math.max(.08, Math.min(.68, .12 + weakCase / 100 + procedural / 100 + judicialConcern / 100 +
     lawyerSkill / 100 + investigatorConcern / 100));
   if (rng.chance(chance)) {
-    closeCase(w, court, 'acquitted');
+  closeCourtCase(w, court, 'acquitted');
     court.appealDecision = 'overturned';
     if (gang.isPlayer) {
       addMessage(w, 'police', `${defendant.name}'s appeal overturned the conviction; he is free.`);
@@ -272,13 +272,13 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     if (court.status === 'appealing') {
       const defendant = w.people[court.defendantId], gang = w.gangs[court.gangId];
       const source = court.sourceCrimeId == null ? undefined : w.crimes.find(c => c.id === court.sourceCrimeId);
-      if (!defendant || !gang || defendant.status === 'dead') closeCase(w, court, 'dismissed');
+      if (!defendant || !gang || defendant.status === 'dead') closeCourtCase(w, court, 'dismissed');
       else if (now >= (court.appealDueAt ?? now)) reviewAppeal(w, rng, court, defendant, gang, source);
       continue;
     }
     court.reviewAt = now + RTS_COURT_REVIEW_MINUTES;
     const defendant = w.people[court.defendantId], gang = w.gangs[court.gangId];
-    if (!defendant || !gang || defendant.status === 'dead') { closeCase(w, court, 'dismissed'); continue; }
+    if (!defendant || !gang || defendant.status === 'dead') { closeCourtCase(w, court, 'dismissed'); continue; }
     const source = court.sourceCrimeId == null ? undefined : w.crimes.find(c => c.id === court.sourceCrimeId);
     let reassigned = false;
     if (!availableOfficial(w, court.judgeId, 'judge')) {
@@ -328,7 +328,7 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     }
     if (source?.police && (source.police.suspectId !== defendant.id || source.police.identityConfidence < RTS_IDENTITY_THRESHOLD || court.strength < 25)) {
       const witnessCollapse = (court.bribedWitnessIds?.length ?? 0) + (court.silencedWitnessIds?.length ?? 0) > 0;
-      closeCase(w, court, 'dismissed');
+      closeCourtCase(w, court, 'dismissed');
       if (gang.isPlayer) addMessage(w, 'police', `${defendant.name}'s case collapsed after its evidence was reviewed.`);
       if (witnessCollapse) {
         addNews(w, {
@@ -367,7 +367,7 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     const convicted = prosecution * rng.range(1 - variance, 1 + variance) > defence * rng.range(1 - variance, 1 + variance);
     recordServiceCase(da);
     if (judge) recordServiceCase(judge);
-    closeCase(w, court, convicted ? 'convicted' : 'acquitted');
+    closeCourtCase(w, court, convicted ? 'convicted' : 'acquitted');
     if (convicted) {
       defendant.status = 'jailed';
       defendant.jailWeeks = sentenceWeeks(court.crime, defendant.role === 'boss', rng);

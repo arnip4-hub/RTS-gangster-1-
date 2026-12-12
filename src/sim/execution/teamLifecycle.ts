@@ -2,6 +2,7 @@ import { handleDiplomacyOnPersonDeath } from '../ai/diplomacyWarfare';
 import { MEMBER_DEATH_FEAR, shiftAttitude } from '../attitudes';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
+import { caseEvidenceStrength, refreshCaseIdentity } from '../caseEvidence';
 import { hoodPayDemand, newId } from '../citygen';
 import { ORDERS, WEAPON_ORDER } from '../constants';
 import { buildingList, peopleList } from '../entityLists';
@@ -12,6 +13,7 @@ import { originalWageQuote } from '../originalWages';
 import { rememberPersonalEvent } from '../personalHistory';
 import { presentDeath } from '../presentationEvents';
 import { reclaimStaffVehicle } from '../specialists';
+import { closeCourtCase } from '../rtsCourts';
 import { onMayorDeath, refreshNominees } from '../systems/politics';
 import { ejectCompromisedHideoutOccupants } from '../streetBuilding';
 import { alight, dismount, releaseTransportOrder, sendHome } from '../transport';
@@ -407,6 +409,34 @@ export function killPerson(
   }
   if (p.id === w.mayorId) onMayorDeath(w);
   else if (w.election.active && w.election.candidates.some(c => c.id === p.id && c.kind !== 'gang')) refreshNominees(w);
+
+  // A silenced witness: the open case against the killer's gang loses him at once.
+  for (const court of Object.values(w.cases ?? {})) {
+    if (court.statesWitnessId !== p.id && !court.witnessIds.includes(p.id)) continue;
+    const silenced = new Set(court.silencedWitnessIds ?? []);
+    silenced.add(p.id);
+    court.silencedWitnessIds = [...silenced];
+    court.witnessIds = court.witnessIds.filter((id) => id !== p.id);
+    if (court.statesWitnessId === p.id) delete court.statesWitnessId;
+
+    for (const crime of w.crimes) {
+      if (court.sourceCrimeId != null && crime.id !== court.sourceCrimeId) continue;
+      if (crime.police?.statements) {
+        for (const statement of crime.police.statements) {
+          if (statement.witnessId === p.id) statement.withdrawn = true;
+        }
+        crime.police.evidence = crime.police.evidence.filter((evidence) => evidence.witnessId !== p.id);
+        refreshCaseIdentity(w, crime, court);
+        court.strength = caseEvidenceStrength(w, crime, court);
+        if (court.strength < 25 || crime.police.identityConfidence < 65) {
+          closeCourtCase(w, court, 'dismissed');
+        }
+      }
+    }
+    if (w.gangs[court.gangId]?.isPlayer) {
+      addMessage(w, 'waiting', `Key witness ${p.name} has been silenced \u2014 prosecution case weakened!`, p.pos, p.id);
+    }
+  }
 
   for (const gang of Object.values(w.gangs)) {
     gang.poolIds = gang.poolIds.filter((id) => id !== p.id);
