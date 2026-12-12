@@ -10,7 +10,7 @@ import { MINUTES_PER_SECOND, movementScale } from './constants';
  */
 
 import { CELL, LANE_OFFSET, STREET_WIDTH } from './constants';
-import { campaignMinute } from './calendar';
+import { campaignMinute, hourOfDay } from './calendar';
 import { h2, r01, rint } from './hash';
 import { C as OC } from './originalCityGen';
 import type { Vec2, WorldState } from './types';
@@ -467,6 +467,33 @@ export function carsAt(w: WorldState, time: number): Car[] {
   return cars;
 }
 
+/** Share of the timetable's cars on the road at an hour: freight lorries wake first and sleep first. */
+function nightRetention(hour: number, truck: boolean): number {
+  if (hour >= 7.5 && hour < 19) return 1;
+  if (hour >= 19 && hour < 23) return truck ? 0.22 : 0.62;
+  if (hour >= 23 || hour < 1) return truck ? 0.10 : 0.35;
+  if (hour < 5.5) return truck ? 0.06 : 0.18;
+  return truck ? 0.75 : 0.45;
+}
+
+/**
+ * The timetable's cars that are out at `time`, each with its fixed slot index in `carsAt` (so a
+ * car keeps its identity as the night thins the roads). `carsAt` itself is untouched.
+ */
+export function activeCarSlots(w: WorldState, time: number): { car: Car; slot: number }[] {
+  const hour = hourOfDay(Math.floor(time), true);
+  const out: { car: Car; slot: number }[] = [];
+  carsAt(w, time).forEach((car, slot) => {
+    if (r01(slot, 409) < nightRetention(hour, car.truck)) out.push({ car, slot });
+  });
+  return out;
+}
+
+/** Background cars that are on the road at `time` (fewer overnight). */
+export function activeCarsAt(w: WorldState, time: number): Car[] {
+  return activeCarSlots(w, time).map((s) => s.car);
+}
+
 /** Which street a crossing spans, and where, from the two ends of the walk across it. */
 export function crossingOf(at: Vec2, next: Vec2): OccupiedCrossing {
   const mx = (at.x + next.x) / 2;
@@ -698,7 +725,7 @@ export function trafficContext(w: WorldState): TrafficContext {
   // tickTraffic has usually just scanned the streets this minute.
   const drivers = w === scanWorld && w.minute === scanMinute ? [...scanDrivers] : scanStreets(w).drivers;
   for (const delivery of Object.values(w.goodsDeliveries ?? {})) if (delivery.path.length) drivers.push(delivery);
-  const cars = carsAt(w, w.minute);
+  const cars = activeCarsAt(w, w.minute);
   ctx = { world:w, cars, carsByStreet: byStreet(cars), drivers, crossings: crossingsInUse(w) };
   ctxWorld = w;
   ctxMinute = w.minute;

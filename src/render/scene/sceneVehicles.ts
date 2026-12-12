@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BLOCK_SIZE, CELL } from '../../sim/constants';
-import { carsAt, MAX_CARS } from '../../sim/traffic';
+import { activeCarSlots, MAX_CARS } from '../../sim/traffic';
 import type { VehicleTypeId, WorldState } from '../../sim/types';
 import { kerbside } from '../../sim/vehicleNavigation';
 import { projectVehiclePoint, projectVehiclePose } from '../avenueProjection';
@@ -322,7 +322,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   const audioReach = host.groundReach() * 1.35;
   const mainView = camera === host.camera;
   if (mainView && host.audioVehicles) host.audioVehicles.length = 0;
-  for (const [carIndex, c] of carsAt(w, w.minute + host.subMinute).entries()) {
+  for (const { car: c, slot: carIndex } of activeCarSlots(w, w.minute + host.subMinute)) {
     const out = host.standingCars.length ? edgeOutVehicle(host.standingCars, c) : 0;
     const simX = c.axisX ? c.x : c.x - out;
     const simZ = c.axisX ? c.y - out : c.y;

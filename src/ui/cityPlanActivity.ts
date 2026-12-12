@@ -1,7 +1,7 @@
 import { peopleList } from '../sim/entityLists';
 import { previewStreetPosition } from '../render/previewActorMotion';
 import { bossInsideOffice, streetPersonVisible, workingInside } from '../render/characterPresentation';
-import { carsAt } from '../sim/traffic';
+import { activeCarsAt } from '../sim/traffic';
 import type { ID, Vec2, WorldState } from '../sim/types';
 
 export interface CityPlanActivityMarker {
@@ -19,7 +19,7 @@ const SEEN_NEAR_OWN_METRES = 80;
 export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): CityPlanActivityMarker[] {
   if (w.phase !== 'week') return [];
   const markers: CityPlanActivityMarker[] = [];
-  for (const car of carsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y }, axisX: car.axisX });
+  for (const car of activeCarsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y }, axisX: car.axisX });
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
   }

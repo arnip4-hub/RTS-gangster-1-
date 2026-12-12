@@ -92,6 +92,8 @@ export function witnessesNear(w: WorldState, pos: Vec2, radius: number, exclude:
       continue;
     // A tram's riders are off the map's cell lists while they ride (0x712810).
     if (p.tram?.phase === 'riding' || p.tramTrip?.phase === 'riding') continue;
+    // Somebody asleep or at his desk indoors sees nothing outside, unless it happens at his own door.
+    if (p.buildingId != null && !p.dest && !p.inVehicle && !p.burningEscape && dist2(p.pos, pos) > 16) continue;
     if (dist2(p.pos, pos) <= r2) out.push(p);
   }
   return out;

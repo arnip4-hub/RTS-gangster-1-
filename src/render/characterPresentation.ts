@@ -84,6 +84,9 @@ export function streetPersonVisible(person:Person,selected:number|null):boolean 
   if(person.role==='firefighter'&&person.buildingId!=null&&!person.emergencyResponse) return false;
   // Officers on station reserve are inside the precinct house, not stacked on its door.
   if((person.role==='police'||person.role==='fbi')&&person.buildingId!=null&&!person.emergencyResponse&&!person.policeTask&&!person.fbiAssignment) return false;
+  // Residents, shopkeepers, clergy and officials indoors (asleep, at home, at their desks) are not on the street.
+  if(person.buildingId!=null&&!person.burningEscape&&!person.emergencyResponse&&!person.policeTask&&(person.path?.length??0)===0
+    &&['citizen','owner','clergy','mayor','policeChief','da','judge','fbiHead','snitch'].includes(person.role)) return false;
   // Officials are real pickable people, even when standing outside their offices.
   return PUBLIC_ROLES.has(person.role);
 }
