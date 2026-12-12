@@ -1,7 +1,7 @@
 import { notifyAiIncident } from '../ai';
 import { breakTruceIfActive, evaluateHonestAttribution } from '../ai/diplomacyWarfare';
 import { isOnStreet } from '../ambush';
-import { addMessage, recordCrime } from '../events';
+import { addMessage, officialRoleTitle, recordCrime, recordOfficialAssassinationFallout } from '../events';
 import { respondToBureauViolence } from '../bureauViolence';
 import { keepContactDistance, killPerson, knockDown } from '../execution';
 import { buildingDoor, dist } from '../world';
@@ -36,6 +36,88 @@ function standDown(w: WorldState, p: Person): void {
 export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loadout: Loadout = allocateWeapons(w)): void {
   if (minutes <= 0) return;
   const allPeople = peopleList(w);
+
+  // Flush & Ambush against surviving City Officials stumbling out of a bombed or torched building:
+  // armed members of the attacking syndicate (or hostile gunmen on kill/guard/ambush intent) stationed
+  // outside within <= 32m cut down the flushed official on the steps.
+  for (const official of allPeople) {
+    const esc = official.burningEscape;
+    if (
+      !esc ||
+      esc.week !== w.week ||
+      esc.fatal ||
+      official.status !== 'active' ||
+      official.buildingId != null ||
+      officialRoleTitle(official.role) == null ||
+      w.minute < esc.startMinute
+    ) {
+      continue;
+    }
+    const shooter = allPeople.find((cand) => {
+      if (
+        cand.gangId == null ||
+        cand.status !== 'active' ||
+        cand.buildingId != null ||
+        cand.burningEscape?.week === w.week ||
+        dist(cand.pos, official.pos) > 32
+      ) {
+        return false;
+      }
+      if (!attackProfile(loadout, cand).weapon) return false;
+      if (esc.gangId != null && cand.gangId === esc.gangId) return true;
+      const cso = cand.streetOrder;
+      if (cso && (cso.type === 'kill' || cso.type === 'assault') && cso.targetPersonId === official.id) return true;
+      if (cso && (cso.type === 'guard' || cso.type === 'patrol') && (official.opinion[cand.gangId] ?? 0) < -15) return true;
+      const cord = cand.orderId != null ? w.orders[cand.orderId] : undefined;
+      if (
+        cord &&
+        ((cord.type === 'kill' && cord.targetPersonId === official.id) ||
+          ((cord.type === 'ambush' || cord.type === 'bomb' || cord.type === 'torch') &&
+            (cord.targetBuildingIds.includes(esc.buildingId) || (official.opinion[cand.gangId] ?? 0) < -15)))
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (!shooter || shooter.gangId == null) continue;
+    const { weapon } = attackProfile(loadout, shooter);
+    const struckBuildingId = esc.buildingId;
+    presentAttack(w, shooter, official, weapon, true);
+    delete official.burningEscape;
+    killPerson(w, official, 'gunned down fleeing a bombed or burning building', shooter.gangId, shooter.id);
+    const crime = recordCrime(w, rng, {
+      gangId: shooter.gangId,
+      perpetratorId: shooter.id,
+      type: 'kill',
+      buildingId: struckBuildingId,
+      victimId: official.id,
+      pos: official.pos,
+      severity: 10,
+      isPublic: true,
+    });
+    recordOfficialAssassinationFallout(
+      w,
+      rng,
+      official,
+      'ambush',
+      struckBuildingId,
+      official.pos,
+      shooter.gangId,
+      shooter.id,
+      crime,
+    );
+    addMessage(
+      w,
+      'combat',
+      `${official.name} stumbled out of the blaze and was gunned down on the steps by ${shooter.name}!`,
+      official.pos,
+      shooter.id,
+      'gunshot',
+      struckBuildingId,
+      'gunfight',
+    );
+  }
+
   for (const guard of allPeople) {
     if (guard.escortOfId == null) continue;
     const boss = w.people[guard.escortOfId];

@@ -57,7 +57,7 @@ describe('building escape, casualties and emergency dispatch',()=>{
   expect(responders.map(p=>p.emergencyResponse!.kind).sort()).toEqual(['fire','fire','police','reporter']);
   for(const p of responders){expect(p.path.length).toBeGreaterThan(0);expect(policeResponseWeapon(w,p)).toBeUndefined();}
   const positions=responders.map(p=>({...p.pos}));tickAmbient(w,sim.rng,1);expect(responders.map(p=>p.pos)).toEqual(positions);
-  for(let n=0;n<Math.ceil(secs(300))+1;n++){w.minute++;tickBuildingEmergencies(w,sim.rng,1);}
+  for(let n=0;n<Math.ceil(secs(300))+45;n++){w.minute++;tickBuildingEmergencies(w,sim.rng,1);}
   expect(responders.every(p=>!p.emergencyResponse)).toBe(true);
   expect(presentationEvents(w).events.some(e=>e.kind==='photo'&&e.actorId===reporter.id)).toBe(true);
   expect(Object.values(w.people).filter(p=>p.role==='firefighter')).toHaveLength(2);

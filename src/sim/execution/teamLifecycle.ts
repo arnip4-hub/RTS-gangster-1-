@@ -119,10 +119,22 @@ function releaseManager(w: WorldState, b: Building): void {
   }
 }
 
+/** Indestructible municipal & civic landmarks clamp structural damage at `'damaged'` (never `'destroyed'`). */
+export function isIndestructibleCivicLandmark(b: Building): boolean {
+  return b.cls === 'municipal';
+}
+
 export function damageBuilding(w: WorldState, b: Building, severity: number): void {
-  if (b.cls === 'municipal' || b.state === 'destroyed') return;
+  if (b.state === 'destroyed') return;
   delete b.repairCompleteWeek;
   delete b.resumeTradingWeek;
+  if (isIndestructibleCivicLandmark(b)) {
+    b.state = 'damaged';
+    const t = typeOf(b);
+    b.repairCost = Math.round((t?.cost ?? 12000) * (0.18 + severity * 0.3));
+    b.repairCompleteWeek = w.week + 1;
+    return;
+  }
   if (severity >= 0.8 && b.state === 'damaged') return destroyBuilding(w, b);
   b.state = 'damaged';
   const t = typeOf(b);
@@ -138,7 +150,6 @@ export function damageBuilding(w: WorldState, b: Building, severity: number): vo
 }
 
 export function burnBuilding(w: WorldState, b: Building): void {
-  if (b.cls === 'municipal') return;
   ejectCompromisedHideoutOccupants(w, b, 'fire');
   if (b.hidesId != null && w.buildings[b.hidesId]) {
     ejectCompromisedHideoutOccupants(w, w.buildings[b.hidesId], 'fire');
@@ -148,7 +159,14 @@ export function burnBuilding(w: WorldState, b: Building): void {
 }
 
 export function destroyBuilding(w: WorldState, b: Building): void {
-  if (b.cls === 'municipal') return;
+  if (isIndestructibleCivicLandmark(b)) {
+    ejectCompromisedHideoutOccupants(w, b, 'explosion');
+    damageBuilding(w, b, 1.0);
+    const blk = w.blocks[b.blockId];
+    blk.squalor = Math.min(100, blk.squalor + 4);
+    blk.landValue = Math.max(5, blk.landValue - 3);
+    return;
+  }
   ejectCompromisedHideoutOccupants(w, b, 'explosion');
   if (b.hidesId != null && w.buildings[b.hidesId]) {
     ejectCompromisedHideoutOccupants(w, w.buildings[b.hidesId], 'front destroyed');

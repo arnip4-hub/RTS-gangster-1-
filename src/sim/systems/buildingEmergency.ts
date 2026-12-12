@@ -1,7 +1,7 @@
 import {campaignMinute} from '../calendar';
 import {blockRect} from '../cityLayout';
 import {createPerson} from '../citygen';
-import {addMessage,recordCrime} from '../events';
+import {addMessage,officialRoleTitle,recordCrime,recordOfficialAssassinationFallout} from '../events';
 import {killPerson} from '../execution';
 import {clearDestination,setDestination,stepPerson} from '../movement';
 import {presentPhoto} from '../presentationEvents';
@@ -166,6 +166,32 @@ export function findNearestFireStation(w: WorldState, near: Vec2, excludeBuildin
     .sort((a, c) => dist(w.lots[a.lotId].center, near) - dist(w.lots[c.lotId].center, near))[0];
 }
 
+function occupantEmergencyPriority(b: Building, p: Person): number {
+  if (p.role === 'boss') return 0;
+  if (officialRoleTitle(p.role) != null) return 1;
+  if (
+    p.role === 'lieutenant' ||
+    p.role === 'hood' ||
+    p.escortOfId != null ||
+    p.role === 'accountant' ||
+    p.role === 'lawyer'
+  ) {
+    return 2;
+  }
+  if (
+    p.role === 'police' ||
+    p.role === 'fbi' ||
+    p.role === 'snitch' ||
+    p.role === 'owner' ||
+    b.ownerPersonId === p.id ||
+    p.role === 'reporter' ||
+    p.role === 'clergy'
+  ) {
+    return 3;
+  }
+  return 4;
+}
+
 /** Called before damage releases managers and destroys resident associations. */
 export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fire'|'explosion',delay=0,
   culprit?:Person,forceFatal?:boolean):Person[]{
@@ -173,9 +199,16 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
   const secs=(seconds:number)=>seconds*rate;
   // Those actually inside: a reporter on the newspaper's books but out on the
   // street across town is not caught in its fire.
+  // Sort strictly by occupant importance so Bosses, City Officials, Gang Figures,
+  // and Shopkeepers are NEVER crowded out by sleeping ambient citizens!
   const inside=w.lots[b.lotId].center;
-  const residents=peopleList(w).filter(p=>p.status==='active'&&p.burningEscape?.week!==w.week&&
-    (p.buildingId===b.id||b.hidesId!=null&&p.buildingId===b.hidesId)&&!p.inVehicle&&!p.dest&&dist(p.pos,inside)<20).slice(0,3);
+  const allInside=peopleList(w)
+    .filter(p=>p.status==='active'&&p.burningEscape?.week!==w.week&&
+      (p.buildingId===b.id||(b.hidesId!=null&&p.buildingId===b.hidesId)||(b.frontId!=null&&p.buildingId===b.frontId))&&
+      !p.inVehicle&&!p.dest&&dist(p.pos,inside)<36)
+    .sort((a,c)=>occupantEmergencyPriority(b,a)-occupantEmergencyPriority(b,c)||a.id-c.id);
+  let citizenRunners=0;
+  const residents=allInside.filter(p=>p.role!=='citizen'||++citizenRunners<=3);
   const pavement=buildingDoor(w,b),lot=w.lots[b.lotId],r=blockRect(w.blocks[b.blockId]);
   const facing=lot.facing??(Math.abs(pavement.x-lot.center.x)>Math.abs(pavement.y-lot.center.y)?
     pavement.x<lot.center.x?'west':'east':pavement.y<lot.center.y?'north':'south');
@@ -191,6 +224,8 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
       minutesPerSecond: rate,
       fatal:forceFatal??rng.chance(kind==='fire'?.25:.5),door,pavement:{...pavement},end,
       gangId:culprit?.gangId??null,perpetratorId:culprit?.id??null};
+    p.buildingId=null;
+    delete p.layingLow;
     p.pos={...door};p.inVehicle=false;p.orderId=null;p.streetOrder=null;clearDestination(p);
   });
   const burning=residents.find(p=>p.burningEscape?.fatal);
@@ -270,9 +305,26 @@ function finishEscape(w:WorldState,rng:Rng,p:Person):void{
   p.buildingId=null;
   if(escape.fatal){
     // The body keeps the record: it is drawn charred where it fell.
-    killPerson(w,p,'died from burns after escaping into the street');
-    if(escape.gangId!=null&&escape.perpetratorId!=null)recordCrime(w,rng,{gangId:escape.gangId,
-      perpetratorId:escape.perpetratorId,type:'kill',buildingId:escape.buildingId,victimId:p.id,pos:p.pos,severity:10});
+    killPerson(w,p,'died from burns after escaping into the street',escape.gangId??undefined,escape.perpetratorId??undefined);
+    const method:'arson'|'bombing'=w.buildings[escape.buildingId]?.fireWeek===w.week?'arson':'bombing';
+    let loggedCrime;
+    if(escape.gangId!=null&&escape.perpetratorId!=null){
+      loggedCrime=recordCrime(w,rng,{gangId:escape.gangId,
+        perpetratorId:escape.perpetratorId,type:'kill',buildingId:escape.buildingId,victimId:p.id,pos:p.pos,severity:10});
+    }
+    if(officialRoleTitle(p.role)!=null){
+      recordOfficialAssassinationFallout(
+        w,
+        rng,
+        p,
+        method,
+        escape.buildingId,
+        p.pos,
+        escape.gangId??null,
+        escape.perpetratorId??null,
+        loggedCrime,
+      );
+    }
     addMessage(w,'combat',`${p.name} escaped the building but died from burns.`,p.pos,p.id);
   }else delete p.burningEscape;
 }

@@ -3,7 +3,7 @@ import type { Building, Order, Vec2, WorldState } from './types';
 import { allBuildings, buildingDoor, dist } from './world';
 
 export function isExportTerminal(b: Building | undefined): b is Building {
-  return !!b && b.state === 'trading' && (b.typeId === 'docks' || b.typeId === 'railroad');
+  return !!b && b.state !== 'destroyed' && (b.typeId === 'docks' || b.typeId === 'railroad');
 }
 
 export function nearestExportTerminal(w: WorldState, from: Vec2): Building | null {

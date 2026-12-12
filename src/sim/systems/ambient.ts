@@ -100,6 +100,10 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
       ownerRoutine(w, p, minutes, traffic, t);
       return;
     }
+    if (isOfficialRole(p.role)) {
+      officialRoutine(w, p, minutes, traffic, t);
+      return;
+    }
     if (homeAtNight(w, p, night, minutes, traffic, t)) return;
     if (p.buildingId != null && p.role !== 'police' && p.role !== 'fbi' && p.role !== 'snitch' && p.role !== 'reporter') {
       // Managers stay at their premises; shopkeepers have their own schedule above.
@@ -201,6 +205,15 @@ const CIVILIAN_RESTART = 3;
 const NIGHT_HOME_ROLES = new Set<PersonRole>([
   'citizen', 'owner', 'snitch', 'police', 'policeChief', 'mayor', 'judge', 'da', 'fbiHead', 'fbi', 'reporter',
 ]);
+const OFFICIAL_ROLE_SET = new Set<PersonRole>(['mayor', 'policeChief', 'judge', 'da', 'fbiHead']);
+const OFFICIAL_EVENING_TYPES = [
+  'restaurant', 'hotelLarge', 'hotelSmall', 'jazzClub', 'speakeasy', 'casino', 'whorehouse', 'theater',
+];
+
+export function isOfficialRole(role: PersonRole): boolean {
+  return OFFICIAL_ROLE_SET.has(role);
+}
+
 const NIGHTLIFE_TYPES = new Set([
   'cafe', 'restaurant', 'poolHall', 'hotelSmall', 'hotelLarge', 'danceStudio', 'speakeasy',
   'jazzClub', 'movieTheater', 'theater', 'casino', 'cardGames', 'diceGame', 'gamblingDen',
@@ -213,30 +226,270 @@ const LEISURE_TYPES: Record<NonNullable<Person['leisureProfile']>, string[]> = {
   vice: ['casino', 'whorehouse', 'gamblingDen', 'speakeasy', 'jazzClub'],
   quiet: ['movieTheater', 'restaurant', 'cafe', 'hotelSmall', 'hotelLarge'],
 };
-const residentialCache = new WeakMap<WorldState, Building[]>();
+interface ResidentialIndex {
+  homes: Building[];
+  upscaleHomes: Building[];
+  upscaleIds: Set<number>;
+  homesGrid: Map<number, Building[]>;
+  upscaleGrid: Map<number, Building[]>;
+}
+const residentialCache = new WeakMap<WorldState, ResidentialIndex>();
 const nightlifeCache = new WeakMap<WorldState, {day: number; venues: Building[]}>();
 const policeStationCache = new WeakMap<WorldState, Building | null>();
+const officialOfficeCache = new WeakMap<WorldState, Map<PersonRole, Building | null>>();
 const ownerWorkplaceCache = new WeakMap<WorldState, { stamp: number; map: Map<number, Building> }>();
 
 function residential(b: Building): boolean {
   return (b.cls === 'residential' || b.cls === 'tenement') && b.state !== 'destroyed';
 }
 
-/** Assigns an old save a deterministic home without changing its first-day layout. */
-function homeFor(w: WorldState, p: Person): Building | undefined {
-  const saved = p.homeBuildingId == null ? undefined : w.buildings[p.homeBuildingId];
-  if (saved && residential(saved)) return saved;
-  let homes = residentialCache.get(w);
-  if (!homes) {
-    homes = allBuildings(w).filter(residential).sort((a, b) => a.id - b.id);
-    residentialCache.set(w, homes);
+function buildSpatialGrid(w: WorldState, list: Building[]): Map<number, Building[]> {
+  const grid = new Map<number, Building[]>();
+  const stride = Math.max(64, w.gridW + 8);
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    const c = w.lots[b.lotId].center;
+    const gx = Math.floor(c.x / CELL);
+    const gy = Math.floor(c.y / CELL);
+    const key = gy * stride + gx;
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push(b);
   }
-  if (!homes.length) return undefined;
-  const selected = homes[hash32(p.id * 2654435761) % homes.length];
-  const home = residential(selected) ? selected : homes.find(residential);
+  return grid;
+}
+
+function buildResidentialIndex(w: WorldState): ResidentialIndex {
+  const homes = allBuildings(w).filter(residential).sort((a, b) => a.id - b.id);
+  const landValues = homes.map((b) => w.blocks[b.blockId]?.landValue ?? 0).sort((a, b) => a - b);
+  const q75 = landValues.length ? landValues[Math.floor(landValues.length * 0.72)] : 0;
+  const upscaleHomes = homes.filter(
+    (b) => b.typeId === 'tenementRich' || (w.blocks[b.blockId]?.landValue ?? 0) >= q75,
+  );
+  const effectiveUpscale = upscaleHomes.length ? upscaleHomes : homes;
+  const built: ResidentialIndex = {
+    homes,
+    upscaleHomes: effectiveUpscale,
+    upscaleIds: new Set(effectiveUpscale.map((b) => b.id)),
+    homesGrid: buildSpatialGrid(w, homes),
+    upscaleGrid: buildSpatialGrid(w, effectiveUpscale),
+  };
+  residentialCache.set(w, built);
+  return built;
+}
+
+function getResidentialIndex(w: WorldState): ResidentialIndex {
+  return residentialCache.get(w) ?? buildResidentialIndex(w);
+}
+
+function queryGridRadius(
+  grid: Map<number, Building[]>,
+  w: WorldState,
+  anchor: { x: number; y: number },
+  maxR: number,
+  minDist = 0,
+): Building[] {
+  const stride = Math.max(64, w.gridW + 8);
+  const ax = Math.floor(anchor.x / CELL);
+  const ay = Math.floor(anchor.y / CELL);
+  const span = Math.ceil(maxR / CELL);
+  const maxR2 = maxR * maxR;
+  const minR2 = minDist * minDist;
+  const out: Building[] = [];
+  for (let gy = Math.max(0, ay - span); gy <= Math.min(w.gridH, ay + span); gy++) {
+    for (let gx = Math.max(0, ax - span); gx <= Math.min(w.gridW, ax + span); gx++) {
+      const bucket = grid.get(gy * stride + gx);
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const b = bucket[i];
+        if (!residential(b)) continue;
+        const c = w.lots[b.lotId].center;
+        const dx = c.x - anchor.x;
+        const dy = c.y - anchor.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minR2 && d2 <= maxR2) out.push(b);
+      }
+    }
+  }
+  return out;
+}
+
+function hasGridHomeWithin(
+  grid: Map<number, Building[]>,
+  w: WorldState,
+  anchor: { x: number; y: number },
+  maxR: number,
+  minDist = 0,
+): boolean {
+  const stride = Math.max(64, w.gridW + 8);
+  const ax = Math.floor(anchor.x / CELL);
+  const ay = Math.floor(anchor.y / CELL);
+  const span = Math.ceil(maxR / CELL);
+  const maxR2 = maxR * maxR;
+  const minR2 = minDist * minDist;
+  for (let gy = Math.max(0, ay - span); gy <= Math.min(w.gridH, ay + span); gy++) {
+    for (let gx = Math.max(0, ax - span); gx <= Math.min(w.gridW, ax + span); gx++) {
+      const bucket = grid.get(gy * stride + gx);
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const b = bucket[i];
+        if (!residential(b)) continue;
+        const c = w.lots[b.lotId].center;
+        const dx = c.x - anchor.x;
+        const dy = c.y - anchor.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minR2 && d2 <= maxR2) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function officialCivicOffice(w: WorldState, p: Person): Building | undefined {
+  let byRole = officialOfficeCache.get(w);
+  if (!byRole) {
+    byRole = new Map();
+    officialOfficeCache.set(w, byRole);
+  }
+  if (byRole.has(p.role)) {
+    const prev = byRole.get(p.role);
+    if (prev && w.buildings[prev.id] === prev && prev.state !== 'destroyed') return prev;
+  }
+  const preferredTypes: string[] =
+    p.role === 'mayor'
+      ? ['cityHall', 'courthouse']
+      : p.role === 'policeChief'
+        ? ['policeHQ', 'cityHall']
+        : p.role === 'fbiHead'
+          ? ['fbiHQ', 'courthouse', 'cityHall']
+          : ['courthouse', 'cityHall'];
+  let found: Building | null = null;
+  for (const tid of preferredTypes) {
+    found = allBuildings(w).find((b) => b.typeId === tid && b.state !== 'destroyed') ?? null;
+    if (found) break;
+  }
+  byRole.set(p.role, found);
+  return found ?? undefined;
+}
+
+function personNeighborhoodAnchor(w: WorldState, p: Person): { x: number; y: number } {
+  if (p.role === 'owner') {
+    const work = ownerWorkplace(w, p, campaignMinute(w));
+    if (work) return w.lots[work.lotId].center;
+  }
+  if (isOfficialRole(p.role)) {
+    const office = officialCivicOffice(w, p);
+    if (office) return w.lots[office.lotId].center;
+  }
+  if (p.role === 'reporter' && p.buildingId != null && w.buildings[p.buildingId]?.typeId === 'newspaper') {
+    return w.lots[w.buildings[p.buildingId].lotId].center;
+  }
+  if (p.role === 'fbi') {
+    const bureau = allBuildings(w).find((b) => b.typeId === 'fbiHQ' && b.state !== 'destroyed');
+    if (bureau) return w.lots[bureau.lotId].center;
+  }
+  return p.pos;
+}
+
+function pickLocalPool(
+  candidates: Building[],
+  grid: Map<number, Building[]>,
+  w: WorldState,
+  anchor: { x: number; y: number },
+  radii: number[],
+  fallbackCount = 10,
+  minDist = 0,
+): Building[] {
+  for (const maxR of radii) {
+    const within = queryGridRadius(grid, w, anchor, maxR, minDist);
+    if (within.length > 0) {
+      within.sort((a, b) => a.id - b.id);
+      return within;
+    }
+  }
+  if (minDist > 0) {
+    for (const maxR of radii) {
+      const within = queryGridRadius(grid, w, anchor, maxR, 0);
+      if (within.length > 0) {
+        within.sort((a, b) => a.id - b.id);
+        return within;
+      }
+    }
+  }
+  return candidates
+    .filter(residential)
+    .sort((a, b) => dist(w.lots[a.lotId].center, anchor) - dist(w.lots[b.lotId].center, anchor) || a.id - b.id)
+    .slice(0, Math.max(1, fallbackCount));
+}
+
+/**
+ * Assigns or upgrades a deterministic neighborhood-local home using `hash32`
+ * (zero primary RNG stream draws):
+ * - Shopkeepers (`owner`) live within <= 3 blocks (widening to <= 6) of their shop.
+ * - Citizens, beat cops, reporters & snitches live within <= 4 blocks (widening to <= 8) of their neighborhood.
+ * - City Officials (`mayor`, `policeChief`, `da`, `judge`, `fbiHead`) live in upscale
+ *   `tenementRich` / upper-quartile-land-value residences within 3..12 blocks of their civic office.
+ */
+export function homeFor(w: WorldState, p: Person, forceLocalCheck = false): Building | undefined {
+  let index = getResidentialIndex(w);
+  if (!index.homes.length) return undefined;
+  const anchor = personNeighborhoodAnchor(w, p);
+  const saved = p.homeBuildingId == null ? undefined : w.buildings[p.homeBuildingId];
+  if (p.homeBuildingId != null && (!saved || !residential(saved))) {
+    index = buildResidentialIndex(w);
+  }
+
+  if (saved && residential(saved)) {
+    const savedDist = dist(w.lots[saved.lotId].center, anchor);
+    if (p.role === 'owner') {
+      const hasMuchCloser = savedDist > 6 * CELL && hasGridHomeWithin(index.homesGrid, w, anchor, 4 * CELL);
+      if (!hasMuchCloser) return saved;
+    } else if (isOfficialRole(p.role)) {
+      const validOfficialHome =
+        index.upscaleIds.has(saved.id) &&
+        savedDist <= 13 * CELL &&
+        (savedDist >= 2 * CELL || !hasGridHomeWithin(index.upscaleGrid, w, anchor, 12 * CELL, 2.5 * CELL));
+      if (validOfficialHome) return saved;
+    } else {
+      // Their anchor is where they stand, so only re-bind at world creation / explicit checks
+      // (never while wandering, or the home would follow them around the city).
+      const shouldRebind =
+        forceLocalCheck &&
+        savedDist > 7 * CELL &&
+        hasGridHomeWithin(index.homesGrid, w, anchor, 4 * CELL);
+      if (!shouldRebind) return saved;
+    }
+  }
+
+  let pool: Building[];
+  let seedSalt = 0;
+  if (p.role === 'owner') {
+    pool = pickLocalPool(index.homes, index.homesGrid, w, anchor, [3 * CELL, 5 * CELL, 6 * CELL, 9 * CELL], 8);
+  } else if (isOfficialRole(p.role)) {
+    seedSalt = 0x55505343;
+    pool = pickLocalPool(index.upscaleHomes, index.upscaleGrid, w, anchor, [8 * CELL, 12 * CELL, 15 * CELL], 10, 2.5 * CELL);
+  } else {
+    pool = pickLocalPool(index.homes, index.homesGrid, w, anchor, [4 * CELL, 6 * CELL, 8 * CELL], 12);
+  }
+  let home = pool[hash32((p.id * 2654435761) ^ seedSalt) % pool.length];
+  if (!home || !residential(home)) {
+    index = buildResidentialIndex(w);
+    home = index.homes[0];
+  }
   if (!home) return undefined;
   p.homeBuildingId = home.id;
   return home;
+}
+
+/** Deterministic world-creation pass binding everyone's local neighborhood home without touching `w.rng`. */
+export function assignNeighborhoodHomes(w: WorldState): void {
+  for (const p of peopleList(w)) {
+    if (!NIGHT_HOME_ROLES.has(p.role)) continue;
+    homeFor(w, p, true);
+  }
 }
 
 function leisureProfile(p: Person): NonNullable<Person['leisureProfile']> {
@@ -249,25 +502,60 @@ function leisureProfile(p: Person): NonNullable<Person['leisureProfile']> {
   return p.leisureProfile;
 }
 
-function nightVenue(w: WorldState, p: Person, day: number): Building | undefined {
+function nightVenue(w: WorldState, p: Person, day: number, maxRadiusBlocks?: number): Building | undefined {
   let cached = nightlifeCache.get(w);
   if (!cached || cached.day !== day) {
     cached = { day, venues: allBuildings(w).filter(b => NIGHTLIFE_TYPES.has(b.typeId)).sort((a, b) => a.id - b.id) };
     nightlifeCache.set(w, cached);
   }
-  const venues = cached.venues;
-  if (!venues.length) return undefined;
-  const start = hash32(p.id * 668265263 + day * 374761393) % venues.length;
+  const tradingVenues = cached.venues.filter((v) => v.state === 'trading');
+  if (!tradingVenues.length) return undefined;
+  const home = homeFor(w, p);
+  const anchor =
+    maxRadiusBlocks != null
+      ? p.pos
+      : isOfficialRole(p.role)
+        ? (officialCivicOffice(w, p) ? w.lots[officialCivicOffice(w, p)!.lotId].center : home ? w.lots[home.lotId].center : p.pos)
+        : home
+          ? w.lots[home.lotId].center
+          : p.pos;
+
+  const pickFrom = (list: Building[]): Building | undefined => {
+    if (!list.length) return undefined;
+    const idx = hash32(p.id * 668265263 + day * 374761393) % list.length;
+    return list[idx];
+  };
+
+  if (maxRadiusBlocks != null) {
+    const maxD = maxRadiusBlocks * CELL;
+    const lunchTypes = new Set(['restaurant', 'hotelLarge', 'hotelSmall', 'cafe']);
+    const nearbyLunch = tradingVenues.filter(
+      (v) => lunchTypes.has(v.typeId) && dist(w.lots[v.lotId].center, anchor) <= maxD,
+    );
+    return pickFrom(nearbyLunch);
+  }
+
+  if (isOfficialRole(p.role)) {
+    const upscaleSet = new Set(OFFICIAL_EVENING_TYPES);
+    const upscale = tradingVenues.filter((v) => upscaleSet.has(v.typeId));
+    for (const radius of [10 * CELL, 15 * CELL]) {
+      const local = upscale.filter((v) => dist(w.lots[v.lotId].center, anchor) <= radius);
+      if (local.length) return pickFrom(local);
+    }
+    if (upscale.length) return pickFrom(upscale);
+  }
+
   const preference = LEISURE_TYPES[leisureProfile(p)];
-  for (let i = 0; i < venues.length; i++) {
-    const venue = venues[(start + i) % venues.length];
-    if (venue.state === 'trading' && preference.includes(venue.typeId)) return venue;
+  for (const radius of [6 * CELL, 10 * CELL]) {
+    const localPref = tradingVenues.filter(
+      (v) => preference.includes(v.typeId) && dist(w.lots[v.lotId].center, anchor) <= radius,
+    );
+    if (localPref.length) return pickFrom(localPref);
+    const localAny = tradingVenues.filter((v) => dist(w.lots[v.lotId].center, anchor) <= radius);
+    if (localAny.length) return pickFrom(localAny);
   }
-  for (let i = 0; i < venues.length; i++) {
-    const venue = venues[(start + i) % venues.length];
-    if (venue.state === 'trading') return venue;
-  }
-  return undefined;
+  const cityPref = tradingVenues.filter((v) => preference.includes(v.typeId));
+  return pickFrom(cityPref.length ? cityPref : tradingVenues);
 }
 
 function policeStation(w: WorldState): Building | undefined {
@@ -395,6 +683,149 @@ function ownerWorkplace(w: WorldState, p: Person, now: number): Building | undef
   if (entry) entry.stamp = now;
   else ownerWorkplaceCache.set(w, { stamp: now, map });
   return map.get(p.id);
+}
+
+function commuteToOfficialBuilding(
+  w: WorldState,
+  p: Person,
+  building: Building,
+  minutes: number,
+  traffic: ReturnType<typeof trafficContext>,
+  asNightVenue = false,
+): void {
+  if (p.buildingId === building.id) return;
+  if (p.buildingId != null) {
+    const previous = w.buildings[p.buildingId];
+    if (previous) p.pos = buildingDoor(w, previous);
+    p.buildingId = null;
+  }
+  const target = buildingDoor(w, building);
+  if (dist(p.pos, target) <= 3.5) {
+    p.inVehicle = false;
+    if (asNightVenue) enterNightVenue(w, p, building);
+    else enterBuilding(w, p, building);
+    return;
+  }
+  if (p.inVehicle && p.dest && dist(building.id === p.homeBuildingId ? target : target, p.dest) <= 18) {
+    if (stepPerson(p, minutes, traffic)) {
+      p.inVehicle = false;
+      if (asNightVenue) enterNightVenue(w, p, building);
+      else enterBuilding(w, p, building);
+    }
+    return;
+  }
+  if (p.inVehicle) p.inVehicle = false;
+  const curGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
+  if (!curGoal || dist(curGoal, target) > 1.5) {
+    clearDestination(p);
+    if (dist(p.pos, target) > DRIVE_MIN_DISTANCE) p.inVehicle = true;
+    setDestination(w, p, target);
+  }
+  const stepped = stepPerson(p, minutes, traffic);
+  if (p.tramTrip) {
+    arriveAtTramPlatformIfClose(w, p);
+    return;
+  }
+  if (stepped) {
+    p.inVehicle = false;
+    if (asNightVenue) enterNightVenue(w, p, building);
+    else enterBuilding(w, p, building);
+  }
+}
+
+/**
+ * 24-hour routine for City Officials (`mayor`, `policeChief`, `da`, `judge`, `fbiHead`):
+ * - 07:30 – 18:30: On duty indoors at their civic office (`cityHall`, `policeHQ`, `courthouse`, `fbiHQ`),
+ *   with an optional short 12:50 – 13:35 downtown lunch walk (`<= 2` blocks) on ~35% of days.
+ * - 18:30 – 22:30: ~50% of evenings dine/socialise at upscale hotels, restaurants, jazz clubs,
+ *   casinos, speakeasies, or brothels (triggering lawyer bribe leverage when gang-owned), else head home.
+ * - 22:30 – 07:30: Retire indoors at their assigned upscale residence (`p.homeBuildingId`).
+ */
+function officialRoutine(
+  w: WorldState,
+  p: Person,
+  minutes: number,
+  traffic: ReturnType<typeof trafficContext>,
+  t: AmbientTime,
+): void {
+  const home = homeFor(w, p);
+  const office = officialCivicOffice(w, p);
+  const clock = t.clock;
+  const day = t.day;
+
+  // Late night & early dawn (22:30 – 07:30): retire indoors at upscale home residence.
+  if (clock >= 22 * 60 + 30 || clock < 7 * 60 + 30) {
+    delete p.leisureVisit;
+    if (home) {
+      if (p.buildingId != null && p.buildingId !== home.id) {
+        const prev = w.buildings[p.buildingId];
+        if (prev) p.pos = buildingDoor(w, prev);
+        p.buildingId = null;
+      }
+      goHome(w, p, home, minutes, traffic);
+    }
+    return;
+  }
+
+  // Daytime office hours (07:30 – 18:30): civic chambers duty, with a brief optional 12:50–13:35 nearby lunch.
+  if (clock < 18 * 60 + 30) {
+    if (p.leisureVisit && (p.leisureVisit.day !== day || p.leisureVisit.startMinute >= 18 * 60)) {
+      delete p.leisureVisit;
+    }
+    const lunchRoll = hash32(p.id * 1597334677 + day * 3266489917) % 100;
+    const lunchStart = 12 * 60 + 50 + (hash32(p.id * 191 + day) % 10);
+    const lunchEnd = lunchStart + 40;
+    if (!t.weekend && lunchRoll < 35 && clock >= lunchStart && clock < lunchEnd) {
+      if (!p.leisureVisit) {
+        const lunchSpot = nightVenue(w, p, day, 2.2);
+        if (lunchSpot) {
+          p.leisureVisit = { day, venueId: lunchSpot.id, startMinute: lunchStart, endMinute: lunchEnd };
+        }
+      }
+      const lunchVenue = p.leisureVisit ? w.buildings[p.leisureVisit.venueId] : undefined;
+      if (lunchVenue && lunchVenue.state === 'trading') {
+        commuteToOfficialBuilding(w, p, lunchVenue, minutes, traffic, true);
+        return;
+      }
+    }
+    if (office) {
+      commuteToOfficialBuilding(w, p, office, minutes, traffic, false);
+    }
+    return;
+  }
+
+  // Evening window (18:30 – 22:30): ~50% dine or socialise at upscale/vice venues, then drive home.
+  if (p.leisureVisit && (p.leisureVisit.day !== day || p.leisureVisit.startMinute < 18 * 60)) {
+    delete p.leisureVisit;
+  }
+  if (!p.leisureVisit) {
+    const outChance = t.weekend ? 62 : 50;
+    const roll = hash32(p.id * 2246822519 + day * 3266489917) % 100;
+    if (roll < outChance) {
+      const start = 18 * 60 + 30 + (hash32(p.id * 668265263 + day) % 45);
+      const end = Math.min(22 * 60 + 20, start + 130 + (hash32(p.id + day * 374761393) % 65));
+      if (clock >= start && clock < end) {
+        const venue = nightVenue(w, p, day);
+        if (venue) {
+          p.leisureVisit = { day, venueId: venue.id, startMinute: start, endMinute: end };
+        }
+      }
+    }
+  }
+  const visit = p.leisureVisit;
+  const venue = visit ? w.buildings[visit.venueId] : undefined;
+  if (visit && venue?.state === 'trading' && clock >= visit.startMinute && clock < visit.endMinute) {
+    commuteToOfficialBuilding(w, p, venue, minutes, traffic, true);
+    return;
+  }
+  if (home) {
+    if (p.buildingId != null && p.buildingId !== home.id) {
+      const prev = w.buildings[p.buildingId];
+      if (prev) p.pos = buildingDoor(w, prev);
+      p.buildingId = null;
+    }
+    goHome(w, p, home, minutes, traffic);
+  }
 }
 
 /** Shopkeepers work weekdays from 8 to 6, then use the city's existing home

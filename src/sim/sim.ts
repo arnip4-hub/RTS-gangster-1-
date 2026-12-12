@@ -44,7 +44,7 @@ import { publishWeeklyChronicleEdition } from './newspaper';
 import { territoryGoodwill, weeklyOpinion } from './systems/opinion';
 import { weeklyPolitics } from './systems/politics';
 import { replenishRecruitPool } from './recruitPool';
-import { replacePoliceChief } from './officials';
+import { replaceFbiHead, replacePoliceChief } from './officials';
 import { weeklyProtectionFear } from './attitudes';
 import { restoreElectionTiming } from './electionTiming';
 import { tickStreetOrders } from './systems/street';
@@ -514,6 +514,7 @@ export class Sim {
         finishTradingRestarts(w);
         replenishRecruitPool(w, this.rng);
         replacePoliceChief(w, this.rng);
+        replaceFbiHead(w, this.rng);
         weeklyProtectionFear(w);
         w.minute = 0;
         for (const gang of Object.values(w.gangs)) openFinances(w, gang);

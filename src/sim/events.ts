@@ -1,6 +1,7 @@
 import { NO_ORIGINAL_CHANNEL, opinionSet } from './attitudes';
 import { INCIDENT_HOSTILITY, provoke } from './aiStance';
 import { cityBlockAt } from './cityLayout';
+import { respondToBureauViolence } from './bureauViolence';
 import { campaignMinute } from './calendar';
 import { ORDERS } from './constants';
 import { BUILDING_BY_ID } from './data/buildings';
@@ -270,6 +271,29 @@ function recordRtsCrime(w: WorldState, rng: Rng, params: CrimeParams, severity: 
   provoke(w, wronged, params.gangId, victim?.status === 'dead' ? INCIDENT_HOSTILITY.kill : CRIME_HOSTILITY[params.type] ?? 0);
   const block = blockAtPos(w, params.pos);
   if (block != null) w.blocks[block].crimeHeat = Math.min(100, w.blocks[block].crimeHeat + severity * 1.6);
+  if (victim && victim.status === 'dead' && officialRoleTitle(victim.role)) {
+    const method: 'bombing' | 'arson' | 'ambush' =
+      params.type === 'bomb'
+        ? 'bombing'
+        : params.type === 'torch'
+          ? 'arson'
+          : params.buildingId != null && w.buildings[params.buildingId]?.fireWeek === w.week
+            ? 'arson'
+            : params.buildingId != null && w.buildings[params.buildingId]?.state !== 'trading'
+              ? 'bombing'
+              : 'ambush';
+    recordOfficialAssassinationFallout(
+      w,
+      rng,
+      victim,
+      method,
+      params.buildingId ?? null,
+      params.pos,
+      params.gangId,
+      params.perpetratorId,
+      crime,
+    );
+  }
   // Personal wanted status comes from a specifically identified warrant in
   // policeCases.ts. Neither world truth nor an unknown offender raises it.
   return crime;
@@ -508,5 +532,142 @@ export function localOpinionShifter(w: WorldState) {
 /** The newspaper nearest a position — used to decide who reports what. */
 export function nearestNewspaper(w: WorldState, pos: Vec2): ID | null {
   return closestNewspaper(w, pos)?.id ?? null;
+}
+
+export function officialRoleTitle(role: Person['role']): string | null {
+  switch (role) {
+    case 'mayor':
+      return 'Mayor';
+    case 'policeChief':
+      return 'Police Chief';
+    case 'da':
+      return 'District Attorney';
+    case 'judge':
+      return 'Judge';
+    case 'fbiHead':
+      return 'Bureau Director';
+    default:
+      return null;
+  }
+}
+
+const announcedOfficialDeaths = new WeakMap<WorldState, Set<ID>>();
+
+/**
+ * Civic assassination fallout when a City Official (`mayor`, `policeChief`, `da`, `judge`, `fbiHead`)
+ * is killed in a bombing, arson blaze, or street/steps ambush:
+ * - Publishes a major front-page `The City Chronicle` headline ("CITY SHOCKED: ...").
+ * - Escalates local & city crime heat and routes witnessed investigations to high-priority FBI/detective review.
+ * - Dispatches heavy police cordon + available FBI agent scene response.
+ */
+export function recordOfficialAssassinationFallout(
+  w: WorldState,
+  _rng: Rng,
+  official: Person,
+  method: 'bombing' | 'arson' | 'ambush',
+  buildingId: ID | null,
+  pos: Vec2,
+  gangId: ID | null,
+  _perpetratorId: ID | null,
+  existingCrime?: CrimeRecord,
+): void {
+  const title = officialRoleTitle(official.role);
+  if (!title) return;
+  let seen = announcedOfficialDeaths.get(w);
+  if (!seen) {
+    seen = new Set<ID>();
+    announcedOfficialDeaths.set(w, seen);
+  }
+  const site = buildingId != null ? w.buildings[buildingId] : undefined;
+  const siteLabel = site ? buildingName(w, site.id) : 'the Civic District';
+  const methodLabel = method === 'bombing' ? 'Bombing' : method === 'arson' ? 'Arson Fire' : 'Gunfire Ambush';
+
+  if (!seen.has(official.id)) {
+    seen.add(official.id);
+    const headline = `CITY SHOCKED: ${title.toUpperCase()} ${official.name.toUpperCase()} KILLED IN ${methodLabel.toUpperCase()} AT ${siteLabel.toUpperCase()}!`;
+    addNews(w, {
+      section: 'crime',
+      headline,
+      frontPagePriority: 1,
+      body: `${title} ${official.name} perished in a brazen ${methodLabel.toLowerCase()} at ${siteLabel}. Police squads and federal Bureau agents have flooded the district in a citywide manhunt.`,
+      gangId: null,
+    });
+    addMessage(
+      w,
+      'police',
+      `CITY SHOCKED: ${title} ${official.name} Killed in ${methodLabel} at ${siteLabel}!`,
+      pos,
+      official.id,
+      undefined,
+      buildingId,
+      'lawRaid',
+    );
+  }
+
+  const blk = blockAtPos(w, pos);
+  if (blk != null && w.blocks[blk]) {
+    w.blocks[blk].crimeHeat = 100;
+  }
+
+  if (existingCrime) {
+    const file = existingCrime.police ?? ensurePoliceFile(w, existingCrime, pos, 'fbi');
+    file.agency = 'fbi';
+    file.nextReviewAt = campaignMinute(w);
+    dispatchCrimePolice(w, existingCrime, pos, 4);
+    if (gangId != null) {
+      respondToBureauViolence(w, gangId, official);
+      if (existingCrime.reported && file.suspectId != null && file.identityConfidence >= 65 && w.gangs[gangId]) {
+        w.gangs[gangId].suspicion = Math.min(100, w.gangs[gangId].suspicion + 10);
+      }
+    }
+  }
+
+  // Also dispatch up to 2 available FBI agents by car to the assassination scene in live week play.
+  if (w.phase === 'week') {
+    const fbiResponders = w.fbiIds
+      .map((id) => w.people[id])
+      .filter(
+        (a): a is Person =>
+          !!a &&
+          a.status === 'active' &&
+          a.role === 'fbi' &&
+          !a.emergencyResponse &&
+          !a.policeTask &&
+          !a.streetOrder &&
+          a.orderId == null &&
+          !a.inVehicle,
+      )
+      .sort((a, b) => dist2(a.pos, pos) - dist2(b.pos, pos))
+      .slice(0, 2);
+    const taken = activeRoadSpots(w);
+    for (const agent of fbiResponders) {
+      const originBuilding = agent.buildingId != null ? w.buildings[agent.buildingId] : undefined;
+      const homeBuildingId = originBuilding?.id;
+      const homePos = originBuilding ? buildingDoor(w, originBuilding) : { ...agent.pos };
+      if (originBuilding) {
+        agent.buildingId = null;
+        agent.pos = { ...homePos };
+      }
+      const target = parkingSpot(w, pos, taken);
+      taken.push(target);
+      agent.inVehicle = true;
+      clearDestination(agent);
+      setDestination(w, agent, target);
+      agent.emergencyResponse = {
+        week: w.week,
+        buildingId,
+        ...(existingCrime ? { crimeId: existingCrime.id } : {}),
+        startMinute: w.minute,
+        untilMinute: w.minute + 240 * minuteRate(),
+        kind: 'police',
+        stage: 'approaching',
+        target,
+        lookAt: { ...pos },
+        home: homePos,
+        ...(homeBuildingId == null ? {} : { homeBuildingId }),
+        vehicle: true,
+      };
+    }
+  }
 }
 

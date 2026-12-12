@@ -92,6 +92,7 @@ import {
   damageBuilding,
   destroyBuilding,
   finishOrder,
+  isIndestructibleCivicLandmark,
   killPerson,
   knockDown,
   nearestOffice,
@@ -1992,8 +1993,20 @@ function resolveTarget(
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.bomb);
         destroyBuilding(w, building);
         presentBuildingEffect(w, 'explosion', here, building.id, effectDelay, before);
-        say(`${siteLabel} is a pile of rubble.`);
-        reportToGang(w, gang.id, 'combat', `Your crew bombed ${siteLabel} to rubble!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
+        const clampedLandmark = isIndestructibleCivicLandmark(building);
+        say(clampedLandmark ? `Blasted ${siteLabel}, heavily damaging the landmark.` : `${siteLabel} is a pile of rubble.`);
+        reportToGang(
+          w,
+          gang.id,
+          'combat',
+          clampedLandmark ? `Your crew bombed ${siteLabel}, heavily damaging the civic landmark!` : `Your crew bombed ${siteLabel} to rubble!`,
+          here,
+          lead.id,
+          undefined,
+          building.id,
+          'buildingAttack',
+          building.blockId,
+        );
         shiftLocalOpinion(w, here, order.opts.isPublic ? 90 : 50, gang.id, -12);
         if (defGangId != null && defGangId !== gang.id) {
           reportToGang(w, defGangId, 'combat', `${siteLabel} was bombed to rubble by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);

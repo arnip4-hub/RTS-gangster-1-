@@ -11,6 +11,7 @@ import type { ID, Person, WorldState } from './types';
 import { campaignMinute } from './calendar';
 import { refreshPoliceWanted } from './caseEvidence';
 import { recordServiceBribe } from './publicService';
+import { homeFor } from './systems/ambient';
 
 export function isBribableOfficial(p: Person): boolean {
   return p.status === 'active' && ['mayor', 'policeChief', 'judge', 'da', 'police'].includes(p.role);
@@ -92,6 +93,7 @@ export function replacePoliceChief(w: WorldState, rng: Rng): Person | null {
   const civic = activeBlocks(w).filter(b => b.district === 'civic');
   const block = rng.pick(civic.length ? civic : activeBlocks(w));
   const chief = createPerson(w, rng, 'policeChief', blockPavement(block, w.nextId), { quality: 1.15 });
+  homeFor(w, chief, true);
   w.policeChiefId = chief.id;
   const why = !old ? '' : old.status === 'dead' ? `, after the death of ${old.name}` : `, after ${old.name} was sent to prison`;
   addNews(w, {
@@ -103,4 +105,28 @@ export function replacePoliceChief(w: WorldState, rng: Rng): Person | null {
   });
   w.weekLog.push(`${chief.name} became Chief of Police.`);
   return chief;
+}
+
+/**
+ * Replace a murdered or imprisoned Bureau Director (`w.fbiHeadId`) so federal
+ * oversight and Bureau attitudes never point at a dead official record.
+ */
+export function replaceFbiHead(w: WorldState, rng: Rng): Person | null {
+  const old = w.people[w.fbiHeadId];
+  if (old && old.status !== 'dead' && old.status !== 'jailed') return null;
+  const civic = activeBlocks(w).filter((b) => b.district === 'civic');
+  const block = rng.pick(civic.length ? civic : activeBlocks(w));
+  const head = createPerson(w, rng, 'fbiHead', blockPavement(block, w.nextId), { quality: 1.35 });
+  homeFor(w, head, true);
+  w.fbiHeadId = head.id;
+  const why = !old ? '' : old.status === 'dead' ? ` following the killing of ${old.name}` : ` after ${old.name}'s removal`;
+  addNews(w, {
+    section: 'law',
+    headline: 'NEW BUREAU DIRECTOR APPOINTED',
+    frontPagePriority: 2,
+    body: `Washington appointed Special Agent in Charge ${head.name} to head the city's federal Bureau office${why}.`,
+    gangId: null,
+  });
+  w.weekLog.push(`${head.name} took command of the federal Bureau office.`);
+  return head;
 }

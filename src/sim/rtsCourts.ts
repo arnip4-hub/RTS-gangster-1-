@@ -77,7 +77,11 @@ function assignProsecutor(w: WorldState, rng: Rng, crime: CrimeRecord): Person |
   const file = crime.police!;
   const current = file.prosecutorId == null ? undefined : availableOfficial(w, file.prosecutorId, 'da');
   if (current) return current;
-  const active = w.daIds.filter(id => availableOfficial(w, id, 'da'));
+  let active = w.daIds.filter(id => availableOfficial(w, id, 'da'));
+  if (!active.length) {
+    ensureCourtOfficials(w, rng);
+    active = w.daIds.filter(id => availableOfficial(w, id, 'da'));
+  }
   if (!active.length) return undefined;
   file.prosecutorId = rng.pick(active);
   return w.people[file.prosecutorId];
@@ -278,12 +282,20 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     const source = court.sourceCrimeId == null ? undefined : w.crimes.find(c => c.id === court.sourceCrimeId);
     let reassigned = false;
     if (!availableOfficial(w, court.judgeId, 'judge')) {
-      const available = w.judgeIds.filter(id => availableOfficial(w, id, 'judge'));
+      let available = w.judgeIds.filter(id => availableOfficial(w, id, 'judge'));
+      if (!available.length) {
+        ensureCourtOfficials(w, rng);
+        available = w.judgeIds.filter(id => availableOfficial(w, id, 'judge'));
+      }
       if (!available.length) continue;
       court.judgeId = rng.pick(available); court.judgeBribed = false; reassigned = true;
     }
     if (!availableOfficial(w, court.daId, 'da')) {
-      const available = w.daIds.filter(id => availableOfficial(w, id, 'da'));
+      let available = w.daIds.filter(id => availableOfficial(w, id, 'da'));
+      if (!available.length) {
+        ensureCourtOfficials(w, rng);
+        available = w.daIds.filter(id => availableOfficial(w, id, 'da'));
+      }
       if (!available.length) continue;
       court.daId = rng.pick(available); reassigned = true;
       if (source?.police) source.police.prosecutorId = court.daId;

@@ -4,7 +4,7 @@ import { caseEvidenceStrength, caseHasWarrant, activeCaseStatements, addCaseEvid
 import { CELL, ORDERS } from './constants';
 import { isWeekend, policeOnDuty } from './duty';
 import { buildingList, peopleList } from './entityLists';
-import { addMessage } from './events';
+import { addMessage, officialRoleTitle } from './events';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import type { Rng } from './rng';
 import { trafficContext } from './traffic';
@@ -514,6 +514,10 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
   }
   // Reviewing hourly is independent of the weekly settlement and its resets.
   // Active reported/investigating/wanted files always run ahead of cold-case re-checks.
+  const isOfficialVictimCrime = (c: CrimeRecord) => {
+    const v = c.victimId != null ? w.people[c.victimId] : undefined;
+    return !!v && officialRoleTitle(v.role) != null;
+  };
   const stageRank = (stage: NonNullable<CrimeRecord['police']>['stage']) => (stage === 'cold' ? 1 : 0);
   const due: CrimeRecord[] = [];
   for (let i = 0; i < w.crimes.length; i++) {
@@ -525,15 +529,22 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
     due.push(c);
   }
   if (due.length > 1) {
-    due.sort((a, b) => stageRank(a.police!.stage) - stageRank(b.police!.stage) ||
-      a.police!.nextReviewAt - b.police!.nextReviewAt || a.id - b.id);
+    due.sort(
+      (a, b) =>
+        Number(isOfficialVictimCrime(b)) - Number(isOfficialVictimCrime(a)) ||
+        stageRank(a.police!.stage) - stageRank(b.police!.stage) ||
+        a.police!.nextReviewAt - b.police!.nextReviewAt ||
+        a.id - b.id,
+    );
     if (due.length > 8) due.length = 8;
   }
   for (const c of due) {
-    const f = c.police!; f.nextReviewAt = now + 60;
+    const f = c.police!;
+    const officialCrime = isOfficialVictimCrime(c);
+    f.nextReviewAt = now + (officialCrime ? 15 : 60);
     if (terminal(w, c)) { f.stage = 'closed'; continue; }
     const reportedAt = c.reportedAt ?? f.openedAt;
-    if (now - reportedAt < 30) { f.nextReviewAt = reportedAt + 30; continue; }
+    if (!officialCrime && now - reportedAt < 30) { f.nextReviewAt = reportedAt + 30; continue; }
     if (f.stage === 'cold') {
       const severity = ORDERS[c.kind as OrderType]?.severity ?? 8;
       const archiveAfter = (severity <= 5 || c.leadOnly) ? MINOR_COLD_ARCHIVE_MINUTES : MAJOR_COLD_ARCHIVE_MINUTES;
@@ -578,7 +589,7 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
     const bought = f.suspectId != null && investigator && w.people[f.suspectId] && onPayroll(investigator, w.people[f.suspectId]);
     // Corruption buys time, not permanent immunity. This deadline is saved and
     // is not restarted by each review or by reassigning the same officer.
-    if (bought && f.prosecutorDecision !== 'charge') {
+    if (bought && !officialCrime && f.prosecutorDecision !== 'charge') {
       f.obstructionUntil ??= now + 180;
       if (now < f.obstructionUntil) { f.nextReviewAt = f.obstructionUntil; continue; }
     }
@@ -600,7 +611,7 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
       if (f.lastLeadAt <= issued) { f.stage = 'cold'; f.coldAt = now; f.nextReviewAt = now + COLD_CASE_BACKOFF_MINUTES; continue; }
     }
     const detained = f.stage === 'arrested';
-    if (!detained && f.identityConfidence >= 65 && strength >= 45) {
+    if (!detained && !officialCrime && f.identityConfidence >= 65 && strength >= 45) {
       if (f.politicalPressure && now < f.politicalPressure.until) { f.nextReviewAt = f.politicalPressure.until; continue; }
       if (!f.politicalPressure) {
         const official = politicalPressureSource(w, c.gangId);
