@@ -39,7 +39,7 @@ function frontedLand(sim: Sim) {
 const cases: { lesson: number; step: number; setup: (s: Sim) => () => void }[] = [
   { lesson: 1, step: 0, setup: s => { s.world.tutorialActions = { lieutenantsViewed: true }; return () => { s.world.tutorialActions = {}; }; } },
   { lesson: 1, step: 1, setup: s => ordered(s, 'extort') },
-  { lesson: 1, step: 2, setup: s => { s.world.phase = 'week'; return () => { s.world.phase = 'planning'; }; } },
+  { lesson: 1, step: 2, setup: s => { const cancel = ordered(s, 'extort'); s.world.phase = 'week'; return () => { cancel(); s.world.phase = 'planning'; }; } },
   { lesson: 1, step: 3, setup: s => {
     const cancel = ordered(s, 'extort');
     const order = s.world.orders[s.world.teams[s.playerGang.teamIds[0]].orderIds.at(-1)!];

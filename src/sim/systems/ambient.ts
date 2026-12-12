@@ -917,6 +917,8 @@ function commuteToWork(w: WorldState, p: Person, workplace: Building, minutes: n
 function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
   traffic: ReturnType<typeof trafficContext>, t: AmbientTime): boolean {
   if (!NIGHT_HOME_ROLES.has(p.role)) return false;
+  // A newspaper's editor runs the presses through the night; he does not go home.
+  if (p.role === 'reporter' && p.buildingId != null && w.buildings[p.buildingId]?.ownerPersonId === p.id) return false;
   const home = homeFor(w, p);
   const official = p.role === 'mayor' || p.role === 'policeChief' || p.role === 'judge' || p.role === 'da' || p.role === 'fbiHead';
   if (!home) return false;

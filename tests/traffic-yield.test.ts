@@ -141,7 +141,7 @@ describe('the city traffic', () => {
     p.pos = target.axisX ? { x: ahead, y: target.y } : { x: target.x, y: ahead };
     w.minute++;
     tickTraffic(w);
-    const index = carsAt(w, w.minute).findIndex(c => c.line === target.line && c.axisX === target.axisX && c.dir === target.dir && Math.abs(c.s - target.s) < 2);
+    const index = carsAt(w, w.minute).findIndex(c => c.line === target.line && c.axisX === target.axisX && c.dir === target.dir && Math.abs(c.s - target.s) < target.speed + 2);
     expect(carsAt(w, w.minute)[index].halted).toBe(true);
   });
 

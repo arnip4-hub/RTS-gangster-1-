@@ -6,7 +6,7 @@ import { isValidAreaTarget } from '../src/sim/execution';
 import { orderStaffing } from '../src/sim/orderStaffing';
 import { Sim } from '../src/sim/sim';
 import { Rng } from '../src/sim/rng';
-import { dist } from '../src/sim/world';
+import { buildingDoor, dist } from '../src/sim/world';
 import { distanceToTerritory } from '../src/sim/territory';
 import { blockRect } from '../src/sim/cityLayout';
 
@@ -93,10 +93,13 @@ describe('Extort resistance follows current territory (manual p.13)', () => {
     expect(local).toBeDefined(); expect(local.typeId).not.toBe('office');
     local.ownerGangId=null; local.protection=null; local.state='trading';
     const accepted=issueOrder(s.w,s.g.id,{type:'extort',teamId:s.t.id,buildingIds:[s.site.id],opts:{manpower:1,preferredHoodId:s.hood.id}});
-    expect(accepted.ok).toBe(true); beginWeekOrders(s.w);
+    expect(accepted.ok).toBe(true);
+    beginWeekOrders(s.w);
     const order=s.w.orders[s.t.orderIds[0]];
     // Resolution fixture: same actor, target, opinion and PRNG seed at the end of work.
     order.state='executing'; order.workLeft=1;
+    // The crew is already at the shop door when the work ends (at midnight the order would still be holding for opening hours).
+    for(const id of order.assignedIds){const p=s.w.people[id]; p.pos=buildingDoor(s.w,s.site); p.inVehicle=false; p.dest=null; p.path=[];}
     const snapshot=structuredClone(s.w);
     const rates={distant:0,nearby:0,destroyed:0,released:0};
     for(let seed=1;seed<=64;seed++) {

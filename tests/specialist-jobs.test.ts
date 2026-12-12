@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { assignStaffVehicle, bribeOfficial, bribePrice, cancelSpecialistJob, employPoliceInArea, employPoliceOfficer, hireRecruit, issueOrder, orderAudit, orderAuditTour, cancelAuditTour, returnToBase } from '../src/sim/api';
 import { blockPavement, cityBlockAt } from '../src/sim/cityLayout';
-import { CELL, MINUTES_PER_WEEK } from '../src/sim/constants';
+import { CELL } from '../src/sim/constants';
 import { killPerson } from '../src/sim/execution';
 import { recordTakings, skimRate } from '../src/sim/finances';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
 import { setSpecialistWaiting, specialistJobActive, specialistTargetEligible } from '../src/sim/specialistJobs';
 import { dailyBusinessIncome, weeklyEconomy } from '../src/sim/systems/economy';
-import { FULL_DAY_MINUTES } from '../src/sim/calendar';
+import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES as MINUTES_PER_WEEK } from '../src/sim/calendar';
 import { onRoad } from '../src/sim/vehicleNavigation';
 import { buildingDoor, dayIndex, dist } from '../src/sim/world';
 
@@ -25,7 +25,7 @@ function fixture() {
   const chief = w.people[w.policeChiefId];
   return { sim, w, gang, lawyer, accountant, chief };
 }
-function tick(sim: Sim) { sim.advance(1 / MINUTES_PER_SECOND, 1); }
+function tick(sim: Sim) { sim.advance(1, 1); }
 function until(sim: Sim, done: () => boolean, limit = 1800) {
   for (let i = 0; i < limit && !done() && sim.world.phase === 'week'; i++) tick(sim);
   expect(done(), JSON.stringify(sim.world.specialistJobs)).toBe(true);
@@ -178,10 +178,12 @@ describe('scheduled specialist visits through the real simulation', () => {
       p.buildingId = null;
     }
     const picked = cityBlockAt(s.w, Math.floor(point.x / CELL), Math.floor(point.y / CELL))!;
+    // Officers on duty drift back to their station or walk a beat; hold the unemployed ones on this block.
+    const pin = () => { for (const id of s.w.policeIds) { const p = s.w.people[id]; if (p.employedBy == null) { p.pos = { ...point }; p.dest = null; p.path = []; p.buildingId = null; } } return true; };
     expect(employPoliceInArea(s.w, s.gang.id, [picked.id]).ok).toBe(true);
     expect(s.gang.employedPoliceIds).toHaveLength(0);
     s.sim.launchWeek();
-    until(s.sim, () => s.gang.employedPoliceIds.length === 4);
+    until(s.sim, () => pin() && s.gang.employedPoliceIds.length === 4);
     const firstCount = s.gang.employedPoliceIds.length;
     // Finish the first tour before planning the next one; it is not a weekly
     // campaign-wide cap.
@@ -192,15 +194,16 @@ describe('scheduled specialist visits through the real simulation', () => {
     expect(s.gang.employedPoliceIds.length).toBe(firstCount);
     const secondTour = Object.values(s.w.specialistJobs!).filter(j => j.type === 'employPolice').at(-1)!;
     s.sim.launchWeek();
-    until(s.sim, () => secondTour.completed === 4);
+    until(s.sim, () => pin() && secondTour.completed === 4);
     expect(s.gang.employedPoliceIds.length).toBe(8);
   });
 
   it('empty tour areas are accepted for patrol, then report failure if nobody is met by Friday', () => {
     const s = fixture(), block = s.w.blocks.find(b => !b.layout?.mergedInto)!;
     expect(employPoliceInArea(s.w, s.gang.id, [block.id]).ok).toBe(true);
-    s.sim.launchWeek(); s.w.minute = MINUTES_PER_WEEK - 1; tick(s.sim);
-    expect(jobFor(s.sim, s.lawyer.id).state).toBe('failed');
+    // RTS inspections continue across week boundaries: the lawyer patrols the empty area, then reports back.
+    s.sim.launchWeek();
+    until(s.sim, () => jobFor(s.sim, s.lawyer.id).state === 'failed');
     expect(s.gang.employedPoliceIds).toHaveLength(0);
   });
 

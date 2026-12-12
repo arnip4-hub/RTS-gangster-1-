@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { assignStaffVehicle, bribeOfficial, canGoStraight, dismissPoliceOfficer, employPoliceInArea, employPoliceOfficer, hireRecruit, orderAudit, sackPerson, setGoStraight, toggleEvadeTax } from '../src/sim/api';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES as MINUTES_PER_WEEK } from '../src/sim/calendar';
 import { killPerson } from '../src/sim/execution';
-import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
 import { reservedAudit } from '../src/sim/specialistJobs';
 import { weeklyFbi } from '../src/sim/systems/fbi';
 import type { PersonStatus } from '../src/sim/types';
@@ -23,7 +23,7 @@ function fixture() {
 function settle(sim: Sim) {
   sim.launchWeek();
   sim.world.minute = MINUTES_PER_WEEK - 1;
-  sim.advance(1 / MINUTES_PER_SECOND, 1);
+  sim.advance(1, 1);
 }
 
 describe('specialist planning validation and ownership', () => {
@@ -71,7 +71,7 @@ describe('specialist planning validation and ownership', () => {
     expect(employPoliceOfficer(s.w, s.gang.id, s.officer.id).ok).toBe(true);
     expect(s.officer.employedBy).toBeNull();
     s.sim.launchWeek();
-    for (let i = 0; i < MINUTES_PER_WEEK && s.officer.employedBy !== s.gang.id; i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < MINUTES_PER_WEEK && s.officer.employedBy !== s.gang.id; i++) s.sim.advance(1, 1);
     expect(s.officer.employedBy).toBe(s.gang.id);
     const opinion = s.officer.opinion[s.gang.id], cash = s.gang.cash;
     expect(employPoliceOfficer(s.w, s.gang.id, s.officer.id).ok).toBe(true);
@@ -129,7 +129,8 @@ describe('losing a specialist before weekly settlement', () => {
     expect(sim.world.auditTargets[gang.id]).toBeUndefined(); expect(reservedAudit(sim.world, gang.id)).toBeUndefined(); expect(sim.world.auditResults[gang.id] ?? null).toBeNull();
     expect(gang.taxEvaded.at(-1)).toBe(0);
     expect(gang.lastFinanceReport!.costs.tax).toBe(Math.round(Math.max(0, gang.lastFinanceReport!.taxableProfit!) * 0.24));
-    expect(sim.world.weekLog.some(x => /audit/i.test(x) && /available|unable|could not/i.test(x))).toBe(true);
+    // The weekly settlement wipes the week log, so the report lives on the failed job itself.
+    expect(Object.values(sim.world.specialistJobs ?? {}).some(j => j.type === 'audit' && j.state === 'failed' && /available|unable|could not/i.test(j.result))).toBe(true);
   });
 
   it('a jailed accountant provides no additional FBI concealment', () => {
