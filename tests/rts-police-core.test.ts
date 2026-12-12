@@ -147,7 +147,8 @@ describe('physical RTS investigations and arrest', () => {
     delete s.suspect.custody!.transport;
     delete s.officer.policeTask;
     normalizeRtsPolice(s.w);
-    const station = Object.values(s.w.buildings).find(b => b.typeId === 'policeHQ' && b.state !== 'destroyed')!;
+    const station = s.w.buildings[s.suspect.buildingId!];
+    expect(['policeHQ', 'policeStation']).toContain(station.typeId);
     expect(s.suspect.custody?.transport).toBe('station');
     expect(s.suspect.buildingId).toBe(station.id);
     expect(streetPersonVisible(s.suspect, s.suspect.id)).toBe(false);
@@ -166,7 +167,7 @@ describe('physical RTS investigations and arrest', () => {
 
   it('does not strand a detainee if no usable police station exists', () => {
     const s = scene(); s.identify(); s.file.stage = 'wanted'; s.file.warrantAt = s.now;
-    for (const building of Object.values(s.w.buildings)) if (building.typeId === 'policeHQ') building.state = 'destroyed';
+    for (const building of Object.values(s.w.buildings)) if (building.typeId === 'policeHQ' || building.typeId === 'policeStation') building.state = 'destroyed';
     const rng = new Rng(1); rng.chance = () => false;
     expect(tryCaseArrest(s.w, rng, s.officer, s.suspect, s.crime.id)).toBe(true);
     s.w.minute += 2; tickPoliceCases(s.w, rng, 2);

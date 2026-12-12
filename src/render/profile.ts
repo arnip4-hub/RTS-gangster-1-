@@ -75,6 +75,7 @@ const BESPOKE_FACADES: Record<string, readonly number[]> = {
   cityHall: [18, 3],
   courthouse: [18, 3],
   policeHQ: [6, 18, 14],
+  policeStation: [15, 6, 12, 3],
   fbiHQ: [14, 18, 6],
   hospital: [16, 15, 2],
   orphanage: [15, 12],

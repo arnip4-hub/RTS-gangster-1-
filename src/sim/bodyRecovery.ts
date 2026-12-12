@@ -1,5 +1,6 @@
+import { nearestPoliceStation } from './policeStations';
 import { campaignMinute } from './calendar';
-import { buildingList, peopleList } from './entityLists';
+import { peopleList } from './entityLists';
 import { buildingDoor, dist } from './world';
 import { parkingSpot, vehicleRoute } from './vehicleNavigation';
 import type { CrimeRecord, Person, Vec2, WorldState } from './types';
@@ -53,8 +54,8 @@ export function tickBodyRecovery(w: WorldState): void {
       continue;
     }
     reportDiscoveredBody(w, p, officer);
-    station ??= (() => {
-      const policeHQ = buildingList(w).find(b => b.typeId === 'policeHQ' && b.state !== 'destroyed');
+    station = (() => {
+      const policeHQ = nearestPoliceStation(w, p.pos);
       return policeHQ ? buildingDoor(w, policeHQ) : officers[0].pos;
     })();
     const destination = parkingSpot(w, p.pos, []);

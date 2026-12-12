@@ -463,10 +463,33 @@ function rezoneOriginalRiverfront(
 
 function originalBlockUse(c: number): NonNullable<Block['layout']>['use'] {
   if (isParkContent(c)) return 'park';
-  if (c === OC.PLAZA) return 'plaza';
+  // Content 10 is labelled "Warehouse" (0x4EC3D0): a whole-block warehouse parcel, not an empty plaza.
   if (c === OC.AVENUE_H || c === OC.AVENUE_V || c === OC.AVENUE_CROSSING || c === OC.RAIL_OVER_AVENUE || c === OC.BRIDGE) return 'avenue';
   if (isRiverContent(c) || c === OC.RAIL_BRIDGE) return 'water';
   return ORIGINAL_CIVIC_TYPES[c] ? 'civic' : 'urban';
+}
+
+/** One ordinary content 15..18 block near the centre of each quadrant that does not hold the Police HQ. */
+function pickPoliceStationBlocks(w: WorldState, gw: number, gh: number, ok: (b: Block) => boolean): Set<ID> {
+  const hq = w.blocks.find((b) => b.original?.content === OC.POLICE_HQ && b.layout?.mergedInto == null);
+  const quad = (gx: number, gy: number) => (gx >= gw / 2 ? 1 : 0) + (gy >= gh / 2 ? 2 : 0);
+  const picked: Block[] = [];
+  const chosen = new Set<ID>();
+  if (!hq) return chosen;
+  const hqQuad = quad(hq.gx, hq.gy);
+  for (let q = 0; q < 4; q++) {
+    if (q === hqQuad) continue;
+    const cx = (q & 1 ? 0.75 : 0.25) * gw, cy = (q & 2 ? 0.75 : 0.25) * gh;
+    const cands = w.blocks.filter((b) => {
+      const c = b.original?.content ?? 0, l = b.layout;
+      return quad(b.gx, b.gy) === q && l?.use === 'urban' && l.mergedInto == null && c >= 15 && c <= 18 && b.district !== 'industrial' && ok(b);
+    });
+    const far = (min: number) => cands.filter((b) => [hq, ...picked].every((o) => Math.hypot(b.gx - o.gx, b.gy - o.gy) >= min));
+    const pool = far(6).length ? far(6) : cands;
+    pool.sort((a, b) => Math.hypot(a.gx - cx, a.gy - cy) - Math.hypot(b.gx - cx, b.gy - cy) || a.id - b.id);
+    if (pool[0]) { picked.push(pool[0]); chosen.add(pool[0].id); }
+  }
+  return chosen;
 }
 
 function originalDistrict(c: number, lv: number): DistrictKind {
@@ -518,6 +541,10 @@ function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
   }
 
   rezoneOriginalRiverfront(w, plan, seeding.fills);
+  const stationBlocks = pickPoliceStationBlocks(w, plan.w, plan.h, (b) => {
+    const fill = seeding.fills.get(at(b.gx, b.gy));
+    return !fill?.businesses.some((biz) => biz.kind === 57 || biz.kind === 91);
+  });
 
   const addLot = (block: Block, index: number, rect: { x: number; y: number; w: number; h: number }, typeId: string, originalKind?: number) => {
     const id = newId(w);
@@ -547,6 +574,18 @@ function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
       const b = addLot(block, 1, { x: block.center.x - width / 2, y: block.center.y - height / 2, w: width, h: height },
         typeId, fill?.businesses[0]?.kind);
       if (typeId === 'newspaper') b.paperName = NEWSPAPER_NAMES[paper++ % NEWSPAPER_NAMES.length];
+      continue;
+    }
+    if (stationBlocks.has(block.id)) {
+      // District police station: one civic parcel in the centre-lot slot (content 15..18 blocks keep an index-4 lot).
+      l.use = 'civic'; l.landmark = 'policeStation'; block.district = 'civic';
+      const r = blockRect(block);
+      addLot(block, CENTRE_LOT, { x: block.center.x - (r.w - 2) / 2, y: block.center.y - (r.h - 2) / 2, w: r.w - 2, h: r.h - 2 }, 'policeStation');
+      continue;
+    }
+    if (content === OC.PLAZA) {
+      const r = blockRect(block);
+      addLot(block, 1, { x: block.center.x - (r.w - 2) / 2, y: block.center.y - (r.h - 2) / 2, w: r.w - 2, h: r.h - 2 }, 'warehouse', 152);
       continue;
     }
     if (!fill) { addLot(block, CENTRE_LOT, cellRect(block, [CENTRE_LOT]), EMPTY_TYPE.id); continue; }
@@ -759,6 +798,29 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     for (let i = 0; i < 3; i++) placeSpecial('accountancy', (b) => b.district === 'downtown' || b.district === 'civic');
     for (let i = 0; i < 3; i++) placeSpecial('lawFirm', (b) => b.district === 'downtown' || b.district === 'civic');
     for (let i = 0; i < 3; i++) placeSpecial('warehouse', (b) => b.district === 'industrial');
+
+    // District police stations: one in each corner region that does not hold the Police HQ (no rng draws).
+    const hqBlock = Object.values(w.buildings).find((b) => b.typeId === 'policeHQ');
+    const hqBlk = hqBlock ? w.blocks[hqBlock.blockId] : null;
+    if (hqBlk) {
+      const stationBlocks: Block[] = [];
+      corners.forEach((pred, qi) => {
+        if (pred(hqBlk)) return;
+        const cx = (qi & 1 ? 0.75 : 0.25) * width, cy = (qi & 2 ? 0.75 : 0.25) * height;
+        const lotsOf = (b: Block) => b.lotIds.map((id) => w.lots[id]).filter((l) =>
+          l.index !== CENTRE_LOT && !placedSpecials.has(l.buildingId) && w.buildings[l.buildingId]?.cls !== 'municipal');
+        const cands = w.blocks.filter((b) => pred(b) && b.layout?.use !== 'civic' && b.district !== 'industrial' &&
+          b.lotIds.length > 1 && lotsOf(b).length > 0 && !stationBlocks.includes(b))
+          .sort((a, b) => Math.hypot(a.gx - cx, a.gy - cy) - Math.hypot(b.gx - cx, b.gy - cy) || a.id - b.id);
+        const blk = cands[0];
+        if (!blk) return;
+        const lot = lotsOf(blk)[0];
+        const old = w.buildings[lot.buildingId];
+        if (old) delete w.buildings[old.id];
+        placedSpecials.add(makeBuilding(w, lot, blk, 'policeStation', gangIds).id);
+        stationBlocks.push(blk);
+      });
+    }
 
   }
   // People never start on the river or in the middle of an avenue.

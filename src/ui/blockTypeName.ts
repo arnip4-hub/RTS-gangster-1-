@@ -31,7 +31,7 @@ const ORIGINAL_NAMES: Record<number, string> = {
 
 /** The original's names for the landmark building types, for cities without original content ids. */
 const LANDMARK_NAMES: Record<string, string> = {
-  church: 'Church', cityHall: 'City Hall', hospital: 'Hospital', policeHQ: 'Police Department',
+  church: 'Church', cityHall: 'City Hall', hospital: 'Hospital', policeHQ: 'Police Department', policeStation: 'Police Station',
   labourExchange: 'Labor Exchange', firehouse: 'Fire Department', usPost: 'Mail Office', museum: 'Museum',
   courthouse: 'Courthouse', publicBaths: 'Public Baths', fbiHQ: 'FBI Headquarters', orphanage: 'Orphanage',
   school: 'School', powerPlant: 'Power Station', waterPlant: 'Water Works', railroad: 'Railroad Station',

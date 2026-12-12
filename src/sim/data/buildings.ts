@@ -69,6 +69,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   { id: 'cityHall', name: 'City Hall', cls: 'municipal', cost: 0, profit: 0, storeys: 6, weight: {}, special: 'cityHall' },
   { id: 'courthouse', name: 'Courthouse', cls: 'municipal', cost: 0, profit: 0, storeys: 5, weight: {}, special: 'courthouse', recruit: 'lawyer' },
   { id: 'policeHQ', name: 'Police Headquarters', cls: 'municipal', cost: 0, profit: 0, storeys: 4, weight: {}, special: 'policeHQ' },
+  { id: 'policeStation', name: 'Police Station', cls: 'municipal', cost: 0, profit: 0, storeys: 3, weight: {}, special: 'policeStation' },
   { id: 'hospital', name: 'Hospital', cls: 'municipal', cost: 0, profit: 0, storeys: 5, weight: { civic: 3 }, special: 'hospital' },
   { id: 'school', name: 'School', cls: 'municipal', cost: 0, profit: 0, storeys: 3, weight: { civic: 4, residential: 3 } },
   { id: 'library', name: 'Library', cls: 'municipal', cost: 0, profit: 0, storeys: 3, weight: { civic: 3 } },

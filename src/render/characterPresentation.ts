@@ -82,6 +82,8 @@ export function streetPersonVisible(person:Person,selected:number|null):boolean 
   // The editor at his desk is inside the newspaper, not standing in it; off-duty firemen wait inside the firehouse.
   if(person.role==='reporter'&&person.buildingId!=null) return false;
   if(person.role==='firefighter'&&person.buildingId!=null&&!person.emergencyResponse) return false;
+  // Officers on station reserve are inside the precinct house, not stacked on its door.
+  if((person.role==='police'||person.role==='fbi')&&person.buildingId!=null&&!person.emergencyResponse&&!person.policeTask&&!person.fbiAssignment) return false;
   // Officials are real pickable people, even when standing outside their offices.
   return PUBLIC_ROLES.has(person.role);
 }

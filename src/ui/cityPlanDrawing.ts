@@ -81,13 +81,14 @@ function shade(hex: string, amount: number): string {
 
 /** Key buildings shown as icon tiles, like the original organizer map. */
 export type PlanIcon = 'hq' | 'cityHall' | 'courthouse' | 'police' | 'hospital' | 'church' | 'bank' | 'docks'
-  | 'railroad' | 'newspaper' | 'fire' | 'school' | 'fbi';
+  | 'railroad' | 'newspaper' | 'fire' | 'school' | 'fbi' | 'policeStation';
 export function planIcon(b: Building): PlanIcon | null {
   const t = BUILDING_BY_ID[b.typeId];
   switch (t?.special) {
     case 'cityHall': return 'cityHall';
     case 'courthouse': return 'courthouse';
     case 'policeHQ': return 'police';
+    case 'policeStation': return 'policeStation';
     case 'hospital': return 'hospital';
     case 'church': return 'church';
     case 'bank': return 'bank';
@@ -680,22 +681,33 @@ export function drawPlanSelection(ctx: CanvasRenderingContext2D, x: number, y: n
   ctx.strokeStyle = PLAN.selected; ctx.lineWidth = rule; ctx.strokeRect(x, y, width, height);
 }
 
+/** Landmark tiles: each public building keeps its own card colours so they read apart at a glance. */
+const TILE_STYLE: Partial<Record<PlanIcon, { fill: string; rim: string; inner?: string; min?: number }>> = {
+  fbi: { fill: '#18263a', rim: '#d7b35a', min: 18 },
+  police: { fill: '#1e3f73', rim: '#e6c66e', inner: '#e6c66e', min: 20 },
+  policeStation: { fill: '#dfe6ef', rim: '#1f3558', min: 15 },
+  cityHall: { fill: '#ece3ce', rim: '#6b4a24' },
+  courthouse: { fill: '#e9e1cd', rim: '#33312d' },
+};
+
 export interface PlanMarker { x: number; y: number; icon: PlanIcon; color: string; hq: boolean; buildingId: ID; size: number }
 export interface PlanMarkerHit { x: number; y: number; w: number; h: number; buildingId: ID }
 
 /** Icon tiles for key buildings; HQs first, then civic landmarks, never overlapping. */
 export function drawPlanMarkers(ctx: CanvasRenderingContext2D, markers: PlanMarker[]): PlanMarkerHit[] {
   const placed: PlanMarkerHit[] = [];
-  const priority = (m: PlanMarker) => m.hq ? 3 : ['cityHall', 'courthouse', 'police', 'hospital'].includes(m.icon) ? 2 : 1;
+  const priority = (m: PlanMarker) => m.hq ? 3 : ['cityHall', 'courthouse', 'police', 'policeStation', 'fbi', 'hospital'].includes(m.icon) ? 2 : 1;
   for (const m of markers.sort((a, b) => priority(b) - priority(a))) {
-    const size = Math.max(m.hq ? 20 : 16, Math.min(36, m.size));
+    const tile = TILE_STYLE[m.icon];
+    const size = Math.max(m.hq ? 20 : tile?.min ?? 16, Math.min(36, m.size));
     const box = { x: m.x - size / 2, y: m.y - size / 2, w: size, h: size, buildingId: m.buildingId };
     if (placed.some(p => box.x < p.x + p.w + 1 && box.x + box.w + 1 > p.x && box.y < p.y + p.h + 1 && box.y + box.h + 1 > p.y)) continue;
     placed.push(box);
     // Tile: pale card with a dark rim and a soft drop shadow.
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(box.x + 1.5, box.y + 1.5, size, size);
-    ctx.fillStyle = m.hq ? m.color : '#e9e1cd'; ctx.fillRect(box.x, box.y, size, size);
-    ctx.strokeStyle = m.hq ? '#fff4dc' : '#2b2a27'; ctx.lineWidth = 1.2; ctx.strokeRect(box.x + .6, box.y + .6, size - 1.2, size - 1.2);
+    ctx.fillStyle = m.hq ? m.color : tile?.fill ?? '#e9e1cd'; ctx.fillRect(box.x, box.y, size, size);
+    ctx.strokeStyle = m.hq ? '#fff4dc' : tile?.rim ?? '#2b2a27'; ctx.lineWidth = 1.2; ctx.strokeRect(box.x + .6, box.y + .6, size - 1.2, size - 1.2);
+    if (!m.hq && tile?.inner) { ctx.strokeStyle = tile.inner; ctx.lineWidth = .8; ctx.strokeRect(box.x + 2.4, box.y + 2.4, size - 4.8, size - 4.8); }
     drawIcon(ctx, m.icon, m.x, m.y, size * .62, m.hq ? '#fff4dc' : '#2b2a27');
   }
   ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -721,21 +733,45 @@ function drawIcon(ctx: CanvasRenderingContext2D, icon: PlanIcon, cx: number, cy:
       ctx.fillStyle = '#2f6b3a'; ctx.font = `700 ${s * 1.05}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('$', 0, u * .5);
       break;
-    case 'police': case 'fbi': {
-      ctx.fillStyle = icon === 'fbi' ? '#26436b' : '#2e4f86';
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = -Math.PI / 2 + i * Math.PI / 5, r = (i % 2 ? 2.2 : 5) * u;
-        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      ctx.closePath(); ctx.fill();
+    case 'fbi': { // federal shield with block lettering
+      ctx.strokeStyle = '#d7b35a'; ctx.fillStyle = '#d7b35a'; ctx.lineWidth = Math.max(1, u * .8);
+      ctx.beginPath(); ctx.moveTo(-4 * u, -4.4 * u); ctx.lineTo(4 * u, -4.4 * u); ctx.lineTo(4 * u, 1 * u);
+      ctx.quadraticCurveTo(3.6 * u, 3.8 * u, 0, 5.2 * u); ctx.quadraticCurveTo(-3.6 * u, 3.8 * u, -4 * u, 1 * u); ctx.closePath(); ctx.stroke();
+      rect(-2.4, -3.6, 4.8, .7);
+      ctx.font = `800 ${u * 4.2}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('FBI', 0, u * .9, u * 6.6);
       break;
     }
-    case 'cityHall': case 'courthouse':
-      ctx.beginPath(); ctx.moveTo(-5 * u, -2 * u); ctx.lineTo(0, -5 * u); ctx.lineTo(5 * u, -2 * u); ctx.closePath(); ctx.fill();
-      for (const x of [-3.8, -1.4, 1, 3.2]) rect(x, -1.5, .9, 5);
+    case 'police': { // gold six-pointed star under a chief's chevron
+      ctx.fillStyle = '#e6c66e'; ctx.strokeStyle = '#e6c66e';
+      ctx.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const a = -Math.PI / 2 + i * Math.PI / 6, r = (i % 2 ? 2.3 : 4.4) * u;
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r + 1 * u);
+      }
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-3.6 * u, -3.2 * u); ctx.lineTo(0, -5 * u); ctx.lineTo(3.6 * u, -3.2 * u); ctx.stroke();
+      break;
+    }
+    case 'policeStation': { // patrolman's shield badge
+      ctx.fillStyle = '#234375';
+      ctx.beginPath(); ctx.moveTo(-4 * u, -4.4 * u); ctx.quadraticCurveTo(0, -3.2 * u, 4 * u, -4.4 * u); ctx.lineTo(4 * u, .6 * u);
+      ctx.quadraticCurveTo(3.4 * u, 3.8 * u, 0, 5.2 * u); ctx.quadraticCurveTo(-3.4 * u, 3.8 * u, -4 * u, .6 * u); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#dfe6ef'; rect(-.5, -2.4, 1, 5); rect(-2.4, -.5, 4.8, 1);
+      break;
+    }
+    case 'cityHall': // capitol dome, lantern and flag over a colonnade
+      ctx.beginPath(); ctx.arc(0, -.4 * u, 3.6 * u, Math.PI, 0); ctx.closePath(); ctx.fill();
+      rect(-.8, -5.4, 1.6, 1.4); rect(-.2, -7, .4, 1.8); rect(.2, -7, 2, 1.1);
+      for (const x of [-4.4, -2.3, -.2, 1.9, 3.5]) rect(x, -.2, .9, 3.8);
       rect(-5, 3.8, 10, 1.2);
-      if (icon === 'courthouse') { ctx.fillStyle = '#e9e1cd'; rect(-.6, -3.9, 1.2, 1.2); }
+      break;
+    case 'courthouse': // balanced scales
+      rect(-.5, -4.2, 1, 8.2); rect(-2.4, 3.8, 4.8, 1); rect(-4.6, -3.5, 9.2, .8);
+      for (const sx of [-4.2, 4.2]) {
+        ctx.beginPath(); ctx.moveTo(sx * u, -2.7 * u); ctx.lineTo((sx - 1.6) * u, .6 * u); ctx.moveTo(sx * u, -2.7 * u); ctx.lineTo((sx + 1.6) * u, .6 * u); ctx.stroke();
+        ctx.beginPath(); ctx.arc(sx * u, .6 * u, 1.6 * u, 0, Math.PI); ctx.closePath(); ctx.fill();
+      }
       break;
     case 'newspaper':
       ctx.strokeRect(-4.5 * u, -4 * u, 9 * u, 8 * u);

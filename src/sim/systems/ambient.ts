@@ -156,6 +156,10 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
         // station until a witnessed crime gives them an emergencyResponse;
         // that response is the only route that puts an officer back in a car.
         if (p.dest) stepPerson(p, minutes, traffic);
+        else if (!night && !p.emergencyResponse && onFootBeat(w, p) && rng.chance(Math.min(1, .35 * minutes))) {
+          const home = homeFor(w, p), beatStation = home ? assignedPoliceStation(w, p, home) : policeStation(w);
+          if (beatStation) patrolBeatTo(w, rng, p, beatStation, 5);
+        }
         break;
       }
       case 'fbi': {
@@ -568,6 +572,45 @@ function policeStation(w: WorldState): Building | undefined {
   return station ?? undefined;
 }
 
+/** Every working police facility: the central HQ and the district stations. */
+function policeFacilities(w: WorldState): Building[] {
+  return allBuildings(w).filter(b => (b.typeId === 'policeHQ' || b.typeId === 'policeStation') && b.state !== 'destroyed')
+    .sort((a, b) => a.id - b.id);
+}
+
+/** The precinct an officer reports to: the facility nearest his home, spread by id on a tie. */
+function assignedPoliceStation(w: WorldState, p: Person, home: Building): Building | undefined {
+  const stations = policeFacilities(w);
+  if (!stations.length) return policeStation(w);
+  const from = w.lots[home.lotId].center;
+  let best = stations[0], bestD = Infinity;
+  for (const s of stations) {
+    const d = dist(w.lots[s.lotId].center, from) + (hash32(p.id * 2654435761 + s.id) % 100) / 100;
+    if (d < bestD) { best = s; bestD = d; }
+  }
+  return best;
+}
+
+/** Roughly a third of the on-duty force walks a foot beat; the rest wait inside the station. Rotates every four hours. */
+function onFootBeat(w: WorldState, p: Person): boolean {
+  return hash32(p.id * 2246822519 + Math.floor(w.minute / 240) * 40503) % 100 < 35;
+}
+
+function patrolBeatTo(w: WorldState, rng: Rng, p: Person, station: Building, radiusBlocks: number): void {
+  const c = w.lots[station.lotId].center;
+  const gx = Math.floor(c.x / CELL), gy = Math.floor(c.y / CELL);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const nx = Math.max(0, Math.min(w.gridW - 1, gx + rng.int(-radiusBlocks, radiusBlocks)));
+    const ny = Math.max(0, Math.min(w.gridH - 1, gy + rng.int(-radiusBlocks, radiusBlocks)));
+    const blk = cityBlockAt(w, nx, ny);
+    if (!blk || !hasFootway(blk)) continue;
+    if (w.cityLayout) { setDestination(w, p, blockPavement(blk, rng.int(0, 100000))); return; }
+    const out = (BLOCK_SIZE / 2 + 1.6) * (rng.range(-1, 1) < 0 ? -1 : 1), along = rng.range(-BLOCK_SIZE / 2, BLOCK_SIZE / 2);
+    setDestination(w, p, (p.id & 2) === 0 ? { x: blk.center.x + along, y: blk.center.y + out } : { x: blk.center.x + out, y: blk.center.y + along });
+    return;
+  }
+}
+
 function enterHome(w: WorldState, p: Person, home: Building): void {
   clearDestination(p);
   p.buildingId = home.id;
@@ -877,10 +920,13 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
   const home = homeFor(w, p);
   const official = p.role === 'mayor' || p.role === 'policeChief' || p.role === 'judge' || p.role === 'da' || p.role === 'fbiHead';
   if (!home) return false;
-  const station = p.role === 'police' ? policeStation(w) : undefined;
+  const station = p.role === 'police' ? assignedPoliceStation(w, p, home) : undefined;
   const weekend = t.weekend;
   const offDuty = weekend || night || t.hour >= 18;
   if (station && policeOnDuty(w, p) && offDuty) return goToPoliceStation(w, p, station, minutes, traffic);
+  // Daytime duty: the reserve waits inside the station (nobody piled up on the pavement);
+  // the foot-beat share leaves below and patrols the precinct.
+  if (station && !p.emergencyResponse && policeOnDuty(w, p) && !onFootBeat(w, p)) return goToPoliceStation(w, p, station, minutes, traffic);
   if (!offDuty) {
     // Finish a long official car ride even if dawn arrives before the car
     // reaches its kerb; otherwise the morning role pass would leave the car

@@ -1,3 +1,4 @@
+import { nearestPoliceStation } from './policeStations';
 import { campaignMinute, FULL_DAY_MINUTES } from './calendar';
 import { caseEvidenceStrength, caseHasWarrant, activeCaseStatements, addCaseEvidence, ensurePoliceFile,
   refreshCaseIdentity, refreshPoliceWanted } from './caseEvidence';
@@ -241,6 +242,11 @@ function station(w: WorldState, p: Person) {
     stationCache.set(w, cached);
   }
   const key = p.role === 'fbi' ? 'fbi' : 'police';
+  if (key === 'police') {
+    // Officers work from the nearest police facility: the central HQ or a district station.
+    const near = nearestPoliceStation(w, p.pos);
+    if (near) return near;
+  }
   const targetType = p.role === 'fbi' ? 'fbiHQ' : 'policeHQ';
   const cur = cached[key];
   if (cur && w.buildings[cur.id] === cur && cur.state !== 'destroyed') return cur;
@@ -252,7 +258,7 @@ function station(w: WorldState, p: Person) {
 /** Release at the police door instead of leaving an acquitted person indoors. */
 export function leavePoliceCustody(w: WorldState, person: Person): void {
   const building = person.buildingId == null ? undefined : w.buildings[person.buildingId];
-  if (building && ['policeHQ', 'fbiHQ'].includes(building.typeId)) {
+  if (building && ['policeHQ', 'policeStation', 'fbiHQ'].includes(building.typeId)) {
     person.pos = buildingDoor(w, building);
     person.buildingId = null;
   }

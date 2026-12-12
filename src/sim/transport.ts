@@ -371,7 +371,7 @@ function bestDriver(w:WorldState,ids:ID[]):ID|null{
   for(const id of ids){const p=w.people[id];if(p&&(!best||p.skills.driving>best.skills.driving||p.skills.driving===best.skills.driving&&p.id<best.id))best=p;}
   return best?.id??null;
 }
-/** Out of the car â€” or out of a reservation on one he was walking to â€” and
+/** Out of the car — or out of a reservation on one he was walking to — and
  *  onto the pavement beside it, not left standing in the traffic lane. */
 export function alight(w:WorldState,p:Person):void {
   const seated=p.inVehicle;

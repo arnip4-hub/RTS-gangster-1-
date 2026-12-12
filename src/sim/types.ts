@@ -419,6 +419,7 @@ export interface BuildingType {
     | 'cityHall'
     | 'courthouse'
     | 'policeHQ'
+    | 'policeStation'
     | 'hospital'
     | 'newspaper'
     | 'church'
