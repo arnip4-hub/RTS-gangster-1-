@@ -335,9 +335,15 @@ function targetPos(w: WorldState, order: Order): Vec2 | null {
 function visitSite(w: WorldState, order: Order, b: Building): Building {
   if (order.type !== 'intimidate' || isBusinessOpen(w, b)) return b;
   const owner = b.ownerPersonId != null ? w.people[b.ownerPersonId] : null;
-  if (!owner || owner.status !== 'active' || owner.homeBuildingId == null || owner.buildingId !== owner.homeBuildingId) return b;
+  if (!owner || owner.status !== 'active' || owner.homeBuildingId == null) return b;
   const home = w.buildings[owner.homeBuildingId];
-  return home && home.state !== 'destroyed' && home.id !== b.id ? home : b;
+  if (!home || home.state === 'destroyed' || home.id === b.id) return b;
+  const homeDoor = buildingDoor(w, home);
+  const crewAtHome = order.assignedIds.some((id) => {
+    const actor = w.people[id];
+    return !!actor && (dist(actor.pos, homeDoor) <= 20 || (!!actor.dest && dist(actor.dest, homeDoor) <= 1));
+  });
+  return owner.buildingId === home.id || crewAtHome ? home : b;
 }
 
 function isProprietorOrder(order: Order): boolean {
@@ -2546,6 +2552,8 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             (isPersonDriveBy || actors.some(a => dist(a.pos, tp) > DRIVE_MIN_DISTANCE)) && transportPlan(w, orderTeam, actors, order.type).cars.length)
           allocateTransport(w, orderTeam, actors, tp, order.id, order.type);
         let arrived = 0;
+        const targetBuilding = order.type === 'intimidate' ? w.buildings[order.targetBuildingIds[order.cursor]] : undefined;
+        const homeVisit = !!targetBuilding && visitSite(w, order, targetBuilding) !== targetBuilding;
         const reachDist = isPersonDriveBy ? 18 : def.target === 'person' ? 16 : 36;
         const steppingActors = [...actors].sort(
           (a, b) =>
@@ -2563,7 +2571,12 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             if (dist(a.pos, car.pos) > 3) walkToParkedVehicle(w, a, car);
             else afterTransportStep(w, a, true);
           }
-          const stepped = stepPerson(a, minutes, trafficContext(w));
+          let stepped = stepPerson(a, minutes, trafficContext(w));
+          if (homeVisit && a.inVehicle && stepped && dist(a.pos, tp) > 6) {
+            dismount(w, a);
+            setDestination(w, a, tp);
+            stepped = stepPerson(a, minutes, trafficContext(w));
+          }
           if (a.tramTrip) {
             arriveAtTramPlatformIfClose(w, a);
             continue;

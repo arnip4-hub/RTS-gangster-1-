@@ -27,6 +27,20 @@ describe('live city plan activity', () => {
     expect(unidentified.some(m => m.kind === 'civilian' && m.pos.x === citizen.pos.x && m.pos.y === citizen.pos.y)).toBe(false);
     citizen.dest = { x: 320, y: 320 };
     expect(cityPlanActivity(w, player.id).some(m => m.kind === 'civilian' && m.pos.x === citizen.pos.x && m.pos.y === citizen.pos.y)).toBe(true);
+    citizen.dest = null;
+    citizen.path = [];
+    citizen.buildingId = null;
+    citizen.tramTrip = {
+      line: 0, boardLoop: 0, dropLoop: 0, outbound: true,
+      boardPos: { ...citizen.pos }, alightPos: { ...citizen.pos },
+      finalDest: { ...citizen.pos }, phase: 'waiting', since: w.minute,
+    };
+    expect(cityPlanActivity(w, player.id).some(m => m.kind === 'civilian' && m.pos.x === citizen.pos.x && m.pos.y === citizen.pos.y)).toBe(true);
+    delete citizen.tramTrip;
+    citizen.tram = { tram: 0, phase: 'boarding', drop: 0, kerb: citizen.pos.y, dest: { ...citizen.pos }, since: w.minute };
+    expect(cityPlanActivity(w, player.id).some(m => m.kind === 'civilian' && m.pos.x === citizen.pos.x && m.pos.y === citizen.pos.y)).toBe(true);
+    delete citizen.tram;
+    expect(cityPlanActivity(w, player.id).some(m => m.kind === 'civilian' && m.pos.x === citizen.pos.x && m.pos.y === citizen.pos.y)).toBe(false);
     player.knownPeople.push(rival.id);
     expect(cityPlanActivity(w, player.id).some(m => m.kind === 'gang' && m.gangId === rival.gangId)).toBe(true);
     rival.pos = { x: 500, y: 500 };

@@ -28,7 +28,8 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
   const onStreet = (p: typeof people[number]) => p.status === 'active' && streetPersonVisible(p, null) &&
     !bossInsideOffice(p) && !workingInside(w, p) &&
     // Residents and off-duty officers do not form a cloud of dots at home.
-    (p.gangId != null || !!p.dest || p.path.length > 0 || p.inVehicle || !!p.emergencyResponse) &&
+    (p.gangId != null || !!p.dest || p.path.length > 0 || p.inVehicle || !!p.emergencyResponse ||
+      (!!p.tramTrip && p.tramTrip.phase !== 'riding') || p.tram?.phase === 'boarding') &&
     !(p.buildingId != null && !p.dest && !p.orderId && !p.streetOrder && !p.inVehicle);
   const own = people.filter(p => p.gangId === viewerId && onStreet(p));
   const known = new Set(w.gangs[viewerId]?.knownPeople ?? []);
