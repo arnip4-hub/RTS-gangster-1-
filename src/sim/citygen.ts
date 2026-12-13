@@ -1,6 +1,6 @@
 import { rollOriginalProfile, startingHostility, stanceOfHostility } from './aiStance';
 import { ensureGangDoctrines } from './ai/doctrines';
-import { assignNeighborhoodHomes } from './systems/ambient';
+import { assignNeighborhoodHomes, homeFor } from './systems/ambient';
 import { BLOCK_SIZE, CITIZENS_PER_BLOCK, MAYOR_INITIAL_TERM_WEEKS, SNITCH_COUNT } from './constants';
 import { BUILDING_BY_ID, BUILDING_TYPES, coverQuality } from './data/buildings';
 import {
@@ -55,6 +55,7 @@ import { compactSpecialistWage, originalStartingWage } from './originalWages';
 import { protectionFee } from './premises';
 import { forgetEntityLists } from './entityLists';
 import { ensurePoliceFleet } from './policeFleet';
+import { ensureVipFleet } from './vipFleet';
 
 export function newId(w: WorldState): ID {
   return w.nextId++;
@@ -1196,9 +1197,10 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     for (const p of gangMembers(w, g)) if (p.role !== 'boss') originalStartingWage(p, g.id);
 
   ensureGangDoctrines(w);
-  assignNeighborhoodHomes(w);
   forgetEntityLists(w);
+  assignNeighborhoodHomes(w);
   ensurePoliceFleet(w, true);
+  ensureVipFleet(w, (world, person) => homeFor(world, person));
   w.rngState = rng.state;
   if (options.mode === 'territory') validateTerritoryTarget(options, potentialTerritoryCapacity(w));
   forgetEntityLists(w);

@@ -390,7 +390,7 @@
             ]
           }
         },
-        "goodsDeliveries": {
+        "vipFleet": {
           "optional": true,
           "shape": {
             "union": [
@@ -400,7 +400,7 @@
             ]
           }
         },
-        "personTakings": {
+        "goodsDeliveries": {
           "optional": true,
           "shape": {
             "union": [
@@ -410,10 +410,20 @@
             ]
           }
         },
+        "personTakings": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T140"
+              }
+            ]
+          }
+        },
         "auditResults": {
           "optional": false,
           "shape": {
-            "ref": "T140"
+            "ref": "T142"
           }
         },
         "weekLog": {
@@ -427,7 +437,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T142"
+                "ref": "T144"
               }
             ]
           }
@@ -437,7 +447,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T144"
+                "ref": "T146"
               }
             ]
           }
@@ -447,7 +457,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T146"
+                "ref": "T148"
               }
             ]
           }
@@ -457,7 +467,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T148"
+                "ref": "T150"
               }
             ]
           }
@@ -467,7 +477,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T150"
+                "ref": "T152"
               }
             ]
           }
@@ -477,7 +487,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T156"
+                "ref": "T158"
               }
             ]
           }
@@ -9126,6 +9136,153 @@
     },
     "T137": {
       "object": {
+        "key": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "ownerId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "kind": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "coupe"
+              },
+              {
+                "literal": "speedster"
+              }
+            ]
+          }
+        },
+        "paintHex": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "workBuildingId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "homeBuildingId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "workSlotPos": {
+          "optional": false,
+          "shape": {
+            "ref": "T10"
+          }
+        },
+        "workSlotFacing": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "homeSlotPos": {
+          "optional": false,
+          "shape": {
+            "ref": "T10"
+          }
+        },
+        "homeSlotFacing": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "pos": {
+          "optional": false,
+          "shape": {
+            "ref": "T10"
+          }
+        },
+        "facing": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "state": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "driving"
+              },
+              {
+                "literal": "boarding"
+              },
+              {
+                "literal": "parkedWork"
+              },
+              {
+                "literal": "parkedHome"
+              },
+              {
+                "literal": "parkedVenue"
+              }
+            ]
+          }
+        },
+        "targetBuildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "targetSlotPos": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        },
+        "targetSlotFacing": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "T138": {
+      "object": {},
+      "values": {
+        "ref": "T139"
+      }
+    },
+    "T139": {
+      "object": {
         "sourceId": {
           "optional": false,
           "shape": {
@@ -9254,13 +9411,13 @@
         }
       }
     },
-    "T138": {
+    "T140": {
       "object": {},
       "values": {
-        "ref": "T139"
+        "ref": "T141"
       }
     },
-    "T139": {
+    "T141": {
       "object": {
         "week": {
           "optional": false,
@@ -9269,41 +9426,6 @@
           }
         },
         "gross": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "declared": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        }
-      }
-    },
-    "T140": {
-      "object": {},
-      "values": {
-        "union": [
-          {
-            "literal": null
-          },
-          {
-            "ref": "T141"
-          }
-        ]
-      }
-    },
-    "T141": {
-      "object": {
-        "personId": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "brought": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -9320,30 +9442,31 @@
     "T142": {
       "object": {},
       "values": {
-        "ref": "T143"
+        "union": [
+          {
+            "literal": null
+          },
+          {
+            "ref": "T143"
+          }
+        ]
       }
     },
     "T143": {
       "object": {
-        "week": {
+        "personId": {
           "optional": false,
           "shape": {
             "type": "number"
           }
         },
-        "gross": {
+        "brought": {
           "optional": false,
           "shape": {
             "type": "number"
           }
         },
         "declared": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "targetPersonId": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -9392,6 +9515,40 @@
       }
     },
     "T147": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "gross": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T148": {
+      "object": {},
+      "values": {
+        "ref": "T149"
+      }
+    },
+    "T149": {
       "object": {
         "gangId": {
           "optional": false,
@@ -9472,12 +9629,12 @@
         }
       }
     },
-    "T148": {
+    "T150": {
       "array": {
-        "ref": "T149"
+        "ref": "T151"
       }
     },
-    "T149": {
+    "T151": {
       "object": {
         "id": {
           "optional": false,
@@ -9641,12 +9798,12 @@
         }
       }
     },
-    "T150": {
+    "T152": {
       "array": {
-        "ref": "T151"
+        "ref": "T153"
       }
     },
-    "T151": {
+    "T153": {
       "object": {
         "week": {
           "optional": false,
@@ -9718,7 +9875,7 @@
         "crimeBeat": {
           "optional": false,
           "shape": {
-            "ref": "T152"
+            "ref": "T154"
           }
         },
         "obituaries": {
@@ -9735,7 +9892,7 @@
                 "literal": null
               },
               {
-                "ref": "T154"
+                "ref": "T156"
               }
             ]
           }
@@ -9743,17 +9900,17 @@
         "marketDesk": {
           "optional": false,
           "shape": {
-            "ref": "T155"
+            "ref": "T157"
           }
         }
       }
     },
-    "T152": {
+    "T154": {
       "array": {
-        "ref": "T153"
+        "ref": "T155"
       }
     },
-    "T153": {
+    "T155": {
       "object": {
         "category": {
           "optional": false,
@@ -9785,7 +9942,7 @@
         }
       }
     },
-    "T154": {
+    "T156": {
       "object": {
         "bossName": {
           "optional": false,
@@ -9807,7 +9964,7 @@
         }
       }
     },
-    "T155": {
+    "T157": {
       "object": {
         "prohibitionNote": {
           "optional": false,
@@ -9823,13 +9980,13 @@
         }
       }
     },
-    "T156": {
+    "T158": {
       "object": {},
       "values": {
-        "ref": "T157"
+        "ref": "T159"
       }
     },
-    "T157": {
+    "T159": {
       "object": {
         "storefronts": {
           "optional": false,

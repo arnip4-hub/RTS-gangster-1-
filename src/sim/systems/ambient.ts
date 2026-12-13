@@ -1,23 +1,24 @@
-import { BLOCK_SIZE, CELL, DRIVE_MIN_DISTANCE, WALK_SPEED, movementScale } from '../constants';
-import { isBusinessOpen, minutesUntilBusinessOpens } from '../businessHours';
+import { BLOCK_SIZE, CELL, DRIVE_MIN_DISTANCE, DRIVE_SPEED, WALK_SPEED, movementScale } from '../constants';
+import { businessHoursFor, isBusinessOpen, minutesUntilBusinessOpens } from '../businessHours';
 import { FULL_DAY_MINUTES, campaignMinute, hourOfDay } from '../calendar';
 import { isWeekend, policeOnDuty } from '../duty';
 import { addMessage } from '../events';
 import { presentPhoto } from '../presentationEvents';
 import { specialistParticipants, specialistVisitTargets } from '../specialistJobs';
 import { clearDestination, earlySteps, setDestination, stepPerson } from '../movement';
-import { onRoad, parkingSpot, pavementBeside } from '../vehicleNavigation';
+import { onRoad, parkingSpot, pavementBeside, roadHeading } from '../vehicleNavigation';
 import { trafficContext } from '../traffic';
 import { peopleList } from '../entityLists';
 import { peopleSlice } from '../peopleSlices';
 import { hash32 } from '../hash';
-import { alight } from '../transport';
+import { alight, parkedSpots, withinBoardingReach } from '../transport';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { findNearestFireStation } from './buildingEmergency';
 import { Rng } from '../rng';
-import type { Block, Building, Person, PersonRole, WorldState } from '../types';
+import type { Block, Building, Person, PersonRole, Vec2, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist } from '../world';
 import { policeFleetOfficer } from '../policeFleet';
+import { isEliteVipOwner, syncVipFleet, vipCurbParkingSpot } from '../vipFleet';
 
 /**
  * Everyone who is not carrying out an order still has to be somewhere: citizens
@@ -50,6 +51,10 @@ export function tickAmbient(w: WorldState, rng: Rng, minutes: number,
     day: Math.floor(now / FULL_DAY_MINUTES),
     clock: w.minute % FULL_DAY_MINUTES,
   };
+  // Reconcile VIP motorcar ownership once per full minute (never consumes `w.rng`).
+  if (w.vipFleet && (!slice || (!slice.early && slice.index === 0))) {
+    syncVipFleet(w, (world, person) => homeFor(world, person));
+  }
   // One slice of the city at a time (sim.ts), or everyone; both in id order.
   const people = slice ? peopleSlice(w, slice.index, slice.count) : peopleList(w);
   for (const p of people) {
@@ -505,17 +510,18 @@ export function homeFor(w: WorldState, p: Person, forceLocalCheck = false): Buil
     index = buildResidentialIndex(w);
   }
 
+  const usesUpscaleCommuteHome = isOfficialRole(p.role) || isEliteVipOwner(w, p);
   if (saved && residential(saved)) {
     const savedDist = dist(w.lots[saved.lotId].center, anchor);
-    if (p.role === 'owner') {
-      const hasMuchCloser = savedDist > 6 * CELL && hasGridHomeWithin(index.homesGrid, w, anchor, 4 * CELL);
-      if (!hasMuchCloser) return saved;
-    } else if (isOfficialRole(p.role)) {
-      const validOfficialHome =
+    if (usesUpscaleCommuteHome) {
+      const validUpscaleHome =
         index.upscaleIds.has(saved.id) &&
         savedDist <= 13 * CELL &&
         (savedDist >= 2 * CELL || !hasGridHomeWithin(index.upscaleGrid, w, anchor, 12 * CELL, 2.5 * CELL));
-      if (validOfficialHome) return saved;
+      if (validUpscaleHome) return saved;
+    } else if (p.role === 'owner') {
+      const hasMuchCloser = savedDist > 6 * CELL && hasGridHomeWithin(index.homesGrid, w, anchor, 4 * CELL);
+      if (!hasMuchCloser) return saved;
     } else {
       // Their anchor is where they stand, so only re-bind at world creation / explicit checks
       // (never while wandering, or the home would follow them around the city).
@@ -529,11 +535,11 @@ export function homeFor(w: WorldState, p: Person, forceLocalCheck = false): Buil
 
   let pool: Building[];
   let seedSalt = 0;
-  if (p.role === 'owner') {
-    pool = pickLocalPool(index.homes, index.homesGrid, w, anchor, [3 * CELL, 5 * CELL, 6 * CELL, 9 * CELL], 8);
-  } else if (isOfficialRole(p.role)) {
+  if (usesUpscaleCommuteHome) {
     seedSalt = 0x55505343;
     pool = pickLocalPool(index.upscaleHomes, index.upscaleGrid, w, anchor, [8 * CELL, 12 * CELL, 15 * CELL], 10, 2.5 * CELL);
+  } else if (p.role === 'owner') {
+    pool = pickLocalPool(index.homes, index.homesGrid, w, anchor, [3 * CELL, 5 * CELL, 6 * CELL, 9 * CELL], 8);
   } else {
     pool = pickLocalPool(index.homes, index.homesGrid, w, anchor, [4 * CELL, 6 * CELL, 8 * CELL], 12);
   }
@@ -927,10 +933,15 @@ function goToPoliceStation(w: WorldState, p: Person, station: Building, minutes:
 
 function goHome(w: WorldState, p: Person, home: Building, minutes: number, traffic: ReturnType<typeof trafficContext>): boolean {
   if (p.buildingId === home.id) return true;
+  if (w.vipFleet?.[`vip:${p.id}`]) {
+    commuteWithVipCar(w, p, home, minutes, traffic, 'home');
+    return true;
+  }
   if (isOfficialRole(p.role)) {
     commuteToOfficialBuilding(w, p, home, minutes, traffic, false);
     return true;
   }
+  if (p.buildingId != null) leaveBuilding(w, p);
   const target = buildingDoor(w, home);
   if (p.inVehicle) {
     alight(w, p);
@@ -1160,6 +1171,178 @@ function ownerWorkplace(w: WorldState, p: Person, now: number): Building | undef
   return map.get(p.id);
 }
 
+const VIP_SHORT_WALK_METRES = 160;
+
+/**
+ * Physical walk -> board -> drive -> park -> walk-in commute loop for persistent
+ * `w.vipFleet` personal motorcars (`mayor`, `policeChief`, `fbiHead`, `judge`, `da`,
+ * and capped elite bank / grand-hotel proprietors).
+ */
+function commuteWithVipCar(
+  w: WorldState,
+  p: Person,
+  targetBuilding: Building,
+  minutes: number,
+  traffic: ReturnType<typeof trafficContext>,
+  destinationKind: 'work' | 'home' | 'venue',
+): void {
+  const car = w.vipFleet?.[`vip:${p.id}`];
+  if (!car) return;
+
+  const parkedStateFor = (): 'parkedWork' | 'parkedHome' | 'parkedVenue' =>
+    destinationKind === 'work' ? 'parkedWork' : destinationKind === 'home' ? 'parkedHome' : 'parkedVenue';
+
+  const resolveDestSlot = (): { pos: Vec2; facing: number } => {
+    if (destinationKind === 'work' && targetBuilding.id === car.workBuildingId) {
+      return { pos: { ...car.workSlotPos }, facing: car.workSlotFacing };
+    }
+    if (destinationKind === 'home' && targetBuilding.id === car.homeBuildingId) {
+      return { pos: { ...car.homeSlotPos }, facing: car.homeSlotFacing };
+    }
+    const spot = vipCurbParkingSpot(w, targetBuilding, parkedSpots(w, car.key), 6.0);
+    return { pos: spot, facing: roadHeading(w, spot) };
+  };
+
+  const enterTarget = () => {
+    p.inVehicle = false;
+    if (destinationKind === 'venue') {
+      const door = buildingDoor(w, targetBuilding);
+      if (dist(p.pos, door) >= 4.8) p.pos = { ...door };
+      enterNightVenue(w, p, targetBuilding);
+    } else if (destinationKind === 'home') {
+      enterHome(w, p, targetBuilding);
+    } else {
+      enterBuilding(w, p, targetBuilding);
+    }
+  };
+
+  if (p.buildingId === targetBuilding.id) {
+    p.inVehicle = false;
+    if (car.state === 'driving' || car.state === 'boarding') {
+      const settled = car.targetSlotPos
+        ? { pos: car.targetSlotPos, facing: car.targetSlotFacing ?? roadHeading(w, car.targetSlotPos) }
+        : resolveDestSlot();
+      car.pos = { ...settled.pos };
+      car.facing = settled.facing;
+      car.state = parkedStateFor();
+      car.targetBuildingId = null;
+      car.targetSlotPos = null;
+      delete car.targetSlotFacing;
+    }
+    return;
+  }
+
+  // Phase B — Driving on the road network (`p.inVehicle === true`).
+  if (p.inVehicle) {
+    if (!onRoad(w, p.pos)) {
+      p.inVehicle = false;
+      p.pos = pavementBeside(w, car.pos);
+      clearDestination(p);
+    } else {
+      if (car.targetBuildingId !== targetBuilding.id || !car.targetSlotPos) {
+        const slot = resolveDestSlot();
+        car.targetBuildingId = targetBuilding.id;
+        car.targetSlotPos = { ...slot.pos };
+        car.targetSlotFacing = slot.facing;
+        clearDestination(p);
+        setDestination(w, p, slot.pos);
+      } else if (!p.dest && dist(p.pos, car.targetSlotPos) > 6.0) {
+        setDestination(w, p, car.targetSlotPos);
+      }
+      const destSlot = car.targetSlotPos!;
+      const steppedRoad = p.dest ? stepPerson(p, minutes, traffic) : true;
+      const arrivedRoad = steppedRoad || dist(p.pos, destSlot) <= 4.5;
+      car.pos = { ...p.pos };
+      car.facing = roadHeading(w, car.pos);
+      car.state = 'driving';
+      if (arrivedRoad) {
+        car.pos = { ...destSlot };
+        car.facing = car.targetSlotFacing ?? roadHeading(w, destSlot);
+        car.state = parkedStateFor();
+        car.targetBuildingId = null;
+        car.targetSlotPos = null;
+        delete car.targetSlotFacing;
+        p.inVehicle = false;
+        p.pos = pavementBeside(w, car.pos);
+        clearDestination(p);
+        setDestination(w, p, buildingDoor(w, targetBuilding));
+      }
+      return;
+    }
+  }
+
+  let exitedOriginThisTick = false;
+  if (p.buildingId != null) {
+    leaveBuilding(w, p);
+    exitedOriginThisTick = true;
+  }
+  if (p.tramTrip) {
+    delete p.tramTrip;
+    clearDestination(p);
+  }
+
+  const targetDoor = buildingDoor(w, targetBuilding);
+  const carAlreadyAtDestination =
+    (destinationKind === 'work' && targetBuilding.id === car.workBuildingId && dist(car.pos, car.workSlotPos) <= 3.0) ||
+    (destinationKind === 'home' && targetBuilding.id === car.homeBuildingId && dist(car.pos, car.homeSlotPos) <= 3.0) ||
+    (destinationKind === 'venue' && car.state === 'parkedVenue' && dist(car.pos, targetDoor) <= 85);
+  const shortNeighborhoodWalk =
+    dist(p.pos, targetDoor) <= VIP_SHORT_WALK_METRES &&
+    dist(car.pos, p.pos) <= 55 &&
+    car.state !== 'boarding';
+
+  // Phase C (or close-by <= 160m lunch/errand walk while car remains parked): walk on foot into `targetDoor`.
+  if (carAlreadyAtDestination || shortNeighborhoodWalk) {
+    if (car.state === 'boarding') {
+      car.state =
+        dist(car.pos, car.workSlotPos) <= 3.0
+          ? 'parkedWork'
+          : dist(car.pos, car.homeSlotPos) <= 3.0
+            ? 'parkedHome'
+            : 'parkedVenue';
+    }
+    if (!exitedOriginThisTick && dist(p.pos, targetDoor) <= 3.2) {
+      enterTarget();
+      return;
+    }
+    if (!p.dest || dist(p.dest, targetDoor) > 1.5) {
+      clearDestination(p);
+      setDestination(w, p, targetDoor);
+    }
+    const reached = stepPerson(p, minutes, traffic) || (!exitedOriginThisTick && dist(p.pos, targetDoor) <= 3.2);
+    if (reached) {
+      enterTarget();
+    }
+    return;
+  }
+
+  // Phase A — Walk across the sidewalk from the origin doorway to `car.pos`, then board & drive.
+  car.state = 'boarding';
+  const carKerb = pavementBeside(w, car.pos);
+  const withinReach = dist(p.pos, carKerb) <= 3.5 || withinBoardingReach(w, p.pos, car.pos);
+
+  if (exitedOriginThisTick || !withinReach) {
+    if (!p.dest || dist(p.dest, carKerb) > 1.5) {
+      clearDestination(p);
+      setDestination(w, p, carKerb);
+    }
+    stepPerson(p, minutes, traffic);
+    if (exitedOriginThisTick || (dist(p.pos, carKerb) > 3.5 && !withinBoardingReach(w, p.pos, car.pos))) {
+      return;
+    }
+  }
+
+  const slot = resolveDestSlot();
+  p.inVehicle = true;
+  p.pos = { ...car.pos };
+  car.state = 'driving';
+  car.targetBuildingId = targetBuilding.id;
+  car.targetSlotPos = { ...slot.pos };
+  car.targetSlotFacing = slot.facing;
+  clearDestination(p);
+  setDestination(w, p, slot.pos);
+}
+
 function commuteToOfficialBuilding(
   w: WorldState,
   p: Person,
@@ -1168,6 +1351,15 @@ function commuteToOfficialBuilding(
   traffic: ReturnType<typeof trafficContext>,
   asNightVenue = false,
 ): void {
+  if (w.vipFleet?.[`vip:${p.id}`]) {
+    const kind: 'work' | 'home' | 'venue' = asNightVenue
+      ? 'venue'
+      : building.id === p.homeBuildingId
+        ? 'home'
+        : 'work';
+    commuteWithVipCar(w, p, building, minutes, traffic, kind);
+    return;
+  }
   if (p.buildingId === building.id) return;
   if (p.buildingId != null) {
     const previous = w.buildings[p.buildingId];
@@ -1272,11 +1464,6 @@ function officialRoutine(
   if (clock >= 22 * 60 + 30 || clock < 7 * 60 + 30) {
     delete p.leisureVisit;
     if (home) {
-      if (p.buildingId != null && p.buildingId !== home.id) {
-        const prev = w.buildings[p.buildingId];
-        if (prev) p.pos = buildingDoor(w, prev);
-        p.buildingId = null;
-      }
       goHome(w, p, home, minutes, traffic);
     }
     return;
@@ -1334,30 +1521,82 @@ function officialRoutine(
     return;
   }
   if (home) {
-    if (p.buildingId != null && p.buildingId !== home.id) {
-      const prev = w.buildings[p.buildingId];
-      if (prev) p.pos = buildingDoor(w, prev);
-      p.buildingId = null;
-    }
     goHome(w, p, home, minutes, traffic);
   }
+}
+
+function vipOwnerOffHoursRoutine(
+  w: WorldState,
+  p: Person,
+  minutes: number,
+  traffic: ReturnType<typeof trafficContext>,
+  t: AmbientTime,
+): void {
+  const home = homeFor(w, p);
+  if (!home) return;
+  const clock = t.clock;
+  const day = t.day;
+
+  if (clock >= 22 * 60 + 30 || clock < 7 * 60 + 30) {
+    delete p.leisureVisit;
+    commuteWithVipCar(w, p, home, minutes, traffic, 'home');
+    return;
+  }
+
+  if (p.leisureVisit?.day !== day) delete p.leisureVisit;
+  if (!p.leisureVisit && clock >= 18 * 60) {
+    const chance = t.weekend ? 58 : 42;
+    const chosen = hash32(p.id * 2246822519 + day * 3266489917) % 100;
+    if (chosen < chance) {
+      const start = 18 * 60 + 30 + (hash32(p.id * 668265263 + day) % 60);
+      const end = Math.min(22 * 60 + 20, start + 120 + (hash32(p.id + day * 374761393) % 75));
+      if (clock >= start && clock < end) {
+        const venue = nightVenue(w, p, day);
+        if (venue) p.leisureVisit = { day, venueId: venue.id, startMinute: start, endMinute: end };
+      }
+    }
+  }
+  const visit = p.leisureVisit;
+  const venue = visit ? w.buildings[visit.venueId] : undefined;
+  if (visit && venue?.state === 'trading' && clock >= visit.startMinute && clock < visit.endMinute && isBusinessOpen(w, venue, t.now)) {
+    commuteWithVipCar(w, p, venue, minutes, traffic, 'venue');
+    return;
+  }
+  commuteWithVipCar(w, p, home, minutes, traffic, 'home');
 }
 
 /** Shopkeepers work weekdays from 8 to 6, then use the city's existing home
  * and leisure schedule. The workplace search is cached and rechecked on sale. */
 function ownerRoutine(w: WorldState, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>, t: AmbientTime): void {
   const work = ownerWorkplace(w, p, t.now);
+  const vipCar = w.vipFleet?.[`vip:${p.id}`];
   if (work?.state === 'trading') {
-    // On site while the doors are open; leave home early enough to unlock ~15 minutes before opening.
-    const untilOpen = minutesUntilBusinessOpens(w, work, w.minute);
     const home = homeFor(w, p);
-    const walkMinutes = home && home.id !== work.id
-      ? dist(w.lots[home.lotId].center, w.lots[work.lotId].center) / Math.max(0.5, WALK_SPEED * movementScale())
+    const travelSpeed = vipCar
+      ? Math.max(1, DRIVE_SPEED * movementScale() * 0.75)
+      : Math.max(0.5, WALK_SPEED * movementScale());
+    const travelMinutes = home && home.id !== work.id
+      ? dist(w.lots[home.lotId].center, w.lots[work.lotId].center) / travelSpeed + (vipCar ? 4 : 0)
       : 0;
-    if (untilOpen <= 15 + Math.ceil(walkMinutes)) {
-      commuteToWork(w, p, work, minutes, traffic);
-      return;
+    // 24-hour hotels keep a night desk clerk overnight while the magnate proprietor works 08:00 – 19:00.
+    if (vipCar && businessHoursFor(work).kind === 'twentyFourHour') {
+      const openClock = Math.max(0, 8 * 60 - 15 - Math.ceil(travelMinutes));
+      if (!t.weekend && t.clock >= openClock && t.clock < 19 * 60) {
+        commuteWithVipCar(w, p, work, minutes, traffic, 'work');
+        return;
+      }
+    } else {
+      const untilOpen = minutesUntilBusinessOpens(w, work, w.minute);
+      if (untilOpen <= 15 + Math.ceil(travelMinutes)) {
+        if (vipCar) commuteWithVipCar(w, p, work, minutes, traffic, 'work');
+        else commuteToWork(w, p, work, minutes, traffic);
+        return;
+      }
     }
+  }
+  if (vipCar) {
+    vipOwnerOffHoursRoutine(w, p, minutes, traffic, t);
+    return;
   }
   homeAtNight(w, p, true, minutes, traffic, t);
 }

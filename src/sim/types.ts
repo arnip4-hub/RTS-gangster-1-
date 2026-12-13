@@ -1187,6 +1187,25 @@ export interface PoliceSquadCar {
   taskTarget?: Vec2;
 }
 
+export interface VipMotorcar {
+  key: string;
+  ownerId: ID;
+  kind: 'coupe' | 'speedster';
+  paintHex: number;
+  workBuildingId: ID;
+  homeBuildingId: ID;
+  workSlotPos: Vec2;
+  workSlotFacing: number;
+  homeSlotPos: Vec2;
+  homeSlotFacing: number;
+  pos: Vec2;
+  facing: number;
+  state: 'parkedWork' | 'parkedHome' | 'parkedVenue' | 'boarding' | 'driving';
+  targetBuildingId?: ID | null;
+  targetSlotPos?: Vec2 | null;
+  targetSlotFacing?: number;
+}
+
 export interface PoliceCustody {
   crimeId: ID;
   officerId: ID;
@@ -1467,6 +1486,8 @@ export interface WorldState {
   vehicleFleet?: Record<string, FleetVehicle>;
   /** Persistent municipal police cars, separate from gang-owned vehicles. */
   policeFleet?: Record<string, PoliceSquadCar>;
+  /** Persistent personal motorcars for civic officials and elite bank/hotel proprietors. */
+  vipFleet?: Record<string, VipMotorcar>;
   /** Automatic business haulage; employees, not the boss's allocated hood cars. */
   goodsDeliveries?: Record<ID, GoodsDelivery>;
   /** Actual gross and handed-over money for audits; never inferred from loyalty later. */

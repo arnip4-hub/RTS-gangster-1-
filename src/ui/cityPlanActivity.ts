@@ -29,6 +29,12 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
   }
+  for (const car of Object.values(w.vipFleet ?? {})) {
+    const driver = w.people[car.ownerId];
+    if (car.state === 'driving' && driver != null && driver.status === 'active' && driver.inVehicle) {
+      markers.push({ kind: 'car', pos: previewStreetPosition(driver, w, subMinute, { x: 0, y: 0 }) });
+    }
+  }
 
   const people = peopleList(w);
   const onStreet = (p: typeof people[number]) => p.status === 'active' && streetPersonVisible(p, null) &&

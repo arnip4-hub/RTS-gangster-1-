@@ -176,6 +176,24 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       v.cargo.purpose==='return'&&v.cargo.orderId!=null||
       v.cargo.purpose!=='return'&&(v.cargo.orderId==null||w.orders[v.cargo.orderId]?.type!==v.cargo.purpose||w.orders[v.cargo.orderId]?.gangId!==v.gangId)))throw Error('Save has invalid vehicle cargo.');
   }
+  for (const [key, car] of Object.entries(w.vipFleet ?? {})) {
+    const owner = w.people[car.ownerId];
+    if (
+      key !== car.key ||
+      key !== `vip:${car.ownerId}` ||
+      !owner ||
+      !w.buildings[car.workBuildingId] ||
+      !w.buildings[car.homeBuildingId] ||
+      (car.targetBuildingId != null && !w.buildings[car.targetBuildingId]) ||
+      !Number.isFinite(car.paintHex) ||
+      !onRoad(w, car.pos) ||
+      !onRoad(w, car.workSlotPos) ||
+      !onRoad(w, car.homeSlotPos) ||
+      (car.targetSlotPos != null && !onRoad(w, car.targetSlotPos))
+    ) {
+      throw Error('Save has an invalid VIP motorcar.');
+    }
+  }
   for(const p of Object.values(w.people))if(p.vehicleKey&&!w.vehicleFleet?.[p.vehicleKey]?.occupantIds.includes(p.id))throw Error('Save has a missing vehicle reservation.');
   for (const [i, b] of w.blocks.entries()) if (b.id !== i || b.lotIds.some(id => !w.lots[id])) throw Error('Save has damaged city blocks.');
   if (!w.cityLayout && w.blocks.some(b => b.layout)) throw Error('Save is missing its city layout.');

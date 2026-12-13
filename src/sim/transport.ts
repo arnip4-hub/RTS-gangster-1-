@@ -64,7 +64,7 @@ export function transportSpeed(p: Person, w?: WorldState): number {
     return DRIVE_SPEED * municipalMult * (0.85 + p.skills.driving * 0.1) * pace;
   }
   const v = vehicleOf(w,p), driver = v?.driverId == null ? p : w?.people[v.driverId] ?? p;
-  const kind = v?.kind ?? (p.role === 'accountant' || p.role === 'lawyer' ?
+  const kind = v?.kind ?? w?.vipFleet?.[`vip:${p.id}`]?.kind ?? (p.role === 'accountant' || p.role === 'lawyer' ?
     w?.gangs[p.gangId!]?.staffVehicles?.[p.role] : null);
   return DRIVE_SPEED * (kind ? VEHICLES[kind].speed : p.role === 'police' ? 1.6 : 1) * (.75 + driver.skills.driving * .1) * pace;
 }
@@ -137,6 +137,11 @@ export function parkedSpots(w: WorldState, exceptKey: string): Vec2[] {
   for (const car of Object.values(w.policeFleet ?? {})) {
     if (car.key === exceptKey) continue;
     out.push(car.pos);
+  }
+  for (const car of Object.values(w.vipFleet ?? {})) {
+    if (car.key === exceptKey) continue;
+    out.push(car.pos);
+    if (car.targetSlotPos && dist(car.targetSlotPos, car.pos) > 0.5) out.push(car.targetSlotPos);
   }
   for (const d of Object.values(w.goodsDeliveries ?? {})) out.push(d.path.at(-1) ?? d.pos);
   return out;
@@ -708,7 +713,7 @@ export function canPersonBoardVehicle(
   p: Person,
   vehicleKey: string | null | undefined,
 ): boolean {
-  if (!vehicleKey) return false;
+  if (!vehicleKey || vehicleKey.startsWith('vip:') || vehicleKey.startsWith('police:')) return false;
   const v = w.vehicleFleet?.[vehicleKey];
   if (!v || p.gangId == null || v.gangId !== p.gangId || p.status !== 'active') return false;
   const isSpecialist = p.role === 'accountant' || p.role === 'lawyer';

@@ -443,8 +443,12 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       activePullKey =
         p.emergencyResponse?.vehicleKind === 'fireEngine'
           ? `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`
-          : p.vehicleKey ?? `p${p.id}`;
-      host.pullIn(activePullKey, rawPos, !activeDriver.dest, activeDriver === p);
+          : w.vipFleet?.[`vip:${p.id}`]
+            ? `vip:${p.id}`
+            : p.vehicleKey ?? `p${p.id}`;
+      if (!w.vipFleet?.[`vip:${p.id}`]) {
+        host.pullIn(activePullKey, rawPos, !activeDriver.dest, activeDriver === p);
+      }
     }
     const driving = p.inVehicle && !shuttle;
     const driverPreview =
@@ -464,7 +468,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
 
     const flowed = !driving ? flowPositions?.get(p.id) : undefined;
     const pos = flowed ? { x: flowed.x, y: flowed.z } : vRawPos;
-    const vehicle = vehicleForPerson(w, p);
+    const vehicle = w.vipFleet?.[`vip:${p.id}`]?.kind ?? vehicleForPerson(w, p);
     const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
     const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
     const running = walking && !shuttle && (!!burn?.fleeing || isRunningFootMotion(w, p));
@@ -710,6 +714,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         }
       }
     } else if (driving && !p.emergencyResponse?.squadCarKey && !p.policeTask?.squadCarKey &&
+      !w.vipFleet?.[`vip:${p.id}`] &&
       (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
       const carKey = p.vehicleKey ?? `p${p.id}`;
       const pulled = host.pulledIn.get(carKey) ?? 0;
@@ -822,6 +827,52 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         moving: false,
         carKey: car.key,
         emergency: car.state === 'responding' || car.state === 'parkedScene' || car.state === 'boardingScene',
+        pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
+      });
+    }
+  }
+  for (const car of Object.values(w.vipFleet ?? {})) {
+    const owner = w.people[car.ownerId];
+    const moving = car.state === 'driving' && owner != null && owner.status === 'active' && owner.inVehicle;
+    if (moving) {
+      const preview = previewActorMotion(owner, host.subMinute, host.actorPreview, w);
+      const rawPos = { ...previewStreetPosition(owner, w, host.subMinute, host.taggedPreview) };
+      host.pullIn(car.key, rawPos, !owner.dest, true);
+      const pulled = host.pulledIn.get(car.key) ?? 0;
+      const facing = resolveDrivingFacing(w, owner, rawPos, preview, host.lastVehicleYaw?.get(car.key));
+      host.drivers.push({
+        x: rawPos.x,
+        z: rawPos.y,
+        facing,
+        hex: car.paintHex,
+        kind: car.kind,
+        role: owner.role,
+        moving: pulled === 0 && (preview.moving || (!!owner.dest && !owner.halted)),
+        carKey: car.key,
+        pullingIn: pulled > 0.05 && pulled < 0.95,
+      });
+    } else {
+      const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });
+      host.pullIn(car.key, at, true);
+      const parkedPull = host.pulledIn.get(car.key) ?? 0;
+      const lastYaw = host.lastVehicleYaw?.get(car.key);
+      const facing =
+        car.state === 'parkedWork'
+          ? car.workSlotFacing
+          : car.state === 'parkedHome'
+            ? car.homeSlotFacing
+            : lastYaw != null
+              ? snapCardinalFacing(lastYaw + Math.PI / 2)
+              : car.facing;
+      host.drivers.push({
+        x: at.x,
+        z: at.y,
+        facing,
+        hex: car.paintHex,
+        kind: car.kind,
+        role: owner?.role,
+        moving: false,
+        carKey: car.key,
         pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
       });
     }
