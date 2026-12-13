@@ -9,7 +9,7 @@ import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
-  useGame.getState().startGame({ ...defaultGameOptions(), seed: 404, citySize: 10 });
+  useGame.getState().startGame({ ...defaultGameOptions(), cityLayout: 'classic', seed: 404, citySize: 10 });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -131,7 +131,7 @@ describe('save boundaries and feedback', () => {
 
   it('does not let an old snapshot completion alter a replacement world', async () => {
     const pending = useGame.getState().autosave(true);
-    useGame.getState().startGame({ ...defaultGameOptions(), seed: 505, citySize: 10 });
+    useGame.getState().startGame({ ...defaultGameOptions(), cityLayout: 'classic', seed: 505, citySize: 10 });
     const replacement = useGame.getState().sim;
     await pending;
     expect(useGame.getState().sim).toBe(replacement);

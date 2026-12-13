@@ -11,7 +11,7 @@ export default defineConfig({
     include: ['tests/**/*.test.{ts,mjs}'],
     // Simulation suites are CPU-bound. Running every file at once starves both
     // individual tests and the browser on ordinary desktop machines.
-    maxWorkers: 2,
+    maxWorkers: process.env.CI ? 2 : 4,
     // Match the audited default under concurrent simulation/browser load.
     testTimeout: 180_000,
   },
