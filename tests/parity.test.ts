@@ -1,5 +1,5 @@
 import { buildingDoor } from '../src/sim/world';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions, describeMode } from '../src/app/newGame';
 import { SCENARIOS, applyScenario } from '../src/app/scenarios';
@@ -15,7 +15,8 @@ import {
   whereaboutsUnknown,
 } from '../src/sim/api';
 import { isValidAreaTarget } from '../src/sim/execution';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import type { Building } from '../src/sim/types';
 import { allBuildings, territoryBlocks } from '../src/sim/world';
 
@@ -122,7 +123,7 @@ describe('rules from the manual', () => {
     expect(res.ok).toBe(true);
     expect(gang.employedPoliceIds).toHaveLength(0);
     sim.launchWeek();
-    for (let i = 0; i < MINUTES_PER_WEEK && gang.employedPoliceIds.length < 8; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < FULL_WEEK_MINUTES && gang.employedPoliceIds.length < 8; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(gang.employedPoliceIds.length).toBeGreaterThan(0);
     expect(gang.employedPoliceIds.length).toBe(8);
     expect(assignStaffVehicle(w, gang.id, 'lawyer', null).ok).toBe(true);
@@ -153,6 +154,7 @@ describe('rules from the manual', () => {
       expect(done[0]).toBe(false);
       // And a week of doing nothing does not tick the lot off by itself.
       sim.launchWeek();
+      sim.world.minute = FULL_WEEK_MINUTES - 1;
       sim.finishWeek();
       const after = lesson.steps.map((s) => s.done(w, g));
       expect(after.every(Boolean)).toBe(false);

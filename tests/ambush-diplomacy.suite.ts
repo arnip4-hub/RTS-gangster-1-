@@ -1,11 +1,12 @@
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueOrder, setWaiting } from '../src/sim/api';
 import { cityBlockAt } from '../src/sim/cityLayout';
 import { tickOrders } from '../src/sim/execution';
 import { originalFireOdds } from '../src/sim/fireRoll';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { tickCombat, type TerritoryIndex } from '../src/sim/systems/combat';
 import type { DiplomacyLevel } from '../src/sim/types';
 import { buildingDoor, dist } from '../src/sim/world';
@@ -150,24 +151,23 @@ describe('diplomacy governs ordinary encounters; Ambush is a deliberate attack i
     const order = s.w.orders[s.team.orderIds.at(-1)!];
     s.target.pos = { x: 480, y: 480 }; s.target.halted = true;
     s.sim.launchWeek();
-    for (let i = 0; i < MINUTES_PER_WEEK && order.state !== 'executing'; i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < FULL_WEEK_MINUTES && order.state !== 'executing'; i++) s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(order.state).toBe('executing');
     s.actor.pos = buildingDoor(s.w, site); s.actor.dest = null; s.actor.path = [];
-    const door = s.actor.pos, centre = s.block.center, length = dist(door, centre);
-    s.target.pos = { x: door.x + (centre.x - door.x) * 5 / length, y: door.y + (centre.y - door.y) * 5 / length };
+    s.target.pos = { x: s.actor.pos.x + 0.5, y: s.actor.pos.y };
     s.target.hp = 400;
     // The opening minute engages without a lucky outright kill, so there is a
     // fight to save in the middle of; the rest of it runs on real rolls.
     const opening = vi.spyOn(s.sim.rng, 'chance').mockReturnValue(false);
-    s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     opening.mockRestore();
     expect(order.ambushTargetId).toBe(s.target.id);
     const sim = Sim.fromSave(structuredClone(s.w)), savedOrder = sim.world.orders[order.id];
-    for (let i = 0; i < MINUTES_PER_WEEK && savedOrder.state === 'executing'; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < FULL_WEEK_MINUTES && savedOrder.state === 'executing'; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(savedOrder.state, savedOrder.failReason ?? savedOrder.results.join(' ')).toBe('done');
     expect(sim.world.people[s.target.id].status).toBe('dead');
     const actor = sim.world.people[s.actor.id], destination = actor.dest!;
-    for (let i = 0; i < MINUTES_PER_WEEK && actor.dest; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < FULL_WEEK_MINUTES && actor.dest; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(dist(actor.pos, destination)).toBeLessThan(1);
   });
 });

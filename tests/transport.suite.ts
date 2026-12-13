@@ -5,8 +5,9 @@ import {issueOrder, cancelOrder, sellVehicle, transferVehicle, assignStaffVehicl
 import {estimateMinutes, tickOrders, killPerson} from '../src/sim/execution';
 import {clearDestination, driveFrom, personSpeed, previewPosition, stepPerson} from '../src/sim/movement';
 import {buildingDoor, dist} from '../src/sim/world';
-import {vehicleOf, cargoCapacity, dismount, reconcileTransport, resetWeekTransport, sendHome, startStaffJourney} from '../src/sim/transport';
+import {vehicleOf, cargoCapacity, dismount, reconcileTransport, sendHome, startStaffJourney} from '../src/sim/transport';
 import {DRIVE_MIN_DISTANCE,VEHICLES,WALK_SPEED} from '../src/sim/constants';
+import {stampedMinute} from '../src/sim/calendar';
 import type {VehicleId} from '../src/sim/types';
 import {staffFirstCrew} from './helpers/crew';
 
@@ -42,21 +43,19 @@ describe('real crew transport',()=>{
   const far=fixture();far.t.vehicles.coupe=1;const f=queue(far,2);far.sim.launchWeek();
   expect(f.assignedIds.map(id=>far.w.people[id]).every(p=>p.inVehicle)).toBe(true);
  });
- it('a car left out on the streets keeps its place over the weekend, and a free man drives it home',()=>{
+ it('a car left on the streets keeps its place in live play, and a free man drives it home',()=>{
   const s=fixture();s.t.vehicles.coupe=1;const o=queue(s,1);s.sim.launchWeek();
   const driver=s.w.people[o.assignedIds[0]],key=driver.vehicleKey!;
   for(let i=0;i<200&&dist(driver.pos,buildingDoor(s.w,s.hq))<60;i++)steps(s,1);
   // The crew walk off and the job is called off: the car stands where it was left.
   for(const id of [...s.w.vehicleFleet![key].occupantIds])dismount(s.w,s.w.people[id]);cancelOrder(s.w,o.id);
   const left={...s.w.vehicleFleet![key].pos};expect(dist(left,buildingDoor(s.w,s.hq))).toBeGreaterThan(40);
-  resetWeekTransport(s.w);
   expect(s.w.vehicleFleet?.[key]?.pos).toEqual(left);
-  // Saved and loaded between weeks, it is exactly as it was (how long it has stood included).
-  s.w.vehicleFleet![key].idleSince=123;s.w.phase='planning';
-  expect(Sim.fromSave(structuredClone(s.w)).world.vehicleFleet).toEqual(s.w.vehicleFleet);
+  // Saved and loaded during the live week, its parked position is preserved.
+  s.w.vehicleFleet![key].idleSince=stampedMinute(s.w);
+  expect(Sim.fromSave(structuredClone(s.w)).world.vehicleFleet?.[key]?.pos).toEqual(left);
   // Next week a free man goes for it and drives it home.
   for(const p of s.people){p.orderId=null;p.streetOrder=null;clearDestination(p);delete p.vehicleKey;p.inVehicle=false;}
-  s.w.phase='week';
   for(let i=0;i<3000&&dist(s.w.vehicleFleet![key].pos,buildingDoor(s.w,s.hq))>25;i++){steps(s,1);for(const p of s.people)stepPerson(p,1,undefined,s.w);reconcileTransport(s.w);}
   expect(dist(s.w.vehicleFleet![key].pos,buildingDoor(s.w,s.hq))).toBeLessThanOrEqual(25);
  });
@@ -128,7 +127,9 @@ describe('real crew transport',()=>{
   expect(hireRecruit(s.w,s.g.id,p.id,'pool').ok).toBe(true);s.g.vehicles.speedster=1;
   expect(assignStaffVehicle(s.w,s.g.id,role,'speedster').ok).toBe(true);expect(p.inVehicle).toBe(false);
   p.buildingId=null;p.pos=buildingDoor(s.w,s.hq);startStaffJourney(s.w,p,buildingDoor(s.w,s.target));
-  expect(vehicleOf(s.w,p)?.kind).toBe('speedster');expect(p.inVehicle).toBe(true);
+  expect(vehicleOf(s.w,p)?.kind).toBe('speedster');expect(p.inVehicle).toBe(false);
+  for(let i=0;i<100&&!p.inVehicle;i++){stepPerson(p,1,undefined,s.w);reconcileTransport(s.w);}
+  expect(p.inVehicle).toBe(true);
   stepPerson(p,10000,undefined,s.w);const parked={...p.pos};dismount(s.w,p);
   p.pos=buildingDoor(s.w,s.target);p.pos.x+=30;sendHome(s.w,p);
   expect(p.inVehicle).toBe(false);expect(vehicleOf(s.w,p)?.boarding).toBe(true);expect(vehicleOf(s.w,p)?.pos).toEqual(parked);

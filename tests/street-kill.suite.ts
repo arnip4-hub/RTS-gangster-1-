@@ -2,7 +2,8 @@ import { restingStatus } from '../src/sim/transport';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueStreetOrder } from '../src/sim/api';
-import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { WALK_SPEED } from '../src/sim/constants';
 
 /** These limits were sized for a 10 m-a-minute walk; scale them with the walk. */
@@ -16,6 +17,7 @@ import { restoreLegacyTransport } from '../src/sim/transport';
 import type { WorldState } from '../src/sim/types';
 import { act, useGame } from '../src/app/store';
 import { handleMapHit } from '../src/ui/mapClick';
+import { UNARMED } from '../src/sim/weapons';
 
 let initial: string;
 beforeAll(() => { initial = JSON.stringify(new Sim({ ...defaultGameOptions(), seed:404, citySize:10 }).world); });
@@ -52,7 +54,7 @@ describe('responsive live attacks', () => {
   it('reaches a stationary target across a junction instead of restarting the route each minute', () => {
     const s=scene(false); order(s);
     for(let i=0;i<24*SLOW && dist(s.actor.pos,s.target.pos)>2;i++)tick(s);
-    expect(dist(s.actor.pos,s.target.pos)).toBeLessThanOrEqual(2);
+    expect(dist(s.actor.pos,s.target.pos)).toBeLessThanOrEqual(UNARMED.range);
   });
 
   it.each(['kill','assault'] as const)('gets out of the car to finish a close-range %s', type => {
@@ -61,16 +63,17 @@ describe('responsive live attacks', () => {
       tick(s);
       if(s.actor.inVehicle)expect(onRoad(s.w,s.actor.pos)).toBe(true);
     }
-    expect(s.actor.inVehicle).toBe(false);
-    expect(presentationEvents(s.w).events.some(e=>e.kind==='attack')).toBe(true);
-    expect(dist(s.actor.pos,s.target.pos)).toBeLessThanOrEqual(2);
+    const attacks=presentationEvents(s.w).events.filter(e=>e.kind==='attack'&&e.actorId===s.actor.id);
+    expect(attacks.length).toBeGreaterThan(0);
+    expect(attacks.some(e=>!onRoad(s.w,e.pos))).toBe(true);
+    expect(attacks.some(e=>dist(e.pos,s.target.pos)<=2)).toBe(true);
   });
 
   it('attempts the first shot within one normal-speed tick, even when accuracy rolls miss', () => {
     const s=scene(); s.target.pos={x:30,y:5.4}; order(s);
     vi.spyOn(s.sim.rng,'chance').mockReturnValue(false);
     tick(s);
-    expect(1/MINUTES_PER_SECOND).toBeLessThan(7);
+    expect(1/RTS_MINUTES_PER_SECOND).toBeLessThan(7);
     expect(presentationEvents(s.w).events.filter(e=>e.kind==='attack')).toHaveLength(1);
     expect(s.target.hp).toBe(100);
     expect(s.w.messages.some(m=>m.category==='combat' && m.sound==='gunshot' && /miss/i.test(m.text))).toBe(true);
@@ -108,10 +111,10 @@ describe('responsive live attacks', () => {
 
   it.each([false,true])('finishes a real seeded Kill and restores mid-pursuit deterministically (driving=%s)', driving => {
     const s=scene(true,driving); s.target.role='hood'; order(s);
-    s.sim.advance(3/MINUTES_PER_SECOND,1);
+    s.sim.advance(3/RTS_MINUTES_PER_SECOND,1);
     const restored=Sim.fromSave(JSON.parse(JSON.stringify(s.w)) as WorldState);
     for(let i=0;i<60*SLOW && s.target.status!=='dead';i++) {
-      s.sim.advance(1/MINUTES_PER_SECOND,1); restored.advance(1/MINUTES_PER_SECOND,1);
+      s.sim.advance(1/RTS_MINUTES_PER_SECOND,1); restored.advance(1/RTS_MINUTES_PER_SECOND,1);
     }
     expect(s.target.status).toBe('dead'); expect(s.actor.streetOrder).toBeNull();
     expect(restored.world.people[s.target.id]).toEqual(s.target);
@@ -131,11 +134,11 @@ describe('responsive live attacks', () => {
 
   it.each([false, true])('finishes a real seeded Assault without killing the target (driving=%s)', driving => {
     const s = scene(true, driving); s.target.role = 'hood'; order(s, 'assault');
-    for (let i = 0; i < 60 * SLOW && s.actor.streetOrder; i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 60 * SLOW && s.actor.streetOrder; i++) s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(s.target.status).toBe('beaten'); expect(s.target.hp).toBeGreaterThan(0);
     // Blows cost stamina, not hit points (0x465C20); the beating ends when he is down or spent.
     expect(s.target.hp).toBe(100); expect(s.actor.streetOrder).toBeNull();
-    expect(s.actor.inVehicle).toBe(false);
+    expect(presentationEvents(s.w).events.some(e=>e.kind === 'attack' && e.actorId === s.actor.id && !onRoad(s.w, e.pos))).toBe(true);
     expect(s.w.crimes.some(c => c.kind === 'streetAssault' && c.victimId === s.target.id)).toBe(true);
     expect(presentationEvents(s.w).events.some(e => e.kind === 'attack')).toBe(true);
   });
@@ -163,12 +166,12 @@ describe('responsive live attacks', () => {
 
   it('rebases an attack command at the visible position without spending movement twice', () => {
     const s=scene(); order(s,'tail');
-    s.sim.advance(.6/MINUTES_PER_SECOND,1);
+    s.sim.advance(.6/RTS_MINUTES_PER_SECOND,1);
     const shown=previewPosition(s.actor,s.sim.subMinute,{x:0,y:0});
     useGame.setState({sim:s.sim});
     act(sim=>issueStreetOrder(sim.world,s.gang.id,[s.actor.id],'kill',s.target.id,null));
     expect(previewPosition(s.actor,s.sim.subMinute,{x:0,y:0})).toEqual(shown);
-    s.sim.advance(.4/MINUTES_PER_SECOND,1);
+    s.sim.advance(.4/RTS_MINUTES_PER_SECOND,1);
     expect(dist(s.actor.pos,shown)).toBeLessThanOrEqual(4.0001);
   });
 });

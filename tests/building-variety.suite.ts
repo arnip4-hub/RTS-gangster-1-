@@ -29,14 +29,17 @@ describe('building variety', () => {
     }
   });
 
-  it('keeps street face flush and wings outside the front mass', () => {
+  it('keeps street faces flush, with the school set back behind its forecourt', () => {
     const w = new Sim({ ...defaultGameOptions(), citySize: 12, seed: 404 }).world;
-    const profiles = Object.values(w.buildings).map(b => profileFor(b, BUILDING_BY_ID[b.typeId]));
-    for (const p of profiles.filter(x => !x.ruin && x.masses.length > 1)) {
-      const m0 = p.masses[0];
-      // Street face (+Z) flush with profile depth
-      expect(m0.dz + m0.d / 2).toBeCloseTo(p.depth / 2, 1);
+    const profiles = Object.values(w.buildings).map(b => ({ building: b, profile: profileFor(b, BUILDING_BY_ID[b.typeId]) }));
+    for (const { building, profile: p } of profiles.filter(x => !x.profile.ruin && x.profile.masses.length > 1 && x.building.typeId !== 'school')) {
+      const streetFace = Math.max(...p.masses.map(m => m.dz + m.d / 2));
+      expect(streetFace, building.typeId).toBeCloseTo(p.depth / 2, 1);
     }
-    expect(FACADE_PALETTES.length).toBe(12);
+    const school = profiles.find(x => x.building.typeId === 'school')?.profile;
+    expect(school).toBeDefined();
+    expect(school!.masses[0].dz + school!.masses[0].d / 2).toBeLessThan(school!.depth / 2);
+    expect(Math.max(...school!.masses.map(m => m.dz + m.d / 2))).toBeGreaterThan(school!.depth * 0.45);
+    expect(FACADE_PALETTES.length).toBe(20);
   });
 });

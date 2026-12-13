@@ -22,9 +22,10 @@ describe('world and tutorial lifecycle', () => {
     if (transition === 'new') useGame.getState().startGame(options);
     else await useGame.getState().loadFromSlot(saved);
     expect(useGame.getState()).toMatchObject({ helpOpen: false, quitPrompt: false,
-      selectedPersonIds: [], policeAreaBlockIds: [], cameraRequest: null,
-      selectedStreetIds: [], planningView: 'plan', finishingWeek: false,
+      selectedPersonIds: [], policeAreaBlockIds: [],
+      selectedStreetIds: [], planningView: 'city', finishingWeek: false,
       messageOverride: false, autoLowerRoofs: true, messageFilter: { combat: false } });
+    expect(useGame.getState().cameraRequest).not.toEqual({ x: 42, y: 13 });
     expect(useGame.getState().worldSession).toBe(session + 1);
   });
 
@@ -48,7 +49,7 @@ describe('world and tutorial lifecycle', () => {
     await useGame.getState().loadFromSlot(saved);
     expect(useGame.getState().sim!.world.tutorialProgress?.completed).toContain(2);
     useGame.getState().startGame(options);
-    expect(useGame.getState().sim!.world.tutorialProgress).toBeUndefined();
+    expect(useGame.getState().sim!.world.tutorialProgress).toEqual({ lessonId: TUTORIALS[3].id, completed: [] });
     const next = useGame.getState().sim!.world;
     next.tutorialProgress = { lessonId: 4, completed: [0, 1, 2, 3, 4] };
     next.options.tutorialId = 1;

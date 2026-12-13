@@ -725,6 +725,11 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
     }
     if (so.type === 'tail') continue;
     if (!isOnStreet(target, w)) continue;
+    if (so.type === 'assault' && (p.inVehicle || p.vehicleKey)) {
+      alight(w, p);
+      clearDestination(p);
+      if (dist(p.pos, target.pos) > range) continue;
+    }
 
     // In reach: stop the route so interpolation cannot slide a stationary attacker.
     clearDestination(p);

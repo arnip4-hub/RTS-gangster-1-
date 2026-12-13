@@ -4,8 +4,8 @@ import { act, useGame } from '../src/app/store';
 import { defaultGameOptions } from '../src/app/newGame';
 import { loadGame, saveGame } from '../src/app/save';
 import { issueOrder } from '../src/sim/api';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
-import { MINUTES_PER_SECOND } from '../src/sim/sim';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
@@ -26,18 +26,18 @@ describe('save boundaries and feedback', () => {
     expect(useGame.getState().toast?.bad).toBe(false);
   });
 
-  it('first launch saves the planning orders and can restore them', async () => {
+  it('starts in live street play and saves orders for restore', async () => {
     const state = useGame.getState();
     const sim = state.sim!;
+    expect(sim.world.phase).toBe('week');
     expect(issueOrder(sim.world, sim.playerGang.id, {
       teamId: sim.playerGang.teamIds[0], type: 'patrol', blockIds: [0], opts: { manpower: 1 },
     }).ok).toBe(true);
     const orders = JSON.stringify(sim.world.orders);
-    await state.launchWeek();
-    expect(sim.world.phase).toBe('week');
-    await vi.waitFor(() => expect(useGame.getState().toast?.bad).toBe(false));
+    expect(await state.autosave()).toBe(true);
     const [slot] = await loadGame();
-    expect(slot.world!.phase).toBe('planning');
+    expect(slot.world!.phase).toBe('week');
+    expect(slot.world!.options.continuousTime).toBe(true);
     expect(slot.week).toBe(1);
     expect(JSON.stringify(slot.world!.orders)).toBe(orders);
     await state.loadFromSlot(slot);
@@ -76,25 +76,32 @@ describe('save boundaries and feedback', () => {
     expect(useGame.getState().paused).toBe(true);
     await quitting;
     expect(useGame.getState().screen).toBe('menu');
-    expect((await loadGame())[0].world!.phase).toBe('planning');
+    expect((await loadGame())[0].world!.phase).toBe('week');
   });
 
   it.each(['clock', 'skip'] as const)('saves the settled week through %s once', async mode => {
     const state = useGame.getState();
-    state.sim!.launchWeek();
-    state.sim!.world.minute = MINUTES_PER_WEEK - 1;
-    const save = vi.spyOn(useGame.getState(), 'autosave');
+    state.sim!.world.minute = FULL_WEEK_MINUTES - 1;
+    const save = vi.fn(useGame.getState().autosave);
+    useGame.setState({ autosave: save });
     save.mockClear();
     if (mode === 'clock') {
-      state.advance(1 / MINUTES_PER_SECOND);
-      for (let i = 0; i < 100 && state.sim!.world.phase === 'week'; i++) state.advance(0);
-      expect(state.sim!.world.phase).not.toBe('week');
+      state.advance(1 / RTS_MINUTES_PER_SECOND);
+      for (let i = 0; i < 128 && (state.sim!.world.week === 1 || state.sim!.world.settlementStage != null); i++) {
+        state.advance(1 / RTS_MINUTES_PER_SECOND);
+      }
     }
     else await state.finishWeek();
-    await vi.waitFor(() => expect(useGame.getState().toast?.bad).toBe(false));
+    await vi.waitFor(() => {
+      expect(state.sim!.world.week).toBe(2);
+      expect(state.sim!.world.settlementStage).toBeUndefined();
+    });
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await save.mock.results[0].value;
     const [slot] = await loadGame();
     expect(slot.week).toBe(2);
-    expect(slot.world!.phase).toBe('planning');
+    expect(slot.world!.phase).toBe('week');
+    expect(slot.world!.minute).toBe(0);
     expect(save).toHaveBeenCalledTimes(1);
     state.advance(2);
     expect(save).toHaveBeenCalledTimes(1);
@@ -107,7 +114,7 @@ describe('save boundaries and feedback', () => {
     expect(useGame.getState().savingSnapshot).toBe(true);
     expect(act(sim => { sim.playerGang.cash = 0; })).toBeUndefined();
     await state.launchWeek();
-    expect(state.sim!.world.phase).toBe('planning');
+    expect(state.sim!.world.phase).toBe('week');
     expect(await pending).toBe(true);
     expect(useGame.getState().savingSnapshot).toBe(false);
     const [slot] = await loadGame();

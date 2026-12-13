@@ -39,11 +39,16 @@ export function prepareStreetPursuit(w: WorldState, p: Person, target: Person, r
   const order = p.streetOrder!;
   const inReach = dist(p.pos,target.pos) <= range;
   const car = vehicleOf(w, p);
+  if (range === UNARMED.range && inReach && (p.inVehicle || p.vehicleKey)) {
+    alight(w, p);
+    clearDestination(p);
+    return dist(p.pos, target.pos) <= range;
+  }
   if (car?.boarding) {
     if (inReach) {
       alight(w, p);
       clearDestination(p);
-      return true;
+      return dist(p.pos, target.pos) <= range;
     }
     car.destination = { ...target.pos };
     order.pos = { ...target.pos };
@@ -52,8 +57,7 @@ export function prepareStreetPursuit(w: WorldState, p: Person, target: Person, r
   }
   // Cars stop on the road. Finish the last leg on foot when the target cannot
   // be reached from there, and never try to punch someone from inside a car.
-  if (p.inVehicle && ((inReach && range === UNARMED.range) ||
-      (!inReach && dist(p.pos,roadPosition(w,target.pos)) < .5) ||
+  if (p.inVehicle && ((!inReach && dist(p.pos,roadPosition(w,target.pos)) < .5) ||
       // Beside the target's stretch of road with no route left: on foot from
       // here (re-planning across the road and back, he never got out).
       (range === UNARMED.range && !p.dest && dist(p.pos,roadPosition(w,target.pos)) < PURSUIT_REPLAN_M))) {
