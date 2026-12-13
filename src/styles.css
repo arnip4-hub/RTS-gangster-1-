@@ -3152,6 +3152,15 @@ button:disabled {
   height: 100%;
   object-fit: cover;
 }
+.portrait.painted .portrait-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  font-weight: 700;
+  color: #665b48;
+}
 .portrait.painted .strip {
   position: absolute;
   left: 0;

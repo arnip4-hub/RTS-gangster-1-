@@ -1,6 +1,10 @@
 /// <reference types="node" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { Person } from '../src/sim/types';
+import { Portrait, selectStudioPortrait } from '../src/ui/Portrait';
 import {
   bossPortraitUrl,
   crestUrl,
@@ -173,4 +177,31 @@ it('ships all 18 studio Police & FBI 512x512 portraits, wires civic/boss studio 
   const bossPath = bossPortraitUrl('italian/m-01');
   expect(bossPath).toBe('/art/portraits/nationality/italian/m-01.png');
   expect(existsSync(`public${bossPath}`)).toBe(true);
+});
+
+describe('studio-only portraits', () => {
+  it('prefers loaded studio art and falls back only to a loaded studio pool image', () => {
+    const custom = '/art/portraits/nationality/italian/m-01.png';
+    const pool = '/art/portraits/m/m-01.png';
+    expect(selectStudioPortrait(custom, 'loaded', pool, 'loaded')).toBe(custom);
+    expect(selectStudioPortrait(custom, 'loading', pool, 'loaded')).toBe(pool);
+    expect(selectStudioPortrait(custom, 'failed', pool, 'loaded')).toBe(pool);
+    expect(selectStudioPortrait(custom, 'failed', pool, 'failed')).toBeUndefined();
+    expect(selectStudioPortrait(undefined, 'failed', pool, 'loading')).toBeUndefined();
+  });
+
+  it('shows neutral initials rather than an SVG face before studio art loads', () => {
+    const person = { name: 'John Smith', portrait: 1, female: false, role: 'citizen', status: 'active' } as Person;
+    const html = renderToStaticMarkup(createElement(Portrait, { person }));
+    expect(html).toContain('portrait-placeholder');
+    expect(html).toContain('>JS<');
+    expect(html).not.toContain('<svg');
+    expect(html).not.toContain('<img');
+  });
+
+  it('does not regenerate the retired illustrated portrait set', () => {
+    const source = readFileSync('scripts/build-illustrated-people.mjs', 'utf8');
+    expect(source).not.toContain('public/art/portraits/illustrated');
+    expect(source).not.toContain('portraitKinds');
+  });
 });
