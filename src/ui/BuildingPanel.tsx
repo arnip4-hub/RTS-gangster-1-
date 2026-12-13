@@ -5,19 +5,31 @@ import { BuildingOrders } from './BuildingOrders';
 import { buildingActions } from './buildingActions';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
-import { buyFreightTruck, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setBossLayLow, setFreightPolicy, setPay, setTrading, shutdownBuilding, stepBossOutside } from '../sim/api';
+import { buyFreightTruck, callWildcatStrike, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setBossLayLow, setFreightPolicy, setPay, settleWildcatStrike, setTrading, setUnionEmbargo, shutdownBuilding, stepBossOutside, STRIKE_SETTLEMENT_COST, WILDCAT_STRIKE_COST } from '../sim/api';
 import { fearOf, hostilityOf } from '../sim/attitudes';
 import { summarizeBuildingIntel } from '../sim/buildingIntelSummary';
 import { businessCarryingCost } from '../sim/businessState';
 import { goodsDeliverySummary } from '../sim/goodsDelivery';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { premisesAskingPrice } from '../sim/execution';
+import {
+  controlledUnionsOf,
+  controllingUnionGangId,
+  isBuildingOnStrike,
+  isEligibleWildcatStrikeTarget,
+  isTradeUnion,
+  readyUnionForWildcatStrike,
+  strikeMinutesRemaining,
+  strikeSponsorGangId,
+  unionCooldownMinutesRemaining,
+  weeklyUnionDuesSkim,
+} from '../sim/laborUnions';
 import { protectionFee } from '../sim/premises';
 import { buildingMapIntel, knownShopkeeper, personMapPosition } from '../sim/mapIntel';
 import { personListIds, togglePersonList } from '../sim/personLists';
 import { policeFileDisclosed } from './policeCaseView';
 import {fireDamageStage} from '../sim/buildingDamage';
-import { buildingName, money } from '../sim/world';
+import { buildingName, allBuildings, money } from '../sim/world';
 import { thumbUrl } from './art';
 import { Icon, Kicker, Meter, Modal, Pill, Rivets, Stamp, Stars } from './common';
 
@@ -97,6 +109,20 @@ export function BuildingPanel() {
   const fireStage=fireDamageStage(b,w.week);
   const carryingCost=businessCarryingCost(b);
   const deliverySummary=mine?goodsDeliverySummary(w,b):null;
+  const onStrike = isBuildingOnStrike(w, b);
+  const strikeHoursLeft = onStrike ? Math.max(1, Math.ceil(strikeMinutesRemaining(w, b) / 60)) : 0;
+  const strikeSponsorId = onStrike ? strikeSponsorGangId(w, b) : null;
+  const isUnionHall = isTradeUnion(b);
+  const unionControllerId = isUnionHall ? controllingUnionGangId(w, b) : null;
+  const playerControlsThisUnion = isUnionHall && unionControllerId === gang.id;
+  const playerControlledUnions = controlledUnionsOf(w, gang.id);
+  const readyPlayerUnion = readyUnionForWildcatStrike(w, gang.id);
+  const canCallStrikeHere = !onStrike && isEligibleWildcatStrikeTarget(w, gang.id, b) && playerControlledUnions.length > 0;
+  const unionCooldownHours = isUnionHall ? Math.ceil(unionCooldownMinutesRemaining(w, b) / 60) : 0;
+  const minPlayerUnionCooldownHours =
+    playerControlledUnions.length > 0 && !readyPlayerUnion
+      ? Math.max(1, Math.ceil(Math.min(...playerControlledUnions.map((u) => unionCooldownMinutesRemaining(w, u))) / 60))
+      : 0;
   const offerSale=()=>{
     const offer=quoteBuildingSale(w,gang.id,b.id);
     if(!offer.ok){notify(offer);return;}
@@ -129,6 +155,14 @@ export function BuildingPanel() {
               {b.state === 'damaged' && b.repairCompleteWeek==null && ` · repairs ${money(b.repairCost)}`} · land value {blk.landValue}
               {intel.isHQ && ' · headquarters'}
             </div>
+            {onStrike && (
+              <div className="row wrap" style={{ gap: 6, marginTop: 5, alignItems: 'center' }}>
+                <Pill kind="bad">ON WILDCAT STRIKE ({strikeHoursLeft}h left)</Pill>
+                <span className="tiny">
+                  Picket line outside · production, shipments &amp; takings halted
+                </span>
+              </div>
+            )}
             {intelSummary.hours && (
               <div className="row wrap" style={{ gap: 6, marginTop: 5, alignItems: 'center' }}>
                 <Pill kind={intelSummary.hours.isOpenNow ? 'good' : 'bad'}>
@@ -209,6 +243,14 @@ export function BuildingPanel() {
             <div className="kv"><span>Owner</span><b>{ownerName}</b></div>
             {mine && owner && <div className="kv"><span>Former proprietor</span><b>{owner.name}</b></div>}
             <div className="kv"><span>Status</span><b>{b.state === 'damaged' ? 'Damaged' : b.state === 'ceased' ? 'Not trading' : b.state === 'destroyed' ? 'Destroyed' : b.state === 'empty' ? 'Vacant' : 'Trading'}</b></div>
+            {onStrike && (
+              <div className="row wrap" style={{ gap: 6, marginTop: 5, alignItems: 'center' }}>
+                <Pill kind="bad">ON WILDCAT STRIKE ({strikeHoursLeft}h left)</Pill>
+                <span className="tiny">
+                  Picket line outside · production, shipments &amp; takings halted
+                </span>
+              </div>
+            )}
             {intelSummary.hours && (
               <div className="kv">
                 <span>Business hours</span>
@@ -363,6 +405,178 @@ export function BuildingPanel() {
                   >
                     Kill now
                   </button>
+                </div>
+              )}
+            </section>
+          )}
+          {onStrike && (
+            <section className="building-dossier" aria-label="Wildcat strike status" style={{ marginTop: 8 }}>
+              <div className="building-section-heading">
+                <b>Wildcat strike picket line</b>
+                <small>{strikeHoursLeft}h remaining</small>
+              </div>
+              <div className="note" style={{ color: 'var(--red)', marginBottom: 6 }}>
+                <b>ON WILDCAT STRIKE ({strikeHoursLeft}h left)</b>
+                {strikeSponsorId != null && (strikeSponsorId === gang.id || knowledge >= 2) && w.gangs[strikeSponsorId]
+                  ? ` — called by ${w.gangs[strikeSponsorId].name}'s union delegates.`
+                  : ' — union pickets are blocking the gates.'}{' '}
+                All profits, daily goods production, and freight dispatches are frozen until the walkout ends.
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                {(mine || b.protection?.gangId === gang.id) && (
+                  <button
+                    type="button"
+                    className="btn sm brass"
+                    disabled={gang.cash < STRIKE_SETTLEMENT_COST}
+                    title={`Pay $${STRIKE_SETTLEMENT_COST} to union delegates to end the walkout immediately`}
+                    onClick={() => notify(act((s) => settleWildcatStrike(s.world, gang.id, b.id))!)}
+                  >
+                    Pay Union Settlement ({money(STRIKE_SETTLEMENT_COST)})
+                  </button>
+                )}
+              </div>
+              <div className="tiny muted" style={{ marginTop: 5 }}>
+                Counterplay: pay the {money(STRIKE_SETTLEMENT_COST)} settlement, or send a crew with <b>Break picket line (Intimidate)</b> / <b>Smash up</b> (or <b>Assault</b> picket walkers on the street) to scatter the strikers by force.
+              </div>
+            </section>
+          )}
+          {canCallStrikeHere && (
+            <section className="building-dossier" aria-label="Union strike action" style={{ marginTop: 8 }}>
+              <div className="building-section-heading">
+                <b>Union labor leverage</b>
+                <small>{readyPlayerUnion ? 'Delegate ready' : `Cooldown ${minPlayerUnionCooldownHours}h`}</small>
+              </div>
+              <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  disabled={!readyPlayerUnion || gang.cash < WILDCAT_STRIKE_COST}
+                  title={
+                    !readyPlayerUnion
+                      ? `All controlled Trade Union halls are on strike cooldown (${minPlayerUnionCooldownHours}h left)`
+                      : gang.cash < WILDCAT_STRIKE_COST
+                        ? `Requires ${money(WILDCAT_STRIKE_COST)} strike fund`
+                        : 'Pull the workforce out for 48 hours — zero police heat, halts all profit, production & freight trucks'
+                  }
+                  onClick={() => notify(act((s) => callWildcatStrike(s.world, gang.id, b.id))!)}
+                >
+                  Call Wildcat Strike ({money(WILDCAT_STRIKE_COST)} · 48h)
+                </button>
+                <span className="tiny muted">
+                  {readyPlayerUnion
+                    ? 'Freezes plant profits, contraband batches & freight trucks for 48h with zero police heat.'
+                    : `Union hall strike cooldown: ${minPlayerUnionCooldownHours}h remaining.`}
+                </span>
+              </div>
+            </section>
+          )}
+          {isUnionHall && (
+            <section className="building-dossier" aria-label="Trade Union Labor Hall" style={{ marginTop: 8 }}>
+              <div className="building-section-heading">
+                <b>Trade Union Labor Hall</b>
+                <small>{playerControlsThisUnion ? 'Under your control' : unionCooldownHours > 0 ? `Cooldown ${unionCooldownHours}h` : 'Labor Local'}</small>
+              </div>
+              <div className="kv">
+                <span>Union Boss</span>
+                <b>{shopkeeper ? shopkeeper.name : knowledge >= 2 && owner && owner.status !== 'dead' ? owner.name : 'Unidentified (investigate hall)'}</b>
+              </div>
+              <div className="kv">
+                <span>Controlling syndicate</span>
+                <b>
+                  {playerControlsThisUnion
+                    ? `${gang.name} (you)`
+                    : unionControllerId != null && (knowledge >= 2 || intel.ownerGangId != null || intel.protectionGangId != null)
+                      ? `Controlled by ${w.gangs[unionControllerId]?.name ?? 'rival syndicate'}`
+                      : knowledge >= 2
+                        ? 'Independent Labor Hall'
+                        : 'Unknown affiliation'}
+                </b>
+              </div>
+              <div className="kv">
+                <span>Welfare fund skim</span>
+                <b>{money(weeklyUnionDuesSkim(w, b))}/wk illegal dues</b>
+              </div>
+              <div className="kv">
+                <span>Syndicate perks</span>
+                <b>+18% industrial extortion · +30% Teamsters · veteran dock/union recruits</b>
+              </div>
+              <div className="kv">
+                <span>Wildcat strike call</span>
+                <b>{unionCooldownHours > 0 ? `Cooling down (${unionCooldownHours}h left)` : `Ready (${money(WILDCAT_STRIKE_COST)} · 48h walkout)`}</b>
+              </div>
+              {playerControlsThisUnion ? (
+                <>
+                  <div style={{ marginTop: 8 }}>
+                    <div className="row between wrap tiny" style={{ gap: 6, marginBottom: 4 }}>
+                      <b>Waterfront &amp; Rail Export Embargo (35% pier tariff)</b>
+                      <span>
+                        {b.embargoGangId != null && w.gangs[b.embargoGangId]
+                          ? `Embargoing ${w.gangs[b.embargoGangId].name}`
+                          : 'No embargo active'}
+                      </span>
+                    </div>
+                    <div className="row wrap" style={{ gap: 5 }}>
+                      {Object.values(w.gangs)
+                        .filter((g) => g.id !== gang.id && !g.eliminated)
+                        .map((rival) => (
+                          <button
+                            key={rival.id}
+                            type="button"
+                            className={`btn sm${b.embargoGangId === rival.id ? ' brass' : ''}`}
+                            onClick={() =>
+                              notify(act((s) => setUnionEmbargo(s.world, gang.id, b.id, rival.id))!)
+                            }
+                          >
+                            Embargo {rival.name}
+                          </button>
+                        ))}
+                      {b.embargoGangId != null && (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => notify(act((s) => setUnionEmbargo(s.world, gang.id, b.id, null))!)}
+                        >
+                          Clear Embargo
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {(() => {
+                    const knownTargets = allBuildings(w)
+                      .filter(
+                        (cand) =>
+                          (cand.knowledge[gang.id] ?? 0) >= 2 &&
+                          isEligibleWildcatStrikeTarget(w, gang.id, cand) &&
+                          cand.cls !== 'illegal',
+                      )
+                      .sort((a, c) => Number(c.ownerGangId != null) - Number(a.ownerGangId != null) || a.id - c.id)
+                      .slice(0, 5);
+                    if (!knownTargets.length) return null;
+                    return (
+                      <div style={{ marginTop: 8 }}>
+                        <div className="tiny" style={{ marginBottom: 4 }}>
+                          <b>Call 48h Wildcat Strike ({money(WILDCAT_STRIKE_COST)}) on scouted plant:</b>
+                        </div>
+                        <div className="row wrap" style={{ gap: 5 }}>
+                          {knownTargets.map((cand) => (
+                            <button
+                              key={cand.id}
+                              type="button"
+                              className="btn sm danger"
+                              disabled={unionCooldownHours > 0 || gang.cash < WILDCAT_STRIKE_COST}
+                              onClick={() => notify(act((s) => callWildcatStrike(s.world, gang.id, cand.id))!)}
+                            >
+                              Strike {buildingName(w, cand.id)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                <div className="note" style={{ marginTop: 6 }}>
+                  Control this Labor Hall by <b>Extorting</b>, <b>Bribing</b>, or <b>Buying out</b> the Union Boss to skim weekly welfare dues, embargo rival dock/rail shipments (35% tariff), and call 48-hour Wildcat Strikes. Assassinating a rival-backed Union Boss seats a fresh independent leader.
                 </div>
               )}
             </section>

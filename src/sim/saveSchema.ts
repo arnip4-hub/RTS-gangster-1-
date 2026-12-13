@@ -481,6 +481,14 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     if (b.acquisitionCost != null && b.acquisitionCost < 0) throw Error('Save has an invalid property cost basis.');
     if (b.driveBySuppressedUntil != null && (!Number.isFinite(b.driveBySuppressedUntil) || b.driveBySuppressedUntil < 0))
       throw Error('Save has an invalid drive-by suppression timer.');
+    if (b.embargoGangId != null && !w.gangs[b.embargoGangId])
+      throw Error('Save has an invalid union embargo gang reference.');
+    if (b.strikeByGangId != null && !w.gangs[b.strikeByGangId])
+      throw Error('Save has an invalid strike gang reference.');
+    if (b.unionCooldownUntil != null && (!Number.isFinite(b.unionCooldownUntil) || b.unionCooldownUntil < 0))
+      throw Error('Save has an invalid union strike cooldown.');
+    if (b.strikeUntil != null && (!Number.isFinite(b.strikeUntil) || b.strikeUntil < 0))
+      throw Error('Save has an invalid building strike timer.');
     for (const week of [b.ceasedWeek,b.fbiDiscoveredWeek,b.fbiClosedWeek,b.fbiSearchedWeek,b.launderingWeek]) {
       if (week != null && (!Number.isInteger(week) || week < 1 || week > w.week)) throw Error('Save has an invalid business history week.');
     }

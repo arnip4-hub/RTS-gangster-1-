@@ -8,6 +8,7 @@ import { ORDERS, WEAPON_ORDER } from '../constants';
 import { buildingList, peopleList } from '../entityLists';
 import { addMessage } from '../events';
 import { recoverExportGoods } from '../exportGoods';
+import { ensureUnionBossSeated, isTradeUnion } from '../laborUnions';
 import { clearDestination, setDestination } from '../movement';
 import { originalWageQuote } from '../originalWages';
 import { rememberPersonalEvent } from '../personalHistory';
@@ -176,6 +177,10 @@ export function destroyBuilding(w: WorldState, b: Building): void {
   delete b.repairCompleteWeek;
   delete b.resumeTradingWeek; delete b.fbiRaidWeek;
   delete b.driveBySuppressedUntil;
+  delete b.embargoGangId;
+  delete b.unionCooldownUntil;
+  delete b.strikeUntil;
+  delete b.strikeByGangId;
   releaseManager(w, b);
   if (b.hidesId != null) {
     const hidden = w.buildings[b.hidesId];
@@ -467,12 +472,19 @@ export function killPerson(
   p.interrogationValue = 0;
   delete p.captivity;
 
+  const widowedUnions: Building[] = [];
   for (const b of buildingList(w)) {
     if (b.managerId === p.id) b.managerId = null;
-    if (b.ownerPersonId === p.id) b.ownerPersonId = null;
+    if (b.ownerPersonId === p.id) {
+      b.ownerPersonId = null;
+      if (isTradeUnion(b)) widowedUnions.push(b);
+    }
     if (b.guardIds.includes(p.id)) b.guardIds = b.guardIds.filter((id) => id !== p.id);
   }
   p.buildingId = null;
+  for (const union of widowedUnions) {
+    ensureUnionBossSeated(w, union, true);
+  }
 
   w.judgeIds = w.judgeIds.filter((id) => id !== p.id);
   w.daIds = w.daIds.filter((id) => id !== p.id);

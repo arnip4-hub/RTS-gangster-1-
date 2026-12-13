@@ -30,13 +30,25 @@ import { addCaseEvidence, ensurePoliceFile } from '../caseEvidence';
 import { freeCaptive, ransomQuote } from '../captivity';
 import { cargoVehicles, cargoWarehouse, emptyGoods, goodsTotal, loadCargo, refreshExportCargo, unloadCargo } from '../cargo';
 import { donationAmount, donationTarget } from '../charity';
+import { createPerson, hoodPayDemand } from '../citygen';
 import { blockPavement } from '../cityLayout';
 import { DRIVE_MIN_DISTANCE, ORDERS, VEHICLES } from '../constants';
 import { BUILDING_BY_ID, coverQuality } from '../data/buildings';
 import { buildingList, peopleList } from '../entityLists';
 import { addNews, blockAtPos, recordCrime, reportBusinessMove, shiftLocalOpinion } from '../events';
 import { isExportTerminal, nearestExportTerminal, recoverExportGoods } from '../exportGoods';
-import { payCash, receiveOrderCash } from '../finances';
+import { payCash, receiveCash, receiveOrderCash } from '../finances';
+import {
+  activeEmbargoControllerAgainst,
+  breakWildcatStrikeByForce,
+  breakWildcatStrikeNearPerson,
+  controlledUnionsOf,
+  hasUnionIndustrialLeverage,
+  isBuildingOnStrike,
+  UNION_EMBARGO_TARIFF,
+  UNION_INDUSTRIAL_EXTORT_BONUS,
+  UNION_RECRUIT_SKILL_BONUS,
+} from '../laborUnions';
 import { managerSkillScoreForType } from '../systems/economy';
 import { handleJurorViolenceBlowback } from '../rtsCourts';
 import { divertHijackedDelivery } from '../goodsDelivery';
@@ -185,9 +197,10 @@ export function extortSuccessChance(
   const distancePenalty = distance <= 60
     ? Math.max(0, distance / 60) * 0.04
     : 0.04 + Math.min(0.30, (distance - 60) / 1400);
+  const unionLeverage = hasUnionIndustrialLeverage(w, gangId, building) ? UNION_INDUSTRIAL_EXTORT_BONUS : 0;
   return Math.max(0.08, Math.min(0.96,
     0.40 + starFactor(bestIntimidation) * 0.45 + extraManpower + (armed ? 0.06 : 0) +
-    compliance - distancePenalty));
+    compliance + unionLeverage - distancePenalty));
 }
 
 function spend(w: WorldState, gang: Gang, amount: number, treatment: 'operating' | 'capital' = 'operating'): boolean {
@@ -943,7 +956,12 @@ function resolveTarget(
   const lead = actors[0];
   const bId = order.targetBuildingIds[order.cursor];
   const building = bId != null ? w.buildings[bId] : null;
-  const victim = order.targetPersonId != null ? w.people[order.targetPersonId] : null;
+  const victim =
+    order.targetPersonId != null
+      ? w.people[order.targetPersonId]
+      : order.type === 'bribe' && building?.ownerPersonId != null
+        ? w.people[building.ownerPersonId]
+        : null;
   if ((order.type === 'kill' || (order.type === 'driveBy' && order.targetPersonId != null)) && victim?.status === 'dead') {
     order.results.push(`${victim.name} is already dead.`);
     return;
@@ -1150,8 +1168,38 @@ function resolveTarget(
         const gross = Math.round((cargo.goods.liquor * 26 + cargo.goods.stolen * 34 + cargo.goods.counterfeit * 900) * cargo.rate);
         for (const v of cargoVehicles(w, order.id)) delete v.cargo;
         delete order.exportDelivery;
-        receiveOrderCash(w, gang, order, 'illegal', gross);
-        say(`Exported goods through ${placeName(w, terminal)} for $${gross.toLocaleString('en-US')}.`);
+        const embargo =
+          cargo.goods.liquor > 0 || cargo.goods.stolen > 0
+            ? activeEmbargoControllerAgainst(w, gang.id)
+            : null;
+        if (embargo) {
+          const controller = w.gangs[embargo.controllerGangId];
+          const cut = Math.round(gross * UNION_EMBARGO_TARIFF);
+          const net = Math.max(0, gross - cut);
+          if (controller && !controller.eliminated && cut > 0) {
+            receiveCash(w, controller, 'illegal', cut);
+            if (controller.isPlayer) {
+              reportToGang(
+                w,
+                controller.id,
+                'waiting',
+                `Your waterfront union embargo skimmed $${cut.toLocaleString('en-US')} off ${gang.name}'s ${placeName(w, terminal)} shipment!`,
+                buildingDoor(w, terminal),
+                null,
+                undefined,
+                terminal.id,
+              );
+            }
+          }
+          receiveOrderCash(w, gang, order, 'illegal', net);
+          const embargoMsg = `Dockers' union embargoed your shipment — ${controller?.name ?? 'a rival union'} skimmed $${cut.toLocaleString('en-US')} off the pier!`;
+          say(`Exported goods through ${placeName(w, terminal)} for $${net.toLocaleString('en-US')} after $${cut.toLocaleString('en-US')} union pier tariff.`);
+          say(embargoMsg);
+          reportToGang(w, gang.id, 'failed', embargoMsg, buildingDoor(w, terminal), lead.id, undefined, terminal.id);
+        } else {
+          receiveOrderCash(w, gang, order, 'illegal', gross);
+          say(`Exported goods through ${placeName(w, terminal)} for $${gross.toLocaleString('en-US')}.`);
+        }
         if (!order.targetPaid) { order.completedTargets++; order.targetPaid = true; }
         const warehouse = w.buildings[cargo.warehouseId];
         if (warehouse?.ownerGangId === gang.id && warehouse.typeId === 'warehouse' && warehouse.state !== 'destroyed' &&
@@ -1274,7 +1322,17 @@ function resolveTarget(
       const kind = typeOf(building)?.recruit;
       if (!kind) return;
       const seeking = (p: Person, at: number) => p.gangId == null && p.status === 'active' && p.buildingId === at && p.role === kind;
-      const candidates = peopleList(w).filter((p) => seeking(p, building.id));
+      let candidates = peopleList(w).filter((p) => seeking(p, building.id));
+      if (!candidates.length && building.typeId === 'tradeUnion' && kind === 'hood') {
+        for (let i = 0; i < 2; i++) {
+          const spawned = createPerson(w, rng, 'hood', { ...w.lots[building.lotId].center }, {
+            quality: 1.15,
+            buildingId: building.id,
+          });
+          spawned.payDemand = hoodPayDemand(spawned, 'hood');
+          candidates.push(spawned);
+        }
+      }
       if (!candidates.length) {
         const atCenter = w.lots[building.lotId].center;
         const elsewhere = allBuildings(w)
@@ -1299,10 +1357,22 @@ function resolveTarget(
         return;
       }
       const take = rng.int(1, Math.min(3, candidates.length));
+      const veteranUnionPerks =
+        kind === 'hood' &&
+        (building.typeId === 'labourExchange' || building.typeId === 'docks' || building.typeId === 'tradeUnion') &&
+        controlledUnionsOf(w, gang.id).length > 0;
       let added = 0;
       for (let i = 0; i < take; i++) {
         const c = candidates[i];
-        if (!gang.recruitIds.includes(c.id)) { gang.recruitIds.push(c.id); added++; }
+        if (!gang.recruitIds.includes(c.id)) {
+          if (veteranUnionPerks) {
+            c.skills.driving = Math.min(5, Math.round((c.skills.driving + UNION_RECRUIT_SKILL_BONUS) * 10) / 10);
+            c.skills.intimidation = Math.min(5, Math.round((c.skills.intimidation + UNION_RECRUIT_SKILL_BONUS) * 10) / 10);
+            c.skills.firearms = Math.min(5, Math.round((c.skills.firearms + UNION_RECRUIT_SKILL_BONUS) * 10) / 10);
+          }
+          gang.recruitIds.push(c.id);
+          added++;
+        }
       }
       say(added ? `${added} ${kind === 'hood' ? 'hood(s)' : kind + '(s)'} willing to work for you.` : 'Nobody new was willing to work for you.');
       break;
@@ -1337,6 +1407,17 @@ function resolveTarget(
 
     case 'intimidate': {
       const target = victim ?? (building?.ownerPersonId != null ? w.people[building.ownerPersonId] : null);
+      if (building && isBuildingOnStrike(w, building) && (building.ownerGangId === gang.id || !target)) {
+        const broke = rng.chance(orderChance(actors, 'intimidate', loadout, 0.2));
+        if (broke) {
+          breakWildcatStrikeByForce(w, building);
+          say(`Broke the wildcat picket line outside ${placeName(w, building)}.`);
+          reportToGang(w, gang.id, 'waiting', `Your crew broke up the wildcat picket line outside ${placeName(w, building)}.`, here, lead.id, undefined, building.id);
+        } else {
+          miss(`The picket line outside ${placeName(w, building)} held its ground.`);
+        }
+        break;
+      }
       if (!target) return;
       const success = rng.chance(orderChance(actors, 'intimidate', loadout, 0.25 + Math.max(0, -(target.opinion[gang.id] ?? 0)) / 220));
       const door = building ? buildingDoor(w, building) : here;
@@ -1379,6 +1460,9 @@ function resolveTarget(
           if (i >= 0 && c.gangId === gang.id) c.witnessIds.splice(i, 1);
         }
         say(`${target.name} has seen sense.`);
+        if (building && breakWildcatStrikeByForce(w, building)) {
+          say(`Broke the wildcat picket line outside ${placeName(w, building)}.`);
+        }
         if (building && !building.protection && isValidAreaTarget(w, gang.id, 'intimidate', building)) signUp(building);
       } else {
         opinionShift(target, gang.id, -16, { hostility: 0, fear: 0 });
@@ -1783,6 +1867,9 @@ function resolveTarget(
         damageBuilding(w, building, 0.4);
         if (w.cityLayout?.original) blastFear(w, gang.id, building, BLAST_DAMAGE.smashUp);
         say(`Wrecked ${placeName(w, building)}.`);
+        if (breakWildcatStrikeByForce(w, building)) {
+          say(`Scattered the wildcat picket line outside ${placeName(w, building)}.`);
+        }
         shiftLocalOpinion(w, here, order.opts.isPublic ? 60 : 30, gang.id, -3);
         if (defGangId != null && defGangId !== gang.id) {
           reportToGang(w, defGangId, 'combat', `${placeName(w, building)} was smashed up by ${gang.name}!`, here, lead.id, undefined, building.id, 'buildingAttack', building.blockId);
@@ -2179,6 +2266,10 @@ function resolveTarget(
             }
           }
           say(`${victim.name} took a beating.`);
+          const brokenStrikeSite = breakWildcatStrikeNearPerson(w, victim);
+          if (brokenStrikeSite) {
+            say(`Scattered the wildcat picket line outside ${placeName(w, brokenStrikeSite)}.`);
+          }
           if (victimGangId != null && victimGangId !== gang.id) {
             reportToGang(w, victimGangId, 'combat', `${victim.name} was assaulted by ${gang.name}!`, victim.pos, victim.id, undefined, null, 'gunfight');
           }
@@ -2959,7 +3050,16 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             continue;
           }
         } else if (def.target === 'person') {
-          const victim = order.targetPersonId != null ? w.people[order.targetPersonId] : null;
+          const siteBuilding =
+            order.targetBuildingIds[order.cursor] != null
+              ? w.buildings[order.targetBuildingIds[order.cursor]]
+              : null;
+          const victim =
+            order.targetPersonId != null
+              ? w.people[order.targetPersonId]
+              : order.type === 'bribe' && siteBuilding?.ownerPersonId != null
+                ? w.people[siteBuilding.ownerPersonId]
+                : null;
           if (victim && onTheStreet(victim) && victim.dest && dist(actors[0].pos, victim.pos) > 12) {
             order.state = 'travelling';
             for (const a of actors) replanPursuit(w, a, victim.pos);

@@ -4,6 +4,7 @@ import { campaignMinute, FULL_DAY_MINUTES, hourOfDay } from './calendar';
 import {
   buyVehicle,
   buyWeapon,
+  callWildcatStrike,
   cancelOrder,
   hireRecruit,
   issueStreetOrder,
@@ -12,6 +13,8 @@ import {
   promote,
   setDiplomacy,
   setRunForOffice,
+  settleWildcatStrike,
+  setUnionEmbargo,
   bribeOfficial,
   bribePrice,
   employPoliceOfficer,
@@ -28,6 +31,14 @@ import { BUILDING_BY_ID } from './data/buildings';
 import { blockAtPos } from './events';
 import { nearestOffice, replaceLieutenant } from './execution';
 import { isStorageSite } from './goodsStorage';
+import {
+  controlledUnionsOf,
+  controllingUnionGangId,
+  isBuildingOnStrike,
+  isEligibleWildcatStrikeTarget,
+  readyUnionForWildcatStrike,
+  tradeUnions,
+} from './laborUnions';
 import {
   crewCanDriveBy,
   crewDriveBySeatCapacity,
@@ -804,7 +815,10 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
         input: { teamId: -1, type: 'extort', buildingIds: [b.id], opts: { manpower: 1 } },
         siteId: b.id,
         blockId: b.blockId,
-        base: (goal.kind === 'expand' ? 105 : 55) + (doctrine === 'enforcer' ? 12 : 0),
+        base:
+          (goal.kind === 'expand' ? 105 : 55) +
+          (doctrine === 'enforcer' ? 12 : 0) +
+          (b.typeId === 'tradeUnion' ? (doctrine === 'bootlegger' || doctrine === 'syndicate' ? 54 : 40) : 0),
       });
 
     // Daytime recruitment at known haunts and daytime guarding of profitable unguarded shops.
@@ -820,6 +834,43 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       jobs.push({
         input: { teamId: -1, type: 'guardBusiness', buildingIds: [b.id], opts: { manpower: 1 } },
         siteId: b.id, blockId: b.blockId, base: 58,
+      });
+    }
+  }
+
+  // City-wide mapped Trade Union halls & strikebreaking on our own struck industrial fronts.
+  for (const union of tradeUnions(w)) {
+    if (union.state !== 'trading' || (union.knowledge[gang.id] ?? 0) < 2) continue;
+    if (controllingUnionGangId(w, union) != null) continue;
+    if (canExpandRackets && !union.protection && union.ownerGangId == null && !ordered.get('extort')?.has(union.id)) {
+      jobs.push({
+        input: { teamId: -1, type: 'extort', buildingIds: [union.id], opts: { manpower: Math.min(2, maxCrewSize) } },
+        siteId: union.id,
+        blockId: union.blockId,
+        base: 148 + (doctrine === 'bootlegger' || doctrine === 'syndicate' ? 22 : 10),
+      });
+    } else if (
+      union.extortRefusedBy?.includes(gang.id) &&
+      union.ownerPersonId != null &&
+      w.people[union.ownerPersonId]?.status === 'active' &&
+      w.people[union.ownerPersonId]?.bribedBy == null &&
+      fin.discretionaryCash >= 1800
+    ) {
+      jobs.push({
+        input: { teamId: -1, type: 'bribe', personId: union.ownerPersonId, opts: { manpower: 1 } },
+        siteId: union.id,
+        blockId: union.blockId,
+        base: 142,
+      });
+    }
+  }
+  for (const mySite of ownedBuildings(w, gang.id)) {
+    if (mySite.cls !== 'illegal' && isBuildingOnStrike(w, mySite) && !ordered.get('intimidate')?.has(mySite.id)) {
+      jobs.push({
+        input: { teamId: -1, type: 'intimidate', buildingIds: [mySite.id], opts: { manpower: Math.min(2, maxCrewSize) } },
+        siteId: mySite.id,
+        blockId: mySite.blockId,
+        base: 194,
       });
     }
   }
@@ -1312,6 +1363,7 @@ export function planGang(w: WorldState, rng: Rng, gang: Gang, autopilot = false)
 
   manageStaff(w, rng, gang);
   manageDiplomacy(w, rng, gang);
+  manageLaborUnions(w, rng, gang);
   manageSpecialists(w, rng, gang);
   managePrisoners(w, rng, gang);
   manageEquipment(w, rng, gang);
@@ -2025,4 +2077,75 @@ function manageDiplomacy(w: WorldState, rng: Rng, gang: Gang): void {
 
 export function manageProperty(w: WorldState, rng: Rng | undefined, gang: Gang, teamIds: ID[]): void {
   advanceGangVenture(w, rng, gang, teamIds);
+}
+
+function manageLaborUnions(w: WorldState, rng: Rng, gang: Gang): void {
+  const fin = evaluateGangFinances(w, gang);
+  // Settle any crippling strike on an industrial brewery/depot front when flush with cash.
+  if (fin.discretionaryCash >= 2400) {
+    const struckCritical = ownedBuildings(w, gang.id).find(
+      (b) => b.cls !== 'illegal' && isBuildingOnStrike(w, b) && (b.hidesId != null || isStorageSite(b)),
+    );
+    if (struckCritical) {
+      settleWildcatStrike(w, gang.id, struckCritical.id);
+    }
+  }
+
+  const unions = controlledUnionsOf(w, gang.id);
+  if (!unions.length) return;
+
+  const others = Object.values(w.gangs).filter((g) => g.id !== gang.id && !g.eliminated);
+  if (!others.length) return;
+
+  const kingpinId = evaluateVisibleKingpin(w, gang.id);
+  const rankedRivals = [...others].sort((a, b) => {
+    const score = (r: Gang) => {
+      const stance = gang.offered[r.id] ?? 'peace';
+      const theirStance = gang.known[r.id] ?? 'peace';
+      const warScore =
+        stance === 'war' || theirStance === 'war'
+          ? 60
+          : stance === 'aggression' || theirStance === 'aggression'
+            ? 35
+            : 0;
+      const kpScore = r.id === kingpinId ? 45 : 0;
+      return warScore + kpScore + (gang.aiHostility?.[r.id] ?? 0) * 0.4 + powerRating(w, r) * 0.02;
+    };
+    return score(b) - score(a) || a.id - b.id;
+  });
+  const embargoTarget = rankedRivals[0];
+  for (const union of unions) {
+    if (embargoTarget && union.embargoGangId !== embargoTarget.id) {
+      setUnionEmbargo(w, gang.id, union.id, embargoTarget.id);
+    }
+  }
+
+  const readyUnion = readyUnionForWildcatStrike(w, gang.id);
+  if (!readyUnion || gang.cash < 4500 || fin.discretionaryCash < 1600 || !rng.chance(0.45)) return;
+
+  const rivalSet = new Set(
+    rankedRivals
+      .filter((r) => !hasActiveTruce(w, gang.id, r.id))
+      .map((r) => r.id),
+  );
+  if (!rivalSet.size) return;
+
+  const strikeCandidates = allBuildings(w)
+    .filter((b) => {
+      if ((b.knowledge[gang.id] ?? 0) < 2) return false;
+      const intel = buildingMapIntel(b, gang.id);
+      if (intel.ownerGangId == null || !rivalSet.has(intel.ownerGangId)) return false;
+      return isEligibleWildcatStrikeTarget(w, gang.id, b);
+    })
+    .sort((a, b) => {
+      const val = (site: Building) =>
+        (site.hidesId != null ? 50 : 0) +
+        (isStorageSite(site) ? 35 : 0) +
+        (BUILDING_BY_ID[site.typeId]?.profit ?? 0) * 0.05;
+      return val(b) - val(a) || a.id - b.id;
+    });
+
+  if (strikeCandidates.length > 0) {
+    callWildcatStrike(w, gang.id, strikeCandidates[0].id);
+  }
 }

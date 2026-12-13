@@ -2,6 +2,7 @@ import { recordObservedRivalDelivery } from './ai/memory';
 import { DRIVE_SPEED, movementScale, VEHICLES } from './constants';
 import { FULL_DAY_MINUTES } from './calendar';
 import { BUILDING_BY_ID } from './data/buildings';
+import { isBuildingOnStrike } from './laborUnions';
 import { changeFreightStock, freightStock, goodsRetailer, goodsRoom, isStorageSite, legalStock } from './goodsStorage';
 import { roadAheadBlocked, roadAheadRoom, trafficContext } from './traffic';
 import { noteDrive, previewVehicle } from './movement';
@@ -31,7 +32,7 @@ const owns = (b: Building | undefined, gangId: number): b is Building => !!b && 
  * staffing choice, daily batches and retail buffers are remake interpretations. */
 function produce(w: WorldState, b: Building): void {
   const t = BUILDING_BY_ID[b.typeId];
-  if (!t?.produces || b.state !== 'trading' || b.ownerGangId == null) return;
+  if (!t?.produces || b.state !== 'trading' || b.ownerGangId == null || isBuildingOnStrike(w, b)) return;
   const day = Math.floor(Math.max(0, w.minute - 1) / FULL_DAY_MINUTES);
   if (day >= 5) return; // production rests on Saturday and Sunday
   if (b.goodsProduction?.week === w.week && b.goodsProduction.day >= day) return;
@@ -46,7 +47,7 @@ function produce(w: WorldState, b: Building): void {
 /** One legal daily batch makes the invoice and the load visible in the city. */
 function produceLegal(w: WorldState, b: Building): void {
   const kind = b.typeId === 'slaughterhouse' ? 'meat' : b.typeId === 'iceHouse' ? 'ice' : null;
-  if (!kind || b.state !== 'trading' || b.ownerGangId == null) return;
+  if (!kind || b.state !== 'trading' || b.ownerGangId == null || isBuildingOnStrike(w, b)) return;
   const day = Math.floor(Math.max(0, w.minute - 1) / FULL_DAY_MINUTES);
   if (day >= 5 || b.legalProduction?.week === w.week && b.legalProduction.day >= day) return;
   changeFreightStock(b, kind, Math.min(80, Math.max(0, 300 - legalStock(b, kind))));
@@ -87,6 +88,7 @@ function home(w: WorldState, d: GoodsDelivery): Building | undefined {
 }
 function schedule(w: WorldState, source: Building): void {
   if (source.ownerGangId == null || source.state !== 'trading' || w.gangs[source.ownerGangId]?.eliminated ||
+    isBuildingOnStrike(w, source) ||
     !isStorageSite(source) && !BUILDING_BY_ID[source.typeId]?.produces && source.typeId !== 'slaughterhouse') return;
   const fleet = 1 + (isStorageSite(source) ? source.freightTrucks ?? 0 : 0);
   const slot = Array.from({ length: fleet }, (_, i) => i).find(i => !w.goodsDeliveries?.[slotKey(source.id, i)]);

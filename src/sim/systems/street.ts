@@ -23,6 +23,7 @@ import { closeCombatBlow, endCloseCombat, meleeWeapon, spendLostTurn, type Blow 
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
 import { peopleList } from '../entityLists';
 import { BUILDING_BY_ID } from '../data/buildings';
+import { breakWildcatStrikeNearPerson } from '../laborUnions';
 import { isCoastClearForHit, isFortifiedLawBuilding, policeWithin, resolveHitApproach, tailPoint, vantagePoint } from '../hitTactics';
 import type { Building } from '../types';
 
@@ -64,6 +65,7 @@ function breachStep(w: WorldState, rng: Rng, p: Person, so: NonNullable<Person['
   } else {
     target.hp = Math.max(5, target.hp - 45);
     knockDown(w, target);
+    breakWildcatStrikeNearPerson(w, target);
     handleJurorViolenceBlowback(w, gangId, target.id, 'assault', rng);
     recordCrime(w, rng, { gangId: gangId, perpetratorId: p.id, type: 'streetAssault', pos: target.pos, buildingId: building.id, victimId: target.id, severity: 5 });
     addMessage(w, 'combat', `${p.name} gave ${target.name} a beating inside ${BUILDING_BY_ID[building.typeId]?.name ?? 'the building'}.`, door, p.id);
@@ -887,6 +889,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       }
       target.hp = Math.max(5, target.hp);
       knockDown(w, target);
+      breakWildcatStrikeNearPerson(w, target);
       handleJurorViolenceBlowback(w, p.gangId, target.id, 'assault', rng);
       respondToBureauViolence(w, p.gangId, target);
       recordCrime(w, rng, {

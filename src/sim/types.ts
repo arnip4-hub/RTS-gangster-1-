@@ -571,6 +571,14 @@ export interface Building {
   interimGross?: number;
   /** Monotonic `campaignMinute(w)` until which Tommy-gun drive-by terror suppresses gross revenue (-42%). */
   driveBySuppressedUntil?: number;
+  /** Trade union only: rival gang whose dock/rail contraband exports face a 35% pier tariff. */
+  embargoGangId?: ID | null;
+  /** Trade union only: monotonic `campaignMinute(w)` until which calling a Wildcat Strike is on cooldown. */
+  unionCooldownUntil?: number;
+  /** Industrial / fronted plant: monotonic `campaignMinute(w)` until which a 48h Wildcat Strike halts work. */
+  strikeUntil?: number;
+  /** Gang whose controlled union hall called the active Wildcat Strike on this premises. */
+  strikeByGangId?: ID | null;
 }
 
 export type OrderGroup = 'business' | 'personnel' | 'minor' | 'violent';

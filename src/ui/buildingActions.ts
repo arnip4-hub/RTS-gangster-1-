@@ -1,6 +1,7 @@
 import { selectableOrderPerson, selectableOrderSite } from '../app/orderSelection';
 import { defaultOptions } from '../sim/api';
 import { ORDERS } from '../sim/constants';
+import { isBuildingOnStrike } from '../sim/laborUnions';
 import { knownShopkeeper, buildingMapIntel } from '../sim/mapIntel';
 import { crewCanDriveBy } from '../sim/orderStaffing';
 import type { ID, OrderOptions, OrderType, WorldState } from '../sim/types';
@@ -51,6 +52,7 @@ export function buildingActions(w: WorldState, gangId: ID, buildingId: ID, selec
   const driveByEligible = chosenTeam
     ? crewCanDriveBy(chosenTeam)
     : gang.teamIds.some((tid) => crewCanDriveBy(w.teams[tid]));
+  const onStrike = isBuildingOnStrike(w, building);
   const actions = SITE_ACTIONS.filter(action => {
     if (mine && action.group === 'crime') return false;
     if (action.type === 'driveBy' && !driveByEligible) return false;
@@ -60,14 +62,20 @@ export function buildingActions(w: WorldState, gangId: ID, buildingId: ID, selec
     const target = ORDERS[action.type].target;
     return (target === 'building' || target === 'area') &&
       selectableOrderSite(w, gangId, { type: action.type, opts: defaultOptions(action.opts) }, building);
-  });
+  }).map((action) =>
+    onStrike && action.type === 'intimidate'
+      ? { ...action, label: 'Break picket line' }
+      : action,
+  );
+  const isUnion = building.typeId === 'tradeUnion';
+  const roleNoun = isUnion ? 'Union Boss' : 'proprietor';
   const shopkeeper = knownShopkeeper(w, building, gangId);
   if (shopkeeper) for (const [type, label, group] of [
-    ['bribe', 'Bribe proprietor', 'protection'],
-    ['assault', 'Assault proprietor', 'crime'],
-    ['kidnap', 'Kidnap proprietor', 'crime'],
-    ['kill', 'Kill proprietor', 'crime'],
-    ...(driveByEligible ? ([['driveBy', 'Drive-by proprietor', 'crime']] as const) : []),
+    ['bribe', `Bribe ${roleNoun}`, 'protection'],
+    ['assault', `Assault ${roleNoun}`, 'crime'],
+    ['kidnap', `Kidnap ${roleNoun}`, 'crime'],
+    ['kill', `Kill ${roleNoun}`, 'crime'],
+    ...(driveByEligible ? ([['driveBy', `Drive-by ${roleNoun}`, 'crime']] as const) : []),
   ] as const) {
     if (selectableOrderPerson(w, gangId, type, shopkeeper))
       actions.push({ type, label, group, personId: shopkeeper.id });

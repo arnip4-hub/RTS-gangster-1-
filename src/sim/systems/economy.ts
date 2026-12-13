@@ -1,6 +1,14 @@
 import { effectiveHostility, fearOf, hostilityOf, LEFT_GANG, opinionSet, setAttitude, shiftAttitude } from '../attitudes';
 import { ECONOMY_MULT } from '../constants';
 import { goodsRetailer } from '../goodsStorage';
+import {
+  controlledUnionsOf,
+  controllingUnionGangId,
+  ensureUnionBossSeated,
+  isBuildingOnStrike,
+  tradeUnions,
+  weeklyUnionDuesSkim,
+} from '../laborUnions';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { addMessage } from '../events';
 import { currentFinances, payCash, receiveCash, recordRiskyIncome, recordTakings, settleCourtClerkPayroll, skimRate } from '../finances';
@@ -231,6 +239,7 @@ export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
   if (!t) return 0;
   if (b.state !== 'trading') return 0;
   if (b.cls === 'municipal') return 0;
+  if (isBuildingOnStrike(w, b)) return 0;
 
   const blk = w.blocks[b.blockId];
   const econ = ECONOMY_MULT[w.options.economy];
@@ -266,6 +275,10 @@ export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
   if (t.id === 'restaurant') profit *= 0.8 + Math.min(1, (b.legalStock?.meat ?? 0) / 15) * 0.2;
   if (['jazzClub', 'movieTheater', 'theater', 'bookmaker', 'whorehouse', 'casino'].includes(t.id)) {
     profit *= Math.min(1.4, 0.7 + (b.leisureVisits ?? 0) / 20);
+  }
+
+  if (t.id === 'teamsters' && b.ownerGangId != null && controlledUnionsOf(w, b.ownerGangId).length > 0) {
+    profit *= 1.3;
   }
 
   if (b.ownerGangId != null && b.managerId != null && profit > 0) {
@@ -394,6 +407,21 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     // Finish this receipt's bookkeeping, then stop before another business or
     // wages can replace the first gang to reach the target.
     if (w.targetRace) return;
+  }
+
+  // ---------------------------------------------------------- union welfare fund skims
+  for (const union of tradeUnions(w)) {
+    ensureUnionBossSeated(w, union);
+    if (union.state === 'ceased' || isBuildingOnStrike(w, union)) continue;
+    const controllerId = controllingUnionGangId(w, union);
+    if (controllerId == null) continue;
+    const controller = w.gangs[controllerId];
+    if (!controller || controller.eliminated) continue;
+    const skim = weeklyUnionDuesSkim(w, union);
+    if (skim > 0) {
+      receiveCash(w, controller, 'illegal', skim);
+      if (w.targetRace) return;
+    }
   }
 
   // ---------------------------------------------------------- costs

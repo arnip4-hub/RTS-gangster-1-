@@ -56,7 +56,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   { id: 'mill', name: 'Mill', cls: 'industrial', cost: 14000, profit: 680, storeys: 3, weight: { industrial: 9 } },
   { id: 'cannery', name: 'Cannery', cls: 'industrial', cost: 13000, profit: 640, storeys: 3, weight: { industrial: 9 }, stores: ['liquor'] },
   { id: 'garageDepot', name: 'Garage Depot', cls: 'industrial', cost: 11000, profit: 520, storeys: 2, weight: { industrial: 8 }, stores: ['stolen'] },
-  { id: 'tradeUnion', name: 'Trade Union', cls: 'industrial', cost: 12000, profit: 380, storeys: 3, weight: { industrial: 6 }, special: 'union' },
+  { id: 'tradeUnion', name: 'Trade Union', cls: 'industrial', cost: 12000, profit: 380, storeys: 3, weight: { industrial: 6 }, special: 'union', recruit: 'hood' },
   { id: 'docks', name: 'Docks', cls: 'industrial', cost: 30000, profit: 1200, storeys: 2, weight: {}, special: 'docks', stores: ['liquor', 'stolen'], recruit: 'hood' },
   { id: 'railroad', name: 'Railroad Terminal', cls: 'industrial', cost: 30000, profit: 1200, storeys: 3, weight: {}, special: 'railroad', stores: ['liquor', 'stolen'] },
 

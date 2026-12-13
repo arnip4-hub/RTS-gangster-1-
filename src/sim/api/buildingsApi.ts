@@ -4,6 +4,14 @@ import { peopleList } from '../entityLists';
 import { reportBusinessMove } from '../events';
 import { buildingValue, finishOrder, forgetWhatWasThere, nearestOffice, orderActors, stopBusinessGuards } from '../execution';
 import { payCash, receiveAssetCash } from '../finances';
+import {
+  callWildcatStrike,
+  ensureUnionBossSeated,
+  settleWildcatStrike,
+  setUnionEmbargo,
+  STRIKE_SETTLEMENT_COST,
+  WILDCAT_STRIKE_COST,
+} from '../laborUnions';
 import { setDestination } from '../movement';
 import { observeTargetRace } from '../targetRace';
 import { ejectCompromisedHideoutOccupants } from '../streetBuilding';
@@ -107,6 +115,10 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   delete b.fireWeek;
   delete b.repairCompleteWeek;
   delete b.driveBySuppressedUntil;
+  delete b.embargoGangId;
+  delete b.unionCooldownUntil;
+  delete b.strikeUntil;
+  delete b.strikeByGangId;
   b.stock = { liquor: 0, stolen: 0, counterfeit: 0 };
   delete b.legalStock; delete b.legalProduction; delete b.freightTrucks; delete b.freightPolicy;
   const ownerGang = w.gangs[gangId];
@@ -157,6 +169,8 @@ export function sellBuilding(w: WorldState, gangId: ID, buildingId: ID, accepted
   delete b.freightTrucks; delete b.freightPolicy;
   delete b.resumeTradingWeek;
   delete b.driveBySuppressedUntil;
+  delete b.embargoGangId;
+  ensureUnionBossSeated(w, b);
   stopBusinessGuards(w, b, 'The business was sold.');
   receiveAssetCash(w, gang, value, b.acquisitionCost ?? value);
   delete b.acquisitionCost;
@@ -169,3 +183,11 @@ export function sellBuilding(w: WorldState, gangId: ID, buildingId: ID, accepted
   reportBusinessMove(w, gangId, b, 'sold');
   return ok(`Sold for ${value.toLocaleString('en-US')}.`);
 }
+
+export {
+  callWildcatStrike,
+  settleWildcatStrike,
+  setUnionEmbargo,
+  STRIKE_SETTLEMENT_COST,
+  WILDCAT_STRIKE_COST,
+};

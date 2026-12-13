@@ -1,4 +1,5 @@
 import { ORDERS } from './constants';
+import { isBuildingOnStrike } from './laborUnions';
 import { purchasablePremisesType } from './premises';
 import type { Building, ID, Order, OrderOptions, OrderType, Vec2, WorldState } from './types';
 import { buildingDoor, buildingsOfBlock, typeOf } from './world';
@@ -55,6 +56,7 @@ export function isValidAreaTarget(
     case 'adjustProtection':
       return b.protection?.gangId === gangId;
     case 'intimidate':
+      if (isBuildingOnStrike(_w, b)) return true;
       if (b.protection?.gangId === gangId) return b.protection.refusing;
       return !!b.extortRefusedBy?.includes(gangId) && isValidAreaTarget(_w, gangId, 'extort', b);
     case 'explore':

@@ -18,6 +18,7 @@ import { Rng } from '../rng';
 import type { Block, Building, Person, PersonRole, Vec2, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist } from '../world';
 import { policeFleetOfficer } from '../policeFleet';
+import { picketAssignmentForCitizen } from '../laborUnions';
 import { isEliteVipOwner, syncVipFleet, vipCurbParkingSpot } from '../vipFleet';
 
 /**
@@ -1015,6 +1016,39 @@ function citizenRoutine(w: WorldState, p: Person, minutes: number,
   let home = p.homeBuildingId == null ? undefined : w.buildings[p.homeBuildingId];
   if (!home || !residential(home)) home = homeFor(w, p);
   if (!home) return;
+  const picket = picketAssignmentForCitizen(w, p.id, t.clock);
+  if (picket) {
+    if (p.buildingId != null) leaveBuilding(w, p);
+    if (p.inVehicle) { alight(w, p); p.inVehicle = false; }
+    if (p.tramTrip) delete p.tramTrip;
+    const d = dist(p.pos, picket.spot);
+    if (d > 0.35) {
+      if (d <= 14) {
+        clearDestination(p);
+        const step = Math.min(d, Math.max(1.5, WALK_SPEED * movementScale() * minutes));
+        p.pos =
+          step >= d
+            ? { ...picket.spot }
+            : {
+                x: p.pos.x + ((picket.spot.x - p.pos.x) / d) * step,
+                y: p.pos.y + ((picket.spot.y - p.pos.y) / d) * step,
+              };
+      } else {
+        if (!p.dest || dist(p.dest, picket.spot) > 0.8) {
+          clearDestination(p);
+          setDestination(w, p, picket.spot);
+        }
+        if (stepPerson(p, minutes, traffic) || dist(p.pos, picket.spot) <= 1.2) {
+          p.pos = { ...picket.spot };
+          clearDestination(p);
+        }
+      }
+    } else {
+      p.pos = { ...picket.spot };
+      clearDestination(p);
+    }
+    return;
+  }
   const plan = citizenDailyPlan(w, p, home, t);
   if (!Number.isFinite(p.pos?.x) || !Number.isFinite(p.pos?.y)) enterHome(w, p, home);
   let nightVenue: Building | undefined;

@@ -51,11 +51,16 @@ export {
 } from './api/resourcesApi';
 
 export {
+  callWildcatStrike,
   quoteBuildingSale,
   repairBuilding,
   sellBuilding,
+  settleWildcatStrike,
   setTrading,
+  setUnionEmbargo,
   shutdownBuilding,
+  STRIKE_SETTLEMENT_COST,
+  WILDCAT_STRIKE_COST,
 } from './api/buildingsApi';
 
 export {
