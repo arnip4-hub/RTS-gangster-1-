@@ -7,6 +7,7 @@ import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
 import { buyFreightTruck, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setBossLayLow, setFreightPolicy, setPay, setTrading, shutdownBuilding, stepBossOutside } from '../sim/api';
 import { fearOf, hostilityOf } from '../sim/attitudes';
+import { summarizeBuildingIntel } from '../sim/buildingIntelSummary';
 import { businessCarryingCost } from '../sim/businessState';
 import { goodsDeliverySummary } from '../sim/goodsDelivery';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
@@ -18,7 +19,7 @@ import { policeFileDisclosed } from './policeCaseView';
 import {fireDamageStage} from '../sim/buildingDamage';
 import { buildingName, money } from '../sim/world';
 import { thumbUrl } from './art';
-import { Icon, Kicker, Modal, Pill, Rivets, Stamp, Stars } from './common';
+import { Icon, Kicker, Meter, Modal, Pill, Rivets, Stamp, Stars } from './common';
 
 export function BuildingPanel() {
   const sim = useGame((s) => s.sim)!;
@@ -48,7 +49,9 @@ export function BuildingPanel() {
   const mine = b.ownerGangId === gang.id;
   const manager = b.managerId != null ? w.people[b.managerId] : null;
   const owner = b.ownerPersonId != null ? w.people[b.ownerPersonId] : null;
-  const shopkeeper = knownShopkeeper(w, b, gang.id);
+  const intelSummary = summarizeBuildingIntel(w, b, gang.id);
+  const shopkeeper = knownShopkeeper(w, b, gang.id) ??
+    (b.protection?.gangId === gang.id && b.ownerGangId == null && owner && owner.status !== 'dead' ? owner : null);
   const shopkeeperPos = shopkeeper ? personMapPosition(w, gang.id, shopkeeper) : null;
   const shopkeeperHostility = shopkeeper ? Math.round(hostilityOf(shopkeeper, gang.id)) : 0;
   const shopkeeperFear = shopkeeper ? Math.round(fearOf(shopkeeper, gang.id)) : 0;
@@ -126,6 +129,19 @@ export function BuildingPanel() {
               {b.state === 'damaged' && b.repairCompleteWeek==null && ` · repairs ${money(b.repairCost)}`} · land value {blk.landValue}
               {intel.isHQ && ' · headquarters'}
             </div>
+            {intelSummary.hours && (
+              <div className="row wrap" style={{ gap: 6, marginTop: 5, alignItems: 'center' }}>
+                <Pill kind={intelSummary.hours.isOpenNow ? 'good' : 'bad'}>
+                  {intelSummary.hours.badgeLabel}
+                </Pill>
+                <span className="tiny">
+                  {intelSummary.hours.isOpenNow
+                    ? intelSummary.hours.scheduleLabel
+                    : `${intelSummary.hours.opensAtLabel} · ${intelSummary.hours.scheduleLabel}`}
+                  {intelSummary.hours.proprietorArrivingSoon ? ' · Proprietor arriving soon' : ''}
+                </span>
+              </div>
+            )}
           </div>
           <button className="close" onClick={() => selectBuilding(null)} aria-label="Close">
             ×
@@ -193,10 +209,21 @@ export function BuildingPanel() {
             <div className="kv"><span>Owner</span><b>{ownerName}</b></div>
             {mine && owner && <div className="kv"><span>Former proprietor</span><b>{owner.name}</b></div>}
             <div className="kv"><span>Status</span><b>{b.state === 'damaged' ? 'Damaged' : b.state === 'ceased' ? 'Not trading' : b.state === 'destroyed' ? 'Destroyed' : b.state === 'empty' ? 'Vacant' : 'Trading'}</b></div>
+            {intelSummary.hours && (
+              <div className="kv">
+                <span>Business hours</span>
+                <b>
+                  {intelSummary.hours.badgeLabel}
+                  {intelSummary.hours.opensAtLabel ? ` · ${intelSummary.hours.opensAtLabel}` : ` · ${intelSummary.hours.scheduleLabel}`}
+                </b>
+              </div>
+            )}
             <div className="kv"><span>Land value</span><b>{blk.landValue} / 100</b></div>
             {mine && b.acquisitionCost != null && <div className="kv"><span>Acquisition cost</span><b>{money(b.acquisitionCost)}</b></div>}
             {askingPriceVisible && <div className="kv"><span>Asking price</span><b>about {money(premisesAskingPrice(w, b))}</b></div>}
-            {!mine && ownerName === 'Not yet identified' && <div className="note">The proprietor has not been identified. Investigate the site to learn more.</div>}
+            {intelSummary.unknownProprietorNote
+              ? <div className="note">{intelSummary.unknownProprietorNote}</div>
+              : !mine && ownerName === 'Not yet identified' && <div className="note">The proprietor has not been identified. Investigate the site to learn more.</div>}
           </section>
           {shopkeeper && (
             <section className="building-dossier" aria-label="Proprietor details" style={{ marginTop: 8 }}>
@@ -209,6 +236,45 @@ export function BuildingPanel() {
                 <span>Attitude to gang</span>
                 <b>Hostility {shopkeeperHostility} · Fear {shopkeeperFear}</b>
               </div>
+              {intelSummary.proprietor && (
+                <div style={{ marginTop: 6, marginBottom: 4 }}>
+                  <div className="row between wrap tiny" style={{ gap: 6, marginBottom: 3 }}>
+                    <span>
+                      Fear: <b>{intelSummary.proprietor.fearTier}</b> ({intelSummary.proprietor.fearPct}%)
+                    </span>
+                    <Pill
+                      kind={
+                        intelSummary.proprietor.complianceOutlook === 'High compliance'
+                          ? 'good'
+                          : intelSummary.proprietor.complianceOutlook === 'Stubborn / Hostile'
+                            ? 'bad'
+                            : 'warn'
+                      }
+                    >
+                      {intelSummary.proprietor.complianceOutlook}
+                    </Pill>
+                  </div>
+                  <Meter value={intelSummary.proprietor.fearPct} />
+                  <div className="row between wrap tiny" style={{ gap: 6, margin: '7px 0 3px' }}>
+                    <span>Squeal Risk</span>
+                    <Pill
+                      kind={
+                        intelSummary.proprietor.squealRiskTier === 'Low'
+                          ? 'good'
+                          : intelSummary.proprietor.squealRiskTier === 'High'
+                            ? 'bad'
+                            : 'warn'
+                      }
+                    >
+                      {intelSummary.proprietor.squealRiskTier} · ~{intelSummary.proprietor.refusalSquealPct}%
+                    </Pill>
+                  </div>
+                  <Meter value={intelSummary.proprietor.squealGaugePct} />
+                  <div className="muted tiny" style={{ marginTop: 3 }}>
+                    {intelSummary.proprietor.squealGuidance}
+                  </div>
+                </div>
+              )}
               {(refusingProtection || shopkeeperDisclosedWitness) && (
                 <div className="row wrap" style={{ gap: 4, margin: '4px 0' }}>
                   {refusingProtection && <Pill kind="warn">{refusedExtort ? 'Refused protection demand' : 'Refusing protection'}</Pill>}

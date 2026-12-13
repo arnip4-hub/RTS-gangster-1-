@@ -5136,6 +5136,19 @@
             "ref": "T3"
           }
         },
+        "courtClerkPayroll": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
         "recruitIds": {
           "optional": false,
           "shape": {
@@ -5956,6 +5969,16 @@
           }
         },
         "campaignCost": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "courtClerkCost": {
           "optional": true,
           "shape": {
             "union": [
@@ -7915,6 +7938,19 @@
             "type": "boolean"
           }
         },
+        "leakedByClerk": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
         "judgeBribed": {
           "optional": false,
           "shape": {
@@ -8599,11 +8635,27 @@
               },
               {
                 "literal": "investigateCrime"
+              },
+              {
+                "literal": "bribeClerkJury"
+              },
+              {
+                "literal": "employCourtClerk"
               }
             ]
           }
         },
         "crimeId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "caseId": {
           "optional": true,
           "shape": {
             "union": [

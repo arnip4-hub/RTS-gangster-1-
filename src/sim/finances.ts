@@ -1,7 +1,11 @@
 import type { FinanceReport, Gang, ID, Order, WorldState } from './types';
+import { addMessage } from './events';
 import { recordCashPeak } from './scoring';
 import { originalSkimFraction } from './originalWages';
 import { observeTargetRace } from './targetRace';
+
+/** Weekly retainer for keeping the Courthouse Clerk on the gang's payroll. */
+export const CLERK_PAYROLL_WEEKLY_COST = 175;
 
 export function skimRate(loyalty: number, organization: number): number {
   return Math.min(.4, Math.max(0, (60 - loyalty) / 260) + Math.max(0, (3 - organization) * .02));
@@ -116,5 +120,25 @@ export function closeFinances(w: WorldState): void {
   for (const gang of Object.values(w.gangs)) {
     const report = gang.finances ?? openFinances(w, gang, true);
     gang.lastFinanceReport = { ...report, closingCash: gang.cash, income: { ...report.income }, costs: { ...report.costs } };
+  }
+}
+
+/** Settle the weekly Courthouse Clerk retainer ($175/wk), dropping the mole if the gang cannot pay. */
+export function settleCourtClerkPayroll(w: WorldState, gang: Gang): void {
+  if (!gang.courtClerkPayroll || gang.eliminated) return;
+  if (gang.cash >= CLERK_PAYROLL_WEEKLY_COST) {
+    payCash(w, gang, 'upkeep', CLERK_PAYROLL_WEEKLY_COST);
+    const report = currentFinances(w, gang);
+    report.courtClerkCost = (report.courtClerkCost ?? 0) + CLERK_PAYROLL_WEEKLY_COST;
+  } else {
+    gang.courtClerkPayroll = false;
+    w.weekLog.push(`${gang.name} could not cover the courthouse clerk's $${CLERK_PAYROLL_WEEKLY_COST}/wk retainer; clerk dropped.`);
+    if (gang.isPlayer) {
+      addMessage(
+        w,
+        'failed',
+        `Could not cover the courthouse clerk's $${CLERK_PAYROLL_WEEKLY_COST}/wk retainer — the clerk cut ties with your gang.`,
+      );
+    }
   }
 }

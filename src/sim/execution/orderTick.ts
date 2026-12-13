@@ -37,6 +37,7 @@ import { buildingList, peopleList } from '../entityLists';
 import { addNews, blockAtPos, recordCrime, reportBusinessMove, shiftLocalOpinion } from '../events';
 import { isExportTerminal, nearestExportTerminal, recoverExportGoods } from '../exportGoods';
 import { payCash, receiveOrderCash } from '../finances';
+import { handleJurorViolenceBlowback } from '../rtsCourts';
 import { divertHijackedDelivery } from '../goodsDelivery';
 import { goodsRoom, isStorageSite } from '../goodsStorage';
 import { clearDestination, setDestination, stepPerson } from '../movement';
@@ -1732,6 +1733,7 @@ function resolveTarget(
           const culpritLabel = witnessedByVictimGang ? gang.name : 'unknown abductors';
           reportToGang(w, victim.gangId, 'combat', `${victim.name} was kidnapped on the street by ${culpritLabel}!`, abductionPos, victim.id, undefined, null, 'kidnap');
         }
+        handleJurorViolenceBlowback(w, gang.id, victim.id, 'kidnap', rng);
       } else {
         miss(`${victim.name} got away.`);
         if (rng.chance(0.35) && actors.length) {
@@ -1988,6 +1990,7 @@ function resolveTarget(
             );
           }
         }
+        handleJurorViolenceBlowback(w, gang.id, victim.id, 'driveBy', rng);
         respondToBureauViolence(w, gang.id, victim);
         break;
       }
@@ -2178,6 +2181,7 @@ function resolveTarget(
           }
         }
         if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.assault);
+        if (!fatal) handleJurorViolenceBlowback(w, gang.id, victim.id, 'assault', rng);
         respondToBureauViolence(w, gang.id, victim);
       } else {
         miss(`${victim.name} was not where he should have been.`);

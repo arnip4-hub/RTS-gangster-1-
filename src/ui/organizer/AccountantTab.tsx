@@ -3,6 +3,8 @@ import { act, useGame } from '../../app/store';
 import { financeNet } from '../../sim/finances';
 import {
   assignStaffVehicle,
+  CLERK_PAYROLL_WEEKLY_COST,
+  dismissCourtClerk,
   dismissPoliceOfficer,
   hireRecruit,
   sackPerson,
@@ -181,6 +183,10 @@ export function AccountantTab({ initialGraphs = false }: { initialGraphs?: boole
         </div>
         {(report.closedSiteUpkeep ?? 0)>0 && <Hint>Includes {money(report.closedSiteUpkeep!)} paid for ceased sites. Their managers' pay is included in Wages.</Hint>}
         {(report.campaignCost ?? 0)>0 && <Hint>Includes {money(report.campaignCost!)} paid for the election campaign.</Hint>}
+        {(report.courtClerkCost ?? 0)>0 && <Hint>Includes {money(report.courtClerkCost!)} paid to the Courthouse Clerk (${CLERK_PAYROLL_WEEKLY_COST}/wk jury-roll retainer).</Hint>}
+        {report === gang.finances && gang.courtClerkPayroll && !(report.courtClerkCost ?? 0) && (
+          <Hint>Active payroll commitment: Courthouse Clerk ({money(CLERK_PAYROLL_WEEKLY_COST)}/wk settled on Sunday).</Hint>
+        )}
         <div className="kv">
           <span>Purchases &amp; bribes</span>
           <b style={{ color: 'var(--blood)' }}>{money(-costs.purchases)}</b>
@@ -325,8 +331,22 @@ export function AccountantTab({ initialGraphs = false }: { initialGraphs?: boole
       </Panel>
 
       <Panel title="Employed Police">
-        {gang.employedPoliceIds.length === 0 ? (
-          <Empty>No officers on the payroll.</Empty>
+        {gang.courtClerkPayroll && (
+          <div className="row between" style={{ padding: '3px 0', borderBottom: gang.employedPoliceIds.length ? '1px dotted #bdb094' : undefined }}>
+            <span className="tiny"><b>Courthouse Clerk</b> (jury-roll mole)</span>
+            <div className="row" style={{ gap: 5 }}>
+              <span className="muted tiny mono">{money(CLERK_PAYROLL_WEEKLY_COST)}/wk</span>
+              <button
+                className="btn sm danger"
+                onClick={() => notify(act((s) => dismissCourtClerk(s.world, gang.id))!)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {gang.employedPoliceIds.length === 0 && !gang.courtClerkPayroll ? (
+          <Empty>No officers or court clerks on the payroll.</Empty>
         ) : (
           gang.employedPoliceIds
             .map((id) => w.people[id])

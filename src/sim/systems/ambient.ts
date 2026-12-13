@@ -1282,6 +1282,18 @@ function commuteWithVipCar(
   }
 
   const targetDoor = buildingDoor(w, targetBuilding);
+  if (!exitedOriginThisTick && !p.inVehicle && dist(p.pos, targetDoor) <= 3.5) {
+    if (car.state === 'boarding') {
+      car.state =
+        dist(car.pos, car.workSlotPos) <= 3.0
+          ? 'parkedWork'
+          : dist(car.pos, car.homeSlotPos) <= 3.0
+            ? 'parkedHome'
+            : 'parkedVenue';
+    }
+    enterTarget();
+    return;
+  }
   const carAlreadyAtDestination =
     (destinationKind === 'work' && targetBuilding.id === car.workBuildingId && dist(car.pos, car.workSlotPos) <= 3.0) ||
     (destinationKind === 'home' && targetBuilding.id === car.homeBuildingId && dist(car.pos, car.homeSlotPos) <= 3.0) ||

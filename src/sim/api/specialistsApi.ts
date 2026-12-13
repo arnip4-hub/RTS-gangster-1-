@@ -4,7 +4,19 @@ import { cityBlockAt } from '../cityLayout';
 import { CELL, GO_STRAIGHT_ASSETS, VEHICLES } from '../constants';
 import { payCash } from '../finances';
 import { quitGangPayroll } from '../payrollMark';
-import { queueAuditTour, queueCrimeInquiry, queueSpecialistJob, type AuditTourTargets } from '../specialistJobs';
+import {
+  CLERK_JURY_BRIBE_COST,
+  CLERK_PAYROLL_WEEKLY_COST,
+  dismissCourtClerk,
+  queueAuditTour,
+  queueClerkJuryBribe,
+  queueCrimeInquiry,
+  queueEmployCourtClerk,
+  queueSpecialistJob,
+  type AuditTourTargets,
+} from '../specialistJobs';
+
+export { CLERK_JURY_BRIBE_COST, CLERK_PAYROLL_WEEKLY_COST, dismissCourtClerk, queueClerkJuryBribe, queueEmployCourtClerk };
 import { availableSpecialist, reclaimStaffVehicle } from '../specialists';
 import { campaignWeeklyCost, enterElection, officeEntryCheck, withdrawFromElection } from '../systems/politics';
 import { removeFleetVehicle } from '../transport';
@@ -30,6 +42,14 @@ export function orderAudit(w: WorldState, gangId: ID, targetPersonId: ID): ApiRe
 
 export function orderCrimeInquiry(w: WorldState, gangId: ID, crimeId: ID): ApiResult {
   return queueCrimeInquiry(w, gangId, crimeId);
+}
+
+export function orderClerkJuryBribe(w: WorldState, gangId: ID, caseId: ID): ApiResult {
+  return queueClerkJuryBribe(w, gangId, caseId);
+}
+
+export function orderEmployCourtClerk(w: WorldState, gangId: ID): ApiResult {
+  return queueEmployCourtClerk(w, gangId);
 }
 
 export function bribeOfficial(w: WorldState, gangId: ID, personId: ID): ApiResult {

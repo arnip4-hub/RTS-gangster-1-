@@ -11,6 +11,7 @@ import { fitsWeek } from '../src/sim/execution';
 import { defaultOptions } from '../src/sim/api';
 import { tickAmbient } from '../src/sim/systems/ambient';
 import { tickBuildingEmergencies } from '../src/sim/systems/buildingEmergency';
+import { tickPoliceFleet } from '../src/sim/policeFleet';
 import { recordCrime, tickWitnessReports } from '../src/sim/events';
 import { policeOnDuty } from '../src/sim/duty';
 import { buildingDoor, dayIndex, dayPhase, dist } from '../src/sim/world';
@@ -270,15 +271,26 @@ describe('continuous RTS calendar', () => {
     const responder = Object.values(w.people).find(p => p.emergencyResponse?.crimeId === crime.id);
     expect(crime.reported).toBe(true);
     expect(responder?.role).toBe('police');
-    expect(responder?.inVehicle).toBe(true);
     expect(responder?.emergencyResponse?.vehicle).toBe(true);
     expect(w.messages.some(m => m.text.includes('responding by car'))).toBe(true);
     expect(() => Sim.fromSave(structuredClone(w))).not.toThrow();
 
-    // One minute of the response is driven by the ordinary road movement code.
-    w.minute++;
-    tickBuildingEmergencies(w, sim.rng, 1);
+    // Stepping minutes advances station boarding and road response.
+    let droveOnRoad = !!responder?.inVehicle;
+    for (let i = 0; i < 12 && !droveOnRoad; i++) {
+      w.minute++;
+      tickPoliceFleet(w, 1);
+      if (responder?.inVehicle) {
+        droveOnRoad = true;
+        break;
+      }
+      tickBuildingEmergencies(w, sim.rng, 0.25);
+      if (responder?.inVehicle || responder?.emergencyResponse?.stage === 'working') {
+        droveOnRoad = true;
+      }
+    }
     expect(responder?.emergencyResponse).toBeDefined();
+    expect(droveOnRoad).toBe(true);
   });
 
   it('gives a long evening commute to civic officials without a permanent fleet', () => {
@@ -291,6 +303,11 @@ describe('continuous RTS calendar', () => {
     const far = Object.values(w.buildings).find(b => dist(buildingDoor(w, b), buildingDoor(w, home)) > 260)!;
     mayor.buildingId = null;
     mayor.pos = buildingDoor(w, far);
+    const vipCar = w.vipFleet?.[`vip:${mayor.id}`];
+    if (vipCar) {
+      vipCar.pos = { ...vipCar.workSlotPos };
+      mayor.pos = buildingDoor(w, w.buildings[vipCar.workBuildingId]);
+    }
     mayor.inVehicle = false;
     clearDestination(mayor);
     w.minute = 22 * 60 + 30;

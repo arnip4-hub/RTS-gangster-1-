@@ -612,7 +612,12 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       !Number.isInteger(j.completed) || j.completed < 0 || !Number.isInteger(j.patrolIndex) || j.patrolIndex < 0 ||
       (j.type === 'investigateCrime' && (j.crimeId == null || !Number.isSafeInteger(j.crimeId) ||
         (['queued', 'travelling', 'working'].includes(j.state) && !w.crimes.some(c => c.id === j.crimeId)))) ||
-      (j.targetPersonId == null && j.type !== 'investigateCrime' && (j.type !== 'employPolice' || !j.blockIds.length)))
+      (j.type === 'bribeClerkJury' && (j.caseId == null || !Number.isSafeInteger(j.caseId) || j.caseId < 0)) ||
+      (j.targetPersonId == null &&
+        j.type !== 'investigateCrime' &&
+        j.type !== 'bribeClerkJury' &&
+        j.type !== 'employCourtClerk' &&
+        (j.type !== 'employPolice' || !j.blockIds.length)))
       throw Error('Save has an invalid specialist job.');
   }
   for (const [key, r] of Object.entries(w.auditRecords ?? {})) {
@@ -648,6 +653,9 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       if (report?.campaignCost != null && (!Number.isSafeInteger(report.campaignCost) || report.campaignCost < 0 ||
           report.campaignCost + (report.closedSiteUpkeep ?? 0) > report.costs.upkeep))
         throw Error('Save has invalid campaign costs.');
+      if (report?.courtClerkCost != null && (!Number.isSafeInteger(report.courtClerkCost) || report.courtClerkCost < 0 ||
+          report.courtClerkCost + (report.campaignCost ?? 0) + (report.closedSiteUpkeep ?? 0) > report.costs.upkeep))
+        throw Error('Save has invalid courthouse clerk costs.');
     }
   }
   const largestEntityId = [w.people, w.gangs, w.teams, w.buildings, w.lots, w.orders, w.specialistJobs ?? {}]

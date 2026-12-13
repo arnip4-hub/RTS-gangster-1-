@@ -1,5 +1,5 @@
 import {campaignMinute} from '../calendar';
-import {blockRect} from '../cityLayout';
+import {blockRect,cityStreetInset} from '../cityLayout';
 import {createPerson} from '../citygen';
 import {addMessage,officialRoleTitle,recordCrime,recordOfficialAssassinationFallout} from '../events';
 import {killPerson} from '../execution';
@@ -548,14 +548,18 @@ function tickPoliceSquadResponse(w: WorldState, lead: Person, minutes: number,
     }
 
     const curbSpot = response.curbSpot ?? car.pos;
+    const curbKerb = pavementBeside(w, curbSpot);
+    const reach = 5.5 + cityStreetInset(w);
+    const atCurb = (officer: Person) =>
+      dist(officer.pos, curbKerb) <= 3.5 || dist(officer.pos, curbSpot) <= reach;
     car.state = 'boardingScene';
     for (const officer of [lead, partner]) {
-      if (dist(officer.pos, curbSpot) > 3) {
-        if (!officer.dest || dist(officer.dest, curbSpot) > 1.2) routeResponderFootStep(w, officer, curbSpot);
+      if (!atCurb(officer)) {
+        if (!officer.dest || dist(officer.dest, curbKerb) > 1.5) routeResponderFootStep(w, officer, curbKerb);
         stepPerson(officer, minutes, traffic);
       }
     }
-    if ([lead, partner].some((officer) => dist(officer.pos, curbSpot) > 3)) return;
+    if ([lead, partner].some((officer) => !atCurb(officer))) return;
     for (const officer of [lead, partner]) {
       officer.pos = { ...car.pos };
       officer.inVehicle = true;

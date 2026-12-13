@@ -5,8 +5,13 @@ import {
   assignStaffVehicle,
   bribePrice,
   canGoStraight,
+  CLERK_JURY_BRIBE_COST,
+  CLERK_PAYROLL_WEEKLY_COST,
   COURT_APPEAL_COST,
+  dismissCourtClerk,
   fileCourtAppeal,
+  orderClerkJuryBribe,
+  orderEmployCourtClerk,
   policeTourCapacity,
   hireRecruit,
   issueOrder,
@@ -16,6 +21,7 @@ import {
   setPay,
   setRunForOffice,
 } from '../../sim/api';
+import { cancelSpecialistJob } from '../../sim/specialistJobs';
 import { GO_STRAIGHT_ASSETS } from '../../sim/constants';
 import { campaignWeeklyCost, officeEntryCheck, electionBlocksRequired } from '../../sim/systems/politics';
 import type { Person } from '../../sim/types';
@@ -23,14 +29,14 @@ import { gangAssets, money, placeName, territoryCount } from '../../sim/world';
 import { Avatar, ConfirmDialog, Empty, Hint, Panel, Pill, Stars } from '../common';
 import { VEHICLES, VEHICLE_ORDER } from '../../sim/constants';
 import { SpecialistJobList } from '../SpecialistJobCard';
-import { peopleList } from '../../sim/entityLists';
+import { buildingList, peopleList } from '../../sim/entityLists';
 import { quitGangPayroll } from '../../sim/payrollMark';
 import { officialLeverage } from '../../sim/officials';
 import { personMapPosition } from '../../sim/mapIntel';
 import { personListIds, togglePersonList } from '../../sim/personLists';
 import { reportedSquealers } from '../../sim/squealers';
-import type { OrderType } from '../../sim/types';
-import { CRIME_INQUIRY_REQUIRED_MINUTES, queueCrimeInquiry, specialistJobActive } from '../../sim/specialistJobs';
+import type { OrderType, SpecialistJob } from '../../sim/types';
+import { CLERK_WORK_MINUTES, CRIME_INQUIRY_REQUIRED_MINUTES, queueCrimeInquiry, specialistJobActive } from '../../sim/specialistJobs';
 import {
   isInmateWavering,
   knownPrisonRivals,
@@ -49,6 +55,27 @@ import { specialistAskingWage } from '../../sim/originalWages';
 import { campaignMinute } from '../../sim/calendar';
 import { PoliceCaseFiles } from '../PoliceCasePanel';
 import { activeWarrants, lawDeadline } from '../policeCaseView';
+
+function formatTrialCountdown(nowMinute: number, trialAt: number): string {
+  const remaining = Math.max(0, Math.ceil(trialAt - nowMinute));
+  if (remaining === 0) return 'Trial due now';
+  const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const totalDays = Math.floor(trialAt / 1440);
+  const weekNum = Math.floor(totalDays / 7) + 1;
+  const dayName = daysOfWeek[((totalDays % 7) + 7) % 7];
+  const inDay = ((Math.floor(trialAt) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(inDay / 60)).padStart(2, '0');
+  const mm = String(inDay % 60).padStart(2, '0');
+  const remDays = Math.floor(remaining / 1440);
+  const remHours = Math.floor((remaining % 1440) / 60);
+  const remMins = remaining % 60;
+  const wait = remDays > 0
+    ? `${remDays}d ${remHours}h`
+    : remHours > 0
+      ? `${remHours}h ${remMins}m`
+      : `${remMins}m`;
+  return `Trial in ${wait} · ${dayName} Wk ${weekNum}, ${hh}:${mm}`;
+}
 
 export function LawyerTab() {
   const sim = useGame((s) => s.sim)!;
@@ -117,6 +144,25 @@ export function LawyerTab() {
     if (job.state === 'travelling') return 'Lawyer is travelling to the courthouse.';
     return `At the courthouse · ${Math.min(CRIME_INQUIRY_REQUIRED_MINUTES, Math.floor(job.progressMinutes ?? 0))}/${CRIME_INQUIRY_REQUIRED_MINUTES} minutes`;
   };
+  const employClerkJob = Object.values(w.specialistJobs ?? {}).find(
+    j => j.gangId === gang.id && j.type === 'employCourtClerk' && specialistJobActive(j),
+  );
+  const clerkBribeJob = (caseId: number) =>
+    Object.values(w.specialistJobs ?? {}).find(
+      j =>
+        j.gangId === gang.id &&
+        specialistJobActive(j) &&
+        ((j.type === 'bribeClerkJury' && j.caseId === caseId) || j.type === 'employCourtClerk'),
+    );
+  const clerkJobStatus = (job: SpecialistJob) => {
+    if (job.paused) return 'Lawyer waiting to visit Courthouse...';
+    if (job.state === 'queued') return 'Lawyer preparing to leave for Courthouse...';
+    if (job.state === 'travelling') return 'Lawyer en route to Courthouse...';
+    return `Lawyer with Courthouse Clerk (${Math.min(CLERK_WORK_MINUTES, Math.floor(job.progressMinutes ?? 0))}/${CLERK_WORK_MINUTES} min)...`;
+  };
+  const allSites = buildingList(w);
+  const jurorShop = (personId: number) =>
+    allSites.find(b => b.ownerPersonId === personId && b.state !== 'destroyed');
 
   const officials: Person[] = (() => {
     switch (officialKind) {
@@ -502,25 +548,86 @@ export function LawyerTab() {
       </Panel>}
 
       <Panel title="Legal Proceedings">
+        <div
+          className="panel"
+          style={{
+            background: gang.courtClerkPayroll ? 'rgba(65, 118, 72, 0.12)' : 'rgba(200, 149, 47, 0.12)',
+            marginBottom: 8,
+            padding: '7px 9px',
+          }}
+        >
+          <div className="row between wrap tiny" style={{ gap: 6 }}>
+            <div>
+              <b>
+                {gang.courtClerkPayroll
+                  ? `Courthouse Clerk: On Payroll ($${CLERK_PAYROLL_WEEKLY_COST}/wk — auto-unseals all jury rolls)`
+                  : 'Courthouse Clerk: Not on retainer'}
+              </b>
+              <div className="muted tiny" style={{ marginTop: 2 }}>
+                {gang.courtClerkPayroll
+                  ? 'Every newly indicted 6-juror panel is slipped to your lawyer automatically.'
+                  : employClerkJob
+                    ? clerkJobStatus(employClerkJob)
+                    : 'Put the clerk on weekly payroll to unseal every active and newly indicted jury roll automatically.'}
+              </div>
+            </div>
+            <div className="row wrap" style={{ gap: 5 }}>
+              {gang.courtClerkPayroll ? (
+                <>
+                  <Pill kind="good">On Payroll</Pill>
+                  <button
+                    className="btn sm danger"
+                    onClick={() => notify(act(s => dismissCourtClerk(s.world, gang.id)))}
+                  >
+                    Stop Payroll
+                  </button>
+                </>
+              ) : employClerkJob ? (
+                <button
+                  className="btn sm"
+                  onClick={() => notify(act(s => cancelSpecialistJob(s.world, gang.id, employClerkJob.id)))}
+                >
+                  Cancel visit
+                </button>
+              ) : (
+                <button
+                  className="btn sm brass"
+                  disabled={!lawyer || gang.cash < CLERK_PAYROLL_WEEKLY_COST}
+                  onClick={() => notify(act(s => orderEmployCourtClerk(s.world, gang.id)))}
+                >
+                  Put Clerk on Payroll (${CLERK_PAYROLL_WEEKLY_COST}/wk)
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
         {cases.length === 0 ? (
           <Empty>Nobody of yours is before the courts.</Empty>
         ) : (
-          cases.map((c) => (
-            <div key={c.id} style={{ padding: '5px 0', borderBottom: '1px dotted #bdb094' }}>
-              <div className="row between">
+          cases.map((c) => {
+            const activeClerkJob = clerkBribeJob(c.id);
+            const judge = w.people[c.judgeId];
+            const judgeBought = c.judgeBribed || judge?.bribedBy === gang.id;
+            return (
+            <div key={c.id} style={{ padding: '6px 0', borderBottom: '1px dotted #bdb094' }}>
+              <div className="row between wrap" style={{ gap: 6 }}>
                 <b className="tiny">{w.people[c.defendantId]?.name}</b>
-                <Pill kind={c.status === 'convicted' ? 'bad' : c.status === 'awaiting' || c.status === 'onTrial' || c.status === 'appealing' ? 'warn' : 'good'}>
-                  {c.status}
-                </Pill>
+                <div className="row wrap" style={{ gap: 4 }}>
+                  {continuous && c.trialAt != null && ['awaiting', 'onTrial'].includes(c.status) && (
+                    <Pill kind="warn">{formatTrialCountdown(campaignMinute(w), c.trialAt)}</Pill>
+                  )}
+                  <Pill kind={c.status === 'convicted' ? 'bad' : c.status === 'awaiting' || c.status === 'onTrial' || c.status === 'appealing' ? 'warn' : 'good'}>
+                    {c.status}
+                  </Pill>
+                </div>
               </div>
-              <div className="muted tiny">
-                {c.crime} · Judge {w.people[c.judgeId]?.name} · DA {w.people[c.daId]?.name}
-                {continuous && c.trialAt != null && ['awaiting', 'onTrial'].includes(c.status)
-                  ? ` · hearing ${lawDeadline(w, c.trialAt)}` : !continuous && c.weeksToTrial > 0 && ` · trial in ${c.weeksToTrial} week(s)`}
+              <div className="muted tiny" style={{ marginTop: 2 }}>
+                {c.crime} · Judge {judge?.name}{judgeBought ? ' (bribed)' : ''} · DA {w.people[c.daId]?.name}
+                {!continuous && c.weeksToTrial > 0 && ` · trial in ${c.weeksToTrial} week(s)`}
                 {continuous && c.status === 'appealing' && c.appealDueAt != null ? ` · appeal review ${lawDeadline(w, c.appealDueAt)}` : ''}
               </div>
-              {continuous && (w.people[c.judgeId]?.publicService || w.people[c.daId]?.publicService) && <div className="muted tiny">
-                Court records — Judge integrity {w.people[c.judgeId]?.publicService?.integrity ?? 'unknown'}; prosecutor integrity {w.people[c.daId]?.publicService?.integrity ?? 'unknown'}.
+              {continuous && (judge?.publicService || w.people[c.daId]?.publicService) && <div className="muted tiny">
+                Court records — Judge integrity {judge?.publicService?.integrity ?? 'unknown'}; prosecutor integrity {w.people[c.daId]?.publicService?.integrity ?? 'unknown'}.
               </div>}
               {c.appealDecision === 'overturned' && <div className="tiny">Appeal overturned the conviction.</div>}
               {c.appealDecision === 'upheld' && <div className="tiny">Appeal upheld the conviction.</div>}
@@ -529,11 +636,18 @@ export function LawyerTab() {
                 <button className="btn sm" disabled={!lawyer || gang.cash < COURT_APPEAL_COST || w.people[c.defendantId]?.status !== 'jailed'}
                   onClick={() => notify(act(s => fileCourtAppeal(s.world, gang.id, c.id)))}>Appeal conviction</button>
               </div>}
-              {['awaiting', 'onTrial'].includes(c.status) && <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
-                <span style={{ flex: 1 }}>Prosecutor: {w.people[c.daId]?.name ?? 'Unknown'}</span>
-                <button className="btn sm" disabled={!lawyer} onClick={() => beginSpecialistOrder('bribeOfficials', c.daId)}>Bribe</button>
-                <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(c.daId)}>Plan hit</button>
-              </div>}
+              {['awaiting', 'onTrial'].includes(c.status) && <>
+                <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
+                  <span style={{ flex: 1 }}>Presiding Judge: {judge?.name ?? 'Unknown'}{judgeBought ? ' · bought' : ''}</span>
+                  <button className="btn sm" disabled={!lawyer || judgeBought} onClick={() => beginSpecialistOrder('bribeOfficials', c.judgeId)}>Bribe</button>
+                  <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(c.judgeId)}>Plan hit</button>
+                </div>
+                <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }}>
+                  <span style={{ flex: 1 }}>Prosecutor: {w.people[c.daId]?.name ?? 'Unknown'}</span>
+                  <button className="btn sm" disabled={!lawyer} onClick={() => beginSpecialistOrder('bribeOfficials', c.daId)}>Bribe</button>
+                  <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(c.daId)}>Plan hit</button>
+                </div>
+              </>}
               {c.investigatorId != null && (() => {
                 const officer = w.people[c.investigatorId];
                 return officer && (c.investigatorKnown || officer.employedBy === gang.id || officer.bribedBy === gang.id) ?
@@ -544,7 +658,7 @@ export function LawyerTab() {
                   </div> : null;
               })()}
               {c.knowsWitnesses && (
-                <div className="tiny" style={{ marginTop: 2 }}>
+                <div className="tiny" style={{ marginTop: 4 }}>
                   <b>Witnesses</b>
                   {c.witnessIds.filter(id => w.people[id]?.status === 'active').length === 0 && <span>: none left</span>}
                   {c.witnessIds.map(id => w.people[id]).filter((p): p is Person => !!p && p.status === 'active').map(p => (
@@ -558,22 +672,107 @@ export function LawyerTab() {
                   ))}
                 </div>
               )}
-              {c.knowsJurors && (
-                <div className="tiny">
-                  <b>Jurors</b>
-                  {c.jurorIds.map(id => w.people[id]).filter((p): p is Person => !!p && p.status === 'active').map(p => (
-                    <div key={p.id} className="row wrap" style={{ gap: 5, marginTop: 3 }}>
-                      <span style={{ flex: 1 }}>{p.name}{c.bribedJurorIds?.includes(p.id) ? ' · bought' : ''}</span>
-                      <button className="btn sm" disabled={!gang.teamIds.length} onClick={() => planAgainst('bribe', p.id)}>Bribe</button>
-                      <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(p.id)}>Plan hit</button>
+              {['awaiting', 'onTrial'].includes(c.status) && c.jurorIds.length > 0 && !c.knowsJurors && (
+                <div
+                  className="panel tiny"
+                  style={{
+                    background: 'rgba(120, 96, 58, 0.11)',
+                    marginTop: 6,
+                    padding: '6px 8px',
+                  }}
+                >
+                  <div className="row between wrap" style={{ gap: 6 }}>
+                    <b>Jury Roll: {c.jurorIds.length} shopkeeper jurors seated (Sealed)</b>
+                    <Pill>Sealed</Pill>
+                  </div>
+                  <div className="muted tiny" style={{ marginTop: 2 }}>
+                    Bribe the Courthouse Clerk to obtain the {c.jurorIds.length} jurors&apos; names and businesses, or put the Clerk on weekly payroll.
+                  </div>
+                  {activeClerkJob ? (
+                    <div className="row between wrap tiny" style={{ gap: 6, marginTop: 5 }}>
+                      <b>{clerkJobStatus(activeClerkJob)}</b>
+                      <button
+                        className="btn sm"
+                        onClick={() => notify(act(s => cancelSpecialistJob(s.world, gang.id, activeClerkJob.id)))}
+                      >
+                        Cancel
+                      </button>
                     </div>
-                  ))}
+                  ) : (
+                    <div className="row wrap" style={{ gap: 5, marginTop: 5 }}>
+                      <button
+                        className="btn sm brass"
+                        disabled={!lawyer || gang.cash < CLERK_JURY_BRIBE_COST}
+                        onClick={() => notify(act(s => orderClerkJuryBribe(s.world, gang.id, c.id)))}
+                      >
+                        Bribe Clerk for Jury List (${CLERK_JURY_BRIBE_COST})
+                      </button>
+                      {!gang.courtClerkPayroll && (
+                        <button
+                          className="btn sm"
+                          disabled={!lawyer || gang.cash < CLERK_PAYROLL_WEEKLY_COST || !!employClerkJob}
+                          onClick={() => notify(act(s => orderEmployCourtClerk(s.world, gang.id)))}
+                        >
+                          Put Clerk on Payroll (${CLERK_PAYROLL_WEEKLY_COST}/wk)
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              {c.knowsJurors && (
+                <div className="tiny" style={{ marginTop: 6 }}>
+                  <div className="row between wrap" style={{ gap: 6 }}>
+                    <b>Jurors ({c.jurorIds.filter(id => w.people[id]?.status === 'active').length} seated)</b>
+                    {c.leakedByClerk && <Pill kind="good">Leaked by Clerk</Pill>}
+                  </div>
+                  {c.jurorIds.map(id => w.people[id]).filter((p): p is Person => !!p && p.status === 'active').map(p => {
+                    const shop = jurorShop(p.id);
+                    const bought = !!c.bribedJurorIds?.includes(p.id);
+                    const op = p.opinion[gang.id] ?? 0;
+                    const inclination = bought
+                      ? { label: 'Bribed', kind: 'good' as const }
+                      : op > 25
+                        ? { label: 'Supports acquittal', kind: 'good' as const }
+                        : op < -20
+                          ? { label: 'Hostile', kind: 'bad' as const }
+                          : { label: 'Neutral', kind: undefined };
+                    return (
+                      <div key={p.id} className="row wrap" style={{ gap: 5, marginTop: 4, alignItems: 'center' }}>
+                        <span style={{ flex: 1, minWidth: 150 }}>
+                          <b>{p.name}</b>
+                          {shop && (
+                            <>
+                              {' · '}
+                              <button
+                                type="button"
+                                className="name tiny"
+                                onClick={() => viewSiteOnStreet(shop.id)}
+                                title="Inspect juror's business on street map"
+                              >
+                                {placeName(w, shop)}
+                              </button>
+                            </>
+                          )}
+                        </span>
+                        <Pill kind={inclination.kind}>{inclination.label}</Pill>
+                        <button className="btn sm" disabled={!gang.teamIds.length || bought} onClick={() => planAgainst('bribe', p.id)}>Bribe</button>
+                        <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(p.id)}>Plan hit</button>
+                      </div>
+                    );
+                  })}
+                  {c.leakedByClerk && !judgeBought && ['awaiting', 'onTrial'].includes(c.status) && (
+                    <div className="muted tiny" style={{ marginTop: 4 }}>
+                      Quiet juror bribes carry no leak risk; overt violence against a leaked juror risks Judge {judge?.name} uncovering the clerk and impaneling a fresh sealed jury.
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          ))
+            );
+          })
         )}
-        <Hint>Bribed witnesses can withdraw; bribed jurors help the defence. Killing a juror forces a replacement and delays the hearing.</Hint>
+        <Hint>Bribed witnesses can withdraw; bribed jurors back acquittal without exposing the courthouse clerk. Violent juror tampering under an unbribed judge risks throwing out the entire panel and delaying the trial.</Hint>
       </Panel>
 
       <Panel title={continuous ? 'Outstanding warrants' : 'Most Wanted'}>

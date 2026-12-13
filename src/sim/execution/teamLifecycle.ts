@@ -13,7 +13,7 @@ import { originalWageQuote } from '../originalWages';
 import { rememberPersonalEvent } from '../personalHistory';
 import { presentDeath } from '../presentationEvents';
 import { reclaimStaffVehicle } from '../specialists';
-import { closeCourtCase } from '../rtsCourts';
+import { closeCourtCase, handleJurorViolenceBlowback } from '../rtsCourts';
 import { onMayorDeath, refreshNominees } from '../systems/politics';
 import { ejectCompromisedHideoutOccupants } from '../streetBuilding';
 import { alight, dismount, releaseTransportOrder, sendHome } from '../transport';
@@ -409,6 +409,8 @@ export function killPerson(
   }
   if (p.id === w.mayorId) onMayorDeath(w);
   else if (w.election.active && w.election.candidates.some(c => c.id === p.id && c.kind !== 'gang')) refreshNominees(w);
+
+  handleJurorViolenceBlowback(w, gangId, p.id, 'kill');
 
   // A silenced witness: the open case against the killer's gang loses him at once.
   for (const court of Object.values(w.cases ?? {})) {

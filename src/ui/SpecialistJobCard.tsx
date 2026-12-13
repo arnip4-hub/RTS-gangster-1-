@@ -45,9 +45,20 @@ export function SpecialistJobList({ role }: { role: 'accountant' | 'lawyer' }) {
   const w = sim.world, gang = sim.playerGang;
   const jobs = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gang.id && (j.type === 'audit' ? 'accountant' : 'lawyer') === role && j.week >= w.week - 1);
   if (!jobs.length) return null;
-  return <Panel title="Jobs and reports">{jobs.map(j => <div className="panel" key={j.id}>
-    <div className="row between tiny"><b>{SPECIALIST_JOB_NAMES[j.type]}</b><span>Week {j.week} · {j.state}</span></div>
-    <p className="tiny">{j.blockIds.length ? `${j.blockIds.length} blocks` : w.people[j.targetPersonId ?? -1]?.name}{j.result && ` · ${j.result}`}</p>
-    {specialistJobActive(j) && <button className="btn sm" onClick={() => notify(act(s => cancelSpecialistJob(s.world, gang.id, j.id)))}>Cancel order</button>}
-  </div>)}</Panel>;
+  return <Panel title="Jobs and reports">{jobs.map(j => {
+    const subject = j.blockIds.length
+      ? `${j.blockIds.length} blocks`
+      : j.type === 'bribeClerkJury'
+        ? `${w.people[w.cases[j.caseId ?? -1]?.defendantId ?? -1]?.name ?? 'Trial'} jury roll`
+        : j.type === 'employCourtClerk'
+          ? 'Courthouse Clerk ($175/wk)'
+          : j.type === 'investigateCrime'
+            ? `Case #${j.crimeId ?? ''}`
+            : w.people[j.targetPersonId ?? -1]?.name ?? '';
+    return <div className="panel" key={j.id}>
+      <div className="row between tiny"><b>{SPECIALIST_JOB_NAMES[j.type]}</b><span>Week {j.week} · {j.state}</span></div>
+      <p className="tiny">{subject}{subject && j.result ? ' · ' : ''}{j.result}</p>
+      {specialistJobActive(j) && <button className="btn sm" onClick={() => notify(act(s => cancelSpecialistJob(s.world, gang.id, j.id)))}>Cancel order</button>}
+    </div>;
+  })}</Panel>;
 }

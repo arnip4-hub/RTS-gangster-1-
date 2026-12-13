@@ -1,6 +1,6 @@
 import { FULL_DAY_MINUTES } from './calendar';
 import { BLOCK_SIZE } from './constants';
-import { activeBlocks, hasFootway } from './cityLayout';
+import { activeBlocks, cityStreetInset, hasFootway } from './cityLayout';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import { policeFacilities } from './policeStations';
 import { trafficContext } from './traffic';
@@ -238,6 +238,7 @@ function startStationDeparture(w: WorldState, car: PoliceSquadCar, crew: [Person
   car.driverId = driver.id;
   car.partnerId = partner.id;
   car.state = 'boardingStation';
+  const kerb = pavementBeside(w, car.pos);
   for (const officer of crew) {
     if (officer.buildingId != null) {
       const building = w.buildings[officer.buildingId];
@@ -246,7 +247,7 @@ function startStationDeparture(w: WorldState, car: PoliceSquadCar, crew: [Person
     officer.buildingId = null;
     officer.inVehicle = false;
     clearDestination(officer);
-    setDestination(w, officer, car.pos);
+    setDestination(w, officer, kerb);
   }
 }
 
@@ -274,8 +275,17 @@ function tickStationBoarding(w: WorldState, car: PoliceSquadCar, minutes: number
     return;
   }
   const [driver, partner] = crew;
-  for (const officer of crew) if (officer.dest) stepPerson(officer, minutes, traffic);
-  if (crew.some((officer) => dist(officer.pos, car.pos) > 3.2)) return;
+  const kerb = pavementBeside(w, car.pos);
+  const reach = 5.5 + cityStreetInset(w);
+  const withinReach = (officer: Person) =>
+    dist(officer.pos, kerb) <= 3.5 || dist(officer.pos, car.pos) <= reach;
+  for (const officer of crew) {
+    if (!withinReach(officer)) {
+      if (!officer.dest || dist(officer.dest, kerb) > 1.5) setDestination(w, officer, kerb);
+      stepPerson(officer, minutes, traffic);
+    }
+  }
+  if (crew.some((officer) => !withinReach(officer))) return;
   for (const officer of crew) {
     officer.pos = { ...car.pos };
     officer.inVehicle = true;
@@ -440,9 +450,15 @@ function syntheticCluster(w: WorldState): boolean {
 export function dispatchPoliceFleet(w: WorldState, request: PoliceFleetDispatch): Person[] {
   const fleet = ensurePoliceFleet(w);
   replaceUnavailableCrews(w, fleet);
+  const readyScore = (car: PoliceSquadCar) => {
+    if (car.state === 'patrolling') return 0;
+    const crew = activeCrew(w, car);
+    if (crew?.every((p) => p.buildingId === car.homeStationId || dist(p.pos, car.pos) <= 45)) return 0;
+    return 1;
+  };
   const cars = Object.values(fleet).filter((car) =>
     car.state === 'parkedStation' || car.state === 'patrolling')
-    .sort((a, b) => dist(a.pos, request.lookAt) - dist(b.pos, request.lookAt) || a.key.localeCompare(b.key));
+    .sort((a, b) => readyScore(a) - readyScore(b) || dist(a.pos, request.lookAt) - dist(b.pos, request.lookAt) || a.key.localeCompare(b.key));
   const needed = Math.ceil(Math.max(1, request.desiredOfficers) / 2);
   const taken: Vec2[] = [];
   const result: Person[] = [];
@@ -471,15 +487,16 @@ export function dispatchPoliceFleet(w: WorldState, request: PoliceFleetDispatch)
       car.driverId = driver.id;
       car.partnerId = partner.id;
       car.state = 'boardingStation';
+      const kerb = pavementBeside(w, car.pos);
+      const stationDoor = buildingDoor(w, station);
       for (const officer of crew) {
         if (officer.buildingId != null) {
-          const building = w.buildings[officer.buildingId];
-          if (building) officer.pos = buildingDoor(w, building);
+          officer.pos = { ...stationDoor };
         }
         officer.buildingId = null;
         officer.inVehicle = false;
         clearDestination(officer);
-        setDestination(w, officer, car.pos);
+        setDestination(w, officer, kerb);
       }
     }
 

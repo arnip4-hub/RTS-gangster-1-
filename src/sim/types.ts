@@ -619,9 +619,11 @@ export interface SpecialistJob {
   gangId: ID;
   actorId: ID;
   week: number;
-  type: 'audit' | 'bribeOfficials' | 'employPolice' | 'investigateCrime';
+  type: 'audit' | 'bribeOfficials' | 'employPolice' | 'investigateCrime' | 'bribeClerkJury' | 'employCourtClerk';
   /** A lawyer's courthouse inquiry into one reported crime. */
   crimeId?: ID;
+  /** Active court case whose sealed jury roll the lawyer is buying from the courthouse clerk. */
+  caseId?: ID;
   /** Cumulative investigation work recorded across weekly boundaries. */
   progressMinutes?: number;
   targetPersonId: ID | null;
@@ -1017,6 +1019,8 @@ export interface Gang {
   eliminated: boolean;
   snitchUsedWeek: number;
   employedPoliceIds: ID[];
+  /** True while the courthouse clerk is on weekly retainer ($175/wk) leaking sealed jury rolls on indictment. */
+  courtClerkPayroll?: boolean;
   /** People who have agreed to join and are awaiting a hiring decision. */
   recruitIds: ID[];
   /** Kidnapped rivals held at the office. */
@@ -1054,6 +1058,8 @@ export interface FinanceReport {
   closedSiteUpkeep?: number;
   /** Paid campaign bill, already included in costs.upkeep. Absent in older reports. */
   campaignCost?: number;
+  /** Paid courthouse clerk retainer, already included in costs.upkeep. Absent in older reports. */
+  courtClerkCost?: number;
 }
 
 export interface GangWeekStat {
@@ -1272,6 +1278,8 @@ export interface CourtCase {
   /** True once the gang has bribed the DA for the lists. */
   knowsWitnesses: boolean;
   knowsJurors: boolean;
+  /** True when the current jury roll was leaked via the courthouse clerk (one-off bribe or payroll mole). */
+  leakedByClerk?: boolean;
   judgeBribed: boolean;
   strength: number; // prosecution strength 0..100
   /** Flipped former gang member testifying as State's Witness against the defendant. */

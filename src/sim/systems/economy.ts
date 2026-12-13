@@ -3,7 +3,7 @@ import { ECONOMY_MULT } from '../constants';
 import { goodsRetailer } from '../goodsStorage';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { addMessage } from '../events';
-import { currentFinances, payCash, receiveCash, recordRiskyIncome, recordTakings, skimRate } from '../finances';
+import { currentFinances, payCash, receiveCash, recordRiskyIncome, recordTakings, settleCourtClerkPayroll, skimRate } from '../finances';
 import { ORIGINAL_DESERTION_LOYALTY, originalRetainerFloor, originalSkimFraction, originalWeeklyWage } from '../originalWages';
 import { businessCarryingCost } from '../businessState';
 import { rememberAccountantTax } from './taxes';
@@ -243,6 +243,7 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
       Math.min(actuallyPaid-paidWages,Math.round(closedSites*paidFraction));
 
     if (original) payOfficialRetainers(w, gang);
+    settleCourtClerkPayroll(w, gang);
     settleElectionCampaign(w, gang);
 
     applyLoyalty(w, gang, paidFraction);

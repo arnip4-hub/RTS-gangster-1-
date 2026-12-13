@@ -12,15 +12,28 @@ import { dismount, sendHome, startStaffJourney, vehicleOf } from './transport';
 import type { Gang, ID, Person, SpecialistJob, Vec2, WorldState } from './types';
 import { allBuildings, buildingDoor, dist } from './world';
 import { quitGangPayroll } from './payrollMark';
-import { skimRate } from './finances';
+import { currentFinances, payCash, skimRate } from './finances';
 import { originalSkimFraction } from './originalWages';
+import { CLERK_JURY_BRIBE_COST, CLERK_PAYROLL_WEEKLY_COST } from './rtsCourts';
 
-export const SPECIALIST_JOB_NAMES = { audit: 'Audit', bribeOfficials: 'Bribe Officials', employPolice: 'Employ Police', investigateCrime: 'Investigate case' };
+export { CLERK_JURY_BRIBE_COST, CLERK_PAYROLL_WEEKLY_COST };
+
+export const SPECIALIST_JOB_NAMES: Record<SpecialistJob['type'], string> = {
+  audit: 'Audit',
+  bribeOfficials: 'Bribe Officials',
+  employPolice: 'Employ Police',
+  investigateCrime: 'Investigate case',
+  bribeClerkJury: 'Bribe Court Clerk',
+  employCourtClerk: 'Employ Court Clerk',
+};
 export const specialistJobActive = (j: SpecialistJob) => ['queued', 'travelling', 'working'].includes(j.state);
+const isCourthouseDeskJob = (type: SpecialistJob['type']) =>
+  type === 'investigateCrime' || type === 'bribeClerkJury' || type === 'employCourtClerk';
 const roleFor = (j: Pick<SpecialistJob, 'type'>) => j.type === 'audit' ? 'accountant' : 'lawyer';
 export const auditWorkMinutes = (actor: Person) => actor.skills.business >= 4 ? 20 : 30;
 const workMinutes = (j: SpecialistJob, actor: Person) => j.type === 'audit' ? auditWorkMinutes(actor) : 5;
 export const CRIME_INQUIRY_REQUIRED_MINUTES = 30;
+export const CLERK_WORK_MINUTES = 20;
 const CRIME_INQUIRY_PROGRESS_PER_GAME_MINUTE = 1;
 
 /** Only pending inspections reserve the accountant. */
@@ -30,7 +43,7 @@ export function reservedAudit(w: WorldState, gangId: ID): SpecialistJob | undefi
 }
 
 export function specialistTargetEligible(w: WorldState, gangId: ID, type: SpecialistJob['type'], p: Person): boolean {
-  if (type === 'investigateCrime') return false;
+  if (isCourthouseDeskJob(type)) return false;
   if (p.status !== 'active' && !(type === 'audit' && p.status === 'onTrial')) return false;
   if (type === 'bribeOfficials') return isBribableOfficial(p);
   if (type === 'employPolice') return p.role === 'police' && p.employedBy == null && !quitGangPayroll(p, gangId);
@@ -49,7 +62,7 @@ function availableLawyerForJob(w: WorldState, gang: Gang, ignoreJobId?: ID): Per
       j.actorId === lawyer.id &&
       specialistJobActive(j) &&
       !j.paused &&
-      (j.type === 'investigateCrime' || j.state === 'travelling' || j.state === 'working'),
+      (isCourthouseDeskJob(j.type) || j.state === 'travelling' || j.state === 'working'),
   );
   return alreadyWorking ? undefined : lawyer;
 }
@@ -101,6 +114,8 @@ export function cancelAuditTour(w: WorldState, gangId: ID): ApiResult {
 export function queueSpecialistJob(w: WorldState, gangId: ID, type: SpecialistJob['type'], targetPersonId: ID | null, blockIds: ID[] = []): ApiResult {
   if (type === 'audit') return queueAuditTour(w, gangId, { personIds: targetPersonId == null ? [] : [targetPersonId] });
   if (type === 'investigateCrime') return { ok: false, error: 'Choose a reported crime from the lawyer’s investigations.' };
+  if (type === 'bribeClerkJury') return { ok: false, error: 'Choose an active court case to bribe the courthouse clerk.' };
+  if (type === 'employCourtClerk') return queueEmployCourtClerk(w, gangId);
   const gang = w.gangs[gangId];
   if (!gang) return { ok: false, error: 'No such gang.' };
   const actor = availableSpecialist(w, gang, roleFor({ type }));
@@ -144,6 +159,93 @@ export function queueCrimeInquiry(w: WorldState, gangId: ID, crimeId: ID): ApiRe
     targetPos: null, result: '' };
   (w.specialistJobs ??= {})[job.id] = job;
   return { ok: true, message: busyNow ? `${actor.name} queued the police file inspection until his current visit finishes.` : `${actor.name} will inspect the police file at the station.` };
+}
+
+/** One-off $350 bribe to the Courthouse Clerk to slip the sealed 6-juror roll for one active CourtCase. */
+export function queueClerkJuryBribe(w: WorldState, gangId: ID, caseId: ID): ApiResult {
+  const gang = w.gangs[gangId], court = w.cases[caseId];
+  if (!gang || !court || court.gangId !== gangId || !['awaiting', 'onTrial'].includes(court.status))
+    return { ok: false, error: 'Choose an active court case against your gang.' };
+  if (!court.jurorIds.length) return { ok: false, error: 'No jury panel is seated on this case.' };
+  if (court.knowsJurors) return { ok: true, message: 'You already have the jury roll for this trial.' };
+  const actor = availableSpecialist(w, gang, 'lawyer');
+  if (!actor) return { ok: false, error: 'You need an available lawyer.' };
+  if (gang.cash < CLERK_JURY_BRIBE_COST)
+    return { ok: false, error: `Bribing the courthouse clerk costs $${CLERK_JURY_BRIBE_COST.toLocaleString('en-US')}.` };
+  const courthouse = allBuildings(w).find(b => b.typeId === 'courthouse' && b.state !== 'destroyed')
+    ?? allBuildings(w).find(b => b.typeId === 'courthouse');
+  if (!courthouse) return { ok: false, error: 'The courthouse is unavailable.' };
+  if (Object.values(w.specialistJobs ?? {}).some(j => j.gangId === gangId && specialistJobActive(j) &&
+      ((j.type === 'bribeClerkJury' && j.caseId === caseId) || j.type === 'employCourtClerk'))) {
+    return { ok: true, message: 'Your lawyer is already heading to the courthouse clerk.' };
+  }
+  const pending = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gangId && specialistJobActive(j) && j.actorId === actor.id);
+  if (pending.length >= 16) return { ok: false, error: 'That specialist already has a full job list.' };
+  const busyNow = !availableLawyerForJob(w, gang);
+  const job: SpecialistJob = {
+    id: newId(w), gangId, actorId: actor.id, week: w.week,
+    type: 'bribeClerkJury', caseId, targetPersonId: null, blockIds: [], state: 'queued',
+    quotedPrice: CLERK_JURY_BRIBE_COST, workLeft: 0, progressMinutes: 0, visitedPersonIds: [],
+    completed: 0, patrolIndex: 0, targetPos: null, result: '',
+  };
+  (w.specialistJobs ??= {})[job.id] = job;
+  const accused = w.people[court.defendantId];
+  return {
+    ok: true,
+    message: busyNow
+      ? `${actor.name} queued the courthouse clerk bribe for ${accused?.name ?? 'the'}'s jury list ($${CLERK_JURY_BRIBE_COST}).`
+      : `${actor.name} is heading to the courthouse to buy ${accused?.name ?? 'the'}'s 6-juror list ($${CLERK_JURY_BRIBE_COST}).`,
+  };
+}
+
+/** Put the Courthouse Clerk on a $175/wk weekly retainer to auto-unseal all active and future jury rolls. */
+export function queueEmployCourtClerk(w: WorldState, gangId: ID): ApiResult {
+  const gang = w.gangs[gangId];
+  if (!gang) return { ok: false, error: 'No such gang.' };
+  if (gang.courtClerkPayroll) return { ok: true, message: 'The courthouse clerk is already on your weekly payroll.' };
+  const actor = availableSpecialist(w, gang, 'lawyer');
+  if (!actor) return { ok: false, error: 'You need an available lawyer.' };
+  if (gang.cash < CLERK_PAYROLL_WEEKLY_COST)
+    return { ok: false, error: `Putting the courthouse clerk on payroll costs $${CLERK_PAYROLL_WEEKLY_COST.toLocaleString('en-US')}/wk.` };
+  const courthouse = allBuildings(w).find(b => b.typeId === 'courthouse' && b.state !== 'destroyed')
+    ?? allBuildings(w).find(b => b.typeId === 'courthouse');
+  if (!courthouse) return { ok: false, error: 'The courthouse is unavailable.' };
+  if (Object.values(w.specialistJobs ?? {}).some(j => j.gangId === gangId && j.type === 'employCourtClerk' && specialistJobActive(j))) {
+    return { ok: true, message: 'Your lawyer is already heading to the courthouse to hire the clerk.' };
+  }
+  const pending = Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gangId && specialistJobActive(j) && j.actorId === actor.id);
+  if (pending.length >= 16) return { ok: false, error: 'That specialist already has a full job list.' };
+  const busyNow = !availableLawyerForJob(w, gang);
+  const job: SpecialistJob = {
+    id: newId(w), gangId, actorId: actor.id, week: w.week,
+    type: 'employCourtClerk', targetPersonId: null, blockIds: [], state: 'queued',
+    quotedPrice: CLERK_PAYROLL_WEEKLY_COST, workLeft: 0, progressMinutes: 0, visitedPersonIds: [],
+    completed: 0, patrolIndex: 0, targetPos: null, result: '',
+  };
+  (w.specialistJobs ??= {})[job.id] = job;
+  return {
+    ok: true,
+    message: busyNow
+      ? `${actor.name} queued hiring the courthouse clerk onto payroll ($${CLERK_PAYROLL_WEEKLY_COST}/wk).`
+      : `${actor.name} is heading to the courthouse to put the clerk on payroll ($${CLERK_PAYROLL_WEEKLY_COST}/wk).`,
+  };
+}
+
+/** Take the Courthouse Clerk off weekly payroll at any time (and cancel any pending hire trip). */
+export function dismissCourtClerk(w: WorldState, gangId: ID): ApiResult {
+  const gang = w.gangs[gangId];
+  if (!gang) return { ok: false, error: 'No such gang.' };
+  let cancelledJob = false;
+  for (const j of Object.values(w.specialistJobs ?? {})) {
+    if (j.gangId === gangId && j.type === 'employCourtClerk' && specialistJobActive(j)) {
+      cancelSpecialistJob(w, gangId, j.id);
+      cancelledJob = true;
+    }
+  }
+  if (!gang.courtClerkPayroll && !cancelledJob)
+    return { ok: false, error: 'The courthouse clerk is not on your payroll.' };
+  gang.courtClerkPayroll = false;
+  return { ok: true, message: 'Courthouse clerk taken off weekly payroll.' };
 }
 
 function home(w: WorldState, gang: Gang, actor: Person): void {
@@ -191,7 +293,7 @@ export function cancelSpecialistJob(w: WorldState, gangId: ID, jobId: ID): ApiRe
 
 export function cancelSpecialistVisits(w: WorldState, actorId: ID): void {
   for (const j of Object.values(w.specialistJobs ?? {})) if (j.actorId === actorId && specialistJobActive(j)) {
-    if (j.type === 'investigateCrime') {
+    if (isCourthouseDeskJob(j.type)) {
       // This casework is not a personal visit to the person being moved or
       // recalled. Preserve the courthouse visit and its progress.
       continue;
@@ -211,14 +313,14 @@ export function setSpecialistWaiting(w: WorldState, gangId: ID, jobId: ID, waiti
 /** People a specialist is on the way to see (or seeing): they wait for them. */
 export function specialistVisitTargets(w: WorldState): Set<ID> {
   const people = new Set<ID>();
-  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j) &&
+  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || isCourthouseDeskJob(j.type)) && specialistJobActive(j) &&
     !j.paused && (j.state === 'working' || j.state === 'travelling') && j.targetPersonId != null && j.auditBuildingId == null) people.add(j.targetPersonId);
   return people;
 }
 
 export function specialistParticipants(w: WorldState): Set<ID> {
   const people = new Set<ID>();
-  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || j.type === 'investigateCrime') && specialistJobActive(j)) {
+  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || isCourthouseDeskJob(j.type)) && specialistJobActive(j)) {
     people.add(j.actorId);
     if (!j.paused && j.state === 'working' && j.targetPersonId != null && j.auditBuildingId == null) people.add(j.targetPersonId);
   }
@@ -228,7 +330,7 @@ export function specialistParticipants(w: WorldState): Set<ID> {
 /** Original saves can already contain an accountant's scheduled audit. */
 export function beginSpecialistJobs(w: WorldState): void {
   for (const [id, j] of Object.entries(w.specialistJobs ?? {}))
-    if ((j.type !== 'investigateCrime' || !specialistJobActive(j)) && j.week < w.week - 1) delete w.specialistJobs![Number(id)];
+    if ((!isCourthouseDeskJob(j.type) || !specialistJobActive(j)) && j.week < w.week - 1) delete w.specialistJobs![Number(id)];
   for (const [gangId, target] of Object.entries(w.auditTargets)) {
     if (!Object.values(w.specialistJobs ?? {}).some(j => j.week === w.week && j.gangId === Number(gangId) && j.type === 'audit'))
       queueSpecialistJob(w, Number(gangId), 'audit', target);
@@ -334,12 +436,12 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     return a.id - b.id;
   });
   for (const j of [...others, ...audits]) {
-    if (j.type === 'investigateCrime' && j.week < w.week && specialistJobActive(j)) {
+    if (isCourthouseDeskJob(j.type) && j.week < w.week && specialistJobActive(j)) {
       j.week = w.week;
     }
     // A courthouse visit can cross a weekly settlement while travelling;
     // preserve the actual travel/work state until it is complete.
-    if ((j.week !== w.week && j.type !== 'investigateCrime') || !specialistJobActive(j)) continue;
+    if ((j.week !== w.week && !isCourthouseDeskJob(j.type)) || !specialistJobActive(j)) continue;
     const gang = w.gangs[j.gangId];
     if (!gang || gang.eliminated) {
       finish(w, j, 'cancelled', 'The gang no longer exists.');
@@ -360,18 +462,33 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
         j.targetPos = null;
         j.paused = false;
       }
+    } else if (j.type === 'bribeClerkJury' || j.type === 'employCourtClerk') {
+      const courthouse = allBuildings(w).find(b => b.typeId === 'courthouse' && b.state !== 'destroyed')
+        ?? allBuildings(w).find(b => b.typeId === 'courthouse');
+      const court = j.type === 'bribeClerkJury' && j.caseId != null ? w.cases[j.caseId] : undefined;
+      if (!courthouse || (j.type === 'bribeClerkJury' && (!court || court.gangId !== gang.id || !['awaiting', 'onTrial'].includes(court.status)))) {
+        finish(w, j, 'failed', 'The court case is no longer pending.');
+        continue;
+      }
+      const rosterLawyer = availableSpecialist(w, gang, 'lawyer');
+      if (rosterLawyer && rosterLawyer.status === 'active' && j.actorId !== rosterLawyer.id && !activeActors.has(rosterLawyer.id)) {
+        j.actorId = rosterLawyer.id;
+        j.state = 'queued';
+        j.targetPos = null;
+        j.paused = false;
+      }
     }
     const actor = gang && availableSpecialist(w, gang, roleFor(j));
     if (actor && activeActors.has(actor.id)) continue;
-    if (j.type === 'investigateCrime' && (!gang || !actor || actor.id !== j.actorId || actor.status !== 'active')) {
-      // A file inquiry is independent office work: preserve progress if its
+    if (isCourthouseDeskJob(j.type) && (!gang || !actor || actor.id !== j.actorId || actor.status !== 'active')) {
+      // Courthouse desk work is independent office work: preserve progress if its
       // lawyer temporarily becomes unavailable.
       if (j.state === 'travelling') j.state = 'queued';
       j.paused = !actor || actor.status !== 'active';
       continue;
     }
     if (!actor || actor.id !== j.actorId || actor.streetOrder ||
-      j.type !== 'investigateCrime' && (actor.burningEscape?.week === w.week || actor.emergencyResponse)) {
+      !isCourthouseDeskJob(j.type) && (actor.burningEscape?.week === w.week || actor.emergencyResponse)) {
       finish(w, j, 'failed', 'The specialist is no longer available for this job.'); continue;
     }
     if (j.paused) continue;
@@ -412,6 +529,80 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
       const officer = crime.investigatorId == null ? undefined : w.people[crime.investigatorId];
       finish(w, j, 'done', officer ? `Police file reviewed: ${officer.name} is handling the investigation.`
         : 'Police file reviewed: no lead officer is currently assigned.');
+      continue;
+    }
+    if (j.type === 'bribeClerkJury' || j.type === 'employCourtClerk') {
+      const courthouse = allBuildings(w).find(b => b.typeId === 'courthouse' && b.state !== 'destroyed')
+        ?? allBuildings(w).find(b => b.typeId === 'courthouse');
+      if (!courthouse) { finish(w, j, 'failed', 'The courthouse is unavailable.'); continue; }
+      const court = j.type === 'bribeClerkJury' && j.caseId != null ? w.cases[j.caseId] : undefined;
+      if (j.type === 'bribeClerkJury' && (!court || court.gangId !== gang.id || !['awaiting', 'onTrial'].includes(court.status))) {
+        finish(w, j, 'failed', 'The court case is no longer pending.');
+        continue;
+      }
+      if (j.type === 'bribeClerkJury' && court?.knowsJurors) {
+        finish(w, j, 'done', 'You already obtained the jury roll for this trial.');
+        continue;
+      }
+      if (j.type === 'employCourtClerk' && gang.courtClerkPayroll) {
+        finish(w, j, 'done', 'The courthouse clerk is already on your weekly payroll.');
+        continue;
+      }
+      const desk = buildingDoor(w, courthouse);
+      if (j.state === 'travelling') {
+        if (approach(w, actor, j, desk, minutes)) { j.state = 'working'; j.workLeft = 0; }
+        continue;
+      }
+      j.progressMinutes = Math.min(CLERK_WORK_MINUTES, (j.progressMinutes ?? 0) + minutes);
+      if (j.progressMinutes < CLERK_WORK_MINUTES) {
+        j.result = `At the courthouse clerk's desk: ${Math.floor(j.progressMinutes)}/${CLERK_WORK_MINUTES} minutes.`;
+        continue;
+      }
+      if (j.type === 'bribeClerkJury' && court) {
+        if (gang.cash < CLERK_JURY_BRIBE_COST) {
+          finish(w, j, 'failed', `Could not pay the courthouse clerk ($${CLERK_JURY_BRIBE_COST} required).`);
+          continue;
+        }
+        payCash(w, gang, 'purchases', CLERK_JURY_BRIBE_COST);
+        court.knowsJurors = true;
+        court.leakedByClerk = true;
+        j.completed = 1;
+        const accused = w.people[court.defendantId];
+        finish(
+          w,
+          j,
+          'done',
+          `Courthouse clerk slipped ${actor.name} the 6-juror roll for ${accused?.name ?? 'the'}'s trial ($${CLERK_JURY_BRIBE_COST}).`,
+        );
+        continue;
+      }
+      if (gang.cash < CLERK_PAYROLL_WEEKLY_COST) {
+        finish(w, j, 'failed', `Could not pay the courthouse clerk's retainer ($${CLERK_PAYROLL_WEEKLY_COST} required).`);
+        continue;
+      }
+      payCash(w, gang, 'upkeep', CLERK_PAYROLL_WEEKLY_COST);
+      const report = currentFinances(w, gang);
+      report.courtClerkCost = (report.courtClerkCost ?? 0) + CLERK_PAYROLL_WEEKLY_COST;
+      gang.courtClerkPayroll = true;
+      let unsealed = 0;
+      for (const c of Object.values(w.cases)) {
+        if (c.gangId === gang.id && ['awaiting', 'onTrial'].includes(c.status) && c.jurorIds.length > 0) {
+          if (!c.knowsJurors) unsealed++;
+          c.knowsJurors = true;
+          c.leakedByClerk = true;
+        }
+      }
+      j.completed = 1;
+      finish(
+        w,
+        j,
+        'done',
+        `Courthouse clerk placed on weekly payroll ($${CLERK_PAYROLL_WEEKLY_COST}/wk)${
+          unsealed > 0
+            ? ` — unsealed ${unsealed} active jury roll${unsealed === 1 ? '' : 's'}`
+            : ' — all future jury rolls will be leaked upon indictment'
+        }.`,
+      );
       continue;
     }
     const areaTour = j.type === 'employPolice' && j.blockIds.length > 0;

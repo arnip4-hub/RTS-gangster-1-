@@ -3,7 +3,7 @@ import { defaultGameOptions } from '../src/app/newGame';
 import { caseEvidenceStrength, ensurePoliceFile, addCaseEvidence } from '../src/sim/caseEvidence';
 import { completeOfficialBribe } from '../src/sim/officials';
 import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES, campaignMinute } from '../src/sim/calendar';
-import { normalizeRtsCourts, recordTaxDisclosures, tickRtsCourts } from '../src/sim/rtsCourts';
+import { normalizeRtsCourts, recordTaxDisclosures, RTS_REASSIGNMENT_DELAY, tickRtsCourts } from '../src/sim/rtsCourts';
 import { Sim } from '../src/sim/sim';
 import { weeklyLaw } from '../src/sim/systems/law';
 import type { CrimeRecord } from '../src/sim/types';
@@ -123,7 +123,7 @@ describe('RTS hearings and interference', () => {
     expect(court.jurorIds).not.toContain(old);
     expect(court.jurorIds).toHaveLength(6);
     expect(court.knowsJurors).toBe(false);
-    expect(court.trialAt).toBe(due + 12 * 60);
+    expect(court.trialAt).toBe(due + RTS_REASSIGNMENT_DELAY);
     expect(court.status).toBe('onTrial');
   });
 
@@ -150,7 +150,9 @@ describe('RTS hearings and interference', () => {
   it('does not count a partial prison week as a full week served', () => {
     const s = fixture(); s.review();
     vi.spyOn(s.sim.rng, 'range').mockReturnValue(1);
-    s.review(s.court().trialAt!);
+    const due = s.court().trialAt!;
+    s.w.week = Math.floor(due / FULL_WEEK_MINUTES) + 1;
+    s.review(due % FULL_WEEK_MINUTES);
     expect(s.defendant.status).toBe('jailed');
     s.defendant.jailWeeks = 3;
     s.w.minute = FULL_WEEK_MINUTES;
@@ -171,7 +173,9 @@ describe('RTS hearings and interference', () => {
   it('does not subtract a sentence week at the first partial RTS Sunday boundary', () => {
     const s = fixture(); s.review();
     vi.spyOn(s.sim.rng, 'range').mockReturnValue(1);
-    s.review(s.court().trialAt!);
+    const due = s.court().trialAt!;
+    s.w.week = Math.floor(due / FULL_WEEK_MINUTES) + 1;
+    s.review(due % FULL_WEEK_MINUTES);
     expect(s.defendant.status).toBe('jailed');
     s.defendant.jailWeeks = 3;
     s.w.minute = 7 * FULL_DAY_MINUTES;

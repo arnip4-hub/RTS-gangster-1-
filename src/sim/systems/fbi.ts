@@ -8,6 +8,7 @@ import { peopleList } from '../entityLists';
 import { accountantSkillByte } from './taxes';
 import { skillByte } from '../fireRoll';
 import { dispatchRtsFbi, tickRtsFbi, weeklyRtsFbi } from '../fbiRts';
+import { exposeCourtClerkOnCrackdown } from '../rtsCourts';
 import type { Rng } from '../rng';
 import type { Building, Gang, Person, WorldState } from '../types';
 import { allBuildings } from '../world';
@@ -116,13 +117,15 @@ export function evasionWeeks(p: Person): number {
 /** 0x4F6750: payroll crackdown when total city payroll exceeds CRACKDOWN_PAYROLL. */
 export function payrollCrackdown(w: WorldState, rng: Rng): void {
   if (!w.fbiCrackdownDue) {
-    const n = peopleList(w).filter(p => (p.employedBy != null || !!p.quitPayrollOf?.length) && p.status !== 'dead').length;
+    const clerkMoles = Object.values(w.gangs).filter(g => !g.eliminated && g.courtClerkPayroll).length;
+    const n = peopleList(w).filter(p => (p.employedBy != null || !!p.quitPayrollOf?.length) && p.status !== 'dead').length + clerkMoles;
     if (n > CRACKDOWN_PAYROLL) w.fbiCrackdownDue = true;
     return;
   }
   delete w.fbiCrackdownDue;
   const zeal = w.fbiZeal ?? 128;
   for (const gang of Object.values(w.gangs).sort((a, b) => a.id - b.id)) {
+    if (!gang.eliminated) exposeCourtClerkOnCrackdown(w, rng, gang.id);
     const lawyer = gang.lawyerId == null ? undefined : w.people[gang.lawyerId];
     if (!lawyer || lawyer.status === 'dead') continue;
     const payroll = gang.employedPoliceIds.filter(id => w.people[id]?.employedBy === gang.id);

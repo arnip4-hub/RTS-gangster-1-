@@ -3,6 +3,7 @@ import { breakTruceIfActive, evaluateHonestAttribution } from '../ai/diplomacyWa
 import { isOnStreet } from '../ambush';
 import { addMessage, officialRoleTitle, recordCrime, recordOfficialAssassinationFallout } from '../events';
 import { respondToBureauViolence } from '../bureauViolence';
+import { handleJurorViolenceBlowback } from '../rtsCourts';
 import { keepContactDistance, killPerson, knockDown } from '../execution';
 import { buildingDoor, dist } from '../world';
 import { fireRate, originalFireRoll } from '../fireRoll';
@@ -63,6 +64,7 @@ function breachStep(w: WorldState, rng: Rng, p: Person, so: NonNullable<Person['
   } else {
     target.hp = Math.max(5, target.hp - 45);
     knockDown(w, target);
+    handleJurorViolenceBlowback(w, gangId, target.id, 'assault', rng);
     recordCrime(w, rng, { gangId: gangId, perpetratorId: p.id, type: 'streetAssault', pos: target.pos, buildingId: building.id, victimId: target.id, severity: 5 });
     addMessage(w, 'combat', `${p.name} gave ${target.name} a beating inside ${BUILDING_BY_ID[building.typeId]?.name ?? 'the building'}.`, door, p.id);
   }
@@ -885,6 +887,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       }
       target.hp = Math.max(5, target.hp);
       knockDown(w, target);
+      handleJurorViolenceBlowback(w, p.gangId, target.id, 'assault', rng);
       respondToBureauViolence(w, p.gangId, target);
       recordCrime(w, rng, {
         gangId: p.gangId,

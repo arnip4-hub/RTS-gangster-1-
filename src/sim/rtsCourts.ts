@@ -9,6 +9,7 @@ import { availableSpecialist } from './specialists';
 import { specialistJobActive } from './specialistJobs';
 import type { CourtCase, CrimeRecord, ID, Person, WorldState } from './types';
 import { peopleList } from './entityLists';
+import { hash32 } from './hash';
 import { describeCrime, sentenceWeeks } from './systems/law';
 import { ensurePublicService, recordServiceCase, serviceQuality } from './publicService';
 
@@ -16,7 +17,31 @@ import { ensurePublicService, recordServiceCase, serviceQuality } from './public
 export const RTS_CHARGE_THRESHOLD = 55;
 export const RTS_IDENTITY_THRESHOLD = 65;
 export const RTS_COURT_REVIEW_MINUTES = 15;
-export const RTS_REASSIGNMENT_DELAY = 12 * 60;
+export const RTS_REASSIGNMENT_DELAY = 2 * FULL_DAY_MINUTES;
+export const RTS_TRIAL_LEAD_MIN_DAYS = 9;
+export const RTS_TRIAL_LEAD_MAX_DAYS = 12;
+export const CLERK_JURY_BRIBE_COST = 350;
+export const CLERK_PAYROLL_WEEKLY_COST = 175;
+
+const COURT_SESSION_START = 9 * 60 + 30;
+const COURT_SESSION_END = 15 * 60 + 30;
+
+/** Snap a future court timestamp forward (never backward) into daytime Courthouse hours (09:30–15:30). */
+export function snapToDaytimeCourtSession(minute: number): number {
+  const dayStart = Math.floor(minute / FULL_DAY_MINUTES) * FULL_DAY_MINUTES;
+  const inDay = minute - dayStart;
+  if (inDay >= COURT_SESSION_START && inDay <= COURT_SESSION_END) return minute;
+  if (inDay < COURT_SESSION_START) return dayStart + COURT_SESSION_START;
+  return dayStart + FULL_DAY_MINUTES + COURT_SESSION_START;
+}
+
+function scheduleDaytimeTrialAt(now: number, leadDays: number, rng: Rng): number {
+  const base = now + leadDays * FULL_DAY_MINUTES;
+  const slot = COURT_SESSION_START + rng.int(0, 24) * 15;
+  const dayStart = Math.floor(base / FULL_DAY_MINUTES) * FULL_DAY_MINUTES;
+  const inDay = base - dayStart;
+  return inDay > COURT_SESSION_END ? dayStart + FULL_DAY_MINUTES + slot : dayStart + slot;
+}
 
 const openStatus = (c: CourtCase) => c.status === 'awaiting' || c.status === 'onTrial' || c.status === 'appealing';
 
@@ -66,8 +91,19 @@ function releaseCustody(w: WorldState, person: Person, crime: CrimeRecord | unde
     addMessage(w, 'police', `${person.name} was released: ${reason}.`, person.pos, person.id);
 }
 
-function chooseJurors(w: WorldState, rng: Rng): ID[] {
-  const candidates = peopleList(w).filter(p => p.role === 'owner' && p.status === 'active');
+function chooseJurors(w: WorldState, rng?: Rng, excludeIds?: Iterable<ID>, seedHint = 0): ID[] {
+  const excluded = excludeIds ? new Set(excludeIds) : null;
+  let candidates = peopleList(w).filter(p => p.role === 'owner' && p.status === 'active' && !excluded?.has(p.id));
+  if (candidates.length < 6 && excluded?.size) {
+    const extra = peopleList(w).filter(p => p.role === 'owner' && p.status === 'active' && excluded.has(p.id));
+    candidates = [...candidates, ...extra];
+  }
+  if (!rng) {
+    return [...candidates]
+      .sort((a, b) => hash32(w.rngState ^ seedHint ^ (a.id * 2654435761)) - hash32(w.rngState ^ seedHint ^ (b.id * 2654435761)) || a.id - b.id)
+      .slice(0, 6)
+      .map(p => p.id);
+  }
   const ids: ID[] = [];
   while (ids.length < 6 && candidates.length) ids.push(candidates.splice(rng.int(0, candidates.length - 1), 1)[0].id);
   return ids;
@@ -193,22 +229,44 @@ function reviewCustody(w: WorldState, rng: Rng): void {
       ...file.evidence.map(e => e.witnessId).filter((id): id is ID => id != null),
       ...companions.flatMap(c => c.police?.statements.filter(s => !s.withdrawn).map(s => s.witnessId) ?? []),
     ])];
+    const majorFelony =
+      companions.length > 0 ||
+      ['kill', 'streetKill', 'Shootout and homicide', 'driveBy', 'bomb'].includes(crime.kind);
+    const leadDays = majorFelony
+      ? rng.int(10, RTS_TRIAL_LEAD_MAX_DAYS)
+      : rng.int(RTS_TRIAL_LEAD_MIN_DAYS, 11);
+    const trialAt = scheduleDaytimeTrialAt(now, leadDays, rng);
+    const jurors = chooseJurors(w, rng);
+    const clerkLeaked = !!gang.courtClerkPayroll && jurors.length > 0;
     const court: CourtCase = {
       id: w.sequences.court++, defendantId: person.id, gangId: gang.id,
       crime: companions.length ? `${describeCrime(crime.kind)} (${companions.length + 1} counts)` : describeCrime(crime.kind),
       sourceCrimeId: crime.id,
       ...(companions.length ? { companionCrimeIds: companions.map(c => c.id) } : {}),
       investigatorId: crime.investigatorId, investigatorKnown: crime.investigatorKnown,
-      judgeId: rng.pick(judges), daId: prosecutor.id, witnessIds, jurorIds: chooseJurors(w, rng),
-      weeksToTrial: 0, status: 'awaiting', knowsWitnesses: false, knowsJurors: false,
-      judgeBribed: false, strength: Math.min(100, strength + companionStrength), openedAt: now, trialAt: now + rng.int(1, 2) * FULL_DAY_MINUTES,
+      judgeId: rng.pick(judges), daId: prosecutor.id, witnessIds, jurorIds: jurors,
+      weeksToTrial: Math.max(1, Math.round((trialAt - now) / (7 * FULL_DAY_MINUTES))),
+      status: 'awaiting', knowsWitnesses: false, knowsJurors: clerkLeaked,
+      ...(clerkLeaked ? { leakedByClerk: true } : {}),
+      judgeBribed: false, strength: Math.min(100, strength + companionStrength), openedAt: now, trialAt,
       reviewAt: now + RTS_COURT_REVIEW_MINUTES,
     };
     serviceQuality(prosecutor);
     serviceQuality(w.people[court.judgeId]);
     w.cases[court.id] = court;
     person.status = 'onTrial';
-    if (gang.isPlayer) addMessage(w, 'police', `${prosecutor.name} charged ${person.name} with ${court.crime}${companions.length ? `, including #${companions.map(c => c.id).join(', #')}` : ''}.`, person.pos, person.id);
+    if (gang.isPlayer) {
+      addMessage(w, 'police', `${prosecutor.name} charged ${person.name} with ${court.crime}${companions.length ? `, including #${companions.map(c => c.id).join(', #')}` : ''}.`, person.pos, person.id);
+      if (clerkLeaked) {
+        addMessage(
+          w,
+          'waiting',
+          `Courthouse clerk leaked the 6-juror roll for ${person.name}'s trial upon indictment.`,
+          person.pos,
+          person.id,
+        );
+      }
+    }
   }
 }
 
@@ -317,9 +375,12 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
         court.jurorIds[i] = rng.pick(candidates).id;
         seated.add(court.jurorIds[i]);
       } else court.jurorIds.splice(i--, 1);
-      court.knowsJurors = false; reassigned = true;
+      court.knowsJurors = false; delete court.leakedByClerk; reassigned = true;
     }
-    if (reassigned) court.trialAt = Math.max(court.trialAt ?? now, now + RTS_REASSIGNMENT_DELAY);
+    if (reassigned) {
+      court.trialAt = snapToDaytimeCourtSession(Math.max(court.trialAt ?? now, now) + RTS_REASSIGNMENT_DELAY);
+      court.weeksToTrial = Math.max(1, Math.round((court.trialAt - now) / (7 * FULL_DAY_MINUTES)));
+    }
     // Legacy cases keep their existing snapshot. Newly charged cases always use
     // the current, source-specific file so lost testimony is not baked in.
     if (source?.police) {
@@ -395,5 +456,84 @@ export function tickRtsCourts(w: WorldState, rng: Rng): void {
   for (const court of Object.values(w.cases)) if (!openStatus(court) && court.reviewAt != null && now >= court.reviewAt)
     delete w.cases[court.id];
   if (w.minute % RTS_COURT_REVIEW_MINUTES === 0) refreshPoliceWanted(w);
+}
+
+/** Reseal and re-impanel leaked juries when an FBI payroll crackdown exposes a gang's courthouse mole. */
+export function exposeCourtClerkOnCrackdown(w: WorldState, rng: Rng, gangId: ID): boolean {
+  const gang = w.gangs[gangId];
+  if (!gang) return false;
+  const hadClerk = !!gang.courtClerkPayroll;
+  const leakedCases = Object.values(w.cases).filter(
+    c => c.gangId === gangId && (c.status === 'awaiting' || c.status === 'onTrial') && c.leakedByClerk,
+  );
+  if (!hadClerk && !leakedCases.length) return false;
+  gang.courtClerkPayroll = false;
+  const now = campaignMinute(w);
+  for (const c of leakedCases) {
+    c.jurorIds = chooseJurors(w, rng, c.jurorIds, c.id);
+    c.bribedJurorIds = [];
+    c.knowsJurors = false;
+    c.leakedByClerk = false;
+    c.trialAt = snapToDaytimeCourtSession(Math.max(c.trialAt ?? now, now) + RTS_REASSIGNMENT_DELAY);
+    c.weeksToTrial = Math.max(1, Math.round((c.trialAt - now) / (7 * FULL_DAY_MINUTES)));
+  }
+  w.weekLog.push(`FBI crackdown: ${gang.name}'s courthouse clerk was exposed and dismissed.`);
+  if (gang.isPlayer) {
+    addMessage(
+      w,
+      'police',
+      `FBI payroll crackdown exposed your courthouse clerk — clerk dismissed${leakedCases.length ? ' and a new sealed jury impaneled' : ''}!`,
+    );
+  }
+  return true;
+}
+
+/**
+ * 1931 "Judge Wilkerson" blowback: overt violence against a juror whose identity came from a
+ * courthouse clerk leak risks exposing the mole and throwing out the entire 6-juror panel
+ * whenever the presiding Judge is not on the gang's bribe hook.
+ */
+export function handleJurorViolenceBlowback(
+  w: WorldState,
+  perpetratorGangId: ID | null | undefined,
+  victimId: ID,
+  kind: 'kill' | 'driveBy' | 'assault' | 'kidnap',
+  rng?: Rng,
+): void {
+  if (perpetratorGangId == null) return;
+  const gang = w.gangs[perpetratorGangId];
+  if (!gang) return;
+  const now = campaignMinute(w);
+  for (const court of Object.values(w.cases ?? {})) {
+    if (court.gangId !== gang.id || (court.status !== 'awaiting' && court.status !== 'onTrial')) continue;
+    if (!court.leakedByClerk || !court.jurorIds.includes(victimId)) continue;
+    const judge = w.people[court.judgeId];
+    if (judge?.bribedBy === gang.id || court.judgeBribed) continue;
+    const guaranteed = kind === 'kill' || kind === 'driveBy';
+    const exposed = guaranteed || (rng ? rng.chance(0.5) : (hash32(w.rngState ^ court.id ^ victimId ^ now) & 1) === 0);
+    if (exposed) {
+      gang.courtClerkPayroll = false;
+      court.jurorIds = chooseJurors(w, rng, [...court.jurorIds, victimId], court.id ^ victimId);
+      court.bribedJurorIds = [];
+      court.knowsJurors = false;
+      court.leakedByClerk = false;
+      court.trialAt = snapToDaytimeCourtSession(Math.max(court.trialAt ?? now, now) + RTS_REASSIGNMENT_DELAY);
+      court.weeksToTrial = Math.max(1, Math.round((court.trialAt - now) / (7 * FULL_DAY_MINUTES)));
+      const alertText = `Judge ${judge?.name ?? 'Presiding Judge'} uncovered the courthouse jury leak — clerk dismissed and a new sealed jury impaneled!`;
+      w.weekLog.push(alertText);
+      if (gang.isPlayer) addMessage(w, 'police', alertText, judge?.pos ?? null, court.defendantId);
+    } else {
+      const excluded = new Set([...court.jurorIds, victimId]);
+      const replacement = chooseJurors(w, rng, excluded, court.id ^ (victimId * 7))[0];
+      const idx = court.jurorIds.indexOf(victimId);
+      if (idx >= 0) {
+        if (replacement != null) court.jurorIds[idx] = replacement;
+        else court.jurorIds.splice(idx, 1);
+      }
+      if (court.bribedJurorIds) court.bribedJurorIds = court.bribedJurorIds.filter(id => id !== victimId);
+      court.trialAt = snapToDaytimeCourtSession(Math.max(court.trialAt ?? now, now) + RTS_REASSIGNMENT_DELAY);
+      court.weeksToTrial = Math.max(1, Math.round((court.trialAt - now) / (7 * FULL_DAY_MINUTES)));
+    }
+  }
 }
 
