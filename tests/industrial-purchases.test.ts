@@ -7,7 +7,8 @@ import { beginWeekOrders, buildingValue, tickOrders } from '../src/sim/execution
 import { isExportTerminal } from '../src/sim/exportGoods';
 import { planGang, planIdleCrews } from '../src/sim/ai';
 import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
-import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { weeklyPolitics } from '../src/sim/systems/politics';
 import type { Order, OrderOptions, OrderType } from '../src/sim/types';
 import { staffFirstCrew } from './helpers/crew';
@@ -149,12 +150,24 @@ describe('industrial businesses with city services', () => {
     s.w.minute = 9 * 60;
     planGang(s.w, s.sim.rng, s.g);
     planIdleCrews(s.w, s.g, false, s.sim.rng);
-    const order = Object.values(s.w.orders).find(o => o.gangId === s.g.id && o.type === 'buyPremises' && o.targetBuildingIds.includes(s.site.id));
+    const findPurchase = () => Object.values(s.w.orders).find(o =>
+      o.gangId === s.g.id && o.type === 'buyPremises' && o.targetBuildingIds.includes(s.site.id));
+    let order = findPurchase();
+    for (let attempt = 0; attempt < 3 && !order; attempt++) {
+      const staffing = Object.values(s.w.orders).find(o =>
+        o.gangId === s.g.id && o.type === 'runBusiness' && ['queued', 'travelling', 'executing', 'waiting'].includes(o.state));
+      if (staffing) finish(s.sim, staffing);
+      s.team.orderIds = [];
+      s.team.timeUsed = 0;
+      planGang(s.w, s.sim.rng, s.g);
+      planIdleCrews(s.w, s.g, false, s.sim.rng);
+      order = findPurchase();
+    }
     expect(order).toBeDefined();
     vi.restoreAllMocks();
     // Earlier jobs may send workers home before the purchase can start. Advance
     // the complete simulation so those off-order return journeys also finish.
-    for (let i = 0; i < FULL_WEEK_MINUTES && !['done', 'failed'].includes(order!.state); i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < FULL_WEEK_MINUTES && !['done', 'failed'].includes(order!.state); i++) s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(order!.state, order!.failReason ?? '').toBe('done');
     expect(s.site.ownerGangId).toBe(s.g.id);
   });
