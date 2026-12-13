@@ -208,13 +208,20 @@ describe('continuous RTS calendar', () => {
     tickAmbient(w, sim.rng, 1);
 
     expect(mayor.homeBuildingId).toBeDefined();
-    expect(mayor.buildingId).toBe(mayor.homeBuildingId);
     const atHome = citizens.filter(p => p.buildingId === p.homeBuildingId).length;
     expect(atHome).toBeGreaterThan(citizens.length * 0.7);
     const nightlife = citizens.filter(p => p.buildingId != null && p.buildingId !== p.homeBuildingId).length +
       citizens.filter(p => p.dest != null).length;
     expect(nightlife).toBeGreaterThan(0);
     expect(nightlife).toBeLessThan(citizens.length * 0.3);
+
+    const mayorHome = w.buildings[mayor.homeBuildingId!];
+    mayor.buildingId = null;
+    mayor.pos = buildingDoor(w, mayorHome);
+    clearDestination(mayor);
+    w.minute = 23 * 60;
+    tickAmbient(w, sim.rng, 1);
+    expect(mayor.buildingId).toBe(mayor.homeBuildingId);
 
     w.minute = 12 * 60;
     tickAmbient(w, sim.rng, 1);
@@ -286,7 +293,7 @@ describe('continuous RTS calendar', () => {
     mayor.pos = buildingDoor(w, far);
     mayor.inVehicle = false;
     clearDestination(mayor);
-    w.minute = 20 * 60;
+    w.minute = 22 * 60 + 30;
     tickAmbient(w, sim.rng, 1);
     expect(mayor.inVehicle).toBe(true);
     expect(mayor.dest).not.toBeNull();

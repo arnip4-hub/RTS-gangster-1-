@@ -5,7 +5,8 @@ import { selectableOrderSite } from '../src/app/orderSelection';
 import { defaultOptions, hireRecruit, issueOrder, nearTerritory, quoteBuildingSale, sellBuilding } from '../src/sim/api';
 import { beginWeekOrders, buildingValue, tickOrders } from '../src/sim/execution';
 import { isExportTerminal } from '../src/sim/exportGoods';
-import { planGang } from '../src/sim/ai';
+import { planGang, planIdleCrews } from '../src/sim/ai';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { MINUTES_PER_SECOND, Sim } from '../src/sim/sim';
 import { weeklyPolitics } from '../src/sim/systems/politics';
 import type { Order, OrderOptions, OrderType } from '../src/sim/types';
@@ -34,7 +35,7 @@ function fixture(type: 'tradeUnion' | 'docks' | 'railroad', rival = false) {
 
 function finish(sim: Sim, order: Order) {
   // Each order a week of its own (three in a row overran one week's clock once crews walked to near jobs).
-  sim.world.minute = 0;
+  sim.world.minute = 9 * 60;
   beginWeekOrders(sim.world);
   for (let i = 0; i < 2400 && !['done', 'failed'].includes(order.state); i++) {
     sim.world.minute++;
@@ -142,15 +143,18 @@ describe('industrial businesses with city services', () => {
     // Isolate one real acquisition opportunity while keeping the target and
     // territorial reach unchanged. Other premises belong to another gang.
     for (const b of Object.values(s.w.buildings)) if (b.id !== s.site.id && b.ownerGangId == null) b.ownerGangId = s.sim.playerGang.id;
+    s.site.knowledge[s.g.id] = 4;
     vi.spyOn(s.sim.rng, 'chance').mockReturnValue(true);
+    s.w.phase = 'week';
+    s.w.minute = 9 * 60;
     planGang(s.w, s.sim.rng, s.g);
+    planIdleCrews(s.w, s.g, false, s.sim.rng);
     const order = Object.values(s.w.orders).find(o => o.gangId === s.g.id && o.type === 'buyPremises' && o.targetBuildingIds.includes(s.site.id));
     expect(order).toBeDefined();
     vi.restoreAllMocks();
-    s.w.phase = 'week'; beginWeekOrders(s.w);
     // Earlier jobs may send workers home before the purchase can start. Advance
     // the complete simulation so those off-order return journeys also finish.
-    for (let i = 0; i < 2400 && !['done', 'failed'].includes(order!.state); i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < FULL_WEEK_MINUTES && !['done', 'failed'].includes(order!.state); i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
     expect(order!.state, order!.failReason ?? '').toBe('done');
     expect(s.site.ownerGangId).toBe(s.g.id);
   });

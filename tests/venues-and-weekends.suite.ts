@@ -65,11 +65,12 @@ describe('new city businesses and weekend life', () => {
     const official = candidates.find(p => hash32(p.id * 2246822519 + day * 3266489917) % 100 < 55)!;
     expect(official).toBeDefined();
     official.leisureProfile = 'vice';
-    const start = 600 + hash32(official.id * 668265263 + day) % 540;
+    const start = 18 * 60 + 30 + hash32(official.id * 668265263 + day) % 45;
     w.minute = day * FULL_DAY_MINUTES + start;
     const duty = w.policeIds.map(id => w.people[id]).filter(p => policeOnDuty(w, p));
     expect(duty.length).toBeGreaterThan(0);
     expect(duty.length).toBeLessThan(w.policeIds.length);
+    official.leisureVisit = { day, venueId: brothel.id, startMinute: start, endMinute: start + 180 };
     official.buildingId = null; official.dest = null; official.path = [];
     official.pos = buildingDoor(w, brothel);
     tickAmbient(w, sim.rng, 1);

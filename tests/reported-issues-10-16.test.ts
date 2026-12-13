@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
 import { buyWeapon, defaultOptions, issueOrder, killMember, previewOrder, transferVehicle } from '../src/sim/api';
-import { DRIVE_MIN_DISTANCE, MINUTES_PER_WEEK } from '../src/sim/constants';
+import { DRIVE_MIN_DISTANCE } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { expandTargets, fitsWeek, isValidAreaTarget, weekCharge } from '../src/sim/execution';
 import { crewPeople, readyForPlanning } from '../src/sim/orderStaffing';
 import { protectionFee, siteBuilding } from '../src/sim/premises';
@@ -37,7 +38,7 @@ describe('issue 10 item 13: a crew sent after a person by car', () => {
     sim.launchWeek();
     const actor = w.people[order.assignedIds[0]];
     let reroutes = 0, lastPath: Person['path'] | null = null, reached = false, drove = false;
-    for (let i = 0; i < MINUTES_PER_WEEK && w.phase === 'week' && order.state !== 'done' && order.state !== 'failed'; i++) {
+    for (let i = 0; i < FULL_WEEK_MINUTES && w.phase === 'week' && order.state !== 'done' && order.state !== 'failed'; i++) {
       minute(sim);
       if (actor.path !== lastPath) reroutes++;
       lastPath = actor.path;
@@ -75,7 +76,7 @@ describe('issue 11: the crew\'s week is its people\'s time', () => {
     expect(w.orders[team.orderIds[0]].targetBuildingIds).toEqual(expected);
   });
 
-  it('charges a job by the share of the crew it takes, but never accepts one longer than the week', () => {
+  it('charges a job by crew share and respects the full live-week limit', () => {
     const { w, gang, team } = fixture();
     const bodies = crewPeople(w, team).filter(p => readyForPlanning(w, p)).length;
     expect(bodies).toBeGreaterThan(3);
@@ -87,9 +88,8 @@ describe('issue 11: the crew\'s week is its people\'s time', () => {
     // A standing order was always shared out by head; it is charged as estimated.
     expect(weekCharge(w, team, { type: 'patrol', opts: defaultOptions(), estimatedMinutes: 480 })).toBe(480);
     expect(fitsWeek(w, team, order, 0)).toBe(true);
-    expect(fitsWeek(w, team, { ...order, estimatedMinutes: MINUTES_PER_WEEK * 1.5 }, 0)).toBe(false);
-    expect(fitsWeek(w, team, order, MINUTES_PER_WEEK)).toBe(false);
-    // The computer's crews keep planning by the clock.
+    expect(fitsWeek(w, team, { ...order, estimatedMinutes: FULL_WEEK_MINUTES * 1.5 }, 0)).toBe(false);
+    expect(fitsWeek(w, team, order, FULL_WEEK_MINUTES)).toBe(true);
     const rival = Object.values(w.teams).find(t => t.gangId !== gang.id)!;
     expect(weekCharge(w, rival, order)).toBe(600);
   });
@@ -104,7 +104,7 @@ describe('issue 11: the crew\'s week is its people\'s time', () => {
     expect(accepted).toBe(4);
     const total = team.orderIds.reduce((sum, id) => sum + weekCharge(w, team, w.orders[id]), 0);
     expect(team.timeUsed).toBe(total);
-    expect(team.timeUsed).toBeLessThanOrEqual(MINUTES_PER_WEEK * 1.02);
+    expect(team.timeUsed).toBeLessThanOrEqual(FULL_WEEK_MINUTES * 1.02);
   });
 });
 
@@ -181,14 +181,12 @@ describe('issue 10 item 14: a man with nothing to do is at the office', () => {
   });
 });
 
-describe('issue 10 item 19: the week clock', () => {
-  it('reads the working day 8 am to 4 pm, and the end of the week as Friday afternoon', () => {
-    expect(weekTime(0)).toBe('8:00 am');
-    expect(weekTime(479)).toBe('3:59 pm');
-    expect(weekTime(480)).toBe('8:00 am');
-    expect(weekTime(MINUTES_PER_WEEK - 1)).toBe('3:59 pm');
-    // The settlement minute was read as a sixth morning ("Fri · 8:00 am").
-    expect(weekTime(MINUTES_PER_WEEK)).toBe('4:00 pm');
+describe('continuous week clock', () => {
+  it('reads the full live day across the seven-day calendar', () => {
+    expect(weekTime(0, true)).toBe('12:00 am');
+    expect(weekTime(479, true)).toBe('7:59 am');
+    expect(weekTime(480, true)).toBe('8:00 am');
+    expect(weekTime(FULL_WEEK_MINUTES - 1, true)).toBe('11:59 pm');
   });
 });
 
@@ -242,7 +240,7 @@ describe('issue 10 item 17: whoever buys a business stays to run it', () => {
     expect(order.type).toBe('buyPremises');
     sim.launchWeek();
     expect(order.assignedIds).toEqual([team.lieutenantId]);
-    for (let i = 0; i < MINUTES_PER_WEEK && w.phase === 'week' && order.state !== 'done' && order.state !== 'failed'; i++) minute(sim);
+    for (let i = 0; i < FULL_WEEK_MINUTES && w.phase === 'week' && order.state !== 'done' && order.state !== 'failed'; i++) minute(sim);
     expect(order.state, order.failReason ?? '').toBe('done');
     expect(shop.ownerGangId).toBe(gang.id);
     expect(shop.managerId).not.toBeNull();

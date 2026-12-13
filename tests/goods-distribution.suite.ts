@@ -1,4 +1,5 @@
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_DAY_MINUTES, FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { movementScale } from '../src/sim/constants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { Sim } from '../src/sim/sim';
@@ -10,6 +11,7 @@ import { BUILDING_BY_ID } from '../src/sim/data/buildings';
 import { buyFreightTruck, setFreightPolicy } from '../src/sim/api';
 import { buildingDoor, dist } from '../src/sim/world';
 import { roadPosition, vehiclePathOnRoad } from '../src/sim/vehicleNavigation';
+import { driveFrom } from '../src/sim/movement';
 import * as traffic from '../src/sim/traffic';
 import type { GoodsKind, WorldState } from '../src/sim/types';
 
@@ -30,8 +32,8 @@ function fixture(){
  return {sim,w,g,source,shop,store,make};
 }
 type Fixture=ReturnType<typeof fixture>;
-function tick(s:Fixture,n=1){for(let i=0;i<n;i++){s.w.minute++;tickGoods(s.w,1);}}
-function until(s:Fixture,done:()=>boolean){for(let i=0;i<MINUTES_PER_WEEK*2&&!done();i++)tick(s);expect(done()).toBe(true);}
+function tick(s:Fixture,n=1){for(let i=0;i<n;i++){driveFrom.clear();s.w.minute++;tickGoods(s.w,1);}}
+function until(s:Fixture,done:()=>boolean){for(let i=0;i<FULL_WEEK_MINUTES*2&&!done();i++)tick(s);expect(done()).toBe(true);}
 const total=(w:WorldState,kind:GoodsKind)=>Object.values(w.buildings).reduce((n,b)=>n+b.stock[kind],0)+Object.values(w.goodsDeliveries??{}).reduce((n,d)=>n+(d.kind===kind?d.amount:0),0);
 
 describe('automatic business deliveries',()=>{
@@ -149,15 +151,15 @@ describe('automatic business deliveries',()=>{
  it('books daily production once and preserves fractional batches and closed-day gaps',()=>{
   const s=fixture();delete s.source.goodsProduction;s.shop.state='ceased';s.store.state='ceased';
   tick(s);expect(s.source.stock.liquor).toBe(10);tick(s,10);expect(s.source.stock.liquor).toBe(10);
-  s.w.minute=480;tick(s);expect(s.source.stock.liquor).toBe(21);
-  s.source.state='ceased';s.w.minute=960;tick(s);expect(s.source.stock.liquor).toBe(21);
-  s.source.state='trading';s.w.minute=1440;tick(s);expect(s.source.stock.liquor).toBe(32);
-  const restored=Sim.fromSave(structuredClone(s.w));restored.world.minute=1451;tickGoods(restored.world,1);expect(restored.world.buildings[s.source.id].stock.liquor).toBe(32);
+  s.w.minute=FULL_DAY_MINUTES;tick(s);expect(s.source.stock.liquor).toBe(21);
+  s.source.state='ceased';s.w.minute=FULL_DAY_MINUTES*2;tick(s);expect(s.source.stock.liquor).toBe(21);
+  s.source.state='trading';s.w.minute=FULL_DAY_MINUTES*3;tick(s);expect(s.source.stock.liquor).toBe(32);
+  const restored=Sim.fromSave(structuredClone(s.w));restored.world.minute=FULL_DAY_MINUTES*3+11;tickGoods(restored.world,1);expect(restored.world.buildings[s.source.id].stock.liquor).toBe(32);
  });
  it('produces the established weekly quantity in daily batches without a settlement bonus',()=>{
   const s=fixture(),press=s.make('counterfeitPress',30);delete s.source.goodsProduction;delete press.goodsProduction;
   s.shop.state='ceased';s.store.state='ceased';
-  for(let day=0;day<5;day++){s.w.minute=day*480;tick(s);}
+  for(let day=0;day<5;day++){s.w.minute=day*FULL_DAY_MINUTES;tick(s);}
   expect(s.source.stock.liquor).toBe(54);expect(press.stock.counterfeit).toBe(3);
   weeklyEconomy(s.w,s.sim.rng);expect(s.source.stock.liquor).toBe(54);expect(press.stock.counterfeit).toBe(3);
  });
@@ -171,19 +173,19 @@ describe('automatic business deliveries',()=>{
   tick(s);expect(s.w.goodsDeliveries![s.source.id].targetId).toBe(s.store.id);expect(s.w.goodsDeliveries![s.source.id].amount).toBe(1);
   until(s,()=>s.store.stock.counterfeit===15);expect(s.source.stock.counterfeit).toBe(11);expect(other.stock.counterfeit).toBe(15);
  });
- it('carries a live load through Friday settlement without duplicating production or delivery',()=>{
+ it('carries a live load through Sunday settlement without duplicating production or delivery',()=>{
   const s=fixture();s.source.stock.liquor=50;tick(s,2);const load=structuredClone(s.w.goodsDeliveries);
-  s.w.minute=2400;s.w.settlementStage=0;s.sim.finishWeek();expect(s.w.phase).toBe('planning');expect(s.w.goodsDeliveries).toEqual(load);
+  s.w.minute=FULL_WEEK_MINUTES-1;s.w.settlementStage=0;s.sim.finishWeek();expect(s.w.phase).toBe('week');expect(s.w.week).toBe(2);expect(s.w.goodsDeliveries).toEqual(load);
   const restored=Sim.fromSave(structuredClone(s.w));restored.launchWeek();
   const world=restored.world;world.buildings[s.source.id].state='ceased';
-  for(let i=0;i<MINUTES_PER_WEEK&&world.buildings[s.shop.id].stock.liquor<50;i++){world.minute++;tickGoods(world,1);}
+  for(let i=0;i<FULL_WEEK_MINUTES&&world.buildings[s.shop.id].stock.liquor<50;i++){world.minute++;tickGoods(world,1);}
   expect(world.buildings[s.shop.id].stock.liquor).toBe(50);
  });
  it('stops for a crossing and previews only the actual next road segment',()=>{
   const s=fixture();s.source.stock.liquor=20;tick(s);const d=s.w.goodsDeliveries![s.source.id],before={...d.pos};
   vi.mocked(traffic.roadAheadBlocked).mockReturnValue(true);tick(s);expect(d.pos).toEqual(before);expect(d.halted).toBe(true);expect(previewGoodsDelivery(d,.5)).toEqual(d.pos);
-  vi.mocked(traffic.roadAheadBlocked).mockReturnValue(false);tick(s);expect(d.halted).toBe(false);expect(dist(before,d.pos)).toBeLessThanOrEqual(DELIVERY_SPEED+.001);
-  expect(dist(d.pos,previewGoodsDelivery(d,.5))).toBeLessThanOrEqual(DELIVERY_SPEED*.5+.001);
+  vi.mocked(traffic.roadAheadBlocked).mockReturnValue(false);tick(s);expect(d.halted).toBe(false);expect(dist(before,d.pos)).toBeLessThanOrEqual(DELIVERY_SPEED*movementScale()+.001);
+  expect(dist(d.pos,previewGoodsDelivery(d,.5))).toBeLessThanOrEqual(DELIVERY_SPEED*movementScale()*.5+.001);
  });
  it('rejects invalid delivery snapshots and repeated production stamps',()=>{
   const s=fixture();s.source.stock.liquor=20;tick(s);

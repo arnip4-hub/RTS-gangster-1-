@@ -53,7 +53,7 @@ Sjónarhorn: N, NA, A, SA, S, SV, V og NV. Teiknarinn er `src/render/vehicleSpri
 
 `art-source/illustrated/layered-pilot/` hefur **8 lög**: `backHair`, `bodyLower`, `clothesLower`, `bodyUpper`, `clothesUpper`, `face`, `frontHair` og `headwear`.
 
-Fyrir hvert lag eru `front.svg`, `back.svg`, `left.svg` og `right.svg`: **32 breytanleg SVG frumskjöl** fyrir eina karlpersónu í jakkafötum og fedora-hatti. `scripts/build-layered-pilot.mjs` býr til hreyfispjöld og manifest *við byggingu*, í `public/art/city/layered-pilot/`. Þau þurfa því ekki að vera geymd sem sjálfstæðar frumskrár í Git.
+Fyrir hvert lag eru `front.svg`, `back.svg`, `left.svg` og `right.svg`: **32 breytanleg SVG frumskjöl** fyrir eina karlpersónu í jakkafötum og fedora-hatti. Þetta er söguleg tilraun; spilaprógrammið endurbyggir hana ekki lengur.
 
 `src/render/layeredPilotPeople.ts` og `illustratedCharacterRenderer.ts` virkja tilraunina aðeins fyrir valinn karlkyns boss/lieutenant/hood þegar sérstakur flaggi er á. **Þetta er ekki fullbúið 2D-fatakerfi fyrir 50 búninga**. `src/render/illustratedCharacterSpec.ts` lýsir almennu lagakerfi sem var hugsað fyrir framtíðina; ekki rugla því saman við tilbúnar myndir.
 
@@ -140,11 +140,11 @@ Engin `.blend`, `.fbx`, `.gltf` eða önnur venjuleg breytanleg 3D-frumskrá fan
 
 - Sprítur fyrir fólk: `src/render/illustratedPeople.ts`, `scripts/build-illustrated-people.mjs`.
 - Sprítur fyrir bíla: `src/render/vehicleSpriteLayer.ts`, `public/art/city/illustrated-vehicle-atlas.json`.
-- Marglaga 2D: `src/render/layeredPilotPeople.ts`, `src/render/illustratedCharacterSpec.ts`, `scripts/build-layered-pilot.mjs`.
+- Marglaga 2D frumgerð: `src/render/layeredPilotPeople.ts`, `src/render/illustratedCharacterSpec.ts`.
 - 3D-fatnaður: `src/render/characterWardrobe.ts`, `characterWardrobeGarments.ts`, `characterBindSpace.ts`, `characterMorphology.ts`.
 - 3D-bílar: `src/render/sculptVehicles.ts`, `src/render/vehiclePaint.ts`, `src/render/vehicleLivery.ts`.
 - 3D-módel í borg: `src/render/sculptReviewLayer.ts` og `src/render/scene.ts`.
 - Andlitsmyndir: `src/ui/Portrait.tsx`.
-- Myndprófanir: `scripts/capture-vehicle-review.mjs`, `capture-wardrobe-review.mjs`, `capture-visual-review.mjs`.
+- Myndprófanir: eldri myndatökuforrit hafa verið fjarlægð; núverandi renderer er sannreyndur með sjálfvirkum prófunum.
 
 **Ákvörðun til að taka síðar:** Hvort `Illustrated 1930s (preview)` verði fyrst falið í Options eða haldið áfram sem valfrjáls „retro“ hamur. Sú ákvörðun þarf ekki að eyða einum einasta listmun.

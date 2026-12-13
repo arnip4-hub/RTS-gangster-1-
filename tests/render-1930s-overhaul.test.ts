@@ -1,3 +1,11 @@
+import './building-outline.suite';
+import './building-variety.suite';
+import './landmark-dressing.suite';
+import './render-ground-base.suite';
+import './render-interior-fixtures.suite';
+import './storefront-material.suite';
+import './street-building.suite';
+import './texture-quality.suite';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { defaultGameOptions } from '../src/app/newGame';

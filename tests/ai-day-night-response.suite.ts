@@ -45,6 +45,8 @@ function prepareRivalForClockTrial(seed: number, minuteOfWeek: number): OrderTyp
   const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
   const player = sim.playerGang;
   rival.personality = 'aggressive';
+  rival.offered[player.id] = 'war';
+  player.offered[rival.id] = 'war';
   rival.cash = 60_000;
   rival.weapons.tommy = 4;
   rival.weapons.explosives = 4;

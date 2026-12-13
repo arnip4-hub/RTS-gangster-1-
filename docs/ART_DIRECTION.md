@@ -39,10 +39,8 @@ shared across the fleet, without a separate texture or material per colour.
 Some small UV seams and the original model silhouettes remain visible at
 close zoom; this pass paints the existing three vehicle families.
 
-Run `npm run art:vehicles` to rebuild the vehicle maps. Capture the actual
-models with `node scripts/capture-vehicle-review.mjs /tmp/fleet.png --page=all`;
-the same script accepts `--page=coupe`, `truck` or `speedster` for a closer
-comparison.
+Run `npm run art:vehicles` to rebuild the vehicle maps. Review the vehicles in
+the live city.
 
 ## Illustrated 3D wardrobe — archived prototype
 
@@ -100,18 +98,10 @@ The coat and skirt extensions have simple folds and the fur collars are coarse
 at close zoom. The prototype did not solve mesh stretching during movement, so
 these combinations are not shipped as an active gameplay style.
 
-Rebuild the base maps with `npm run art:character`. Capture all presets with
-`node scripts/capture-wardrobe-review.mjs /tmp/wardrobe.png --page=all`.
-Other pages are `men`, `women`, `bodies`, `skins` and `uniforms`; `--phase=.75`
-samples another walking pose. `wardrobe-review.html` uses the same character
-layer as normal gameplay. The actual city capture is
-`node scripts/capture-visual-review.mjs /tmp/wardrobe-city.png 0.25 --wardrobe`.
-
 Uncovered street bodies retain the victim's wardrobe and build in the final
 3D fall pose. An arriving officer replaces the body with the existing white
 sheet; the coroner's collection removes it. There is no switch to an unrelated
-old street sprite after the fall cue expires. Use `--corpse=body` or
-`--corpse=sheet` with the city capture command to review those stages.
+old street sprite after the fall cue expires.
 
 ## First playable comparison
 
@@ -165,11 +155,8 @@ The animation combines four frames from the same running renderer at different
 game minutes. The coupe is parked; pedestrians move across the pavement.
 
 The source sheets live in `art-source/illustrated/corner`; run
-`npm run art:corner` to rebuild the smaller game textures. For a fresh renderer
-capture, run `node scripts/capture-visual-review.mjs docs/images/illustrated-corner-review.png`.
-`visual-review.html` is a development preview, outside the normal game menu.
-The illustrated material selection itself runs in the game whenever that
-artwork option is chosen.
+`npm run art:corner` to rebuild the smaller game textures. The city renderer
+can be reviewed in the live game.
 
 ## Painted art on a moving 3D character
 
@@ -189,11 +176,9 @@ fur coats, long dresses and different hats need matching geometry and weights.
 The source atlas has many small UV islands, so each new costume also needs a
 close inspection for seams and misplaced details.
 
-Run `npm run art:character` to rebuild the 1024-pixel character map. Capture
-the proof with `node scripts/capture-visual-review.mjs /tmp/painted-3d.png 0.25 --hybrid`;
-add `--close` for inspection, or `--texture=source` for the original albedo.
-This person is currently a development preview. The normal artwork option
-still uses the delivered street sprites.
+Run `npm run art:character` to rebuild the 1024-pixel character map. This
+person is a development preview; the normal artwork option uses the delivered
+street sprites.
 
 For wider 3D adoption, reuse a small set of animated bodies with different
 clothes, hats, faces and skin palettes. Preserve the existing visible-rig limit

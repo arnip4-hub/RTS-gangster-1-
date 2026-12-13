@@ -1,3 +1,5 @@
+import './goods-distribution.suite';
+import './small-icons.suite';
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
 import { streetPersonVisible } from '../src/render/characterPresentation';

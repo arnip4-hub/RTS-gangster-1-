@@ -1,4 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import './driver-crossings.suite';
+import './street-order-vehicles.suite';
+import './street-run-mode.suite';
+import './traffic-yield.suite';
+import './tram-commute.suite';
+import './transport.suite';
+import './vehicle-choice.suite';
+import './vehicle-enamel.suite';
+import './vehicle-heading-and-motion.suite';
+import './vehicle-livery.suite';
+import './vehicle-paint.suite';
+import './vehicle-roll.suite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { useGame } from '../src/app/store';
 import {
@@ -13,6 +25,8 @@ import { DRIVE_MIN_DISTANCE, RTS_MINUTES_PER_SECOND } from '../src/sim/constants
 import { Sim } from '../src/sim/sim';
 import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 import { handleMapHit, handleStreetRightClick, resetStreetRightClickState } from '../src/ui/mapClick';
+
+afterEach(() => vi.unstubAllGlobals());
 
 function setupThreeManCarMission(seed = 712) {
   useGame.getState().startGame({ ...defaultGameOptions(), seed, citySize: 12, startHoods: 5 });

@@ -1,7 +1,7 @@
 {
   "name": "original-gangster",
   "private": true,
-  "version": "1.0.0-beta.1",
+  "version": "1.1.0",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
@@ -9,14 +9,24 @@
   "packageManager": "npm@11.6.2",
   "description": "Standalone real-time strategy crime syndicate game based on Original Gangster (MIT)",
   "license": "MIT",
+  "homepage": "https://github.com/arnip4-hub/RTS-gangster-1-#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arnip4-hub/RTS-gangster-1-.git"
+  },
+  "bugs": {
+    "url": "https://github.com/arnip4-hub/RTS-gangster-1-/issues"
+  },
   "scripts": {
     "dev": "vite",
     "build": "node scripts/build-save-schema.mjs --check && tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit --pretty false",
-    "test": "vitest run",
-    "test:acceptance": "vitest run tests/saves.test.ts tests/week-scheduling.test.ts tests/lifecycle.test.ts tests/tutorials.test.ts tests/tutorial-predicates.test.ts tests/lesson-playthroughs.test.ts tests/finances.test.ts tests/opinion-index.test.ts tests/parity.test.ts tests/api-validation.test.ts tests/combat-weapons.test.ts tests/a10-a16.test.ts",
+    "test": "vitest run --exclude tests/playthrough.test.ts --exclude tests/integrity.test.ts --exclude 'tests/**/*.heavy.test.ts'",
+    "test:acceptance": "vitest run tests/saves.test.ts tests/week-scheduling.test.ts tests/lifecycle.test.ts tests/tutorials.test.ts tests/tutorial-predicates.test.ts tests/lesson-playthroughs.test.ts tests/finances.test.ts tests/opinion-index.test.ts tests/parity.test.ts tests/api-validation.test.ts tests/combat-weapons.test.ts tests/witness-hit-modes-and-tail.test.ts tests/day-night-and-lethal-arson-bomb.test.ts tests/police-precincts-icons-and-warehouses.test.ts tests/render-1930s-overhaul.test.ts tests/vehicle-boarding-and-pickup.test.ts",
     "test:long": "vitest run tests/playthrough.test.ts tests/integrity.test.ts",
+    "test:heavy": "vitest run tests/playthrough.test.ts tests/integrity.test.ts tests/**/*.heavy.test.ts",
+    "test:all": "vitest run",
     "test:watch": "vitest",
     "schema:check": "node scripts/build-save-schema.mjs --check",
     "art:people": "node scripts/build-illustrated-people.mjs",
@@ -31,8 +41,7 @@
     "package:mac": "npm run build:release && node scripts/package-desktop.mjs --mac --x64 --arm64",
     "desktop:smoke": "npm run build:release && node scripts/desktop-smoke.mjs",
     "build:release": "npm run build && node scripts/optimize-art.mjs dist/art",
-    "branding:win": "node scripts/build-windows-branding.mjs",
-    "art:layered-pilot": "node scripts/build-layered-pilot.mjs"
+    "branding:win": "node scripts/build-windows-branding.mjs"
   },
   "dependencies": {
     "@wolffo/three-fire": "1.4.0",
@@ -45,7 +54,6 @@
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
-    "@gltf-transform/functions": "^4.5.1",
     "@types/node": "^22.20.4",
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.1",

@@ -1,5 +1,7 @@
 # RTS Gangster 1
 
+[GitHub Repository](https://github.com/arnip4-hub/RTS-gangster-1-) · [Active branch: `rts-development`](https://github.com/arnip4-hub/RTS-gangster-1-/tree/rts-development) · [Play in Browser](https://arnip4-hub.github.io/RTS-gangster-1-/) · [Releases & Downloads](https://github.com/arnip4-hub/RTS-gangster-1-/releases)
+
 A standalone real-time strategy crime syndicate game based on the MIT-licensed
 [Original Gangster](https://github.com/daleeb/original-gangster-release),
 the independent fan reimagining of *Gangsters: Organized Crime* (1998). Run your
@@ -14,18 +16,19 @@ wages, and tax filings close at weekly Sunday settlement, while investigations,
 court hearings, specialist tours, crews, vehicles, deliveries, and street orders
 run continuously on live clocks.
 
-## Windows beta download — v1.0.0-beta.1
+## Windows release — v1.1.0
 
-This beta includes the audio fix that moves recorded jazz loops from City Ambience into the Music playlist.
+The v1.1.0 release brings the modern 1930s city, live day/night simulation,
+precinct-based policing, and three tactical hit approaches.
 
 The city uses a unified **painted 3D 1920s/1930s visual style** with tailored
 character wardrobes, enamel-painted period vehicles, compound building masses
 and storefronts, procedural + recorded 1920s street and nightlife audio, and full
 live RTS crew controls.
 
-- [Windows installer (Setup)](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0-beta.1/RTS-Gangster-1-Setup-1.0.0-beta.1.exe)
-- [Portable Windows EXE](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.0.0-beta.1/RTS-Gangster-1-Portable-1.0.0-beta.1.exe)
-- [v1.0.0-beta.1 release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.0.0-beta.1) · [local release notes](docs/releases/v1.0.0-beta.1.md)
+- [Windows installer: `RTS-Gangster-1-Setup-1.1.0.exe`](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.1.0/RTS-Gangster-1-Setup-1.1.0.exe)
+- [Portable Windows app: `RTS-Gangster-1-Portable-1.1.0.exe`](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.1.0/RTS-Gangster-1-Portable-1.1.0.exe)
+- [v1.1.0 release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.1.0) · [local release notes](docs/releases/v1.1.0.md)
 
 Existing save data remains supported and automatically migrates to the continuous RTS state on load.
 
@@ -38,6 +41,27 @@ Existing save data remains supported and automatically migrates to the continuou
 Work happens on the [`rts-development`](https://github.com/arnip4-hub/RTS-gangster-1-/tree/rts-development)
 branch. It is the sole active development branch; legacy prototypes are preserved through Git history and archived refs.
 
+- **1930s city and precincts:** The 3D city uses dense three-to-six-storey
+  masonry buildings with flat roofs, dark parapets and cornices. Compressed
+  25-metre avenues, clean right-angle river bends, and a continuous riverfront
+  warehouse and industrial belt shape the map; inner yards provide vacant lots
+  for illegal businesses, and warehouses remain clickable on the City Plan.
+  The police network has one central Police Headquarters and three district
+  Police Stations with indoor reserves and neighborhood foot beats. City Plan
+  emblems distinguish FBI HQ, Police HQ, Police Stations, City Hall, and the
+  Courthouse.
+- **24-hour city life and operating hours:** The live clock runs continuously
+  through the full week. Shopkeepers and residents live within their local
+  neighborhoods; pedestrian and freight traffic quiets overnight, and indoor
+  people are hidden from the street renderer. Extortion, protection collection
+  and adjustment, and premises purchases wait for open business hours instead
+  of failing at night. Night hours favor lower-witness property crimes.
+- **Flush-and-ambush and tactical hits:** Torch and Bomb commands prioritize
+  valuable occupants and officials inside a struck building; armed crews outside
+  can ambush survivors as they flee. A hit on a disclosed witness, complaining
+  proprietor, or other target can use **Go Inside**, **Stakeout & Tail**, or
+  **Drive-By**. Stakeouts wait outside fortified law buildings, tail discreetly,
+  and strike only after the target is clear of police.
 - **City, HUD, and direct launch:** choosing **Hit the Streets** from New Game,
   Scenarios, or Tutorials launches directly into Monday morning on the live 3D
   street outside your headquarters without stopping at a pre-week planning desk.
@@ -202,7 +226,7 @@ Choosing **Hit the Streets** launches directly into Monday morning on the live
 3D street outside your headquarters. The original GOG installation is separate
 from this remake fork.
 
-To run the newest source code locally, use the `rts-development` branch and the
+To run the newest source code locally, clone the repository and run the
 commands below. Browser saves stay in that browser; the desktop app saves to disk.
 The desktop save folder keeps its existing `Original Gangster` path so earlier
 test saves remain accessible after the application is renamed.
@@ -220,13 +244,16 @@ Game Options provides **Light graphics** (applied immediately) and **Standard
 textures** (applied when the city next loads).
 
 ```bash
-git clone --branch rts-development https://github.com/arnip4-hub/RTS-gangster-1-.git
+git clone https://github.com/arnip4-hub/RTS-gangster-1-.git
 cd RTS-gangster-1-
 npm install
 npm run dev
 ```
 
 Then open the URL Vite prints (port 5180 by default).
+
+For desktop mode, run `npm run desktop`. To build the Windows installer and
+portable executable, run `npm run package:win`.
 
 ## Scripts
 
@@ -236,9 +263,11 @@ Then open the URL Vite prints (port 5180 by default).
 | `npm run build` | Check the save schema, typecheck and build to `dist/` |
 | `npm run preview` | Serve the production build |
 | `npm run typecheck` | Run the TypeScript compiler without emitting |
-| `npm test` | Run the full test suite (slow: allow 40+ minutes) |
-| `npm run test:acceptance` | Run the core acceptance tests |
+| `npm test` | Run the everyday test suite, excluding long playthrough, integrity, and `*.heavy.test.ts` stress tests |
+| `npm run test:acceptance` | Run the focused acceptance and modern architecture regression suites |
 | `npm run test:long` | Run the long playthrough and integrity tests |
+| `npm run test:heavy` | Run long playthrough, integrity, and multi-seed stress tests |
+| `npm run test:all` | Run every test, including heavy stress suites |
 | `npm run desktop` | Build and launch the Electron desktop app |
 | `npm run desktop:dev` | Run the desktop app against the dev server |
 | `npm run package` | Build desktop installers for the current platform |

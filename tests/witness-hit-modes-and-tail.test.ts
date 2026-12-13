@@ -1,3 +1,8 @@
+import './ambush-diplomacy.suite';
+import './car-gunfire.suite';
+import './contact-distance.suite';
+import './drive-by.suite';
+import './street-kill.suite';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';

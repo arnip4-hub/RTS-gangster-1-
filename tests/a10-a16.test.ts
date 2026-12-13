@@ -5,7 +5,7 @@ import { decodeSlot, deleteSave, loadGame, saveGame } from '../src/app/save';
 import { useGame } from '../src/app/store';
 import { issueOrder, previewOrder, type IssueOrderInput } from '../src/sim/api';
 import { isValidAreaTarget } from '../src/sim/execution';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { addMessage, recordCrime } from '../src/sim/events';
 import { validateSaveWorld } from '../src/sim/saveSchema';
 import { Sim } from '../src/sim/sim';
@@ -40,7 +40,7 @@ describe('shared job estimates', () => {
     expect(accepted.targetBuildingIds).toEqual(draft.targetBuildingIds);
     expect(accepted.hunting).toBe(draft.hunting);
   });
-  it('uses the same remaining-week boundary and responds to manpower and crew skill', () => {
+  it('estimates jobs across week boundaries and responds to manpower and crew skill', () => {
     const sim = fixture(), w = sim.world, g = sim.playerGang, t = w.teams[g.teamIds[0]];
     const input: IssueOrderInput = { type: 'patrol', teamId: t.id, blockIds: [0, 1, 2], opts: { manpower: 1 } };
     const first = previewOrder(w, g.id, input)!.estimatedMinutes;
@@ -48,9 +48,9 @@ describe('shared job estimates', () => {
     w.people[t.lieutenantId].skills.organization = 5;
     const estimate = previewOrder(w, g.id, input)!.estimatedMinutes;
     expect(estimate).not.toBe(first);
-    t.timeUsed = MINUTES_PER_WEEK * 1.02 - estimate + 1;
+    t.timeUsed = FULL_WEEK_MINUTES * 1.02 - estimate + 1;
     expect(issueOrder(w, g.id, input).ok).toBe(false);
-    t.timeUsed = MINUTES_PER_WEEK * 1.02 - estimate - 1;
+    t.timeUsed -= 2;
     expect(issueOrder(w, g.id, input).ok).toBe(true);
   });
   it('includes eight-site travel, crew quality and person hunting in the preview', () => {
