@@ -1,3 +1,4 @@
+import { releaseAssignedBuildingGuard } from './buildingGuards';
 import { campaignMinute, FULL_DAY_MINUTES } from './calendar';
 import { caseEvidenceStrength, ensurePoliceFile, addCaseEvidence, refreshCaseIdentity, refreshPoliceWanted } from './caseEvidence';
 import { availableOfficial, ensureCourtOfficials } from './courtOfficials';
@@ -431,6 +432,7 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     closeCourtCase(w, court, convicted ? 'convicted' : 'acquitted');
     if (convicted) {
       defendant.status = 'jailed';
+      releaseAssignedBuildingGuard(w, defendant, true);
       defendant.jailWeeks = sentenceWeeks(court.crime, defendant.role === 'boss', rng);
       placeInPrison(w, defendant);
       w.weekLog.push(`${defendant.name} was convicted of ${court.crime}.`);

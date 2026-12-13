@@ -43,6 +43,7 @@ describe('planned orders produce real gameplay outcomes', () => {
     expect(site.protection!.weekly).toBe(Math.round(base * 1.5));
     const before = s.gang.finances!.income.protection;
     // New planning boundary, preserving the actual adjusted site through settlement.
+    s.w.minute = Math.max(s.w.minute, 10_078);
     s.sim.finishWeek();
     site.protection!.refusing = false;
     const opening = s.gang.finances!.income.protection;

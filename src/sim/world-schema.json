@@ -2050,6 +2050,60 @@
               }
             ]
           }
+        },
+        "guardWeaponPolicy": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "pistol"
+              },
+              {
+                "literal": "shotgun"
+              },
+              {
+                "literal": "rifle"
+              },
+              {
+                "literal": "tommy"
+              },
+              {
+                "literal": "twinPistols"
+              },
+              {
+                "literal": "explosives"
+              },
+              {
+                "literal": "auto"
+              },
+              {
+                "literal": "unarmed"
+              }
+            ]
+          }
+        },
+        "autoReplaceGuards": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
+        },
+        "desiredGuardCount": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
         }
       }
     },
@@ -3032,6 +3086,50 @@
             ]
           }
         },
+        "preferredWeapon": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "literal": "pistol"
+              },
+              {
+                "literal": "shotgun"
+              },
+              {
+                "literal": "rifle"
+              },
+              {
+                "literal": "tommy"
+              },
+              {
+                "literal": "twinPistols"
+              },
+              {
+                "literal": "explosives"
+              },
+              {
+                "literal": "unarmed"
+              }
+            ]
+          }
+        },
+        "assignedGuardBuildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "underFireUntil": {
           "optional": true,
           "shape": {
@@ -3086,6 +3184,12 @@
     },
     "T39": {
       "object": {
+        "explosives": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
         "intelligence": {
           "optional": false,
           "shape": {
@@ -3123,12 +3227,6 @@
           }
         },
         "arson": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "explosives": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -4905,6 +5003,16 @@
             "ref": "T3"
           }
         },
+        "guardPoolIds": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T3"
+              }
+            ]
+          }
+        },
         "accountantId": {
           "optional": false,
           "shape": {
@@ -5437,12 +5545,6 @@
     },
     "T68": {
       "object": {
-        "explosives": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
         "pistol": {
           "optional": false,
           "shape": {
@@ -5468,6 +5570,12 @@
           }
         },
         "twinPistols": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "explosives": {
           "optional": false,
           "shape": {
             "type": "number"

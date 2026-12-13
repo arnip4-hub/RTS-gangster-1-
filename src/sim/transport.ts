@@ -151,6 +151,22 @@ function makeVehicle(w: WorldState, key: string, kind: VehicleId, gangId: ID, te
     pos: parkingSpot(w,base(w,gangId,near),parkedSpots(w,key)), driverId:null, occupantIds:[], orderId:null,
     destination:null, boarding:false, returning:false };
 }
+
+/** Materialize physical curbside `cache:` vehicles outside HQ for every unmaterialized `gang.vehicles` slot. */
+export function ensureGangVehicles(w: WorldState, gangId: ID): void {
+  const gang = w.gangs[gangId];
+  if (!gang) return;
+  const hq =
+    allBuildings(w).find((b) => b.ownerGangId === gangId && b.isHQ && b.state !== 'destroyed') ??
+    allBuildings(w).find((b) => b.ownerGangId === gangId && b.state !== 'destroyed');
+  const near = hq ? buildingDoor(w, hq) : w.people[gang.bossId]?.pos ?? { x: 0, y: 0 };
+  for (const kind of kinds) {
+    const count = gang.vehicles[kind] ?? 0;
+    for (let slot = 0; slot < count; slot++) {
+      makeVehicle(w, `cache:${gangId}:${kind}:${slot}`, kind, gangId, null, null, slot, near);
+    }
+  }
+}
 export function syncVehicle(w: WorldState, v: FleetVehicle): void {
   const d = v.driverId == null ? undefined : w.people[v.driverId];
   if (!d?.inVehicle) return;

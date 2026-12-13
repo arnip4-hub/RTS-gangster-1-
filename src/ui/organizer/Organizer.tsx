@@ -221,6 +221,16 @@ export function Organizer() {
             <div className="journal-tools">
               <button className="journal-help" aria-label="Help" title="Help (?)" onClick={()=>useGame.getState().setHelpOpen(true)}>?</button>
               {!jobCard && <MapAccess />}
+              {!bookMode && (
+                <button
+                  className="btn sm"
+                  title="Open HQ Armory, Garage, Guard Roster & Recruits (I)"
+                  onClick={() => useGame.getState().openArmoryRoster()}
+                >
+                  Armory &amp; Roster [I]
+                  {gang.recruitIds.length > 0 ? ` (${gang.recruitIds.length})` : ''}
+                </button>
+              )}
               {!bookMode && <button className="btn sm" onClick={()=>openWeekSection('businesses')}>Businesses [B]</button>}
               {compactBook && !bookMode && <select className="book-section-select" aria-label="Organizer section" value={tab === 'graphs' ? 'accountant' : tab} onChange={e => setTab(e.target.value as typeof tab)}>
                 {TABS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}

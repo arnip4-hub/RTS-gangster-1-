@@ -25,6 +25,7 @@ import { personListIds, togglePersonList } from '../sim/personLists';
 import { FULL_DAY_MINUTES } from '../sim/calendar';
 import type { PersonalMemory, WorldState } from '../sim/types';
 import { HitPlanModal, type HitExecutor } from './HitPlanModal';
+import { HoodWeaponSelector } from './ArmoryRosterModal';
 
 export const DEFAULT_TAGGED_WIDTH = 294;
 export const DEFAULT_TAGGED_VIEWPORT_H = 154;
@@ -467,6 +468,11 @@ export function TaggedWindow({id}: {id: number}) {
       <b>{mine && active ? (paused ? 'Paused · ' : waiting ? 'Waiting · ' : '') + orderName + (pursuit ? ` · ${pursuit}` : '') : person.status}</b>
       <span>{Math.round(person.hp)} hp{person.inVehicle ? ' · In vehicle' : ''}{cargo?` · ${goodsTotal(cargo.goods)} cases`:''}</span>
     </div>
+    {mine && active && person.role !== 'accountant' && person.role !== 'lawyer' && (
+      <div className="paper" style={{ padding: '4px 8px', borderBottom: '1px solid var(--dots)' }}>
+        <HoodWeaponSelector person={person} compact />
+      </div>
+    )}
     <div ref={viewport} className="tagged-viewport" style={viewportStyle} data-mode={mode} role="img"
       aria-label={`Live ${mode === 'street' ? 'street' : 'rooftop'} view following ${person.name}`}>
       <span className="tagged-reversed">↔ Reversed</span>

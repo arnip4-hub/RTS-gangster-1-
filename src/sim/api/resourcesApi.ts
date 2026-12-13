@@ -1,7 +1,7 @@
 import { VEHICLES, WEAPONS } from '../constants';
 import { payCash, receiveAssetCash } from '../finances';
 import { canonicalAreaBlocks, lieutenantAreaChoices } from '../lieutenantAreas';
-import { removeFleetVehicle } from '../transport';
+import { ensureGangVehicles, removeFleetVehicle } from '../transport';
 import type { FreightPolicy, ID, Person, Team, VehicleId, WeaponId, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist, territoryBlocks } from '../world';
 import { reestimateTeamOrders } from './ordersApi';
@@ -53,6 +53,15 @@ function lieutenantCanReceivePurchase(w: WorldState, gangId: ID, teamId?: ID): b
   const gang = w.gangs[gangId];
   if (!gang) return false;
   if (w.phase === 'planning') return true;
+  if (teamId == null && gang.isPlayer) {
+    const boss = w.people[gang.bossId];
+    if (boss && boss.status === 'active') return true;
+    const anyActiveLt = gang.teamIds.some((id) => {
+      const ltId = w.teams[id]?.lieutenantId;
+      return ltId != null && w.people[ltId]?.status === 'active';
+    });
+    if (anyActiveLt) return true;
+  }
   const lieutenants = (teamId == null ? gang.teamIds : [teamId])
     .map(id => w.teams[id])
     .filter((team): team is Team => !!team && team.gangId === gangId)
@@ -132,6 +141,7 @@ export function buyVehicle(w: WorldState, gangId: ID, vehicle: VehicleId, teamId
     reestimateTeamOrders(w, w.teams[teamId]);
   } else {
     gang.vehicles[vehicle] = (gang.vehicles[vehicle] ?? 0) + 1;
+    ensureGangVehicles(w, gangId);
   }
   return ok(`Bought a ${VEHICLES[vehicle].name}.`);
 }
@@ -172,6 +182,7 @@ export function transferVehicle(
     if (!removeFleetVehicle(w, team, vehicle)) return fail('That vehicle is out with a crew. Bring it back first.');
     team.vehicles[vehicle]--;
     gang.vehicles[vehicle] = (gang.vehicles[vehicle] ?? 0) + 1;
+    ensureGangVehicles(w, gangId);
   }
   reestimateTeamOrders(w, team);
   return ok();

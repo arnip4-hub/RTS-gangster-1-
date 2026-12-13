@@ -24,6 +24,8 @@ import { peopleList } from '../../sim/entityLists';
 import type { ID, Order, Team, WorldState } from '../../sim/types';
 import { buildingName, money, placeName } from '../../sim/world';
 import { buildingMapIntel } from '../../sim/mapIntel';
+import { allocateGangWeapons } from '../../sim/weapons';
+import { HoodWeaponSelector } from '../ArmoryRosterModal';
 import { ConfirmDialog, Dial, Empty, Hint, Icon, Kicker, Pill, SkillList, Stamp } from '../common';
 import { Portrait } from '../Portrait';
 import { resourceDragProps, useResourceDrop } from '../resourceDrag';
@@ -152,6 +154,7 @@ export function LieutenantsTab() {
 
   const w = sim.world;
   const gang = sim.playerGang;
+  const gangLoadout = allocateGangWeapons(w, gang.id);
   const teams = gang.teamIds.map((id) => w.teams[id]).filter(Boolean);
   // The selected team may have been disbanded or lost its lieutenant during
   // the week, so always fall back to one that still exists.
@@ -252,9 +255,10 @@ export function LieutenantsTab() {
                   <b>{cars}</b> {cars === 1 ? 'vehicle' : 'vehicles'}
                 </span>
               </div>
-              <div className="row" style={{ gap: 6, marginTop: 8 }}>
+              <div className="row wrap" style={{ gap: 6, marginTop: 8, alignItems: 'center' }}>
                 <span className={`tag ${lt.loyalty > 60 ? 'good' : lt.loyalty > 30 ? 'warn' : 'bad'}`}>Loyalty {Math.round(lt.loyalty)}</span>
                 <span className="tag">{personWantedLabel(w, lt)}</span>
+                <HoodWeaponSelector person={lt} loadout={gangLoadout} compact />
                 {lt.status !== 'active' && (
                   <span className="tag bad">
                     <Icon name={`status/${lt.status}`} size={12} /> {ABSENT[lt.status] ?? lt.status}
@@ -340,6 +344,7 @@ export function LieutenantsTab() {
                           )}
                           {absent && (m.status === 'kidnapped' ? ' · tied to a chair' : m.status === 'arrested' || m.status === 'onTrial' ? ' · behind bars' : '')}
                         </span>
+                        {!absent && <HoodWeaponSelector person={m} loadout={gangLoadout} compact />}
                         <button className="btn sm" onClick={() => notify(act((s) => moveToPool(s.world, gang.id, m.id))!)}>To pool</button>
                       </div>
                     );

@@ -297,6 +297,20 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     for (const ids of [g.watchPersonIds,g.hitPersonIds]) if (ids &&
       (ids.length>Object.keys(w.people).length || new Set(ids).size!==ids.length || ids.some(id=>!w.people[id])))
       throw Error('Save has an invalid person list.');
+    if (
+      g.guardPoolIds &&
+      (!Array.isArray(g.guardPoolIds) ||
+        g.guardPoolIds.length > Object.keys(w.people).length ||
+        new Set(g.guardPoolIds).size !== g.guardPoolIds.length ||
+        g.guardPoolIds.some(
+          (id) =>
+            !w.people[id] ||
+            g.poolIds.includes(id) ||
+            g.teamIds.some((tid) => w.teams[tid]?.lieutenantId === id || w.teams[tid]?.memberIds.includes(id)),
+        ))
+    ) {
+      throw Error('Save has an invalid building guard roster.');
+    }
     const byte = (v: number) => Number.isInteger(v) && v >= 0 && v <= 255;
     if (g.aiProfile && (g.aiProfile.length !== 7 || !g.aiProfile.every(byte) || g.aiProfile[6] > 2))
       throw Error('Save has an invalid AI profile.');
@@ -489,6 +503,18 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid union strike cooldown.');
     if (b.strikeUntil != null && (!Number.isFinite(b.strikeUntil) || b.strikeUntil < 0))
       throw Error('Save has an invalid building strike timer.');
+    if (
+      b.guardWeaponPolicy != null &&
+      b.guardWeaponPolicy !== 'auto' &&
+      b.guardWeaponPolicy !== 'unarmed' &&
+      !['pistol', 'shotgun', 'rifle', 'tommy', 'twinPistols', 'explosives'].includes(b.guardWeaponPolicy)
+    ) {
+      throw Error('Save has an invalid building guard weapon policy.');
+    }
+    if (b.autoReplaceGuards != null && typeof b.autoReplaceGuards !== 'boolean')
+      throw Error('Save has an invalid auto-replace guards flag.');
+    if (b.desiredGuardCount != null && (!Number.isInteger(b.desiredGuardCount) || b.desiredGuardCount < 0 || b.desiredGuardCount > 4))
+      throw Error('Save has an invalid desired building guard count.');
     for (const week of [b.ceasedWeek,b.fbiDiscoveredWeek,b.fbiClosedWeek,b.fbiSearchedWeek,b.launderingWeek]) {
       if (week != null && (!Number.isInteger(week) || week < 1 || week > w.week)) throw Error('Save has an invalid business history week.');
     }
@@ -531,6 +557,15 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       throw Error('Save has an invalid lawyer prison visit week.');
     if (p.statesWitnessForGangId != null && !w.gangs[p.statesWitnessForGangId])
       throw Error('Save has an invalid State\'s Witness gang reference.');
+    if (
+      p.preferredWeapon != null &&
+      p.preferredWeapon !== 'unarmed' &&
+      !['pistol', 'shotgun', 'rifle', 'tommy', 'twinPistols', 'explosives'].includes(p.preferredWeapon)
+    ) {
+      throw Error('Save has an invalid preferred weapon.');
+    }
+    if (p.assignedGuardBuildingId != null && !w.buildings[p.assignedGuardBuildingId])
+      throw Error('Save has an invalid assigned guard building reference.');
     const hold=p.captivity;
     if (hold && (p.status!=='kidnapped' || p.capturedBy==null || !w.gangs[p.capturedBy] ||
       !w.buildings[hold.officeId] || hold.searchProgress<0 || !Number.isFinite(hold.searchProgress) ||

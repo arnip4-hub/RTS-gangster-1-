@@ -5,7 +5,36 @@ import { BuildingOrders } from './BuildingOrders';
 import { buildingActions } from './buildingActions';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
-import { buyFreightTruck, callWildcatStrike, issueStreetOrder, quoteBuildingSale, recallManager, repairBuilding, sackManager, sellBuilding, setBossLayLow, setFreightPolicy, setPay, settleWildcatStrike, setTrading, setUnionEmbargo, shutdownBuilding, stepBossOutside, STRIKE_SETTLEMENT_COST, WILDCAT_STRIKE_COST } from '../sim/api';
+import {
+  assignedGuardsOfBuilding,
+  assignGuardToBuilding,
+  buyFreightTruck,
+  callWildcatStrike,
+  issueStreetOrder,
+  MAX_BUILDING_GUARDS,
+  quoteBuildingSale,
+  recallManager,
+  repairBuilding,
+  sackManager,
+  sellBuilding,
+  setBossLayLow,
+  setBuildingGuardPolicy,
+  setFreightPolicy,
+  setPay,
+  settleWildcatStrike,
+  setTrading,
+  setUnionEmbargo,
+  shutdownBuilding,
+  stepBossOutside,
+  STRIKE_SETTLEMENT_COST,
+  unassignedGuardRoster,
+  unassignGuardFromBuilding,
+  WILDCAT_STRIKE_COST,
+} from '../sim/api';
+import { WEAPONS } from '../sim/constants';
+import type { WeaponId } from '../sim/types';
+import { allocateGangWeapons } from '../sim/weapons';
+import { PERSONAL_FIREARMS } from './ArmoryRosterModal';
 import { fearOf, hostilityOf } from '../sim/attitudes';
 import { summarizeBuildingIntel } from '../sim/buildingIntelSummary';
 import { businessCarryingCost } from '../sim/businessState';
@@ -29,7 +58,7 @@ import { buildingMapIntel, knownShopkeeper, personMapPosition } from '../sim/map
 import { personListIds, togglePersonList } from '../sim/personLists';
 import { policeFileDisclosed } from './policeCaseView';
 import {fireDamageStage} from '../sim/buildingDamage';
-import { buildingName, allBuildings, money } from '../sim/world';
+import { buildingDoor, buildingName, allBuildings, dist, money } from '../sim/world';
 import { thumbUrl } from './art';
 import { Icon, Kicker, Meter, Modal, Pill, Rivets, Stamp, Stars } from './common';
 
@@ -43,7 +72,8 @@ export function BuildingPanel() {
   useGame((s) => s.version);
   const [confirmation,setConfirmation] = useState<{kind:'shutdown'|'sell';id:number;name:string;price?:number}|null>(null);
   const [dispatchOpen,setDispatchOpen] = useState(false);
-  useEffect(()=>{setConfirmation(null);setDispatchOpen(false);},[sim,id]);
+  const [selectedGuardPick,setSelectedGuardPick] = useState<string>('');
+  useEffect(()=>{setConfirmation(null);setDispatchOpen(false);setSelectedGuardPick('');},[sim,id]);
 
   if (id == null) return null;
   const w = sim.world;
@@ -618,6 +648,144 @@ export function BuildingPanel() {
           {/* ------------------------------------------------ owned */}
           {mine && (
             <>
+              {b.state !== 'destroyed' && b.cls !== 'empty' && b.fbiClosedWeek == null && (() => {
+                const stationedGuards = assignedGuardsOfBuilding(w, b.id);
+                const freeGuards = unassignedGuardRoster(w, gang.id);
+                const loadout = allocateGangWeapons(w, gang.id);
+                const door = buildingDoor(w, b);
+                const chosenGuardId =
+                  selectedGuardPick && freeGuards.some((g) => String(g.id) === selectedGuardPick)
+                    ? selectedGuardPick
+                    : freeGuards[0]
+                      ? String(freeGuards[0].id)
+                      : '';
+                return (
+                  <section className="building-dossier" aria-label="Premise Guards" style={{ marginTop: 8, marginBottom: 8 }}>
+                    <div className="building-section-heading">
+                      <b>Premise Guards ({stationedGuards.length}/{MAX_BUILDING_GUARDS})</b>
+                      <small>No crew slot required</small>
+                    </div>
+                    {stationedGuards.length === 0 ? (
+                      <div className="tiny muted" style={{ marginBottom: 6 }}>
+                        No dedicated guards stationed here. Assign sentries from your Building Guard Roster to defend against raids, arson, bombings, and drive-bys.
+                      </div>
+                    ) : (
+                      <div style={{ marginBottom: 6 }}>
+                        {stationedGuards.map((g) => {
+                          const gun = loadout.get(g.id);
+                          const onPost = dist(g.pos, door) <= 7.5;
+                          return (
+                            <div
+                              key={g.id}
+                              className="row between wrap"
+                              style={{ gap: 6, padding: '3px 0', borderBottom: '1px dotted var(--dots)', alignItems: 'center' }}
+                            >
+                              <span className="tiny">
+                                <b>{g.name}</b> · {gun ? WEAPONS[gun].name : 'Unarmed'} ·{' '}
+                                <span className="muted">{onPost ? 'On post' : 'Walking to post'}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className="btn sm"
+                                onClick={() =>
+                                  notify(act((s) => unassignGuardFromBuilding(s.world, gang.id, b.id, g.id))!)
+                                }
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="row wrap" style={{ gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                      {stationedGuards.length < MAX_BUILDING_GUARDS && freeGuards.length > 0 && (
+                        <>
+                          <select
+                            aria-label="Choose unassigned guard"
+                            className="text-input"
+                            style={{ padding: '1px 5px', height: 24, fontSize: 11, flex: 1, minWidth: 120 }}
+                            value={chosenGuardId}
+                            onChange={(e) => setSelectedGuardPick(e.target.value)}
+                          >
+                            {freeGuards.map((fg) => (
+                              <option key={fg.id} value={String(fg.id)}>
+                                {fg.name} (Guns {fg.skills.firearms.toFixed(1)}★ · {money(fg.pay)}/wk)
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn sm brass"
+                            onClick={() =>
+                              notify(
+                                act((s) =>
+                                  assignGuardToBuilding(
+                                    s.world,
+                                    gang.id,
+                                    b.id,
+                                    chosenGuardId ? Number(chosenGuardId) : undefined,
+                                  ),
+                                )!,
+                              )
+                            }
+                          >
+                            + Assign Guard
+                          </button>
+                        </>
+                      )}
+                      {freeGuards.length === 0 && stationedGuards.length < MAX_BUILDING_GUARDS && (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() =>
+                            useGame.getState().openArmoryRoster(gang.recruitIds.length > 0 ? 'recruits' : 'guards')
+                          }
+                        >
+                          Open Recruits / Guard Roster
+                        </button>
+                      )}
+                    </div>
+                    <div className="row between wrap" style={{ gap: 6, alignItems: 'center' }}>
+                      <label className="row tiny" style={{ gap: 5, alignItems: 'center' }}>
+                        <span>Guard Weapons:</span>
+                        <select
+                          aria-label="Building guard weapon policy"
+                          className="text-input"
+                          style={{ padding: '1px 5px', height: 23, fontSize: 11 }}
+                          value={b.guardWeaponPolicy ?? 'auto'}
+                          onChange={(e) => {
+                            const val = e.target.value as WeaponId | 'auto' | 'unarmed';
+                            notify(act((s) => setBuildingGuardPolicy(s.world, gang.id, b.id, { weaponPolicy: val }))!);
+                          }}
+                        >
+                          <option value="auto">Auto (Best in HQ Vault)</option>
+                          <option value="unarmed">Unarmed</option>
+                          {PERSONAL_FIREARMS.map((wid) => (
+                            <option key={wid} value={wid}>
+                              {WEAPONS[wid].name} ({gang.weapons[wid] ?? 0} in HQ)
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="row tiny" style={{ gap: 5, alignItems: 'center', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={!!b.autoReplaceGuards}
+                          onChange={(e) =>
+                            notify(
+                              act((s) =>
+                                setBuildingGuardPolicy(s.world, gang.id, b.id, { autoReplace: e.target.checked }),
+                              )!,
+                            )
+                          }
+                        />
+                        <span>Auto-replace fallen guards</span>
+                      </label>
+                    </div>
+                  </section>
+                );
+              })()}
               <div className="kv">
                 <span>Last week</span>
                 <b style={{ color: b.lastProfit >= 0 ? 'var(--green)' : 'var(--red)' }}>{money(b.lastProfit)}</b>

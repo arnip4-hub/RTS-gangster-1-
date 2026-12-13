@@ -1,6 +1,17 @@
 import { LEFT_GANG, NO_ORIGINAL_CHANNEL, opinionSet } from '../attitudes';
+import {
+  assignedGuardsOfBuilding,
+  assignGuardToBuilding,
+  hireRecruitToGuardRoster,
+  MAX_BUILDING_GUARDS,
+  setBuildingGuardPolicy,
+  transferGuardToPool,
+  transferToGuardRoster,
+  unassignedGuardRoster,
+  unassignGuardFromBuilding,
+} from '../buildingGuards';
 import { hoodPayDemand } from '../citygen';
-import { MAX_TEAM_SIZE, MAX_TEAMS } from '../constants';
+import { MAX_TEAM_SIZE, MAX_TEAMS, WEAPONS } from '../constants';
 import { disbandTeam, killPerson, nearestOffice, promoteToLieutenant } from '../execution';
 import { payCash } from '../finances';
 import { clearDestination, setDestination } from '../movement';
@@ -11,7 +22,7 @@ import { leaveStreetBuilding } from '../streetBuilding';
 import { defect } from '../systems/economy';
 import { rememberAccountantTax } from '../systems/taxes';
 import { alight } from '../transport';
-import type { ID, Person, WorldState } from '../types';
+import type { ID, Person, WeaponId, WorldState } from '../types';
 import { buildingDoor, teamsOf } from '../world';
 import { reestimateTeamOrders } from './ordersApi';
 import { fail, ok, type ApiResult } from './types';
@@ -257,3 +268,37 @@ export function recallManager(w: WorldState, gangId: ID, buildingId: ID): ApiRes
   }
   return ok(`${mgr?.name ?? 'The manager'} is on his way back to base. This week's takings go with him.`);
 }
+
+export function setPreferredWeapon(
+  w: WorldState,
+  gangId: ID,
+  personId: ID,
+  weapon: WeaponId | 'unarmed' | null,
+): ApiResult {
+  const gang = w.gangs[gangId];
+  const p = w.people[personId];
+  if (!gang || !p || p.gangId !== gangId) return fail('Choose one of your gang members.');
+  if (p.role === 'accountant' || p.role === 'lawyer') return fail('Specialists do not carry firearms.');
+  if (weapon != null && weapon !== 'unarmed' && (!WEAPONS[weapon] || weapon === 'explosives')) {
+    return fail('Choose a valid personal firearm, Unarmed, or Auto.');
+  }
+  if (weapon == null) {
+    delete p.preferredWeapon;
+    return ok(`${p.name} set to Auto weapon selection.`);
+  }
+  p.preferredWeapon = weapon;
+  const label = weapon === 'unarmed' ? 'Unarmed' : WEAPONS[weapon].name;
+  return ok(`${p.name} weapon preference set to ${label}.`);
+}
+
+export {
+  assignedGuardsOfBuilding,
+  assignGuardToBuilding,
+  hireRecruitToGuardRoster,
+  MAX_BUILDING_GUARDS,
+  setBuildingGuardPolicy,
+  transferGuardToPool,
+  transferToGuardRoster,
+  unassignedGuardRoster,
+  unassignGuardFromBuilding,
+};

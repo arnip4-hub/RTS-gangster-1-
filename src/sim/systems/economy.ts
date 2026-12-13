@@ -9,6 +9,7 @@ import {
   tradeUnions,
   weeklyUnionDuesSkim,
 } from '../laborUnions';
+import { releaseAssignedBuildingGuard } from '../buildingGuards';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { addMessage } from '../events';
 import { currentFinances, payCash, receiveCash, recordRiskyIncome, recordTakings, settleCourtClerkPayroll, skimRate } from '../finances';
@@ -616,7 +617,11 @@ export function defect(w: WorldState, gang: Gang, personId: ID): void {
   delete p.resumeOrderId;
   p.streetOrder = null;
   delete p.sprintLeg;
+  delete p.preferredWeapon;
+  gang.poolIds = gang.poolIds.filter((id) => id !== personId);
+  if (gang.guardPoolIds) gang.guardPoolIds = gang.guardPoolIds.filter((id) => id !== personId);
   releaseGuardPost(w, personId);
+  releaseAssignedBuildingGuard(w, p, true);
   if (activeOrderId != null) {
     const order = w.orders[activeOrderId];
     if (order) {
@@ -647,6 +652,7 @@ export function defect(w: WorldState, gang: Gang, personId: ID): void {
   }
   p.teamId = null;
   gang.poolIds = gang.poolIds.filter((id) => id !== personId);
+  if (gang.guardPoolIds) gang.guardPoolIds = gang.guardPoolIds.filter((id) => id !== personId);
   if (gang.accountantId === personId) { reclaimStaffVehicle(w, gang, 'accountant'); gang.accountantId = null; }
   if (gang.lawyerId === personId) { reclaimStaffVehicle(w, gang, 'lawyer'); gang.lawyerId = null; }
   if (p.buildingId != null) {

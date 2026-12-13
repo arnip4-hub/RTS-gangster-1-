@@ -304,6 +304,10 @@ export interface Person {
   layingLow?: boolean;
   /** Boss ID this bodyguard is actively escorting step-by-step on the street or into a hideout. */
   escortOfId?: ID;
+  /** Explicit per-hood weapon preference (`null`/`undefined` = `'auto'`). */
+  preferredWeapon?: WeaponId | 'unarmed' | null;
+  /** Owned building ID this dedicated guard-roster hood (`gang.guardPoolIds`) is stationed at. */
+  assignedGuardBuildingId?: ID | null;
   /** Absolute minute until which he counts as under fire (shot at, hit or not). */
   underFireUntil?: number;
   /** Absolute minute at which a beaten man gets back on his feet. */
@@ -579,6 +583,12 @@ export interface Building {
   strikeUntil?: number;
   /** Gang whose controlled union hall called the active Wildcat Strike on this premises. */
   strikeByGangId?: ID | null;
+  /** Per-building weapon policy for dedicated roster guards (`default 'auto'`). */
+  guardWeaponPolicy?: WeaponId | 'auto' | 'unarmed';
+  /** Automatically dispatch a replacement guard from `gang.guardPoolIds` when a stationed guard falls or is arrested. */
+  autoReplaceGuards?: boolean;
+  /** Target number of dedicated roster guards (`0..4`) maintained when `autoReplaceGuards` is enabled. */
+  desiredGuardCount?: number;
 }
 
 export type OrderGroup = 'business' | 'personnel' | 'minor' | 'violent';
@@ -973,6 +983,8 @@ export interface Gang {
   cash: number;
   teamIds: ID[];
   poolIds: ID[];
+  /** Dedicated premise-defense guard roster (separate from `poolIds` and `Team` slots). */
+  guardPoolIds?: ID[];
   accountantId: ID | null;
   lawyerId: ID | null;
   weapons: Record<WeaponId, number>;

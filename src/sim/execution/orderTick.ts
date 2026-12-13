@@ -2719,7 +2719,8 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         let arrived = 0;
         const targetBuilding = order.type === 'intimidate' ? w.buildings[order.targetBuildingIds[order.cursor]] : undefined;
         const homeVisit = !!targetBuilding && visitSite(w, order, targetBuilding) !== targetBuilding;
-        const reachDist = isPersonDriveBy ? 18 : def.target === 'person' ? 16 : 36;
+        const cargoDrop = Boolean(order.raidDelivery || order.exportDelivery);
+        const reachDist = cargoDrop ? 6 : isPersonDriveBy ? 18 : def.target === 'person' ? 16 : 36;
         const steppingActors = [...actors].sort(
           (a, b) =>
             Number(w.vehicleFleet?.[b.vehicleKey ?? '']?.driverId === b.id) -
@@ -2727,16 +2728,22 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
         );
         for (const a of steppingActors) {
           const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
-          const boarding = !!car?.boarding;
+          let boarding = !!car?.boarding;
           const asked = (a.inVehicle ? car?.destination : null) ?? (a.tramTrip ? a.tramTrip.finalDest : a.dest);
           if (!boarding && isPersonDriveBy && (!a.dest || !asked || dist(asked, tp) > 10)) setDestination(w, a, tp);
           else if (!boarding && def.target === 'person' && (!a.dest || !asked || dist(asked, tp) > 12)) replanPursuit(w, a, tp);
           else if (!boarding && !a.dest && !a.tramTrip && dist(a.pos, tp) > (a.inVehicle ? reachDist : 6)) setDestination(w, a, tp);
           else if (boarding && !a.inVehicle && !a.dest && car) {
             if (dist(a.pos, car.pos) > 3) walkToParkedVehicle(w, a, car);
-            else afterTransportStep(w, a, true);
+            if (!a.dest) afterTransportStep(w, a, true);
+            boarding = !!car.boarding;
           }
           let stepped = stepPerson(a, minutes, trafficContext(w));
+          if (boarding && stepped && car && !a.inVehicle) {
+            afterTransportStep(w, a, true);
+            boarding = !!car.boarding;
+            if (!boarding && a.inVehicle) stepped = false;
+          }
           if (homeVisit && a.inVehicle && stepped && dist(a.pos, tp) > 6) {
             dismount(w, a);
             setDestination(w, a, tp);
@@ -2746,7 +2753,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             arriveAtTramPlatformIfClose(w, a);
             continue;
           }
-          if (stepped || !boarding && dist(a.pos, tp) <= (a.inVehicle ? reachDist : 6) && !a.dest) arrived++;
+          if (!boarding && (stepped || (dist(a.pos, tp) <= (a.inVehicle ? reachDist : 6) && !a.dest))) arrived++;
         }
         if (order.kidnapDelivery) {
           const captive = w.people[order.kidnapDelivery.victimId];

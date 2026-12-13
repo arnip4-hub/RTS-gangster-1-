@@ -68,6 +68,14 @@ export function useGameKeyboard() {
         if (e.key === 'F7' || e.key.toLowerCase() === 'b') { e.preventDefault(); closeBusinessOverview(); }
         return;
       }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (s.armoryRosterOpen) s.closeArmoryRoster();
+          else s.openArmoryRoster();
+        }
+        return;
+      }
       if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.key.toLowerCase() === 'b' || e.key === 'F7')) {
         e.preventDefault(); if (!e.repeat) openWeekSection('businesses'); return;
       }

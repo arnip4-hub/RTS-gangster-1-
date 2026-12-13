@@ -1,4 +1,5 @@
 import { nearestPoliceStation } from './policeStations';
+import { releaseAssignedBuildingGuard } from './buildingGuards';
 import { campaignMinute, FULL_DAY_MINUTES } from './calendar';
 import { caseEvidenceStrength, caseHasWarrant, activeCaseStatements, addCaseEvidence, ensurePoliceFile,
   refreshCaseIdentity, refreshPoliceWanted } from './caseEvidence';
@@ -144,6 +145,7 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
   alight(w, officer); clearDestination(officer);
   delete officer.emergencyResponse;
   suspect.status = 'arrested'; suspect.buildingId = null; suspect.orderId = null; suspect.streetOrder = null;
+  releaseAssignedBuildingGuard(w, suspect, true);
   const now = campaignMinute(w);
   suspect.custody = { crimeId: crime.id, officerId: officer.id, arrestedAt: now, reviewAt: now + 360,
     releaseAt: now + FULL_DAY_MINUTES, transport: 'scene' };

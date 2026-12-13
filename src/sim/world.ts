@@ -261,13 +261,17 @@ export function teamsOf(w: WorldState, gang: Gang): Team[] {
   return gang.teamIds.map((id) => w.teams[id]).filter(Boolean);
 }
 
-/** Every living member of a gang: boss, lieutenants, team hoods, pool, specialists. */
+/** Every living member of a gang: boss, lieutenants, team hoods, pool, building guards, specialists. */
 export function gangMembers(w: WorldState, gang: Gang): Person[] {
   const out: Person[] = [];
+  const seen = new Set<ID>();
   const push = (id: ID | null) => {
-    if (id == null) return;
+    if (id == null || seen.has(id)) return;
     const p = w.people[id];
-    if (p && p.status !== 'dead') out.push(p);
+    if (p && p.status !== 'dead') {
+      seen.add(id);
+      out.push(p);
+    }
   };
   push(gang.bossId);
   for (const t of teamsOf(w, gang)) {
@@ -275,6 +279,7 @@ export function gangMembers(w: WorldState, gang: Gang): Person[] {
     for (const m of t.memberIds) push(m);
   }
   for (const id of gang.poolIds) push(id);
+  for (const id of gang.guardPoolIds ?? []) push(id);
   push(gang.accountantId);
   push(gang.lawyerId);
   // Hoods running businesses are still on the payroll.
@@ -286,27 +291,23 @@ export function gangMembers(w: WorldState, gang: Gang): Person[] {
 
 /** Hoods only (excludes boss/specialists) — the manpower figure. */
 export function gangManpower(w: WorldState, gang: Gang): number {
-  let n = 0;
-  for (const t of teamsOf(w, gang)) {
-    const lt = w.people[t.lieutenantId];
-    if (lt && lt.status !== 'dead') n++;
-    for (const m of t.memberIds) {
-      const p = w.people[m];
-      if (p && p.status !== 'dead') n++;
-    }
-  }
-  for (const id of gang.poolIds) {
+  const seen = new Set<ID>();
+  const count = (id: ID | null) => {
+    if (id == null || seen.has(id)) return;
     const p = w.people[id];
-    if (p && p.status !== 'dead') n++;
+    if (p && p.status !== 'dead') seen.add(id);
+  };
+  for (const t of teamsOf(w, gang)) {
+    count(t.lieutenantId);
+    for (const m of t.memberIds) count(m);
   }
+  for (const id of gang.poolIds) count(id);
+  for (const id of gang.guardPoolIds ?? []) count(id);
   // Managers running businesses are still on the payroll.
   for (const b of allBuildings(w)) {
-    if (b.ownerGangId === gang.id && b.managerId != null) {
-      const p = w.people[b.managerId];
-      if (p && p.status !== 'dead') n++;
-    }
+    if (b.ownerGangId === gang.id && b.managerId != null) count(b.managerId);
   }
-  return n;
+  return seen.size;
 }
 
 export function ownedBuildings(w: WorldState, gangId: ID): Building[] {

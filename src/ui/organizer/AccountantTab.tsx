@@ -177,6 +177,19 @@ export function AccountantTab({ initialGraphs = false }: { initialGraphs?: boole
           <span>Wages</span>
           <b style={{ color: 'var(--blood)' }}>{money(-costs.wages)}</b>
         </div>
+        {(gang.guardPoolIds?.length ?? 0) > 0 && (() => {
+          const liveGuards = (gang.guardPoolIds ?? [])
+            .map((id) => w.people[id])
+            .filter((p): p is NonNullable<typeof p> => !!p && p.status !== 'dead');
+          if (!liveGuards.length) return null;
+          const guardWageTotal = liveGuards.reduce((sum, p) => sum + p.pay, 0);
+          return (
+            <div className="kv tiny muted">
+              <span>↳ Building Guard Roster ({liveGuards.length} guard{liveGuards.length === 1 ? '' : 's'})</span>
+              <span>{money(guardWageTotal)}/wk scheduled</span>
+            </div>
+          );
+        })()}
         <div className="kv">
           <span>Upkeep &amp; retainers</span>
           <b style={{ color: 'var(--blood)' }}>{money(-costs.upkeep)}</b>

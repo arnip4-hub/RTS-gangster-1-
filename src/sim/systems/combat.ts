@@ -193,6 +193,22 @@ function gangHostile(w: WorldState, a: Person, b: Person, territory: TerritoryIn
   if (a.orderId != null && w.orders[a.orderId]?.opts.priority && a.hp >= 100 && !((a.underFireUntil ?? 0) > absoluteMinute(w))) return false;
   const level = ga.offered[b.gangId] ?? 'peace';
   if (level === 'war' || level === 'aggression') return true;
+  if (a.assignedGuardBuildingId != null) {
+    if ((a.underFireUntil ?? 0) > absoluteMinute(w)) return true;
+    const guarded = w.buildings[a.assignedGuardBuildingId];
+    if (guarded && b.orderId != null) {
+      const ord = w.orders[b.orderId];
+      if (
+        ord &&
+        ['raid', 'smashUp', 'torch', 'bomb', 'driveBy', 'assault', 'kill'].includes(ord.type) &&
+        ord.targetBuildingIds.some(
+          (bid) => bid === guarded.id || bid === guarded.frontId || bid === guarded.hidesId,
+        )
+      ) {
+        return true;
+      }
+    }
+  }
   if (level === 'ceasefire') {
     // Only intruders on our own streets are fair game.
     const blk = blockIndex(w, b.pos.x, b.pos.y);
@@ -209,7 +225,7 @@ function blockIndex(w: WorldState, x: number, y: number): number | null {
 }
 
 function hasExplicitTask(w: WorldState, p: Person): boolean {
-  if (p.streetOrder) return true;
+  if (p.streetOrder || p.assignedGuardBuildingId != null) return true;
   const order = p.orderId != null ? w.orders[p.orderId] : undefined;
   return !!order && (order.opts.priority || order.type === 'kill' || order.type === 'assault' || order.type === 'ambush');
 }

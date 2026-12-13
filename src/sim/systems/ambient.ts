@@ -83,7 +83,7 @@ export function tickAmbient(w: WorldState, rng: Rng, minutes: number,
 function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>,
   meeting: ReturnType<typeof specialistParticipants>, awaited: ReturnType<typeof specialistVisitTargets>, t: AmbientTime): void {
   {
-    if (p.orderId != null || p.streetOrder != null) return; // already handled by an order system
+    if (p.orderId != null || p.streetOrder != null || p.assignedGuardBuildingId != null) return; // already handled by an order or building guard system
     if (p.fbiAssignment || p.policeTask) return;
     if (p.role === 'police' && policeFleetOfficer(w, p.id)) return;
     const night = t.night;

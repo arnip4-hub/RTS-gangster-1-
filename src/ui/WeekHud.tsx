@@ -20,7 +20,8 @@ function rosterFor(w: WorldState, gang: Gang): ReturnType<typeof streetRoster> {
 }
 let loadoutCache: { w: WorldState; gangId: number; week: number; minute: number; sig: string; loadout: ReturnType<typeof allocateGangWeapons> } | null = null;
 function gangLoadoutFor(w: WorldState, gang: Gang): ReturnType<typeof allocateGangWeapons> {
-  const sig = `${Object.values(gang.weapons).join(',')}|${gang.teamIds.map(id => Object.values(w.teams[id]?.weapons ?? {}).join(',')).join(';')}`;
+  const prefSig = Object.values(w.people).filter(p => p.gangId === gang.id && p.preferredWeapon != null).map(p => `${p.id}:${p.preferredWeapon}`).join(',');
+  const sig = `${Object.values(gang.weapons).join(',')}|${gang.teamIds.map(id => Object.values(w.teams[id]?.weapons ?? {}).join(',')).join(';')}|${prefSig}`;
   if (loadoutCache && loadoutCache.w === w && loadoutCache.gangId === gang.id && loadoutCache.week === w.week && loadoutCache.minute === w.minute && loadoutCache.sig === sig) {
     return loadoutCache.loadout;
   }
@@ -98,6 +99,7 @@ export function WeekHud() {
   const sim=useGame(s=>s.sim)!;
   const organizerOpen=useGame(s=>s.organizerOpen);
   const businessOpen=useGame(s=>s.businessOverviewOpen);
+  const armoryOpen=useGame(s=>s.armoryRosterOpen);
   const organizerTab=useGame(s=>s.organizerTab);
   const sheet=useGame(s=>s.sheet);
   const weekPlanOpen=useGame(s=>s.weekPlanOpen);
@@ -219,6 +221,16 @@ export function WeekHud() {
       <nav className="rts-book-links" aria-label="Organizer shortcuts">
         {RTS_BOOK_LINKS.map(({id,label})=><button key={id} type="button" className="week-quick-button" aria-pressed={id==='businesses'?businessOpen:organizerOpen&&organizerTab===id}
           title={id==='businesses'?'Open Business Overview (B / F7)':`Open ${label} in the Organizer`} onClick={()=>openWeekSection(id)}><Icon name={id==='businesses'?'orders/runBusiness':`tabs/${id}`} size={13}/><span>{label}</span></button>)}
+        <button
+          type="button"
+          className="week-quick-button"
+          aria-pressed={armoryOpen}
+          title="Open HQ Armory, Garage, Guard Roster & Recruits (I)"
+          onClick={()=>armoryOpen?state().closeArmoryRoster():state().openArmoryRoster()}
+        >
+          <Icon name="skills/firearms" size={13}/>
+          <span>Armory &amp; Roster [I]{gang.recruitIds.length > 0 ? ` (${gang.recruitIds.length})` : ''}</span>
+        </button>
       </nav>
       <nav className="rts-system" aria-label="System controls">
         <MapAccess className="interface-map-search rts-find" label="⌕ Find [F]"/>

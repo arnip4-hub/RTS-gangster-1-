@@ -1,5 +1,6 @@
 import { carryBuildingEmergencies, tickBuildingEmergencies } from './systems/buildingEmergency';
 import { tickBodyRecovery } from './bodyRecovery';
+import { tickBuildingGuards } from './buildingGuards';
 import { driveFrom, earlySteps, finishMovementTick, repairVehicleRoutes } from './movement';
 import { reconcileTransport, restoreLegacyTransport } from './transport';
 import { beginSpecialistJobs, settleSpecialistJobs, tickSpecialistJobs } from './specialistJobs';
@@ -143,6 +144,7 @@ export class Sim {
     sim.autopilot = false;
     sim.accumulator = 0;
     for (const gang of Object.values(state.gangs)) {
+      gang.guardPoolIds ??= [];
       if (!gang.finances) openFinances(state, gang, true);
       currentFinances(state, gang);
     }
@@ -380,6 +382,7 @@ export class Sim {
       if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot, this.rng);
     tickStreetOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
+    tickBuildingGuards(w, 1);
     tickBuildingEmergencies(w, this.rng, 1);
     tickBodyRecovery(w);
     if (this.resolveImmediateOutcome()) return;

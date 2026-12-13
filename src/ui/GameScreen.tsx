@@ -3,6 +3,7 @@ import { useGame } from '../app/store';
 import { audio } from '../audio/audio';
 import { ORDERS } from '../sim/constants';
 import { AttractMode } from './AttractMode';
+import { ArmoryRosterModal } from './ArmoryRosterModal';
 import { Blueprint } from './Blueprint';
 import { BuildingPanel } from './BuildingPanel';
 import { CityView } from './CityView';
@@ -21,6 +22,7 @@ export function GameScreen() {
   const planningView = useGame((s) => s.planningView);
   const weekPlanOpen = useGame((s) => s.weekPlanOpen);
   const organizerOpen = useGame((s) => s.organizerOpen);
+  const armoryRosterOpen = useGame((s) => s.armoryRosterOpen);
   const helpOpen = useGame((s) => s.helpOpen);
   const setHelpOpen = useGame((s) => s.setHelpOpen);
   const quitPrompt = useGame((s) => s.quitPrompt);
@@ -87,6 +89,7 @@ export function GameScreen() {
       {(savingToQuit || savingSnapshot) && !streetLoading && <div className="modal-back" role="status"><div className="paper sheet">Saving your city…</div></div>}
       {hint && !jobCard && !staff && !(planShown && pickMode?.kind === 'lieutenantArea') && <div className="paper hint-pill">{hint}</div>}
       {helpOpen && <HelpSheet onClose={() => setHelpOpen(false)} />}
+      {armoryRosterOpen && <ArmoryRosterModal />}
       {quitPrompt && (
         <ConfirmDialog
           text="Leave this city and go back to the desk? The Autosave slot will keep your place."

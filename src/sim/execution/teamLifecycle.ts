@@ -1,5 +1,6 @@
 import { handleDiplomacyOnPersonDeath } from '../ai/diplomacyWarfare';
 import { MEMBER_DEATH_FEAR, shiftAttitude } from '../attitudes';
+import { releaseAllAssignedGuardsOnBuilding, releaseAssignedBuildingGuard } from '../buildingGuards';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
 import { caseEvidenceStrength, refreshCaseIdentity } from '../caseEvidence';
@@ -104,6 +105,7 @@ export function stopBusinessGuards(w: WorldState, b: Building, reason: string): 
     if (order.type === 'guardBusiness' && order.targetBuildingIds.includes(b.id) &&
         order.state !== 'done' && order.state !== 'failed') finishOrder(w, order, reason);
   }
+  releaseAllAssignedGuardsOnBuilding(w, b);
   b.guardIds = [];
 }
 
@@ -447,6 +449,7 @@ export function killPerson(
 
   for (const gang of Object.values(w.gangs)) {
     gang.poolIds = gang.poolIds.filter((id) => id !== p.id);
+    if (gang.guardPoolIds) gang.guardPoolIds = gang.guardPoolIds.filter((id) => id !== p.id);
     gang.prisonerIds = gang.prisonerIds.filter((id) => id !== p.id);
     gang.recruitIds = gang.recruitIds.filter((id) => id !== p.id);
     gang.knownPeople = gang.knownPeople.filter((id) => id !== p.id);
@@ -482,6 +485,7 @@ export function killPerson(
     if (b.guardIds.includes(p.id)) b.guardIds = b.guardIds.filter((id) => id !== p.id);
   }
   p.buildingId = null;
+  releaseAssignedBuildingGuard(w, p, true);
   for (const union of widowedUnions) {
     ensureUnionBossSeated(w, union, true);
   }

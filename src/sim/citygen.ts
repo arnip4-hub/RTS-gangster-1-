@@ -1022,6 +1022,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       cash: options.startMoney,
       teamIds: [],
       poolIds: [],
+      guardPoolIds: [],
       accountantId: null,
       lawyerId: null,
       // The player's three pistols all start in the cache, to be handed out as he

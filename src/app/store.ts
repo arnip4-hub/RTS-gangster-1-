@@ -95,6 +95,8 @@ const HEAT_OVERLAYS: readonly OverlayKind[] = ['landValue', 'crime', 'security',
 
 export type Screen = 'menu' | 'newGame' | 'game' | 'gameOver' | 'halloFame';
 
+export type ArmoryRosterTab = 'recruits' | 'guards' | 'armory' | 'garage';
+
 export type OrganizerTab =
   | 'lieutenants'
   | 'accountant'
@@ -188,6 +190,8 @@ interface GameState {
   /** The Organizer can be called up over the live city during the working week. */
   organizerOpen: boolean;
   businessOverviewOpen: boolean;
+  armoryRosterOpen: boolean;
+  armoryRosterTab: ArmoryRosterTab;
   organizerCollapsed: boolean;
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
@@ -244,6 +248,8 @@ interface GameState {
   advance: (seconds: number) => void;
 
   setTab: (t: OrganizerTab) => void;
+  openArmoryRoster: (tab?: ArmoryRosterTab) => void;
+  closeArmoryRoster: () => void;
   recordTutorialVisit: (view: 'lieutenantsViewed' | 'reportsViewed') => void;
   selectTeam: (id: ID | null) => void;
   selectBuilding: (id: ID | null) => void;
@@ -335,7 +341,7 @@ function fitJobCard(sim: Sim | null, jc: JobCard, refit = false): JobCard {
 
 const endingUi = {
   screen: 'gameOver', streetLoading: false, finishingWeek: false, paused: true,
-  jobCard: null, specialistCard: null, pickMode: null, sheet: null, organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false, weekPlanOpen: false,
+  jobCard: null, specialistCard: null, pickMode: null, sheet: null, organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, organizerCollapsed: false, weekPlanOpen: false,
 } satisfies Partial<GameState>;
 
 function readMouseReversal(): boolean {
@@ -370,7 +376,7 @@ function freshWorldUi() {
     selectedBuildingId: null, selectedPersonId: null, selectedPersonIds: [] as ID[], taggedPersonIds: [] as ID[],
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
-    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, organizerCollapsed: false,
+    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: 'recruits' as ArmoryRosterTab, organizerCollapsed: false,
     sheet: null, planningView: 'city' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false,
     dismissedAlertIds: [] as ID[], readAlertIds: [] as ID[], alertCycleIndex: 0, lastAlertJumpMs: 0,
@@ -409,6 +415,8 @@ export const useGame = create<GameState>((set, get) => ({
   overlays: ['territory'],
   organizerOpen: false,
   businessOverviewOpen: false,
+  armoryRosterOpen: false,
+  armoryRosterTab: 'recruits',
   organizerCollapsed: false,
   sheet: null,
   planningView: 'city',
@@ -663,6 +671,13 @@ export const useGame = create<GameState>((set, get) => ({
   setTab: (organizerTab) => set(s => s.organizerTab === organizerTab
     ? { organizerCollapsed: false, sheet: null }
     : { organizerTab, jobCard: null, specialistCard: null, pickMode: null, organizerCollapsed: false, sheet: null }),
+  openArmoryRoster: (tab) => {
+    const s = get();
+    const defaultTab: ArmoryRosterTab =
+      tab ?? ((s.sim?.playerGang.recruitIds.length ?? 0) > 0 ? 'recruits' : 'armory');
+    set({ armoryRosterOpen: true, armoryRosterTab: defaultTab });
+  },
+  closeArmoryRoster: () => set({ armoryRosterOpen: false }),
   recordTutorialVisit: (view) => {
     const sim = get().sim, w = sim?.world;
     if (!sim || !w || w.options.tutorialId !== 1 || (w.phase !== 'planning' && w.phase !== 'week')) return;
