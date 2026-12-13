@@ -101,6 +101,7 @@ describe('RTS hearings and interference', () => {
 
   it('recalculates a bought witness contribution instead of retaining it in initial strength', () => {
     const s = fixture(0), witness = Object.values(s.w.people).find(p => p.role === 'citizen')!;
+    s.file.interrogation = { interviewerId: s.officer.id, at: 1, outcome: 'no-comment', reliability: 70 };
     s.file.evidence = [{ kind: 'scene', strength: 15, collectedAt: 0, note: 'Evidence of an incident.' }];
     s.file.statements = [{ witnessId: witness.id, observation: 'face', confidence: 100, reliability: 100,
       observedAt: 0, reportedAt: 0, interviewedAt: 1, suspectId: s.defendant.id }];
