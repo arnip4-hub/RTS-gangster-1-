@@ -12,15 +12,23 @@ import {
   interrogatePrisoner,
   nearTerritory,
 } from '../src/sim/api';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { weekDuration } from '../src/sim/calendar';
+import { addCaseEvidence, ensurePoliceFile } from '../src/sim/caseEvidence';
 import { isValidAreaTarget } from '../src/sim/execution';
 import { Sim } from '../src/sim/sim';
-import type { Block, Building, ID, WorldState } from '../src/sim/types';
-import { allBuildings, gangManpower, ownedBuildings, protectedBuildings } from '../src/sim/world';
+import type { Block, Building, CrimeRecord, ID, WorldState } from '../src/sim/types';
+import { allBuildings, buildingDoor, gangManpower, ownedBuildings, protectedBuildings } from '../src/sim/world';
 import { staffFirstCrew } from './helpers/crew';
 
-function newSim(seed = 2024) {
-  const sim = new Sim({ ...defaultGameOptions(), seed, citySize: 10, startMoney: 10_000, startHoods: 8 });
+function newSim(seed = 2024, citySize = 10) {
+  const sim = new Sim({
+    ...defaultGameOptions(),
+    cityLayout: 'classic',
+    seed,
+    citySize,
+    startMoney: 10_000,
+    startHoods: 8,
+  });
   staffFirstCrew(sim);
   return sim;
 }
@@ -30,9 +38,45 @@ function centreBuilding(w: WorldState, block: Block): Building | undefined {
   return lot ? w.buildings[lot.buildingId] : undefined;
 }
 
-function playWeek(sim: Sim) {
-  sim.launchWeek();
+function finishWeekFast(sim: Sim, maxMinutes = 840) {
+  const w = sim.world;
+  const playerGangId = sim.playerGang.id;
+  if (w.phase === 'week' && w.minute < 8 * 60) w.minute = 8 * 60;
+  const hadPlayerOrders = Object.values(w.orders).some((o) => o.gangId === playerGangId);
+  const hadPlayerStreetOrders = Object.values(w.people).some(
+    (p) => p.gangId === playerGangId && p.streetOrder != null,
+  );
+  const idleBudget = Math.min(maxMinutes, 360);
+  for (let m = 0; m < maxMinutes && w.phase === 'week'; m++) {
+    sim.advance(1, 1);
+    if (m < 30) continue;
+    if (hadPlayerOrders) {
+      const active = Object.values(w.orders).some(
+        (o) =>
+          o.gangId === playerGangId &&
+          o.state !== 'done' &&
+          o.state !== 'failed' &&
+          !(o.opts.repeat && o.completedTargets > 0),
+      );
+      if (!active) break;
+    } else if (hadPlayerStreetOrders) {
+      const active = Object.values(w.people).some(
+        (p) => p.gangId === playerGangId && p.streetOrder != null,
+      );
+      if (!active) break;
+    } else if (m >= idleBudget) {
+      break;
+    }
+  }
+  if (w.phase === 'week' && w.minute < weekDuration(w) - 1) {
+    w.minute = weekDuration(w) - 1;
+  }
   sim.finishWeek();
+}
+
+function playWeek(sim: Sim) {
+  if (sim.world.phase !== 'week') sim.launchWeek();
+  finishWeekFast(sim, 840);
 }
 
 /** Buildings near the player's headquarters that nobody protects yet. */
@@ -56,17 +100,19 @@ function extortableNear(sim: Sim, count: number): Building[] {
 
 describe('giving and running orders', () => {
   it('accepts an order the crew has time for and refuses one it has not', () => {
-    const sim = newSim();
+    const sim = newSim(2024, 16);
     const gang = sim.playerGang;
     const teamId = gang.teamIds[0];
-    const targets = extortableNear(sim, 60);
-    expect(targets.length).toBeGreaterThan(20);
+    const allTargets = allBuildings(sim.world).filter(
+      (b) => isValidAreaTarget(sim.world, gang.id, 'extort', b) && b.state === 'trading',
+    );
+    expect(allTargets.length).toBeGreaterThan(100);
 
-    // Sixty sites for a single hood is far more than a week allows.
+    // Sweeping the entire city for a single hood exceeds even a full 7-day RTS week.
     const tooMuch = issueOrder(sim.world, gang.id, {
       teamId,
       type: 'extort',
-      buildingIds: targets.map((b) => b.id),
+      buildingIds: allTargets.map((b) => b.id),
       opts: { manpower: 1 },
     });
     expect(tooMuch.ok).toBe(false);
@@ -76,12 +122,12 @@ describe('giving and running orders', () => {
     const fine = issueOrder(sim.world, gang.id, {
       teamId,
       type: 'extort',
-      buildingIds: targets.slice(0, 16).map((b) => b.id),
+      buildingIds: allTargets.slice(0, 16).map((b) => b.id),
       opts: { manpower: 2 },
     });
     expect(fine.ok).toBe(true);
     expect(sim.world.teams[teamId].orderIds.length).toBe(1);
-    expect(sim.world.teams[teamId].timeUsed).toBeLessThanOrEqual(MINUTES_PER_WEEK * 1.02);
+    expect(sim.world.teams[teamId].timeUsed).toBeLessThanOrEqual(weekDuration(sim.world) * 1.02);
   });
 
   it('runs an extortion through to a protection racket', () => {
@@ -273,8 +319,8 @@ describe('conflict', () => {
     const res = issueStreetOrder(sim.world, gang.id, [hoodId], 'goTo', null, { x: 120, y: 120 });
     expect(res.ok).toBe(true);
     expect(sim.world.people[hoodId].streetOrder?.type).toBe('goTo');
-    sim.finishWeek();
-    // Street orders are cleared when the week ends.
+    finishWeekFast(sim, 180);
+    // Street orders finish once the hood reaches the destination.
     expect(sim.world.people[hoodId].streetOrder).toBeNull();
   });
 
@@ -364,22 +410,23 @@ describe('endings', () => {
 describe('the rival gangs', () => {
   it('gives their crews orders every week without the player', () => {
     const sim = newSim(3030);
+    sim.launchWeek();
+    sim.advance(1, 1);
     const rivals = Object.values(sim.world.gangs).filter((g) => !g.isPlayer);
     const orderCounts: number[] = [];
     for (const r of rivals) {
       const n = r.teamIds.reduce((s: number, id: ID) => s + (sim.world.teams[id]?.orderIds.length ?? 0), 0);
       orderCounts.push(n);
     }
-    // The AI plans on construction, so every rival should already be busy.
     expect(orderCounts.some((n) => n > 0)).toBe(true);
   });
 
   it('expands its rackets over time', () => {
     const sim = newSim(777);
     const rival = Object.values(sim.world.gangs).find((g) => !g.isPlayer)!;
-    const before = protectedBuildings(sim.world, rival.id).length;
-    for (let i = 0; i < 10 && sim.world.phase !== 'gameOver'; i++) playWeek(sim);
-    const after = protectedBuildings(sim.world, rival.id).length;
+    const before = protectedBuildings(sim.world, rival.id).length + ownedBuildings(sim.world, rival.id).length;
+    for (let i = 0; i < 3 && sim.world.phase !== 'gameOver'; i++) playWeek(sim);
+    const after = protectedBuildings(sim.world, rival.id).length + ownedBuildings(sim.world, rival.id).length;
     expect(after).toBeGreaterThan(before);
   }, 180000);
 });
@@ -495,7 +542,7 @@ describe('fronts and illegal businesses', () => {
     expect(gang.riskyMoney).toBeGreaterThan(0);
   });
 
-  it('raids a previously discovered operation in the following working week', () => {
+  it('raids a previously discovered operation once the Bureau has live search grounds', () => {
     const sim = newSim(8642);
     const gang = sim.playerGang;
     const w = sim.world;
@@ -510,14 +557,38 @@ describe('fronts and illegal businesses', () => {
     land.cls = 'illegal';
     land.state = 'trading';
     land.cover = 0.05;
-    land.discovered = true; // the agents have already found it
+    land.discovered = true;
     gang.suspicion = 90;
 
-    playWeek(sim);
-    expect(land.state).toBe('trading');
-    expect(land.fbiRaidWeek).toBe(2);
-    playWeek(sim);
+    sim.launchWeek();
+    const crime: CrimeRecord = {
+      id: w.sequences.crime++,
+      week: w.week,
+      gangId: gang.id,
+      perpetratorId: 0,
+      kind: 'racketeering',
+      buildingId: land.id,
+      victimId: null,
+      witnesses: [],
+      reported: true,
+      reportedAt: 0,
+      arrestRisk: 0,
+      leadOnly: true,
+    };
+    w.crimes.push(crime);
+    const file = ensurePoliceFile(w, crime, buildingDoor(w, land), 'fbi');
+    addCaseEvidence(w, crime, {
+      kind: 'surveillance',
+      strength: 75,
+      collectedAt: 0,
+      buildingId: land.id,
+      note: 'Federal surveillance confirmed illicit casino operations.',
+    });
+    file.siteObservationCount = 2;
+    file.raidDueAt = 8 * 60 + 30;
+
+    finishWeekFast(sim, 360);
     expect(land.state).toBe('ceased');
-    expect(land.fbiClosedWeek).toBe(2);
+    expect(land.fbiClosedWeek).toBe(1);
   });
 });

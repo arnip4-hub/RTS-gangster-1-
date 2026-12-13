@@ -15,18 +15,26 @@ export interface BusinessHours {
 
 const H = (h: number, m = 0) => h * 60 + m;
 
+const EMPTY_WINDOWS: readonly HoursWindow[] = [];
+const RETAIL_WINDOWS: readonly HoursWindow[] = [[H(8), H(18, 30)]];
+const SUNDAY_ESSENTIAL_WINDOWS: readonly HoursWindow[] = [[H(9), H(15)]];
+const EATERY_WINDOWS: readonly HoursWindow[] = [[H(10), H(23, 30)]];
+const BREAKFAST_WINDOWS: readonly HoursWindow[] = [[H(6), H(15)]];
+const ALL_DAY_WINDOWS: readonly HoursWindow[] = [[0, FULL_DAY_MINUTES]];
+const NIGHTLIFE_WINDOWS: readonly HoursWindow[] = [[H(16), FULL_DAY_MINUTES + H(3)]];
+
 const RETAIL: BusinessHours = {
   kind: 'retail',
-  windows: (day) => (day <= 5 ? [[H(8), H(18, 30)]] : []),
+  windows: (day) => (day <= 5 ? RETAIL_WINDOWS : EMPTY_WINDOWS),
 };
 const ESSENTIAL: BusinessHours = {
   kind: 'essential',
-  windows: (day) => (day <= 5 ? [[H(8), H(18, 30)]] : [[H(9), H(15)]]),
+  windows: (day) => (day <= 5 ? RETAIL_WINDOWS : SUNDAY_ESSENTIAL_WINDOWS),
 };
-const EATERY: BusinessHours = { kind: 'eatery', windows: () => [[H(10), H(23, 30)]] };
-const BREAKFAST: BusinessHours = { kind: 'eatery', windows: () => [[H(6), H(15)]] };
-const ALL_DAY: BusinessHours = { kind: 'twentyFourHour', windows: () => [[0, FULL_DAY_MINUTES]] };
-const NIGHTLIFE: BusinessHours = { kind: 'nightlife', windows: () => [[H(16), FULL_DAY_MINUTES + H(3)]] };
+const EATERY: BusinessHours = { kind: 'eatery', windows: () => EATERY_WINDOWS };
+const BREAKFAST: BusinessHours = { kind: 'eatery', windows: () => BREAKFAST_WINDOWS };
+const ALL_DAY: BusinessHours = { kind: 'twentyFourHour', windows: () => ALL_DAY_WINDOWS };
+const NIGHTLIFE: BusinessHours = { kind: 'nightlife', windows: () => NIGHTLIFE_WINDOWS };
 
 const ESSENTIAL_TYPES = new Set(['bakers', 'butchers', 'grocers', 'convenienceStore', 'drugStore']);
 const EATERY_TYPES = new Set(['cafe', 'restaurant', 'poolHall', 'movieTheater', 'theater', 'milkBar']);
@@ -56,7 +64,19 @@ function weekMinute(minute: number): number {
 
 /** Whether the premises is serving at this minute of the week. */
 export function isBusinessOpen(_w: WorldState, b: Pick<Building, 'typeId' | 'cls'>, minute = _w.minute): boolean {
-  return minutesUntilBusinessOpens(_w, b, minute) === 0;
+  const hours = businessHoursFor(b);
+  if (hours.kind === 'twentyFourHour') return true;
+  const now = weekMinute(minute);
+  const today = Math.floor(now / FULL_DAY_MINUTES);
+  const inDay = now - today * FULL_DAY_MINUTES;
+  for (const [from, to] of hours.windows(today)) {
+    if (inDay >= from && inDay < to) return true;
+  }
+  const yesterday = (today + 6) % 7;
+  for (const [, to] of hours.windows(yesterday)) {
+    if (to > FULL_DAY_MINUTES && inDay < to - FULL_DAY_MINUTES) return true;
+  }
+  return false;
 }
 
 /** Minutes until the doors open (0 when open now). Always finite: every schedule opens each week. */

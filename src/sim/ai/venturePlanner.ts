@@ -12,6 +12,7 @@ import { isStorageSite } from '../goodsStorage';
 import { buildingMapIntel } from '../mapIntel';
 import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
 import type { Rng } from '../rng';
+import { managerSkillScoreForType, slumRacketMultiplier } from '../systems/economy';
 import type { Block, Building, Gang, GangVenture, ID, Person, Team, WorldState } from '../types';
 import { buildingsOfBlock, CENTRE_LOT, ownedBuildings, teamsOf, territoryBlocks, allBuildings } from '../world';
 import { evaluateGangFinances, ratchetVentureEscrow } from './cfo';
@@ -68,34 +69,87 @@ function freePoolHoods(w: WorldState, gang: Gang): Person[] {
  * hood in `gang.poolIds` so `assignManager` in `orderTick.ts` staffs the new
  * premise on arrival instead of leaving `managerId = null`.
  */
-function prepareCrewForManagedOpening(w: WorldState, gang: Gang, team: Team, spareCash: number): boolean {
-  const activeMembers = team.memberIds.filter((id) => w.people[id]?.status === 'active');
-  if (activeMembers.length >= 1) return true;
+function bestCrewManagerScore(w: WorldState, team: Team, targetTypeId: string): number {
+  let best = -1;
+  for (const id of team.memberIds) {
+    if (id === team.lieutenantId) continue;
+    const p = w.people[id];
+    if (!p || p.status !== 'active' || p.buildingId != null) continue;
+    best = Math.max(best, managerSkillScoreForType(p.skills, targetTypeId));
+  }
+  return best;
+}
 
-  const pool = freePoolHoods(w, gang);
+function prepareCrewForManagedOpening(
+  w: WorldState,
+  gang: Gang,
+  team: Team,
+  spareCash: number,
+  targetTypeId = 'speakeasy',
+): boolean {
+  const rankPool = (list: Person[]) =>
+    [...list].sort(
+      (a, b) =>
+        managerSkillScoreForType(b.skills, targetTypeId) -
+          managerSkillScoreForType(a.skills, targetTypeId) || a.id - b.id,
+    );
+  const pool = rankPool(freePoolHoods(w, gang));
+  const activeMembers = team.memberIds.filter(
+    (id) => id !== team.lieutenantId && w.people[id]?.status === 'active' && w.people[id]?.buildingId == null,
+  );
+  if (activeMembers.length >= 1) {
+    // If a much better specialist manager for `loanShark` (Intimidation) or `numbersRacket` (Organization)
+    // is sitting idle in `pool`, attach him to the crew (if under cap) so `assignManager` installs him!
+    if (
+      (targetTypeId === 'loanShark' || targetTypeId === 'numbersRacket') &&
+      pool.length >= 1 &&
+      team.memberIds.length < 8 &&
+      managerSkillScoreForType(pool[0].skills, targetTypeId) >
+        bestCrewManagerScore(w, team, targetTypeId) + 0.12
+    ) {
+      moveToTeam(w, gang.id, pool[0].id, team.id);
+    }
+    return true;
+  }
+
   if (pool.length >= 1) {
     moveToTeam(w, gang.id, pool[0].id, team.id);
     return team.memberIds.some((id) => w.people[id]?.status === 'active') || freePoolHoods(w, gang).length > 0;
   }
 
-  // Pull a spare hood from another idle crew with >= 2 members if available.
+  // Pull the best-suited spare hood from another idle crew with >= 2 members if available.
+  const spareFromCrews: { teamId: ID; person: Person }[] = [];
   for (const other of teamsOf(w, gang)) {
     if (other.id === team.id || other.memberIds.length < 2) continue;
     const busy = other.orderIds.some((oid) => w.orders[oid] && OPEN_ORDER_STATES.has(w.orders[oid].state));
     if (busy) continue;
-    const candidateId = other.memberIds.find((id) => {
+    for (const id of other.memberIds) {
+      if (id === other.lieutenantId) continue;
       const p = w.people[id];
-      return p && p.status === 'active' && p.orderId == null && !p.streetOrder && p.buildingId == null;
-    });
-    if (candidateId != null && moveToTeam(w, gang.id, candidateId, team.id).ok) {
-      return true;
+      if (p && p.status === 'active' && p.orderId == null && !p.streetOrder && p.buildingId == null) {
+        spareFromCrews.push({ teamId: other.id, person: p });
+      }
     }
   }
+  spareFromCrews.sort(
+    (a, b) =>
+      managerSkillScoreForType(b.person.skills, targetTypeId) -
+        managerSkillScoreForType(a.person.skills, targetTypeId) || a.person.id - b.person.id,
+  );
+  if (spareFromCrews[0] && moveToTeam(w, gang.id, spareFromCrews[0].person.id, team.id).ok) {
+    return true;
+  }
 
-  // Hire 1 recruit directly onto the crew if affordable so the business opens staffed.
-  for (const rid of [...gang.recruitIds]) {
-    const rec = w.people[rid];
-    if (!rec || rec.gangId != null || rec.status !== 'active' || rec.role !== 'hood') continue;
+  // Hire the best-suited recruit directly onto the crew if affordable so the business opens staffed.
+  const recruits = gang.recruitIds
+    .map((rid) => w.people[rid])
+    .filter((rec): rec is Person => !!rec && rec.gangId == null && rec.status === 'active' && rec.role === 'hood')
+    .sort(
+      (a, b) =>
+        managerSkillScoreForType(b.skills, targetTypeId) -
+          managerSkillScoreForType(a.skills, targetTypeId) || a.id - b.id,
+    );
+  for (const rec of recruits) {
     if (spareCash >= rec.payDemand * 1.5 && hireRecruit(w, gang.id, rec.id, 'team', team.id).ok) {
       return true;
     }
@@ -138,16 +192,25 @@ export function staffUnmanagedPremises(w: WorldState, gang: Gang, teamIds: ID[])
       a.id - b.id,
   );
 
+  const targetSite = unmanaged[0];
   const fin = evaluateGangFinances(w, gang);
-  for (const tid of teamIds) {
+  const rankedTeamIds = [...teamIds].sort((ta, tb) => {
+    const teamA = w.teams[ta];
+    const teamB = w.teams[tb];
+    return (
+      (teamB ? bestCrewManagerScore(w, teamB, targetSite.typeId) : -1) -
+      (teamA ? bestCrewManagerScore(w, teamA, targetSite.typeId) : -1)
+    );
+  });
+  for (const tid of rankedTeamIds) {
     const team = w.teams[tid];
     if (!team) continue;
-    if (!prepareCrewForManagedOpening(w, gang, team, fin.availableLiquidCash)) continue;
+    if (!prepareCrewForManagedOpening(w, gang, team, fin.availableLiquidCash, targetSite.typeId)) continue;
     if (
       issueOrder(w, gang.id, {
         teamId: team.id,
         type: 'runBusiness',
-        buildingIds: [unmanaged[0].id],
+        buildingIds: [targetSite.id],
         opts: { manpower: 2 },
       }).ok
     ) {
@@ -258,10 +321,14 @@ function findBestCandidateForIllicitType(
     if (budgetCap != null && totalRemainingCost > budgetCap) continue;
 
     const blk = w.blocks[front.blockId];
+    const isSlumRacket = illegalTypeId === 'numbersRacket' || illegalTypeId === 'loanShark';
     const landWeight = illegalTypeId === 'casino' || illegalTypeId === 'whorehouse' ? 7 : 3;
+    const turfBonus = isSlumRacket
+      ? Math.round(slumRacketMultiplier(w, front, illegalTypeId).mult * 420)
+      : (blk?.landValue ?? 40) * landWeight;
     const score =
       cover * 2200 +
-      (blk?.landValue ?? 40) * landWeight +
+      turfBonus +
       (centre.ownerGangId === gang.id ? 600 : 250) -
       totalRemainingCost * 0.05;
 
@@ -321,13 +388,17 @@ function findBestCandidateForIllicitType(
       const totalRemainingCost = ask + centreAsk + def.cost;
       if (budgetCap != null && totalRemainingCost > budgetCap) continue;
 
+      const isSlumRacket = illegalTypeId === 'numbersRacket' || illegalTypeId === 'loanShark';
       const landWeight = illegalTypeId === 'casino' || illegalTypeId === 'whorehouse' ? 8 : 3;
+      const turfBonus = isSlumRacket
+        ? Math.round(slumRacketMultiplier(w, front, illegalTypeId).mult * 420)
+        : (blk.landValue ?? 40) * landWeight;
       const askPenalty = gang.cash < 14000 ? 0.32 : 0.06;
       const score =
         cover * 2000 +
         (front.protection?.gangId === gang.id ? 140 : 0) +
         (isStorageSite(front) && illegalTypeId === 'brewery' ? 450 : 0) +
-        (blk.landValue ?? 40) * landWeight -
+        turfBonus -
         ask * askPenalty;
 
       const plan: Omit<GangVenture, 'startedAt'> = {
@@ -403,8 +474,12 @@ function pickBestAmongIllicit(
     if (!plan) continue;
     const front = plan.frontBuildingId != null ? w.buildings[plan.frontBuildingId] : undefined;
     const cover = front ? coverQuality(typeId, front.typeId) : 0.5;
+    const slumBonus =
+      (typeId === 'numbersRacket' || typeId === 'loanShark') && front
+        ? Math.round((slumRacketMultiplier(w, front, typeId).mult - 1) * 900)
+        : 0;
     const stageBonus = plan.stage === 'setupIllicit' ? 2200 : plan.stage === 'acquireCentreLot' ? 1600 : 0;
-    const rank = cover * 1500 + stageBonus - idx * 80 - plan.targetCash * 0.08;
+    const rank = cover * 1500 + slumBonus + stageBonus - idx * 80 - plan.targetCash * 0.08;
     if (!best || rank > best.rank) {
       best = { plan, rank };
     }
@@ -1146,12 +1221,22 @@ export function advanceGangVenture(w: WorldState, rng: Rng | undefined, gang: Ga
     const front = venture.frontBuildingId != null ? w.buildings[venture.frontBuildingId] : undefined;
     const centre = venture.centreBuildingId != null ? w.buildings[venture.centreBuildingId] : undefined;
     if (!front || !centre || front.state !== 'trading') return false;
+    const bestTeamId =
+      [...teamIds].sort((ta, tb) => {
+        const teamA = w.teams[ta];
+        const teamB = w.teams[tb];
+        return (
+          (teamB ? bestCrewManagerScore(w, teamB, venture.targetTypeId) : -1) -
+          (teamA ? bestCrewManagerScore(w, teamA, venture.targetTypeId) : -1)
+        );
+      })[0] ?? team.id;
+    const setupTeam = w.teams[bestTeamId] ?? team;
     const spareAfterSetup = fin.ventureReadyCash - venture.targetCash;
-    prepareCrewForManagedOpening(w, gang, team, spareAfterSetup);
-    const manpower = Math.min(2, Math.max(1, team.memberIds.length + 1));
+    prepareCrewForManagedOpening(w, gang, setupTeam, spareAfterSetup, venture.targetTypeId);
+    const manpower = Math.min(2, Math.max(1, setupTeam.memberIds.length + 1));
     if (
       issueOrder(w, gang.id, {
-        teamId: team.id,
+        teamId: setupTeam.id,
         type: 'setUpBusiness',
         buildingIds: [centre.id],
         opts: {

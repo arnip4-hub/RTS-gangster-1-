@@ -37,6 +37,7 @@ import { buildingList, peopleList } from '../entityLists';
 import { addNews, blockAtPos, recordCrime, reportBusinessMove, shiftLocalOpinion } from '../events';
 import { isExportTerminal, nearestExportTerminal, recoverExportGoods } from '../exportGoods';
 import { payCash, receiveOrderCash } from '../finances';
+import { managerSkillScoreForType } from '../systems/economy';
 import { handleJurorViolenceBlowback } from '../rtsCourts';
 import { divertHijackedDelivery } from '../goodsDelivery';
 import { goodsRoom, isStorageSite } from '../goodsStorage';
@@ -871,7 +872,9 @@ function assignManager(w: WorldState, team: Team, building: Building, actors: Pe
   }
   if (!pool.length) return false;
   pool.sort(
-    (a, b) => b.skills.business + b.skills.organization - (a.skills.business + a.skills.organization),
+    (a, b) =>
+      managerSkillScoreForType(b.skills, building.typeId) -
+        managerSkillScoreForType(a.skills, building.typeId) || a.id - b.id,
   );
   const mgr = pool[0];
   const idx = team.memberIds.indexOf(mgr.id);

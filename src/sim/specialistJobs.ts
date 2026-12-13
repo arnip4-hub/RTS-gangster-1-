@@ -310,17 +310,21 @@ export function setSpecialistWaiting(w: WorldState, gangId: ID, jobId: ID, waiti
   return { ok: true, message: waiting ? 'Waiting for further instructions.' : 'The visit will continue.' };
 }
 
+const EMPTY_ID_SET = new Set<ID>();
+
 /** People a specialist is on the way to see (or seeing): they wait for them. */
 export function specialistVisitTargets(w: WorldState): Set<ID> {
+  if (!w.specialistJobs) return EMPTY_ID_SET;
   const people = new Set<ID>();
-  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || isCourthouseDeskJob(j.type)) && specialistJobActive(j) &&
+  for (const j of Object.values(w.specialistJobs)) if ((j.week === w.week || isCourthouseDeskJob(j.type)) && specialistJobActive(j) &&
     !j.paused && (j.state === 'working' || j.state === 'travelling') && j.targetPersonId != null && j.auditBuildingId == null) people.add(j.targetPersonId);
   return people;
 }
 
 export function specialistParticipants(w: WorldState): Set<ID> {
+  if (!w.specialistJobs) return EMPTY_ID_SET;
   const people = new Set<ID>();
-  for (const j of Object.values(w.specialistJobs ?? {})) if ((j.week === w.week || isCourthouseDeskJob(j.type)) && specialistJobActive(j)) {
+  for (const j of Object.values(w.specialistJobs)) if ((j.week === w.week || isCourthouseDeskJob(j.type)) && specialistJobActive(j)) {
     people.add(j.actorId);
     if (!j.paused && j.state === 'working' && j.targetPersonId != null && j.auditBuildingId == null) people.add(j.targetPersonId);
   }

@@ -218,7 +218,18 @@ export function BuildingPanel() {
                 </b>
               </div>
             )}
-            <div className="kv"><span>Land value</span><b>{blk.landValue} / 100</b></div>
+            <div className="kv"><span>Land value</span><b>{blk.landValue} / 100 · squalor {blk.squalor}</b></div>
+            {intelSummary.racketFit && (
+              <div className="note" style={{ marginTop: 4 }}>
+                <div><b>{intelSummary.racketFit.headline}</b></div>
+                {intelSummary.racketFit.secondaryLine && (
+                  <div className="tiny muted" style={{ marginTop: 2 }}>{intelSummary.racketFit.secondaryLine}</div>
+                )}
+                {intelSummary.racketFit.managerTip && (
+                  <div className="tiny muted" style={{ marginTop: 2 }}>{intelSummary.racketFit.managerTip}</div>
+                )}
+              </div>
+            )}
             {mine && b.acquisitionCost != null && <div className="kv"><span>Acquisition cost</span><b>{money(b.acquisitionCost)}</b></div>}
             {askingPriceVisible && <div className="kv"><span>Asking price</span><b>about {money(premisesAskingPrice(w, b))}</b></div>}
             {intelSummary.unknownProprietorNote
@@ -404,9 +415,23 @@ export function BuildingPanel() {
                     <b>{manager.name}</b>
                   </div>
                   <div className="kv">
-                    <span>Ability</span>
+                    <span>
+                      {b.typeId === 'loanShark'
+                        ? 'Ability (Intimidation + Business)'
+                        : b.typeId === 'numbersRacket'
+                          ? 'Ability (Organization + Business)'
+                          : 'Ability'}
+                    </span>
                     <b>
-                      <Stars value={(manager.skills.business + manager.skills.organization) / 2} />
+                      <Stars
+                        value={
+                          b.typeId === 'loanShark'
+                            ? (manager.skills.intimidation * 0.13 + manager.skills.business * 0.10) / 0.23
+                            : b.typeId === 'numbersRacket'
+                              ? (manager.skills.organization * 0.13 + manager.skills.business * 0.10) / 0.23
+                              : (manager.skills.business + manager.skills.organization) / 2
+                        }
+                      />
                     </b>
                   </div>
                   <div className="kv">

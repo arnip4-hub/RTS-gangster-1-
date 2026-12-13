@@ -1,5 +1,6 @@
 import { buyFreightTruck, setFreightPolicy } from '../api';
 import { BUILDING_BY_ID, coverQuality, ILLEGAL_TYPES } from '../data/buildings';
+import { slumRacketMultiplier } from '../systems/economy';
 import { goodsRetailer, isStorageSite } from '../goodsStorage';
 import { buildingMapIntel } from '../mapIntel';
 import type { Rng } from '../rng';
@@ -229,7 +230,9 @@ export function scoreIllegalSetupForGang(
         ? 1550
         : illegalType.id === 'counterfeitPress'
           ? 1850
-          : illegalType.profit;
+          : illegalType.id === 'numbersRacket' || illegalType.id === 'loanShark'
+            ? Math.round(illegalType.profit * slumRacketMultiplier(w, front, illegalType.id).mult)
+            : illegalType.profit;
 
   let score = cover * 1200 + intrinsicProfit;
   let mult = 1;
@@ -320,6 +323,14 @@ export function scorePremisesAcquisitionForGang(
   );
   if (hasVacantCentreLot && !alreadyHasFreeFrontOnBlock) {
     base *= 1.22;
+    const numFit = slumRacketMultiplier(w, candidate, 'numbersRacket').mult;
+    const shyFit = slumRacketMultiplier(w, candidate, 'loanShark').mult;
+    if (numFit >= 1.18 && coverQuality('numbersRacket', candidate.typeId) >= 0.95) {
+      base += Math.round((numFit - 1) * 520);
+    }
+    if (shyFit >= 1.18 && coverQuality('loanShark', candidate.typeId) >= 0.95) {
+      base += Math.round((shyFit - 1) * 560);
+    }
   }
   let chainMult = 1.0;
 

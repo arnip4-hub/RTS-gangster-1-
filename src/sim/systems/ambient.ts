@@ -302,7 +302,7 @@ interface PoliceDeployment {
 const policeBeatCache = new WeakMap<WorldState, PoliceBeatIndex>();
 const policeDeploymentCache = new WeakMap<WorldState, PoliceDeployment>();
 const officialOfficeCache = new WeakMap<WorldState, Map<PersonRole, Building | null>>();
-const ownerWorkplaceCache = new WeakMap<WorldState, { stamp: number; map: Map<number, Building> }>();
+const ownerWorkplaceCache = new WeakMap<WorldState, { stamp: number; map: Map<number, Building | null> }>();
 
 function residential(b: Building): boolean {
   return (b.cls === 'residential' || b.cls === 'tenement') && b.state !== 'destroyed';
@@ -1150,25 +1150,24 @@ function enterNightVenue(w: WorldState, p: Person, venue: Building): void {
 
 function ownerWorkplace(w: WorldState, p: Person, now: number): Building | undefined {
   let entry = ownerWorkplaceCache.get(w);
-  if (entry) {
+  if (entry && now - entry.stamp < 60 && entry.map.has(p.id)) {
     const cached = entry.map.get(p.id);
+    if (cached === null) return undefined;
     if (cached?.ownerPersonId === p.id && cached.state !== 'destroyed') return cached;
-    if (entry.stamp === now) return undefined;
   }
-  const map = entry ? entry.map : new Map<number, Building>();
+  const map = entry ? entry.map : new Map<number, Building | null>();
   map.clear();
   for (const b of allBuildings(w)) {
-    if (
-      b.ownerPersonId != null &&
-      b.state !== 'destroyed' &&
-      (!map.has(b.ownerPersonId) || b.id < map.get(b.ownerPersonId)!.id)
-    ) {
+    if (b.ownerPersonId == null || b.state === 'destroyed') continue;
+    const prev = map.get(b.ownerPersonId);
+    if (!prev || b.id < prev.id) {
       map.set(b.ownerPersonId, b);
     }
   }
+  if (!map.has(p.id)) map.set(p.id, null);
   if (entry) entry.stamp = now;
   else ownerWorkplaceCache.set(w, { stamp: now, map });
-  return map.get(p.id);
+  return map.get(p.id) ?? undefined;
 }
 
 const VIP_SHORT_WALK_METRES = 160;

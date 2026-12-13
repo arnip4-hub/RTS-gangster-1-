@@ -6,10 +6,12 @@ import {
   minutesUntilBusinessOpens,
   nextOpeningLabel,
 } from './businessHours';
+import { coverQuality } from './data/buildings';
 import { knownShopkeeper } from './mapIntel';
+import { hasNearbyOwnedSoupKitchen, slumRacketMultiplier } from './systems/economy';
 import { claimedTerritoryBlocks, distanceToTerritory } from './territory';
 import type { Building, ID, WorldState } from './types';
-import { buildingDoor } from './world';
+import { buildingDoor, CENTRE_LOT } from './world';
 
 export type ProprietorFearTier = 'Unfazed' | 'Uneasy' | 'Intimidated' | 'Terrified';
 export type ComplianceOutlook = 'High compliance' | 'Guarded' | 'Stubborn / Hostile';
@@ -40,8 +42,20 @@ export interface ProprietorAttitudeIntel {
   squealGuidance: string;
 }
 
+export interface NeighborhoodRacketFitIntel {
+  headline: string;
+  secondaryLine: string | null;
+  numbersMult: number;
+  numbersLabel: string;
+  loanSharkMult: number;
+  loanSharkLabel: string;
+  managerTip: string | null;
+  favorable: boolean;
+}
+
 export interface BuildingIntelSummary {
   hours: BuildingHoursIntel | null;
+  racketFit: NeighborhoodRacketFitIntel | null;
   ownerKnown: boolean;
   hasIndependentProprietor: boolean;
   unknownProprietorNote: string | null;
@@ -72,6 +86,84 @@ function classifyFearTier(fearRaw: number): ProprietorFearTier {
   return 'Unfazed';
 }
 
+function summarizeRacketFit(
+  w: WorldState,
+  building: Building,
+  viewerGangId: ID,
+): NeighborhoodRacketFitIntel | null {
+  if (building.state === 'destroyed' || building.cls === 'municipal' || building.cls === 'charity') {
+    return null;
+  }
+  const numbers = slumRacketMultiplier(w, building, 'numbersRacket');
+  const shylock = slumRacketMultiplier(w, building, 'loanShark');
+  const lot = w.lots[building.lotId];
+  const isCentre = lot?.index === CENTRE_LOT;
+  const mine = building.ownerGangId === viewerGangId;
+  const goodNumbersFront = building.cls === 'commercial' && coverQuality('numbersRacket', building.typeId) >= 0.95;
+  const goodShylockFront = building.cls === 'commercial' && coverQuality('loanShark', building.typeId) >= 0.95;
+
+  if (building.typeId === 'numbersRacket') {
+    return {
+      headline: numbers.label,
+      secondaryLine: null,
+      numbersMult: numbers.mult,
+      numbersLabel: numbers.label,
+      loanSharkMult: shylock.mult,
+      loanSharkLabel: shylock.label,
+      managerTip: 'Policy runner tip: High Organization + Business skills maximize weekly numbers volume.',
+      favorable: numbers.mult >= 1.05,
+    };
+  }
+
+  if (building.typeId === 'loanShark') {
+    const soupKitchen =
+      building.ownerGangId != null && hasNearbyOwnedSoupKitchen(w, building.ownerGangId, building.blockId, 4);
+    return {
+      headline: shylock.label,
+      secondaryLine: null,
+      numbersMult: numbers.mult,
+      numbersLabel: numbers.label,
+      loanSharkMult: shylock.mult,
+      loanSharkLabel: shylock.label,
+      managerTip: soupKitchen
+        ? 'Shylock tip: High Intimidation + Business boosts weekly vig · Nearby Soup Kitchen offsets local resentment.'
+        : 'Shylock tip: Assign a high-Intimidation manager to boost weekly vig; a Soup Kitchen or Charity Donation offsets local resentment.',
+      favorable: shylock.mult >= 1.05,
+    };
+  }
+
+  const strongWorkingTurf = numbers.mult >= 1.15 || shylock.mult >= 1.15;
+  if (!strongWorkingTurf && !isCentre && !(mine && (goodNumbersFront || goodShylockFront))) {
+    return null;
+  }
+
+  const preferNumbers =
+    goodNumbersFront && !goodShylockFront
+      ? true
+      : goodShylockFront && !goodNumbersFront
+        ? false
+        : numbers.mult >= shylock.mult;
+  const primary = preferNumbers ? numbers : shylock;
+  const secondary = preferNumbers ? shylock : numbers;
+  const secondaryLine = secondary.mult >= 1.15 ? secondary.label : null;
+  const managerTip =
+    goodShylockFront || (!preferNumbers && shylock.mult >= 1.15)
+      ? 'Loan Shark offices scale with manager Intimidation + Business.'
+      : goodNumbersFront || (preferNumbers && numbers.mult >= 1.15)
+        ? 'Numbers Rackets scale with manager Organization + Business.'
+        : null;
+
+  return {
+    headline: primary.label,
+    secondaryLine,
+    numbersMult: numbers.mult,
+    numbersLabel: numbers.label,
+    loanSharkMult: shylock.mult,
+    loanSharkLabel: shylock.label,
+    managerTip,
+    favorable: primary.mult >= 1.05,
+  };
+}
 function classifyCompliance(effHostility: number, fearRaw: number): ComplianceOutlook {
   if (fearRaw >= 100 || effHostility <= 95) return 'High compliance';
   if (effHostility >= 164 && fearRaw < 65) return 'Stubborn / Hostile';
@@ -110,6 +202,8 @@ export function summarizeBuildingIntel(
     };
   }
 
+  const racketFit = summarizeRacketFit(w, building, viewerGangId);
+
   const rawOwner = building.ownerPersonId != null ? w.people[building.ownerPersonId] ?? null : null;
   const hasIndependentProprietor =
     building.ownerGangId == null && rawOwner != null && rawOwner.status !== 'dead';
@@ -126,6 +220,7 @@ export function summarizeBuildingIntel(
   if (!disclosedOwner || disclosedOwner.status === 'dead') {
     return {
       hours,
+      racketFit,
       ownerKnown: false,
       hasIndependentProprietor,
       unknownProprietorNote: hasIndependentProprietor
@@ -173,6 +268,7 @@ export function summarizeBuildingIntel(
 
   return {
     hours,
+    racketFit,
     ownerKnown: true,
     hasIndependentProprietor,
     unknownProprietorNote: null,

@@ -23,6 +23,178 @@ import { alight } from '../transport';
 import { allBuildings, buildingDoor, gangMembers, ownedBuildings, teamsOf } from '../world';
 import { campaignMinute, FULL_DAY_MINUTES, weekDuration } from '../calendar';
 
+export interface NeighborhoodDensity {
+  tenementCount: number;
+  industrialCount: number;
+}
+
+/** Count standing tenement/residential and industrial parcels within Chebyshev radius <= 2 blocks. */
+export function tenementAndIndustrialDensity(w: WorldState, blockId: ID): NeighborhoodDensity {
+  const rootId = w.blocks[blockId]?.layout?.mergedInto ?? blockId;
+  const blk = w.blocks[rootId];
+  if (!blk) return { tenementCount: 0, industrialCount: 0 };
+  const spanX = blk.layout?.spanX ?? 1;
+  const spanY = blk.layout?.spanY ?? 1;
+  const minGx = Math.max(0, blk.gx - 2);
+  const maxGx = Math.min(w.gridW - 1, blk.gx + spanX - 1 + 2);
+  const minGy = Math.max(0, blk.gy - 2);
+  const maxGy = Math.min(w.gridH - 1, blk.gy + spanY - 1 + 2);
+  const visitedBlocks = new Set<ID>();
+  let tenementCount = 0;
+  let industrialCount = 0;
+  for (let gy = minGy; gy <= maxGy; gy++) {
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const cell = w.blocks[gy * w.gridW + gx];
+      if (!cell) continue;
+      const nbId = cell.layout?.mergedInto ?? cell.id;
+      if (visitedBlocks.has(nbId)) continue;
+      visitedBlocks.add(nbId);
+      const nb = w.blocks[nbId];
+      if (!nb) continue;
+      for (const lotId of nb.lotIds) {
+        const site = w.buildings[w.lots[lotId]?.buildingId];
+        if (!site || site.state === 'destroyed') continue;
+        if (site.cls === 'tenement' || site.typeId === 'residence') tenementCount++;
+        else if (site.cls === 'industrial') industrialCount++;
+      }
+    }
+  }
+  return { tenementCount, industrialCount };
+}
+
+/**
+ * Pure location & working-class density multiplier for `numbersRacket` (Policy Bank)
+ * and `loanShark` (Six-for-Five Shylocking), inverting `blk.squalor` so tenement and
+ * dockside neighborhoods thrive instead of suffering downtown commercial penalties.
+ */
+export function slumRacketMultiplier(
+  w: WorldState,
+  b: Pick<Building, 'blockId' | 'typeId'>,
+  forTypeId: string = b.typeId,
+): { mult: number; label: string; tenementCount: number; industrialCount: number } {
+  const blk = w.blocks[w.blocks[b.blockId]?.layout?.mergedInto ?? b.blockId] ?? w.blocks[b.blockId];
+  const squalor = blk?.squalor ?? 0;
+  const { tenementCount, industrialCount } = tenementAndIndustrialDensity(w, b.blockId);
+
+  if (forTypeId === 'numbersRacket') {
+    const raw =
+      (0.78 + Math.min(0.55, squalor / 155)) *
+      (0.85 + Math.min(0.45, tenementCount / 22));
+    const mult = Math.max(0.65, Math.min(1.75, raw));
+    const deltaPct = Math.round((mult - 1) * 100);
+    const sign = deltaPct >= 0 ? `+${deltaPct}%` : `${deltaPct}%`;
+    const label =
+      mult >= 1.25
+        ? `Tenement Density: High — Ideal for Numbers Racket (${sign})`
+        : mult >= 1.0
+          ? `Tenement Neighborhood — Solid Numbers Racket turf (${sign})`
+          : `Low Tenement Density — Weak Numbers Racket volume (${sign})`;
+    return { mult, label, tenementCount, industrialCount };
+  }
+
+  if (forTypeId === 'loanShark') {
+    const raw =
+      (0.80 + Math.min(0.45, squalor / 180)) *
+      (0.85 + Math.min(0.45, (tenementCount * 0.6 + industrialCount * 1.4) / 18));
+    const mult = Math.max(0.70, Math.min(1.70, raw));
+    const deltaPct = Math.round((mult - 1) * 100);
+    const sign = deltaPct >= 0 ? `+${deltaPct}%` : `${deltaPct}%`;
+    const label =
+      mult >= 1.22
+        ? `Working-Class District — Strong Loan Shark demand (${sign})`
+        : mult >= 1.0
+          ? `Mixed Working District — Steady Loan Shark demand (${sign})`
+          : `Affluent / Quiet Sector — Lower Loan Shark demand (${sign})`;
+    return { mult, label, tenementCount, industrialCount };
+  }
+
+  const location = 0.55 + (blk?.landValue ?? 40) / 110;
+  const slum = 1 - Math.min(0.35, squalor / 220);
+  const mult = location * slum;
+  const deltaPct = Math.round((mult - 1) * 100);
+  const sign = deltaPct >= 0 ? `+${deltaPct}%` : `${deltaPct}%`;
+  return { mult, label: `Commercial location factor (${sign})`, tenementCount, industrialCount };
+}
+
+export function hasNearbyOwnedSoupKitchen(
+  w: WorldState,
+  gangId: ID,
+  blockId: ID,
+  radiusBlocks = 4,
+): boolean {
+  const origin = w.blocks[w.blocks[blockId]?.layout?.mergedInto ?? blockId] ?? w.blocks[blockId];
+  if (!origin) return false;
+  for (const site of ownedBuildings(w, gangId)) {
+    if (site.typeId !== 'soupKitchen' || site.state !== 'trading' || site.fbiClosedWeek != null) continue;
+    const sb = w.blocks[w.blocks[site.blockId]?.layout?.mergedInto ?? site.blockId] ?? w.blocks[site.blockId];
+    if (!sb) continue;
+    if (Math.max(Math.abs(sb.gx - origin.gx), Math.abs(sb.gy - origin.gy)) <= radiusBlocks) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasRecentSectorCharityRelief(w: WorldState, gangId: ID, blockId: ID, radiusBlocks = 4): boolean {
+  if (hasNearbyOwnedSoupKitchen(w, gangId, blockId, radiusBlocks)) return true;
+  const origin = w.blocks[w.blocks[blockId]?.layout?.mergedInto ?? blockId] ?? w.blocks[blockId];
+  if (!origin) return false;
+  for (let i = w.news.length - 1; i >= 0; i--) {
+    const item = w.news[i];
+    if (item.week < w.week - 1) break;
+    if (item.kind !== 'donation' || item.gangId !== gangId || item.buildingId == null) continue;
+    const site = w.buildings[item.buildingId];
+    const sb = site ? w.blocks[w.blocks[site.blockId]?.layout?.mergedInto ?? site.blockId] ?? w.blocks[site.blockId] : undefined;
+    if (sb && Math.max(Math.abs(sb.gx - origin.gx), Math.abs(sb.gy - origin.gy)) <= radiusBlocks) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function localProprietorsNearBlock(w: WorldState, blockId: ID, radiusBlocks = 1): { site: Building; owner: Person }[] {
+  const origin = w.blocks[w.blocks[blockId]?.layout?.mergedInto ?? blockId] ?? w.blocks[blockId];
+  if (!origin) return [];
+  const spanX = origin.layout?.spanX ?? 1;
+  const spanY = origin.layout?.spanY ?? 1;
+  const minGx = Math.max(0, origin.gx - radiusBlocks);
+  const maxGx = Math.min(w.gridW - 1, origin.gx + spanX - 1 + radiusBlocks);
+  const minGy = Math.max(0, origin.gy - radiusBlocks);
+  const maxGy = Math.min(w.gridH - 1, origin.gy + spanY - 1 + radiusBlocks);
+  const visitedBlocks = new Set<ID>();
+  const seenOwners = new Set<ID>();
+  const out: { site: Building; owner: Person }[] = [];
+  for (let gy = minGy; gy <= maxGy; gy++) {
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const cell = w.blocks[gy * w.gridW + gx];
+      if (!cell) continue;
+      const nbId = cell.layout?.mergedInto ?? cell.id;
+      if (visitedBlocks.has(nbId)) continue;
+      visitedBlocks.add(nbId);
+      const nb = w.blocks[nbId];
+      if (!nb) continue;
+      for (const lotId of nb.lotIds) {
+        const site = w.buildings[w.lots[lotId]?.buildingId];
+        if (!site || site.state === 'destroyed' || site.ownerGangId != null || site.ownerPersonId == null) continue;
+        const owner = w.people[site.ownerPersonId];
+        if (!owner || owner.status === 'dead' || seenOwners.has(owner.id)) continue;
+        seenOwners.add(owner.id);
+        out.push({ site, owner });
+      }
+    }
+  }
+  return out;
+}
+
+export function managerSkillScoreForType(
+  skills: Pick<Person['skills'], 'business' | 'organization' | 'intimidation'>,
+  typeId: string,
+): number {
+  if (typeId === 'loanShark') return skills.intimidation * 0.13 + skills.business * 0.10;
+  if (typeId === 'numbersRacket') return skills.organization * 0.13 + skills.business * 0.10;
+  return skills.business * 0.16 + skills.organization * 0.05;
+}
+
 /** Bank a conservative share of each day's takings; Sunday's remainder is
  * closed in the ordinary weekly ledger. This keeps the longer RTS week funded. */
 export function dailyBusinessIncome(w: WorldState, rng: Rng): void {
@@ -31,6 +203,17 @@ export function dailyBusinessIncome(w: WorldState, rng: Rng): void {
     if (b.ownerGangId == null || b.state !== 'trading') continue;
     const gang = w.gangs[b.ownerGangId];
     if (!gang || gang.eliminated) continue;
+    const blk = w.blocks[b.blockId];
+    if (b.typeId === 'loanShark') {
+      if (blk) blk.crimeHeat = Math.min(100, blk.crimeHeat + 2.5);
+      const hasSoupKitchen = hasNearbyOwnedSoupKitchen(w, gang.id, b.blockId, 4);
+      for (const { site, owner } of localProprietorsNearBlock(w, b.blockId, 1)) {
+        if (site.protection != null) continue;
+        shiftAttitude(owner, gang.id, hasSoupKitchen ? 0 : 3, 2);
+      }
+    } else if (b.typeId === 'numbersRacket') {
+      if (blk) blk.crimeHeat = Math.min(100, blk.crimeHeat + 0.6);
+    }
     const receipt = Math.max(0, Math.floor(businessProfit(w,b,rng) * .6 / 7));
     if (!receipt) continue;
     const mgr = b.managerId == null ? undefined : w.people[b.managerId];
@@ -52,10 +235,23 @@ export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
   const blk = w.blocks[b.blockId];
   const econ = ECONOMY_MULT[w.options.economy];
   const market = rng.range(0.82, 1.2);
-  const location = 0.55 + blk.landValue / 110;
-  const slum = 1 - Math.min(0.35, blk.squalor / 220);
+  const isSlumRacket = t.id === 'numbersRacket' || t.id === 'loanShark';
+  const locFactor = isSlumRacket
+    ? slumRacketMultiplier(w, b, t.id).mult
+    : (0.55 + blk.landValue / 110) * (1 - Math.min(0.35, blk.squalor / 220));
 
-  let profit = t.profit * econ * market * location * slum;
+  let profit = t.profit * econ * market * locFactor;
+
+  if (t.id === 'loanShark' && b.ownerGangId != null && profit > 0) {
+    const locals = localProprietorsNearBlock(w, b.blockId, 1);
+    if (locals.length > 0) {
+      const avgBlockHostility =
+        locals.reduce((sum, entry) => sum + hostilityOf(entry.owner, b.ownerGangId!), 0) / locals.length;
+      if (avgBlockHostility > 185 && !hasRecentSectorCharityRelief(w, b.ownerGangId, b.blockId, 4)) {
+        profit *= 0.85;
+      }
+    }
+  }
 
   // A speakeasy is only worth having if there is liquor behind the bar.
   if (t.id === 'speakeasy') {
@@ -75,7 +271,7 @@ export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
   if (b.ownerGangId != null && b.managerId != null && profit > 0) {
     const mgr = w.people[b.managerId];
     if (mgr) {
-      profit *= 0.45 + mgr.skills.business * 0.16 + mgr.skills.organization * 0.05;
+      profit *= 0.45 + managerSkillScoreForType(mgr.skills, t.id);
     }
   }
   const nowMin = campaignMinute(w);

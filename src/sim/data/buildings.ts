@@ -146,7 +146,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   },
   {
     id: 'loanShark', name: 'Loan Shark', cls: 'illegal', cost: 7500, profit: 1900, storeys: 1, weight: {},
-    fronts: ['bankSmall', 'bankLarge', 'pawnbroker', 'financeCompany', 'hotelSmall'],
+    fronts: ['pawnbroker', 'poolHall', 'cafe', 'breakfastBar', 'butchers', 'autoShop', 'financeCompany', 'bankSmall', 'bankLarge', 'hotelSmall'],
   },
   {
     id: 'counterfeitPress', name: 'Counterfeit Press', cls: 'illegal', cost: 9500, profit: 0, storeys: 1, weight: {},
@@ -155,7 +155,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   },
   {
     id: 'numbersRacket', name: 'Numbers Racket', cls: 'illegal', cost: 5000, profit: 1300, storeys: 1, weight: {},
-    fronts: ['convenienceStore', 'grocers', 'barbers', 'bakers'],
+    fronts: ['convenienceStore', 'grocers', 'barbers', 'bakers', 'laundry', 'milkBar', 'cafe', 'poolHall'],
   },
   {
     id: 'whorehouse', name: 'Brothel', cls: 'illegal', cost: 11000, profit: 2400, storeys: 1, weight: {},

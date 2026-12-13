@@ -6,6 +6,7 @@ import { selectableOrderPerson, selectableOrderSite } from '../app/orderSelectio
 import { ORDERS, ORDER_GROUPS } from '../sim/constants';
 import { weekDuration } from '../sim/calendar';
 import { BUILDING_BY_ID, ILLEGAL_TYPES, ESTABLISHABLE_TYPES, coverQuality } from '../sim/data/buildings';
+import { slumRacketMultiplier } from '../sim/systems/economy';
 import { premisesAskingPrice, expandTargets, fitsWeek, weekCharge } from '../sim/execution';
 import { SKILLS, SKILL_LABELS } from '../sim/types';
 import { donationAmount } from '../sim/charity';
@@ -337,12 +338,29 @@ export function JobCardPanel() {
               <Kicker style={{ marginBottom: 6 }}>{isCentreLot ? 'Illegal business · centre lot' : 'Legal business'}</Kicker>
               <select aria-label="Business type" className="text-input" value={jc.opts.businessTypeId ?? ''} onChange={(e) => updateOpts({ businessTypeId: e.target.value })}>
                 <option value="">Choose a business…</option>
-                {(isCentreLot ? ILLEGAL_TYPES.filter((t) => t.id !== 'office') : ESTABLISHABLE_TYPES).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} — {money(t.cost)}
-                  </option>
-                ))}
+                {(isCentreLot ? ILLEGAL_TYPES.filter((t) => t.id !== 'office') : ESTABLISHABLE_TYPES).map((t) => {
+                  const fitSuffix =
+                    isCentreLot && (t.id === 'numbersRacket' || t.id === 'loanShark')
+                      ? (() => {
+                          const d = Math.round((slumRacketMultiplier(w, land, t.id).mult - 1) * 100);
+                          return ` (${d >= 0 ? `+${d}%` : `${d}%`} turf)`;
+                        })()
+                      : '';
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.name} — {money(t.cost)}{fitSuffix}
+                    </option>
+                  );
+                })}
               </select>
+              {isCentreLot && chosenType && (chosenType.id === 'numbersRacket' || chosenType.id === 'loanShark') && (
+                <div className="tiny muted" style={{ marginTop: 5 }}>
+                  <b>{slumRacketMultiplier(w, land, chosenType.id).label}</b>
+                  {chosenType.id === 'loanShark'
+                    ? ' · Assign a high-Intimidation hood as manager to boost weekly vig.'
+                    : ' · Assign a high-Organization hood as manager to expand policy runners.'}
+                </div>
+              )}
               {isCentreLot && (
                 <div style={{ marginTop: 8 }}>
                   <div className="muted tiny" style={{ marginBottom: 4 }}>

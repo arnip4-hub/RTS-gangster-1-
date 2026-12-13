@@ -39,6 +39,7 @@ import { alight } from './transport';
 import { buildingMapIntel, personMapPosition } from './mapIntel';
 import type { Rng } from './rng';
 import { campaignWeeklyCost, canRunForOffice, electionBlocksRequired } from './systems/politics';
+import { managerSkillScoreForType, slumRacketMultiplier } from './systems/economy';
 import { originalElectionPoll } from './originalElection';
 import type { Block, Building, Gang, ID, OrderType, Person, Team, Vec2, WorldState } from './types';
 import {
@@ -1133,10 +1134,14 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       .sort((a, b) => a.d - b.d || a.blk.id - b.blk.id)
       .slice(0, 6);
     for (const { blk, unknown } of outward) {
+      const slumFit = Math.max(
+        slumRacketMultiplier(w, { blockId: blk.id, typeId: 'numbersRacket' }).mult,
+        slumRacketMultiplier(w, { blockId: blk.id, typeId: 'loanShark' }).mult,
+      );
       jobs.push({
         input: { teamId: -1, type: 'explore', blockIds: [blk.id], opts: { manpower: 1 } },
         blockId: blk.id,
-        base: (goal.kind === 'expand' ? 68 : 28) + Math.min(unknown, 8),
+        base: (goal.kind === 'expand' ? 68 : 28) + Math.min(unknown, 8) + (slumFit >= 1.25 ? 6 : 0),
       });
     }
   }
@@ -1159,7 +1164,21 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     const travel = crossTownPriority
       ? Math.min(rawTravel, 4) + Math.max(0, rawTravel - 4) * 0.25
       : rawTravel;
-    const nominalProfit = job.siteId == null ? 0 : BUILDING_BY_ID[w.buildings[job.siteId].typeId]?.profit ?? 0;
+    const site = job.siteId == null ? undefined : w.buildings[job.siteId];
+    const baseProfit = site ? BUILDING_BY_ID[site.typeId]?.profit ?? 0 : 0;
+    const nominalProfit =
+      site && (site.typeId === 'numbersRacket' || site.typeId === 'loanShark')
+        ? baseProfit * slumRacketMultiplier(w, site).mult
+        : baseProfit;
+    const managerFitBonus =
+      job.input.type === 'runBusiness' && site
+        ? Math.max(
+            0,
+            ...team.memberIds
+              .filter((id) => id !== team.lieutenantId && w.people[id]?.status === 'active')
+              .map((id) => managerSkillScoreForType(w.people[id].skills, site.typeId) * 22),
+          )
+        : 0;
     const violent = ['extort', 'smashUp', 'driveBy', 'torch', 'bomb', 'raid', 'hijack', 'kidnap', 'kill'].includes(job.input.type);
     const risk = violent
       ? law.filter(p => dist(p.pos, pos) <= LAW_SIGHT_RADIUS).length * (timePhase === 'night' ? 55 : 95)
@@ -1168,7 +1187,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     const clockBias = job.base >= 240 ? Math.max(0, rawClockBias) : rawClockBias;
     const stopCount = Math.max(1, job.input.buildingIds?.length ?? 1);
     const jitter = rng ? rng.range(-2.5, 2.5) : 0;
-    return job.base + clockBias + Math.min(12, nominalProfit / 1000) + (nearbyHoldings.get(block.id) ?? 0) * 5 - travel * 7 -
+    return job.base + clockBias + managerFitBonus + Math.min(14, nominalProfit / 1000) + (nearbyHoldings.get(block.id) ?? 0) * 5 - travel * 7 -
       (ORDERS[job.input.type].minutesPerTarget * stopCount) / 55 - risk + jitter;
   };
 
