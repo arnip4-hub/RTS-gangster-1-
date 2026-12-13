@@ -16,6 +16,7 @@ import { policeRescueArrival } from '../captivity';
 import type {Building,EmergencyResponse,ID,Person,Vec2,WorldState} from '../types';
 import { peopleList, buildingList } from '../entityLists';
 import { recordPoliceObservation } from '../policeCases';
+import { dispatchPoliceFleet, policeFleetCar, syncPoliceFleetPassenger, tickPoliceFleet } from '../policeFleet';
 
 /** Transient runtime set of buildings with an active unextinguished blaze in the current session.
  *  Keeps WorldState / save schemas untouched while ensuring every fire gets a Fire Engine crew
@@ -259,7 +260,13 @@ export function startBuildingEmergency(w:WorldState,rng:Rng,b:Building,kind:'fir
   const available=(p:Person)=>p.status==='active'&&!p.emergencyResponse&&!p.policeTask&&p.burningEscape?.week!==w.week&&
     !p.streetOrder&&p.orderId==null&&(!p.inVehicle||(p.role==='firefighter'&&!p.vehicleKey));
   const nearest=(people:Person[])=>people.filter(available).sort((a,c)=>dist(a.pos,pavement)-dist(c.pos,pavement));
-  const police=nearest(w.policeIds.map(id=>w.people[id]).filter((p):p is Person=>!!p&&policeOnDuty(w,p))).slice(0,1);
+  const squadCars = dispatchPoliceFleet(w, {
+    desiredOfficers: 1,
+    buildingId: b.id,
+    lookAt: lot.center,
+    durationMinutes: secs(300),
+  });
+  const police=squadCars.length ? [] : nearest(w.policeIds.map(id=>w.people[id]).filter((p):p is Person=>!!p&&policeOnDuty(w,p))).slice(0,1);
   const fireCrew=nearest(firemen).slice(0,2);
   const reporters=nearest(peopleList(w).filter(p=>p.role==='reporter'&&
     (p.buildingId==null||w.buildings[p.buildingId]?.ownerPersonId!==p.id))).slice(0,1);
@@ -477,9 +484,136 @@ function routeResponderFootStep(w: WorldState, p: Person, goal: Vec2): void {
   setDestination(w, p, goal);
 }
 
+function tickPoliceSquadResponse(w: WorldState, lead: Person, minutes: number,
+  traffic: ReturnType<typeof trafficContext>, rng: Rng, secs: (seconds: number) => number): void {
+  const response = lead.emergencyResponse;
+  if (!response?.squadCarKey) return;
+  const car = policeFleetCar(w, response.squadCarKey);
+  const partner = car?.partnerId == null ? undefined : w.people[car.partnerId];
+  if (!car || !partner || partner.status !== 'active') {
+    lead.inVehicle = false;
+    delete lead.emergencyResponse;
+    return;
+  }
+  const mateResponse = partner.emergencyResponse;
+  if (!mateResponse) {
+    partner.emergencyResponse = { ...response };
+  }
+  if (response.stage === 'approaching') {
+    if (car.state === 'boardingStation') return;
+    const arrived = !lead.dest || stepPerson(lead, Math.min(minutes, Math.max(0, w.minute - response.startMinute)), traffic);
+    if (!arrived) {
+      car.pos = { ...lead.pos };
+      syncPoliceFleetPassenger(w, car);
+      return;
+    }
+    car.pos = { ...lead.pos };
+    car.state = 'parkedScene';
+    delete car.destination;
+    response.curbSpot = { ...lead.pos };
+    response.parkedFacing = roadHeading(w, lead.pos);
+    response.stage = 'working';
+    response.arrivedMinute = w.minute;
+    lead.inVehicle = false;
+    lead.pos = pavementBeside(w, lead.pos);
+    clearDestination(lead);
+    if (partner.emergencyResponse) {
+      partner.emergencyResponse.stage = 'working';
+      partner.emergencyResponse.arrivedMinute = w.minute;
+      partner.emergencyResponse.curbSpot = { ...response.curbSpot };
+      partner.emergencyResponse.parkedFacing = response.parkedFacing;
+    }
+    partner.inVehicle = false;
+    partner.pos = cordonPostForOfficer(w, partner, partner.emergencyResponse!);
+    clearDestination(partner);
+    if (response.crimeId != null) recordPoliceObservation(w, response.crimeId, lead.id);
+    if (response.rescueCaptiveId != null) policeRescueArrival(w, rng, response.rescueCaptiveId);
+    return;
+  }
+
+  if (response.stage === 'working') {
+    const waitingForBody = response.crimeId != null &&
+      !!uncollectedBodyForResponse(w, response) &&
+      w.minute - response.startMinute < secs(360);
+    if (waitingForBody) {
+      response.untilMinute = Math.max(response.untilMinute, w.minute + secs(30));
+      if (dist(lead.pos, response.lookAt) <= 14) recordPoliceObservation(w, response.crimeId!, lead.id);
+      return;
+    }
+    const readyToLeave = w.minute - (response.arrivedMinute ?? 0) >= secs(response.crimeId == null ? 53 : 18);
+    if (!readyToLeave && w.minute <= response.untilMinute) {
+      if (response.crimeId != null && dist(lead.pos, response.lookAt) <= 14)
+        recordPoliceObservation(w, response.crimeId, lead.id);
+      return;
+    }
+
+    const curbSpot = response.curbSpot ?? car.pos;
+    car.state = 'boardingScene';
+    for (const officer of [lead, partner]) {
+      if (dist(officer.pos, curbSpot) > 3) {
+        if (!officer.dest || dist(officer.dest, curbSpot) > 1.2) routeResponderFootStep(w, officer, curbSpot);
+        stepPerson(officer, minutes, traffic);
+      }
+    }
+    if ([lead, partner].some((officer) => dist(officer.pos, curbSpot) > 3)) return;
+    for (const officer of [lead, partner]) {
+      officer.pos = { ...car.pos };
+      officer.inVehicle = true;
+      clearDestination(officer);
+      if (officer.emergencyResponse) officer.emergencyResponse.stage = 'returning';
+    }
+    car.state = 'returning';
+    car.pos = { ...curbSpot };
+    car.destination = { ...car.stationSlotPos };
+    setDestination(w, lead, car.stationSlotPos);
+    syncPoliceFleetPassenger(w, car);
+    return;
+  }
+
+  if (lead.inVehicle) {
+    if (lead.dest && !stepPerson(lead, Math.min(minutes, Math.max(0, w.minute - response.startMinute)), traffic)) {
+      car.pos = { ...lead.pos };
+      syncPoliceFleetPassenger(w, car);
+      return;
+    }
+    car.pos = { ...car.stationSlotPos };
+    for (const officer of [lead, partner]) {
+      officer.inVehicle = false;
+      clearDestination(officer);
+      const station = w.buildings[car.homeStationId];
+      if (station) setDestination(w, officer, buildingDoor(w, station));
+    }
+    syncPoliceFleetPassenger(w, car);
+    return;
+  }
+
+  const station = w.buildings[car.homeStationId];
+  if (!station) return;
+  const door = buildingDoor(w, station);
+  for (const officer of [lead, partner]) {
+    if (!officer.dest && dist(officer.pos, door) > 3.2) routeResponderFootStep(w, officer, door);
+    if (officer.dest) stepPerson(officer, minutes, traffic);
+    if (!officer.dest && dist(officer.pos, door) <= 3.2) {
+      clearDestination(officer);
+      officer.buildingId = station.id;
+      officer.pos = { ...w.lots[station.lotId].center };
+      officer.inVehicle = false;
+    }
+  }
+  if ([lead, partner].every((officer) => officer.buildingId === station.id)) {
+    delete lead.emergencyResponse;
+    delete partner.emergencyResponse;
+    car.state = 'parkedStation';
+    car.driverId = car.partnerId = null;
+    delete car.destination;
+    delete car.crimeId;
+  }
+}
+
 export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):void{
   const secs = (seconds: number) => seconds * minuteRate();
   const traffic=trafficContext(w);
+  tickPoliceFleet(w, minutes);
   for(const p of peopleList(w)){
     const shock=p.shockReaction;
     if(shock){
@@ -495,6 +629,18 @@ export function tickBuildingEmergencies(w:WorldState,rng:Rng,minutes:number):voi
     }
     const response=p.emergencyResponse;
     if(!response)continue;
+    if (response.squadCarKey) {
+      const leadId = response.leadResponderId ?? p.id;
+      if (leadId !== p.id) continue;
+      if (p.status !== 'active' || p.streetOrder || p.orderId != null) {
+        const car = policeFleetCar(w, response.squadCarKey);
+        if (car) { car.state = 'returning'; car.driverId = car.partnerId = null; }
+        delete p.emergencyResponse;
+        continue;
+      }
+      tickPoliceSquadResponse(w, p, minutes, traffic, rng, secs);
+      continue;
+    }
     if(response.week!==w.week||p.status!=='active'||p.streetOrder||p.orderId!=null){
       const wasInVehicle=p.inVehicle;
       if(response.vehicleKind==='fireEngine'&&response.leadResponderId===p.id){

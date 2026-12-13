@@ -54,6 +54,7 @@ import { CENTRE_LOT, blockCenter, gangMembers, lotCenter } from './world';
 import { compactSpecialistWage, originalStartingWage } from './originalWages';
 import { protectionFee } from './premises';
 import { forgetEntityLists } from './entityLists';
+import { ensurePoliceFleet } from './policeFleet';
 
 export function newId(w: WorldState): ID {
   return w.nextId++;
@@ -1196,6 +1197,8 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
 
   ensureGangDoctrines(w);
   assignNeighborhoodHomes(w);
+  forgetEntityLists(w);
+  ensurePoliceFleet(w, true);
   w.rngState = rng.state;
   if (options.mode === 'territory') validateTerritoryTarget(options, potentialTerritoryCapacity(w));
   forgetEntityLists(w);

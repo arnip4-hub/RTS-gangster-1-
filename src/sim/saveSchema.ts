@@ -158,6 +158,18 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       if(seats.has(id)||!w.people[id]||w.people[id].vehicleKey!==key)throw Error('Save has duplicate or missing vehicle passengers.');
       seats.add(id);
     }
+    for (const [key, car] of Object.entries(w.policeFleet ?? {})) {
+      const station = w.buildings[car.homeStationId];
+      if (key !== car.key || !station || !['policeHQ', 'policeStation'].includes(station.typeId) ||
+          car.crewIds.length !== 2 || car.crewIds[0] === car.crewIds[1] ||
+          car.crewIds.some((id) => !w.people[id] || w.people[id].role !== 'police') ||
+          car.driverId != null && (!w.people[car.driverId] || w.people[car.driverId].role !== 'police') ||
+          car.partnerId != null && (!w.people[car.partnerId] || w.people[car.partnerId].role !== 'police') ||
+          !onRoad(w, car.pos) || !onRoad(w, car.stationSlotPos) ||
+          car.destination != null && (!Number.isFinite(car.destination.x) || !Number.isFinite(car.destination.y)) ||
+          car.taskTarget != null && (!Number.isFinite(car.taskTarget.x) || !Number.isFinite(car.taskTarget.y)))
+        throw Error('Save has an invalid police squad car.');
+    }
     if(v.cargo&&(v.kind!=='truck'||!w.buildings[v.cargo.sourceId]||
       v.cargo.destinationId!=null&&!w.buildings[v.cargo.destinationId]||
       v.cargo.orderId!=null&&!w.orders[v.cargo.orderId]||Object.values(v.cargo.goods).some(n=>n<0)||
@@ -528,7 +540,8 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
     const e=p.burningEscape,r=p.emergencyResponse,s=p.shockReaction;
     const earliest = (week: number) => week > 1 ? -weekDuration(w) : 0;
     if(e&&(!Number.isInteger(e.week)||e.week<1||e.week>w.week||!w.buildings[e.buildingId]||e.startMinute<earliest(e.week)))throw Error('Save has an invalid burning escape.');
-    if(r&&(!Number.isInteger(r.week)||r.week<1||r.week>w.week||r.buildingId!=null&&!w.buildings[r.buildingId]||r.startMinute<earliest(r.week)||r.untilMinute<=r.startMinute||r.homeBuildingId!=null&&!w.buildings[r.homeBuildingId]||r.crimeId!=null&&!w.crimes.some(c=>c.id===r.crimeId)))throw Error('Save has an invalid emergency response.');
+    if(r&&(!Number.isInteger(r.week)||r.week<1||r.week>w.week||r.buildingId!=null&&!w.buildings[r.buildingId]||r.startMinute<earliest(r.week)||r.untilMinute<=r.startMinute||r.homeBuildingId!=null&&!w.buildings[r.homeBuildingId]||r.crimeId!=null&&!w.crimes.some(c=>c.id===r.crimeId)||r.squadCarKey!=null&&!w.policeFleet?.[r.squadCarKey]))throw Error('Save has an invalid emergency response.');
+    if(p.policeTask?.squadCarKey!=null&&!w.policeFleet?.[p.policeTask.squadCarKey])throw Error('Save has a police task without its squad car.');
     if(s&&(!Number.isInteger(s.week)||s.week<1||s.week>w.week||!w.people[s.victimId]||s.startMinute<earliest(s.week)||s.untilMinute<=s.startMinute))throw Error('Save has an invalid shock reaction.');
   }
   for (const o of [...Object.values(w.orders), ...w.lastWeekOrders]) {

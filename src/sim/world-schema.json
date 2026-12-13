@@ -380,7 +380,7 @@
             ]
           }
         },
-        "goodsDeliveries": {
+        "policeFleet": {
           "optional": true,
           "shape": {
             "union": [
@@ -390,7 +390,7 @@
             ]
           }
         },
-        "personTakings": {
+        "goodsDeliveries": {
           "optional": true,
           "shape": {
             "union": [
@@ -400,10 +400,20 @@
             ]
           }
         },
+        "personTakings": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T138"
+              }
+            ]
+          }
+        },
         "auditResults": {
           "optional": false,
           "shape": {
-            "ref": "T138"
+            "ref": "T140"
           }
         },
         "weekLog": {
@@ -417,7 +427,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T140"
+                "ref": "T142"
               }
             ]
           }
@@ -427,7 +437,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T142"
+                "ref": "T144"
               }
             ]
           }
@@ -437,7 +447,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T144"
+                "ref": "T146"
               }
             ]
           }
@@ -447,7 +457,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T146"
+                "ref": "T148"
               }
             ]
           }
@@ -457,7 +467,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T148"
+                "ref": "T150"
               }
             ]
           }
@@ -467,7 +477,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T154"
+                "ref": "T156"
               }
             ]
           }
@@ -3500,6 +3510,29 @@
               }
             ]
           }
+        },
+        "squadCarKey": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "boardingCar": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": false
+              },
+              {
+                "literal": true
+              }
+            ]
+          }
         }
       }
     },
@@ -3891,6 +3924,16 @@
               },
               {
                 "literal": "fireEngine"
+              }
+            ]
+          }
+        },
+        "squadCarKey": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "string"
               }
             ]
           }
@@ -8947,6 +8990,142 @@
     },
     "T135": {
       "object": {
+        "key": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "homeStationId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "slot": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "stationSlotPos": {
+          "optional": false,
+          "shape": {
+            "ref": "T10"
+          }
+        },
+        "stationSlotFacing": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "pos": {
+          "optional": false,
+          "shape": {
+            "ref": "T10"
+          }
+        },
+        "state": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": "returning"
+              },
+              {
+                "literal": "parkedStation"
+              },
+              {
+                "literal": "boardingStation"
+              },
+              {
+                "literal": "patrolling"
+              },
+              {
+                "literal": "responding"
+              },
+              {
+                "literal": "parkedScene"
+              },
+              {
+                "literal": "boardingScene"
+              }
+            ]
+          }
+        },
+        "driverId": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "partnerId": {
+          "optional": false,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "crewIds": {
+          "optional": false,
+          "shape": {
+            "ref": "T3"
+          }
+        },
+        "destination": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        },
+        "crimeId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "taskTarget": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "T136": {
+      "object": {},
+      "values": {
+        "ref": "T137"
+      }
+    },
+    "T137": {
+      "object": {
         "sourceId": {
           "optional": false,
           "shape": {
@@ -9075,13 +9254,13 @@
         }
       }
     },
-    "T136": {
+    "T138": {
       "object": {},
       "values": {
-        "ref": "T137"
+        "ref": "T139"
       }
     },
-    "T137": {
+    "T139": {
       "object": {
         "week": {
           "optional": false,
@@ -9090,41 +9269,6 @@
           }
         },
         "gross": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "declared": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        }
-      }
-    },
-    "T138": {
-      "object": {},
-      "values": {
-        "union": [
-          {
-            "literal": null
-          },
-          {
-            "ref": "T139"
-          }
-        ]
-      }
-    },
-    "T139": {
-      "object": {
-        "personId": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "brought": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -9141,30 +9285,31 @@
     "T140": {
       "object": {},
       "values": {
-        "ref": "T141"
+        "union": [
+          {
+            "literal": null
+          },
+          {
+            "ref": "T141"
+          }
+        ]
       }
     },
     "T141": {
       "object": {
-        "week": {
+        "personId": {
           "optional": false,
           "shape": {
             "type": "number"
           }
         },
-        "gross": {
+        "brought": {
           "optional": false,
           "shape": {
             "type": "number"
           }
         },
         "declared": {
-          "optional": false,
-          "shape": {
-            "type": "number"
-          }
-        },
-        "targetPersonId": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -9213,6 +9358,40 @@
       }
     },
     "T145": {
+      "object": {
+        "week": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "gross": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "declared": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "targetPersonId": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T146": {
+      "object": {},
+      "values": {
+        "ref": "T147"
+      }
+    },
+    "T147": {
       "object": {
         "gangId": {
           "optional": false,
@@ -9293,12 +9472,12 @@
         }
       }
     },
-    "T146": {
+    "T148": {
       "array": {
-        "ref": "T147"
+        "ref": "T149"
       }
     },
-    "T147": {
+    "T149": {
       "object": {
         "id": {
           "optional": false,
@@ -9462,12 +9641,12 @@
         }
       }
     },
-    "T148": {
+    "T150": {
       "array": {
-        "ref": "T149"
+        "ref": "T151"
       }
     },
-    "T149": {
+    "T151": {
       "object": {
         "week": {
           "optional": false,
@@ -9539,7 +9718,7 @@
         "crimeBeat": {
           "optional": false,
           "shape": {
-            "ref": "T150"
+            "ref": "T152"
           }
         },
         "obituaries": {
@@ -9556,7 +9735,7 @@
                 "literal": null
               },
               {
-                "ref": "T152"
+                "ref": "T154"
               }
             ]
           }
@@ -9564,17 +9743,17 @@
         "marketDesk": {
           "optional": false,
           "shape": {
-            "ref": "T153"
+            "ref": "T155"
           }
         }
       }
     },
-    "T150": {
+    "T152": {
       "array": {
-        "ref": "T151"
+        "ref": "T153"
       }
     },
-    "T151": {
+    "T153": {
       "object": {
         "category": {
           "optional": false,
@@ -9606,7 +9785,7 @@
         }
       }
     },
-    "T152": {
+    "T154": {
       "object": {
         "bossName": {
           "optional": false,
@@ -9628,7 +9807,7 @@
         }
       }
     },
-    "T153": {
+    "T155": {
       "object": {
         "prohibitionNote": {
           "optional": false,
@@ -9644,13 +9823,13 @@
         }
       }
     },
-    "T154": {
+    "T156": {
       "object": {},
       "values": {
-        "ref": "T155"
+        "ref": "T157"
       }
     },
-    "T155": {
+    "T157": {
       "object": {
         "storefronts": {
           "optional": false,

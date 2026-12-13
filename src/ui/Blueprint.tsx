@@ -477,11 +477,11 @@ export function Blueprint() {
             if (neutralPixels.has(cell)) continue;
             neutralPixels.add(cell);
           }
-          ctx.fillStyle = marker.kind === 'police' ? '#4c9bd4' : marker.kind === 'civilian' ? '#eadbb6'
+          ctx.fillStyle = marker.kind === 'policeCar' ? '#26364b' : marker.kind === 'police' ? '#4c9bd4' : marker.kind === 'civilian' ? '#eadbb6'
             : marker.kind === 'gang' ? GANG_COLORS[w.gangs[marker.gangId!]?.color ?? gang.color].hex : '#232a2a';
           ctx.strokeStyle = '#171e1d';
           ctx.lineWidth = marker.kind === 'gang' ? 1.5 : .8;
-          if (marker.kind === 'car') {
+          if (marker.kind === 'car' || marker.kind === 'policeCar') {
             ctx.fillRect(x - 3, y - 2, 6, 4);
             ctx.strokeRect(x - 3, y - 2, 6, 4);
           } else {

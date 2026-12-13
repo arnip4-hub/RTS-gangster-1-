@@ -375,6 +375,8 @@ export interface EmergencyResponse {
   vehicle?: boolean;
   /** Municipal responder vehicle kind (e.g. 'fireEngine'). */
   vehicleKind?: MunicipalVehicleId;
+  /** Persistent police fleet vehicle assigned to this response. */
+  squadCarKey?: string;
   /** Lead driver ID when a crew shares one responder rig; co-riders travel with the lead driver. */
   leadResponderId?: ID;
   /** Curbside road spot where the responder rig parks outside the incident site. */
@@ -1162,6 +1164,27 @@ export interface PoliceTask {
   parkedCarPos?: Vec2;
   /** Facing angle of the parked squad car along its lane. */
   parkedCarFacing?: number;
+  /** Persistent municipal squad car used for this task, when available. */
+  squadCarKey?: string;
+  /** The officer is walking to the saved car before beginning the next leg. */
+  boardingCar?: boolean;
+}
+
+export interface PoliceSquadCar {
+  key: string;
+  homeStationId: ID;
+  slot: number;
+  stationSlotPos: Vec2;
+  stationSlotFacing: number;
+  pos: Vec2;
+  state: 'parkedStation' | 'boardingStation' | 'patrolling' | 'responding' | 'parkedScene' | 'boardingScene' | 'returning';
+  driverId: ID | null;
+  partnerId: ID | null;
+  crewIds: ID[];
+  /** Station dispatches and police tasks keep their road destination across saves. */
+  destination?: Vec2;
+  crimeId?: ID;
+  taskTarget?: Vec2;
 }
 
 export interface PoliceCustody {
@@ -1442,6 +1465,8 @@ export interface WorldState {
   /** Saved specialist visits, retained for the current/previous week's reports. */
   specialistJobs?: Record<ID, SpecialistJob>;
   vehicleFleet?: Record<string, FleetVehicle>;
+  /** Persistent municipal police cars, separate from gang-owned vehicles. */
+  policeFleet?: Record<string, PoliceSquadCar>;
   /** Automatic business haulage; employees, not the boss's allocated hood cars. */
   goodsDeliveries?: Record<ID, GoodsDelivery>;
   /** Actual gross and handed-over money for audits; never inferred from loyalty later. */

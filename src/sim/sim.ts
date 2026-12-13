@@ -14,6 +14,7 @@ import { ensureGangDoctrines } from './ai/doctrines';
 import { decayWeeklyRivalMemory } from './ai/memory';
 import { createWorld } from './citygen';
 import { ensureOfficialFamilies, ensureRefusingOwnerFamilies } from './officialFamilies';
+import { ensurePoliceFleet } from './policeFleet';
 import { tickCaptivity } from './captivity';
 import { repairLegacyStreetSpawns } from './streetPlacement';
 import { closeFinances, currentFinances, openFinances } from './finances';
@@ -132,6 +133,7 @@ export class Sim {
     const sim = Object.create(Sim.prototype) as Sim;
     sim.world = state;
     ensureOfficialFamilies(state);
+    ensurePoliceFleet(state);
     sim.rng = new Rng(state.options.seed);
     sim.rng.state = state.rngState;
     ensureRefusingOwnerFamilies(state,sim.rng);

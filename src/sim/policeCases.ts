@@ -16,6 +16,7 @@ import { canObservePerson } from './witnessStatements';
 import { pavementBeside, roadHeading } from './vehicleNavigation';
 import { plateRegistration } from './licensePlates';
 import { recordServiceCase, recordServiceMistake, serviceQuality } from './publicService';
+import { assignPoliceCarForTask, policeFleetCar, syncPoliceFleetPassenger } from './policeFleet';
 
 const MAX_ACTIVE_TASKS = 8;
 const ARREST_DISTANCE = 5;
@@ -131,6 +132,9 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
   }
   const priorParked = officer.inVehicle
     ? { pos: { ...officer.pos }, facing: roadHeading(w, officer.pos) }
+    : officer.policeTask?.squadCarKey && policeFleetCar(w, officer.policeTask.squadCarKey)
+      ? { pos: { ...policeFleetCar(w, officer.policeTask.squadCarKey)!.pos },
+        facing: policeFleetCar(w, officer.policeTask.squadCarKey)!.stationSlotFacing }
     : officer.policeTask?.parkedCarPos
       ? { pos: { ...officer.policeTask.parkedCarPos }, facing: officer.policeTask.parkedCarFacing ?? roadHeading(w, officer.policeTask.parkedCarPos) }
       : officer.emergencyResponse?.curbSpot
@@ -153,8 +157,19 @@ export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect:
     until: now + 720,
     workLeft: 2,
     suspectId: suspect.id,
+    ...(officer.policeTask?.squadCarKey ? { squadCarKey: officer.policeTask.squadCarKey } : {}),
     ...(priorParked ? { parkedCarPos: priorParked.pos, parkedCarFacing: priorParked.facing } : {}),
   };
+  if (officer.policeTask?.squadCarKey) {
+    const car = policeFleetCar(w, officer.policeTask.squadCarKey);
+    if (car) {
+      car.pos = { ...officer.pos };
+      car.state = 'parkedScene';
+      delete car.destination;
+      const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
+      if (partner) { partner.pos = { ...car.pos }; partner.inVehicle = false; clearDestination(partner); }
+    }
+  }
   f.suspectId = suspect.id; f.identityConfidence = Math.max(f.identityConfidence, 85);
   delete f.warrantAt; delete f.warrantExpiresAt;
   f.prosecutorDecision = 'pending'; f.reviewDueAt = suspect.custody.reviewAt;
@@ -219,18 +234,92 @@ function leaveBuilding(w: WorldState, p: Person): void {
 
 function routeTask(w: WorldState, p: Person, task: PoliceTask): void {
   leaveBuilding(w, p); clearDestination(p);
-  if (task.parkedCarPos && dist(p.pos, task.parkedCarPos) <= 45) {
-    p.pos = { ...task.parkedCarPos };
-    delete task.parkedCarPos;
-    delete task.parkedCarFacing;
-    p.inVehicle = true;
-    setDestination(w, p, task.target);
+  let squadCar = policeFleetCar(w, task.squadCarKey);
+  if (!squadCar && p.role === 'police') {
+    squadCar = assignPoliceCarForTask(w, p);
+    if (squadCar) task.squadCarKey = squadCar.key;
+  }
+  if (squadCar) {
+    const partnerId = squadCar.crewIds.find((id) => id !== p.id);
+    squadCar.driverId = p.id;
+    squadCar.partnerId = partnerId ?? null;
+    squadCar.state = 'responding';
+    squadCar.taskTarget = { ...task.target };
+    squadCar.destination = { ...task.target };
+    if (p.inVehicle) {
+      squadCar.pos = { ...p.pos };
+      setDestination(w, p, task.target);
+    } else {
+      task.boardingCar = true;
+      setDestination(w, p, squadCar.pos);
+    }
     return;
   }
-  delete task.parkedCarPos;
-  delete task.parkedCarFacing;
+  if (task.parkedCarPos) {
+    if (dist(p.pos, task.parkedCarPos) <= 3) {
+      p.pos = { ...task.parkedCarPos };
+      delete task.parkedCarPos;
+      delete task.parkedCarFacing;
+      p.inVehicle = true;
+      setDestination(w, p, task.target);
+    } else {
+      task.boardingCar = true;
+      p.inVehicle = false;
+      setDestination(w, p, task.parkedCarPos);
+    }
+    return;
+  }
   p.inVehicle = dist(p.pos, task.target) > 45;
   setDestination(w, p, task.target);
+}
+
+function advanceTaskBoarding(w: WorldState, p: Person, task: PoliceTask, minutes: number,
+  traffic: ReturnType<typeof trafficContext>): boolean {
+  if (!task.boardingCar) return false;
+  const car = policeFleetCar(w, task.squadCarKey);
+  const carPos = car?.pos ?? task.parkedCarPos;
+  if (!carPos) {
+    delete task.boardingCar;
+    return false;
+  }
+  if (dist(p.pos, carPos) > 3) {
+    if (!p.dest || dist(p.dest, carPos) > 1.2) setDestination(w, p, carPos);
+    if (p.dest) stepPerson(p, minutes, traffic);
+    return true;
+  }
+  p.pos = { ...carPos };
+  p.inVehicle = true;
+  clearDestination(p);
+  delete task.boardingCar;
+  if (car) {
+    car.driverId = p.id;
+    car.partnerId = car.crewIds.find((id) => id !== p.id) ?? null;
+    car.pos = { ...carPos };
+    if (task.phase === 'returning' || task.phase === 'delivering') {
+      car.state = 'returning';
+      car.destination = { ...car.stationSlotPos };
+      setDestination(w, p, car.stationSlotPos);
+      if (task.phase === 'delivering' && task.suspectId != null) {
+        const suspect = w.people[task.suspectId];
+        if (suspect?.status === 'arrested' && suspect.custody) {
+          suspect.inVehicle = true;
+          suspect.custody.transport = 'vehicle';
+          suspect.pos = { ...p.pos };
+        }
+      }
+    } else {
+      car.state = 'responding';
+      car.destination = { ...task.target };
+      car.taskTarget = { ...task.target };
+      setDestination(w, p, task.target);
+    }
+    syncPoliceFleetPassenger(w, car);
+  } else {
+    delete task.parkedCarPos;
+    delete task.parkedCarFacing;
+    setDestination(w, p, task.target);
+  }
+  return true;
 }
 
 const stationCache = new WeakMap<WorldState, { fbi?: ReturnType<typeof buildingList>[number]; police?: ReturnType<typeof buildingList>[number] }>();
@@ -281,12 +370,28 @@ function bookDetainee(w: WorldState, suspect: Person, officer?: Person): void {
 }
 
 function finishCustodyDelivery(w: WorldState, officer: Person, suspect: Person): void {
+  const task = officer.policeTask;
   const home = station(w, officer);
   bookDetainee(w, suspect, officer);
   officer.inVehicle = false;
   if (home) {
     officer.buildingId = home.id;
     officer.pos = { ...w.lots[home.lotId].center };
+  }
+  const car = policeFleetCar(w, task?.squadCarKey);
+  if (car && home) {
+    car.pos = { ...car.stationSlotPos };
+    car.state = 'parkedStation';
+    const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
+    if (partner) {
+      partner.inVehicle = false;
+      partner.buildingId = home.id;
+      partner.pos = { ...w.lots[home.lotId].center };
+      clearDestination(partner);
+    }
+    car.driverId = car.partnerId = null;
+    delete car.destination;
+    delete car.taskTarget;
   }
   delete officer.policeTask;
   clearDestination(officer);
@@ -339,10 +444,28 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
         suspect.pos = { ...p.pos };
         continue;
       }
+      if (t.phase === 'delivering' && t.squadCarKey && !p.inVehicle) {
+        const car = policeFleetCar(w, t.squadCarKey);
+        const home = car ? w.buildings[car.homeStationId] : undefined;
+        if (home && dist(p.pos, buildingDoor(w, home)) <= 3.2) {
+          finishCustodyDelivery(w, p, suspect);
+          continue;
+        }
+      }
+      if (advanceTaskBoarding(w, p, t, minutes, traffic)) {
+        suspect.pos = { ...p.pos };
+        continue;
+      }
       // The detainee stays with the officer, rather than remaining at the
       // arrest coordinates as an independent vehicle or stationary sprite.
       const arrived = !p.dest || stepPerson(p, minutes, traffic);
       suspect.pos = { ...p.pos };
+      suspect.inVehicle = p.inVehicle;
+      if (p.inVehicle && suspect.custody) suspect.custody.transport = 'vehicle';
+      if (t.squadCarKey) {
+        const car = policeFleetCar(w, t.squadCarKey);
+        if (car) { car.pos = { ...p.pos }; syncPoliceFleetPassenger(w, car); }
+      }
       if (arrived || now >= t.until) finishCustodyDelivery(w, p, suspect);
       continue;
     }
@@ -352,6 +475,37 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
     }
     if (now >= t.until && t.phase !== 'returning') { returnOfficer(w, p); continue; }
     if (t.phase === 'returning') {
+      if (advanceTaskBoarding(w, p, t, minutes, traffic)) continue;
+      if (t.squadCarKey) {
+        const car = policeFleetCar(w, t.squadCarKey);
+        if (p.dest && !stepPerson(p, minutes, traffic)) {
+          if (car) { car.pos = { ...p.pos }; syncPoliceFleetPassenger(w, car); }
+          continue;
+        }
+        const home = car ? w.buildings[car.homeStationId] : station(w, p);
+        p.inVehicle = false;
+        if (home) {
+          p.buildingId = home.id;
+          p.pos = { ...w.lots[home.lotId].center };
+        }
+        if (car) {
+          car.pos = { ...car.stationSlotPos };
+          car.state = 'parkedStation';
+          const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
+          if (partner && home) {
+            partner.inVehicle = false;
+            partner.buildingId = home.id;
+            partner.pos = { ...w.lots[home.lotId].center };
+            clearDestination(partner);
+          }
+          car.driverId = car.partnerId = null;
+          delete car.destination;
+          delete car.taskTarget;
+        }
+        delete p.policeTask;
+        clearDestination(p);
+        continue;
+      }
       if (!p.dest || stepPerson(p, minutes, traffic)) {
         p.inVehicle = false; const home = station(w, p);
         if (home) { p.buildingId = home.id; p.pos = { ...w.lots[home.lotId].center }; }
@@ -360,6 +514,7 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
       continue;
     }
     const f = c.police;
+    if (t.phase === 'travelling' && advanceTaskBoarding(w, p, t, minutes, traffic)) continue;
     if (t.kind === 'arrest' && t.suspectId != null) {
       const suspect = w.people[t.suspectId];
       if (!suspect || suspect.status !== 'active' || !caseHasWarrant(w, c, suspect.id) && !directObservation(w, c, p, suspect)) { returnOfficer(w, p); continue; }
@@ -375,6 +530,15 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
         if (p.inVehicle && dist(p.pos, suspect.pos) < 15) {
           t.parkedCarPos = { ...p.pos };
           t.parkedCarFacing = roadHeading(w, p.pos);
+          const car = policeFleetCar(w, t.squadCarKey);
+          if (car) {
+            car.pos = { ...p.pos };
+            car.state = 'parkedScene';
+            delete car.destination;
+            delete car.destination;
+            const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
+            if (partner) { partner.pos = { ...car.pos }; partner.inVehicle = false; clearDestination(partner); }
+          }
           alight(w, p);
           clearDestination(p);
         }
@@ -382,10 +546,21 @@ function stepTasks(w: WorldState, rng: Rng, minutes: number): void {
       }
     }
     if (t.phase === 'travelling') {
-      if (p.dest && !stepPerson(p, minutes, traffic)) continue;
+      if (p.dest && !stepPerson(p, minutes, traffic)) {
+        const car = policeFleetCar(w, t.squadCarKey);
+        if (car && p.inVehicle) { car.pos = { ...p.pos }; syncPoliceFleetPassenger(w, car); }
+        continue;
+      }
       if (p.inVehicle) {
         t.parkedCarPos = { ...p.pos };
         t.parkedCarFacing = roadHeading(w, p.pos);
+        const car = policeFleetCar(w, t.squadCarKey);
+        if (car) {
+          car.pos = { ...p.pos };
+          car.state = 'parkedScene';
+          const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
+          if (partner) { partner.pos = { ...car.pos }; partner.inVehicle = false; clearDestination(partner); }
+        }
       }
       alight(w, p); clearDestination(p);
       t.phase = t.kind === 'arrest' ? 'searching' : 'working';

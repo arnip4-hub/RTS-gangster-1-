@@ -5,7 +5,7 @@ import { activeCarsAt } from '../sim/traffic';
 import type { ID, Vec2, WorldState } from '../sim/types';
 
 export interface CityPlanActivityMarker {
-  kind: 'car' | 'civilian' | 'police' | 'gang';
+  kind: 'car' | 'policeCar' | 'civilian' | 'police' | 'gang';
   pos: Vec2;
   gangId?: ID;
   axisX?: boolean;
@@ -20,6 +20,8 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
   if (w.phase !== 'week') return [];
   const markers: CityPlanActivityMarker[] = [];
   for (const car of activeCarsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y }, axisX: car.axisX });
+  for (const car of Object.values(w.policeFleet ?? {}))
+    markers.push({ kind: 'policeCar', pos: { ...car.pos } });
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
   }
@@ -44,6 +46,7 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
     // One coloured occupant represents a carload; ordinary passengers are
     // represented by the car instead of a stack of dots at one location.
     if (p.inVehicle) {
+      if (p.emergencyResponse?.squadCarKey || p.policeTask?.squadCarKey) continue;
       if (kind === 'civilian') continue;
       if (p.vehicleKey && markedVehicles.has(p.vehicleKey)) continue;
       if (p.vehicleKey) markedVehicles.add(p.vehicleKey);

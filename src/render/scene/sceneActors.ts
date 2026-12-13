@@ -709,7 +709,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           });
         }
       }
-    } else if (driving && (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
+    } else if (driving && !p.emergencyResponse?.squadCarKey && !p.policeTask?.squadCarKey &&
+      (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
       const carKey = p.vehicleKey ?? `p${p.id}`;
       const pulled = host.pulledIn.get(carKey) ?? 0;
       host.drivers.push({
@@ -727,6 +728,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     } else if (
       !driving &&
       !p.vehicleKey &&
+      !p.emergencyResponse?.squadCarKey &&
+      !p.policeTask?.squadCarKey &&
       ((p.emergencyResponse?.vehicle && p.emergencyResponse.stage === 'working' && p.emergencyResponse.curbSpot) ||
         p.policeTask?.parkedCarPos)
     ) {
@@ -777,7 +780,20 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     }
     i++;
   }
-
+  for (const car of Object.values(w.policeFleet ?? {})) {
+    const driver = car.driverId == null ? undefined : w.people[car.driverId];
+    host.drivers.push({
+      x: car.pos.x,
+      z: car.pos.y,
+      facing: car.state === 'parkedStation' ? car.stationSlotFacing : driver?.inVehicle ? roadHeading(w, driver.pos) : roadHeading(w, car.pos),
+      hex: vehiclePaintFor(car.key, 'police'),
+      kind: 'coupe',
+      role: 'police',
+      moving: !!driver?.inVehicle && !!driver.dest,
+      carKey: car.key,
+      emergency: car.state === 'responding' || car.state === 'parkedScene' || car.state === 'boardingScene',
+    });
+  }
   for (const [key, car] of Object.entries(w.vehicleFleet ?? {})) if (!car.occupantIds.length || car.boarding) {
     const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });
     host.pullIn(key, at, true);

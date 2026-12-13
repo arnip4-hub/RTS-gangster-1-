@@ -130,10 +130,15 @@ describe('Murder scene: parked police cars, upward-lit coroner sheet, and hearse
     expect(squad.every((p) => !p.inVehicle)).toBe(true);
     expect(squad.every((p) => p.emergencyResponse?.curbSpot != null)).toBe(true);
 
-    // Verify the 4 parked squad cars do not stack on top of one another.
-    for (let i = 0; i < squad.length; i++) {
-      for (let j = i + 1; j < squad.length; j++) {
-        expect(dist(squad[i].emergencyResponse!.curbSpot!, squad[j].emergencyResponse!.curbSpot!)).toBeGreaterThanOrEqual(5);
+    // Two physical cars carry the four-person response; each car's officers share one curb spot.
+    const carKeys = [...new Set(squad.map((officer) => officer.emergencyResponse!.squadCarKey))];
+    expect(carKeys).toHaveLength(2);
+    for (const key of carKeys) {
+      expect(squad.filter((officer) => officer.emergencyResponse!.squadCarKey === key)).toHaveLength(2);
+    }
+    for (let i = 0; i < carKeys.length; i++) {
+      for (let j = i + 1; j < carKeys.length; j++) {
+        expect(dist(w.policeFleet![carKeys[i]!]!.pos, w.policeFleet![carKeys[j]!]!.pos)).toBeGreaterThanOrEqual(5);
       }
     }
     expect(() => validateSaveWorld(structuredClone(w))).not.toThrow();

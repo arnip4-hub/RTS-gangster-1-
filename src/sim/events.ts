@@ -29,6 +29,7 @@ import { minuteRate } from './constants';
 import { policeOnDuty } from './duty';
 import { ensurePoliceFile } from './caseEvidence';
 import { rtsWitnessStatements } from './witnessStatements';
+import { dispatchPoliceFleet } from './policeFleet';
 
 
 
@@ -151,9 +152,9 @@ function isBodySceneCrime(w: WorldState, crime: CrimeRecord, pos: Vec2): boolean
 
 /**
  * Dispatch responding police cars to a reported crime or discovered street body:
- * - Standard non-lethal calls send 1 on-duty officer by car.
+ * - Standard non-lethal calls send one two-officer squad car.
  * - Homicide / street-corpse scenes send 4 officers by car (calling out reserve
- *   precinct officers if fewer than 4 are on the current shift) so a full 4-man
+ *   precinct cars if fewer than 4 are on patrol) so a full 4-man
  *   cordon secures the body until the coroner's hearse collects it.
  */
 export function dispatchCrimePolice(
@@ -178,66 +179,15 @@ export function dispatchCrimePolice(
   const needed = Math.max(0, desired - existing.length);
   if (needed <= 0) return existing;
 
-  const candidates = w.policeIds
-    .map((id) => w.people[id])
-    .filter(
-      (p): p is Person =>
-        !!p &&
-        p.status === 'active' &&
-        p.role === 'police' &&
-        (homicide || policeOnDuty(w, p)) &&
-        !p.emergencyResponse &&
-        !p.streetOrder &&
-        p.orderId == null &&
-        !p.inVehicle &&
-        !p.policeTask,
-    )
-    .sort(
-      (a, b) =>
-        Number(policeOnDuty(w, b)) - Number(policeOnDuty(w, a)) ||
-        dist2(a.pos, pos) - dist2(b.pos, pos) ||
-        a.id - b.id,
-    )
-    .slice(0, needed);
-
-  if (!candidates.length) return existing;
-
-  const taken = activeRoadSpots(w);
-  const dispatched: Person[] = [...existing];
-  const durationMinutes = (homicide ? 240 : 90) * minuteRate();
-
-  for (const officer of candidates) {
-    // An officer may be indoors at home or the station when the call comes in.
-    // Put him at the door first; the actual route uses the normal road graph.
-    const home = officer.buildingId != null ? w.buildings[officer.buildingId] : undefined;
-    const homeBuildingId = home?.id;
-    const homePos = home ? buildingDoor(w, home) : { ...officer.pos };
-    if (home) {
-      officer.buildingId = null;
-      officer.pos = { ...homePos };
-    }
-    const target = parkingSpot(w, pos, taken);
-    taken.push(target);
-    officer.inVehicle = true;
-    clearDestination(officer);
-    setDestination(w, officer, target);
-    officer.emergencyResponse = {
-      week: w.week,
-      buildingId: crime.buildingId,
-      crimeId: crime.id,
-      startMinute: w.minute,
-      untilMinute: w.minute + durationMinutes,
-      kind: 'police',
-      stage: 'approaching',
-      target,
-      lookAt: { ...pos },
-      home: homePos,
-      ...(homeBuildingId == null ? {} : { homeBuildingId }),
-      vehicle: true,
-    };
-    dispatched.push(officer);
-  }
-  return dispatched;
+  const squadCars = dispatchPoliceFleet(w, {
+    desiredOfficers: needed,
+    crimeId: crime.id,
+    buildingId: crime.buildingId ?? undefined,
+    lookAt: pos,
+    durationMinutes: (homicide ? 240 : 90) * minuteRate(),
+  });
+  if (squadCars.length) return [...existing, ...squadCars];
+  return existing;
 }
 
 /**

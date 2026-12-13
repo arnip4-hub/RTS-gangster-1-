@@ -16,6 +16,7 @@ import { findNearestFireStation } from './buildingEmergency';
 import { Rng } from '../rng';
 import type { Block, Building, Person, PersonRole, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist } from '../world';
+import { policeFleetOfficer } from '../policeFleet';
 
 /**
  * Everyone who is not carrying out an order still has to be somewhere: citizens
@@ -77,6 +78,7 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
   {
     if (p.orderId != null || p.streetOrder != null) return; // already handled by an order system
     if (p.fbiAssignment || p.policeTask) return;
+    if (p.role === 'police' && policeFleetOfficer(w, p.id)) return;
     const night = t.night;
     // Walking to a street tram that stands for him, or aboard (tramRiding.ts).
     if (p.tram) { if (p.tram.phase === 'boarding' && p.dest) stepPerson(p, minutes, traffic); return; }

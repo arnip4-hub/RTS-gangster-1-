@@ -47,9 +47,13 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   warehouse and industrial belt shape the map; inner yards provide vacant lots
   for illegal businesses, and warehouses remain clickable on the City Plan.
   The police network has one central Police Headquarters plus four district
-  Police Stations (one in every quadrant), with indoor reserves and neighborhood foot beats. City Plan
-  emblems distinguish FBI HQ, Police HQ, Police Stations, City Hall, and the
-  Courthouse.
+  Police Stations (one in every quadrant), with indoor reserves and neighborhood
+  foot beats. A save-persistent municipal squad-car fleet is separate from gang
+  vehicles: the original city keeps four cars at HQ and two at each district
+  station, scaling down in compact cities. Two-officer crews board, patrol,
+  respond to calls, and return to their station; cars appear in both 3D and City
+  Plan. City Plan emblems distinguish FBI HQ, Police HQ, Police Stations, City
+  Hall, and the Courthouse.
 - **24-hour city life and operating hours:** The live clock runs continuously
   through the full week. Shopkeepers and residents live within their local
   neighborhoods; pedestrian and freight traffic quiets overnight, and indoor
@@ -85,11 +89,13 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   through Sunday, with city lighting and street activity shifting at night. Most
   residents go home after dark; a small nightlife crowd heads for cafes, pool
   halls, hotels, clubs and gambling rooms, while officials and most police go
-  home. Police no longer wander aimlessly: a small night-shift group waits at
-  headquarters, and a witnessed, reported crime can call an available officer
-  out by car before returning home or to headquarters. Mayors, police chiefs,
-  judges, DAs and the FBI head use a lightweight service car for long evening
-  commutes without adding a permanent fleet to the save. Weekly finances still
+  home. Police no longer wander aimlessly: reserve officers wait inside their
+  assigned precincts, neighborhood foot beats cover the city, and a small
+  overnight squad-car shift expands during the day. A witnessed, reported crime
+  dispatches an actual two-officer car that parks at the scene and returns to
+  its station. Mayors, police chiefs, judges, DAs and the FBI head use a
+  lightweight service car for long evening commutes without adding a permanent
+  fleet to the save. Weekly finances still
   settle after Sunday, but the city never closes: people, cars and unfinished
   orders keep their positions and continue into the next week. Options provides
   a **Light graphics** switch (lowering drawing resolution, disabling real-time
