@@ -1,5 +1,7 @@
 import { addMessage } from '../events';
 import { clearDestination } from '../movement';
+import { reconcilePoliceFleetCrews } from '../policeFleet';
+import { onRoad, pavementBeside } from '../vehicleNavigation';
 import { availableSpecialist } from '../specialists';
 import { currentFinances } from '../finances';
 import { peopleList } from '../entityLists';
@@ -142,9 +144,15 @@ function dismissOfficer(w: WorldState, gang: Gang, o: Person): void {
   o.employedBy = null; o.weeklyRetainer = 0; delete o.retainerShort;
   gang.employedPoliceIds = gang.employedPoliceIds.filter(id => id !== o.id);
   w.policeIds = w.policeIds.filter(id => id !== o.id);
+  delete o.policeTask;
   delete o.emergencyResponse;
-  if (o.role === 'police') o.role = 'citizen';
+  if (o.inVehicle) {
+    o.inVehicle = false;
+    if (onRoad(w, o.pos)) o.pos = pavementBeside(w, o.pos);
+  }
   if (!o.streetOrder && o.orderId == null) clearDestination(o);
+  if (o.role === 'police') o.role = 'citizen';
+  reconcilePoliceFleetCrews(w);
 }
 
 function opponentsFactor(w: WorldState, gang: Gang): number {

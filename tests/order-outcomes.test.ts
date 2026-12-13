@@ -175,8 +175,8 @@ describe('planned orders produce real gameplay outcomes', () => {
       const s = fixture(seed), site = allBuildings(s.w).find(b => b.protection?.gangId === s.gang.id)!;
       site.protection!.refusing = true; site.protection!.grievance = 5;
       run(s, { type: 'intimidate', buildingIds: [site.id] });
-      expect(s.w.crimes.some(c => c.kind === 'intimidate' && c.gangId === s.gang.id)).toBe(true);
       if (site.protection!.refusing) continue;
+      expect(s.w.crimes.some(c => c.kind === 'intimidate' && c.gangId === s.gang.id)).toBe(false);
       expect(site.protection!.grievance).toBe(0);
       cowed = true; break;
     }

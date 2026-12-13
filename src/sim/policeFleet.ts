@@ -6,7 +6,7 @@ import { policeFacilities } from './policeStations';
 import { trafficContext } from './traffic';
 import type { Building, Person, PoliceSquadCar, Vec2, WorldState } from './types';
 import { buildingDoor, dist } from './world';
-import { parkingSpot, roadHeading } from './vehicleNavigation';
+import { onRoad, parkingSpot, pavementBeside, roadHeading } from './vehicleNavigation';
 
 function activePolice(w: WorldState): Person[] {
   return w.policeIds.map((id) => w.people[id]).filter((p): p is Person =>
@@ -89,33 +89,141 @@ function activeCrew(w: WorldState, car: PoliceSquadCar): [Person, Person] | unde
   return [driver, partner];
 }
 
+function isActivePolice(p: Person | undefined): boolean {
+  return !!p && p.role === 'police' && p.status === 'active';
+}
+
+function detachNonPoliceFromCar(w: WorldState, carKey: string, id: number | null): void {
+  if (id == null) return;
+  const p = w.people[id];
+  if (!p || isActivePolice(p)) return;
+  if (p.emergencyResponse?.squadCarKey === carKey) delete p.emergencyResponse;
+  if (p.policeTask?.squadCarKey === carKey) delete p.policeTask;
+  if (p.inVehicle && !p.vehicleKey) {
+    p.inVehicle = false;
+    if (onRoad(w, p.pos)) p.pos = pavementBeside(w, p.pos);
+    if (!p.streetOrder && p.orderId == null) clearDestination(p);
+  }
+}
+
 function replaceUnavailableCrews(w: WorldState, fleet: Record<string, PoliceSquadCar>): void {
   const assigned = new Set<number>();
   const cars = Object.values(fleet).sort((a, b) => a.key.localeCompare(b.key));
   for (const car of cars) {
-    if (car.state !== 'parkedStation' || car.driverId != null || car.partnerId != null) {
-      for (const id of car.crewIds) assigned.add(id);
-      continue;
+    for (const id of car.crewIds) {
+      if (isActivePolice(w.people[id])) assigned.add(id);
     }
-    const crew = [...car.crewIds];
+  }
+
+  const pickReplacement = (excludeId?: number): Person | undefined => {
+    const free = activePolice(w).find(
+      (p) =>
+        p.id !== excludeId &&
+        !assigned.has(p.id) &&
+        !p.emergencyResponse &&
+        !p.policeTask &&
+        !p.streetOrder &&
+        p.orderId == null &&
+        !p.inVehicle,
+    );
+    if (free) return free;
+    const anyActive = activePolice(w).find((p) => p.id !== excludeId && !assigned.has(p.id));
+    if (anyActive) return anyActive;
+    return Object.values(w.people).find((p) => p.role === 'police' && p.id !== excludeId && !assigned.has(p.id))
+      ?? Object.values(w.people).find((p) => p.role === 'police' && p.id !== excludeId);
+  };
+
+  for (const car of cars) {
+    const driver = car.driverId == null ? undefined : w.people[car.driverId];
+    const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
+    const driverOk = isActivePolice(driver);
+    const partnerOk = isActivePolice(partner);
+
+    if (car.state !== 'parkedStation' || car.driverId != null || car.partnerId != null) {
+      if (!driverOk) detachNonPoliceFromCar(w, car.key, car.driverId);
+      if (!partnerOk) detachNonPoliceFromCar(w, car.key, car.partnerId);
+
+      if (!driverOk || !partnerOk) {
+        const survivor = driverOk ? driver! : partnerOk ? partner! : undefined;
+        if (survivor && (survivor.inVehicle || car.state === 'patrolling' || car.state === 'responding' || car.state === 'returning' || car.state === 'parkedScene' || car.state === 'boardingScene')) {
+          car.driverId = survivor.id;
+          car.partnerId = null;
+          if (survivor.emergencyResponse?.squadCarKey === car.key) {
+            delete survivor.emergencyResponse;
+          }
+          if (!survivor.policeTask) {
+            car.state = 'returning';
+            survivor.buildingId = null;
+            survivor.inVehicle = true;
+            survivor.pos = { ...car.pos };
+            car.destination = { ...car.stationSlotPos };
+            delete car.crimeId;
+            delete car.taskTarget;
+            clearDestination(survivor);
+            setDestination(w, survivor, car.stationSlotPos);
+          }
+        } else {
+          if (survivor) {
+            if (survivor.emergencyResponse?.squadCarKey === car.key) delete survivor.emergencyResponse;
+            if (survivor.policeTask?.squadCarKey === car.key) delete survivor.policeTask.squadCarKey;
+            if (survivor.inVehicle && !survivor.vehicleKey) {
+              survivor.inVehicle = false;
+              if (onRoad(w, survivor.pos)) survivor.pos = pavementBeside(w, survivor.pos);
+            }
+          }
+          car.pos = { ...car.stationSlotPos };
+          car.state = 'parkedStation';
+          car.driverId = null;
+          car.partnerId = null;
+          delete car.destination;
+          delete car.crimeId;
+          delete car.taskTarget;
+        }
+      }
+    }
+
+    const crew: [number, number] = [car.crewIds[0], car.crewIds[1]];
+    if (car.driverId != null) crew[0] = car.driverId;
+    if (car.partnerId != null && car.partnerId !== crew[0]) crew[1] = car.partnerId;
+
     for (let slot = 0; slot < 2; slot++) {
+      const other = crew[1 - slot];
       const current = w.people[crew[slot]];
-      if (current?.status === 'active' && current.role === 'police' && !assigned.has(current.id)) {
+      if (current && current.role === 'police' && current.id !== other && (current.status === 'active' || car.driverId != null)) {
         assigned.add(current.id);
         continue;
       }
-      const replacement = activePolice(w).find((p) => !assigned.has(p.id) && !p.emergencyResponse &&
-        !p.policeTask && !p.streetOrder && p.orderId == null && !p.inVehicle);
+      const replacement = pickReplacement(other);
       if (replacement) {
         crew[slot] = replacement.id;
         assigned.add(replacement.id);
       }
     }
+    if (
+      crew[0] === crew[1] ||
+      !w.people[crew[0]] ||
+      !w.people[crew[1]] ||
+      w.people[crew[0]].role !== 'police' ||
+      w.people[crew[1]].role !== 'police'
+    ) {
+      for (const p of Object.values(w.people)) {
+        if (p.emergencyResponse?.squadCarKey === car.key) delete p.emergencyResponse.squadCarKey;
+        if (p.policeTask?.squadCarKey === car.key) delete p.policeTask.squadCarKey;
+      }
+      delete fleet[car.key];
+      continue;
+    }
     car.crewIds = crew;
   }
 }
 
+export function reconcilePoliceFleetCrews(w: WorldState): void {
+  if (!w.policeFleet) return;
+  replaceUnavailableCrews(w, w.policeFleet);
+}
+
 function syncPassenger(driver: Person, partner: Person): void {
+  partner.buildingId = null;
   partner.pos = { ...driver.pos };
   partner.inVehicle = driver.inVehicle;
   partner.dest = driver.dest ? { ...driver.dest } : null;
@@ -213,17 +321,22 @@ function tickPatrolling(w: WorldState, car: PoliceSquadCar, minutes: number, tra
 }
 
 function tickReturning(w: WorldState, car: PoliceSquadCar, minutes: number, traffic: ReturnType<typeof trafficContext>): void {
-  if (car.driverId == null || car.partnerId == null) {
+  if (car.driverId == null) {
+    car.partnerId = null;
+    car.pos = { ...car.stationSlotPos };
     car.state = 'parkedStation';
     return;
   }
-  const driver = w.people[car.driverId], partner = w.people[car.partnerId];
+  const driver = w.people[car.driverId];
+  const partner = car.partnerId == null ? undefined : w.people[car.partnerId];
   const station = w.buildings[car.homeStationId];
-  if (!driver || !partner || !station) {
+  if (!driver || !isActivePolice(driver) || !station) {
     car.driverId = car.partnerId = null;
+    car.pos = { ...car.stationSlotPos };
     car.state = 'parkedStation';
     return;
   }
+  const activeRiders = partner && isActivePolice(partner) ? [driver, partner] : [driver];
   const door = buildingDoor(w, station);
   if (driver.inVehicle) {
     if (!driver.dest || dist(driver.dest, car.stationSlotPos) > 1) {
@@ -232,16 +345,17 @@ function tickReturning(w: WorldState, car: PoliceSquadCar, minutes: number, traf
     }
     if (driver.dest) stepPerson(driver, minutes, traffic);
     car.pos = { ...driver.pos };
-    syncPassenger(driver, partner);
+    if (partner && isActivePolice(partner)) syncPassenger(driver, partner);
     if (driver.dest) return;
     car.pos = { ...car.stationSlotPos };
-    for (const officer of [driver, partner]) {
+    for (const officer of activeRiders) {
       officer.inVehicle = false;
+      officer.pos = onRoad(w, car.pos) ? pavementBeside(w, car.pos) : { ...car.pos };
       clearDestination(officer);
       setDestination(w, officer, door);
     }
   }
-  for (const officer of [driver, partner]) {
+  for (const officer of activeRiders) {
     if (!officer.dest && dist(officer.pos, door) > 3.2) setDestination(w, officer, door);
     if (officer.dest) stepPerson(officer, minutes, traffic);
     if (!officer.dest && dist(officer.pos, door) <= 3.2) {
@@ -250,11 +364,12 @@ function tickReturning(w: WorldState, car: PoliceSquadCar, minutes: number, traf
       officer.inVehicle = false;
     }
   }
-  if ([driver, partner].every((officer) => officer.buildingId === station.id)) {
+  if (activeRiders.every((officer) => officer.buildingId === station.id)) {
     car.driverId = car.partnerId = null;
     car.state = 'parkedStation';
     delete car.destination;
     delete car.crimeId;
+    delete car.taskTarget;
   }
 }
 
@@ -308,6 +423,7 @@ export interface PoliceFleetDispatch {
   desiredOfficers: number;
   crimeId?: number;
   buildingId?: number;
+  rescueCaptiveId?: number;
   lookAt: Vec2;
   durationMinutes: number;
 }
@@ -384,6 +500,7 @@ export function dispatchPoliceFleet(w: WorldState, request: PoliceFleetDispatch)
       week: w.week,
       buildingId: request.buildingId ?? null,
       ...(request.crimeId == null ? {} : { crimeId: request.crimeId }),
+      ...(request.rescueCaptiveId == null ? {} : { rescueCaptiveId: request.rescueCaptiveId }),
       startMinute: w.minute,
       untilMinute: w.minute + request.durationMinutes,
       kind: 'police' as const,

@@ -1,4 +1,5 @@
 import { DRIVE_MIN_DISTANCE, DRIVE_SPEED, movementScale, ORDERS, VEHICLES, WALK_SPEED } from './constants';
+import { cityStreetInset } from './cityLayout';
 import { municipalResponderSpeedMultiplier } from './data/vehicles';
 import { stampedMinute } from './calendar';
 import { hash32 } from './hash';
@@ -86,7 +87,11 @@ const rememberedOfficeDoor = new WeakMap<WorldState, Map<ID, WorldState['buildin
 
 export function atOffice(w: WorldState, p: Person, doors?: Vec2[]): boolean {
   if (p.gangId == null || p.status !== 'active' || (p.role !== 'hood' && p.role !== 'lieutenant')) return false;
-  if (p.orderId != null || p.resumeOrderId != null || p.streetOrder || p.dest || p.vehicleKey || p.inVehicle || p.buildingId != null) return false;
+  const holdingAtBase =
+    p.orderId != null &&
+    w.orders[p.orderId]?.state === 'waiting' &&
+    w.orders[p.orderId]?.businessHold != null;
+  if ((!holdingAtBase && p.orderId != null) || p.resumeOrderId != null || p.streetOrder || p.dest || p.vehicleKey || p.inVehicle || p.buildingId != null) return false;
   if (doors) return doors.some(door => dist(p.pos, door) <= OFFICE_DOOR_M);
   let byGang = rememberedOfficeDoor.get(w);
   const last = byGang?.get(p.gangId);
@@ -129,6 +134,10 @@ export function parkedSpots(w: WorldState, exceptKey: string): Vec2[] {
     const driver = v.driverId == null ? undefined : w.people[v.driverId];
     out.push(driver?.inVehicle && driver.dest ? driver.dest : v.pos);
   }
+  for (const car of Object.values(w.policeFleet ?? {})) {
+    if (car.key === exceptKey) continue;
+    out.push(car.pos);
+  }
   for (const d of Object.values(w.goodsDeliveries ?? {})) out.push(d.path.at(-1) ?? d.pos);
   return out;
 }
@@ -148,14 +157,21 @@ export function syncVehicle(w: WorldState, v: FleetVehicle): void {
     p.path = d.path.map(x => ({...x})); p.halted = d.halted;
   }
 }
-/** A walker on the pavement beside a car parked in the lane is ~3.5-5m away. */
+/** A walker on the pavement beside a car parked in the lane is ~3.5-5m away (+ streetInset on 40x32 layouts). */
 export const BOARDING_REACH_M = 5.5;
+export function boardingReachM(w?: WorldState): number {
+  return BOARDING_REACH_M + cityStreetInset(w);
+}
+export function withinBoardingReach(w: WorldState, personPos: Vec2, vehiclePos: Vec2): boolean {
+  if (dist(personPos, vehiclePos) <= boardingReachM(w)) return true;
+  return cityStreetInset(w) > 0 && onRoad(w, vehiclePos) && dist(personPos, pavementBeside(w, vehiclePos)) <= 2.5;
+}
 export function tryBoard(w: WorldState, v: FleetVehicle): void {
   if (!v.boarding || !v.occupantIds.length) return;
   const people = v.occupantIds.map(id => w.people[id]);
   if (people.some(p => p?.orderId != null && ['executing', 'waiting'].includes(w.orders[p.orderId]?.state))) return;
   if (v.boardAfter != null) { if (absoluteMinute(w) < v.boardAfter) return; delete v.boardAfter; }
-  if (people.some(p => !p || dist(p.pos, v.pos) > BOARDING_REACH_M)) return;
+  if (people.some(p => !p || !withinBoardingReach(w, p.pos, v.pos))) return;
   v.boarding = false;
   for(const p of people){
     p.inVehicle=true;
@@ -174,8 +190,11 @@ function reserve(w:WorldState,key:string,v:FleetVehicle,people:Person[],to:Vec2,
   for(const p of people){p.vehicleKey=key;p.inVehicle=false;setDestination(w,p,v.pos);}
   // Planned crew orders (`orderId != null`) board beside the HQ kerb at once;
   // live street orders (`orderId === null`) walk from the door/pavement to the car.
-  if(orderId!=null)for(const p of people)if(dist(p.pos,v.pos)<=8){p.pos={...v.pos};clearDestination(p);}
-  tryBoard(w,v);
+  const snapReach = Math.max(8, boardingReachM(w) + 1.5);
+  if(orderId!=null){
+    for(const p of people)if(dist(p.pos,v.pos)<=snapReach||withinBoardingReach(w,p.pos,v.pos)){p.pos={...v.pos};clearDestination(p);}
+    tryBoard(w,v);
+  }
 }
 /** The estimator and dispatch use the same free cars, riders and drivers. */
 export function transportPlan(w:WorldState,team:Team,people:Person[],type:OrderType) {
@@ -454,7 +473,7 @@ export function stepOutToDoor(w: WorldState, p: Person, door: Vec2): void {
  * parked vehicle `v` without detouring around street corners.
  */
 export function walkToParkedVehicle(w: WorldState, p: Person, v: FleetVehicle): void {
-  if (dist(p.pos, v.pos) <= 8) {
+  if (withinBoardingReach(w, p.pos, v.pos) || dist(p.pos, v.pos) <= Math.max(8, boardingReachM(w) + 1.5)) {
     p.pos = { ...v.pos };
     clearDestination(p);
     return;
@@ -684,15 +703,38 @@ export function orderVehicles(w:WorldState,people:Person[]):FleetVehicle[]{
 export function cargoCapacity(w:WorldState,people:Person[]):number {
   return orderVehicles(w,people).reduce((n,v)=>n+VEHICLES[v.kind].cargo,0)+people.filter(p=>!hasAccompanyingVehicle(w,p)).length*FOOT_CARGO;
 }
+export function canPersonBoardVehicle(
+  w: WorldState,
+  p: Person,
+  vehicleKey: string | null | undefined,
+): boolean {
+  if (!vehicleKey) return false;
+  const v = w.vehicleFleet?.[vehicleKey];
+  if (!v || p.gangId == null || v.gangId !== p.gangId || p.status !== 'active') return false;
+  const isSpecialist = p.role === 'accountant' || p.role === 'lawyer';
+  const ownStaffCar = v.staffId === p.id || vehicleKey === `staff:${p.id}`;
+  if (isSpecialist) {
+    if (!ownStaffCar) return false;
+  } else if (v.staffId != null) {
+    return false;
+  }
+  if (p.inVehicle && p.vehicleKey === vehicleKey && v.occupantIds.includes(p.id)) return true;
+  const seatedCount = v.occupantIds.filter((id) => id !== p.id && !!w.people[id]?.inVehicle).length;
+  if (seatedCount >= VEHICLES[v.kind].capacity) return false;
+  if (v.occupantIds.length >= VEHICLES[v.kind].capacity && !v.occupantIds.includes(p.id)) {
+    if (!v.occupantIds.some((id) => !w.people[id]?.inVehicle)) return false;
+  }
+  return true;
+}
+
 /**
- * Seat `p` directly aboard an existing friendly non-staff `w.vehicleFleet[vehicleKey]` car
- * when an open seat is available, electing a driver if empty and rejoining the car's active
- * crew mission or live street destination seamlessly.
+ * Seat `p` directly aboard an existing friendly `w.vehicleFleet[vehicleKey]` car
+ * (including a specialist's own assigned `staff:${p.id}` car) when an open seat is available,
+ * electing a driver if empty and rejoining the car's active crew mission or live street destination.
  */
 export function boardPersonIntoVehicle(w: WorldState, p: Person, vehicleKey: string): boolean {
-  const v = w.vehicleFleet?.[vehicleKey];
-  if (!v || p.gangId == null || v.gangId !== p.gangId || v.staffId != null || p.status !== 'active') return false;
-  if (p.role === 'accountant' || p.role === 'lawyer') return false;
+  if (!canPersonBoardVehicle(w, p, vehicleKey)) return false;
+  const v = w.vehicleFleet![vehicleKey]!;
   if (p.inVehicle && p.vehicleKey === vehicleKey && v.occupantIds.includes(p.id)) {
     p.streetOrder = null;
     return true;

@@ -203,7 +203,7 @@ function kerbStepRoute(from: Vec2, to: Vec2, w?: WorldState): PathPoint[] | null
     const line = Math.round(to[across] / CELL) * CELL;
     if (Math.abs(to[across] - line) > 3.6) continue;
     const side = from[across] - line;
-    if (Math.abs(Math.abs(side) - pavement) > FOOTWAY_SPREAD + 1.2) continue;
+    if (Math.abs(side) < pavement - FOOTWAY_SPREAD - 0.8 || Math.abs(side) > pavement + 3.2) continue;
     if (Math.abs(from[along] - to[along]) > 28 || precinct(from, w)?.inside) continue;
     const beside = { x: to.x, y: to.y };
     beside[across] = line + Math.sign(side) * pavement;

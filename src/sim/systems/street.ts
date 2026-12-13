@@ -13,7 +13,7 @@ import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { trafficContext } from '../traffic';
 import { ORDERS, VEHICLES } from '../constants';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
-import { alight, boardPersonIntoVehicle, sendHome, syncVehicle, vehicleOf, walkToParkedVehicle } from '../transport';
+import { alight, boardPersonIntoVehicle, boardingReachM, canPersonBoardVehicle, sendHome, syncVehicle, vehicleOf, walkToParkedVehicle, withinBoardingReach } from '../transport';
 import { onRoad, pavementBeside, roadPosition } from '../vehicleNavigation';
 import { leaveStreetBuilding } from '../streetBuilding';
 import type { Rng } from '../rng';
@@ -370,8 +370,8 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         p.streetOrder = null;
         continue;
       }
-      const seatedCount = car ? car.occupantIds.filter((id) => !!w.people[id]?.inVehicle).length : 0;
-      if (!car || car.gangId !== p.gangId || car.staffId != null || seatedCount >= VEHICLES[car.kind].capacity) {
+      if (!car || !canPersonBoardVehicle(w, p, carKey)) {
+        if (onRoad(w, p.pos)) p.pos = pavementBeside(w, p.pos);
         p.streetOrder = null;
         clearDestination(p);
         standDown(w, p);
@@ -433,9 +433,17 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         }
       }
 
-      if (dist(p.pos, car.pos) <= 8.5 && boardPersonIntoVehicle(w, p, carKey!)) {
-        if (incomingPickup) completeCarPickup(car, p);
-        else addMessage(w, 'waiting', `${p.name} climbed into the ${VEHICLES[car.kind].name}.`, car.pos, p.id);
+      const reach = Math.max(8.5, boardingReachM(w) + 1);
+      if (withinBoardingReach(w, p.pos, car.pos) || dist(p.pos, car.pos) <= reach) {
+        if (boardPersonIntoVehicle(w, p, carKey!)) {
+          if (incomingPickup) completeCarPickup(car, p);
+          else addMessage(w, 'waiting', `${p.name} climbed into the ${VEHICLES[car.kind].name}.`, car.pos, p.id);
+        } else {
+          if (onRoad(w, p.pos)) p.pos = pavementBeside(w, p.pos);
+          p.streetOrder = null;
+          clearDestination(p);
+          standDown(w, p);
+        }
         continue;
       }
 
@@ -453,7 +461,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         }
         stepPerson(p, minutes, trafficContext(w));
         if (p.tramTrip) arriveAtTramPlatformIfClose(w, p);
-        if (dist(p.pos, car.pos) <= 8.5 && boardPersonIntoVehicle(w, p, carKey!)) {
+        if ((withinBoardingReach(w, p.pos, car.pos) || dist(p.pos, car.pos) <= reach) && boardPersonIntoVehicle(w, p, carKey!)) {
           completeCarPickup(car, p);
         }
         continue;
@@ -478,13 +486,19 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         arriveAtTramPlatformIfClose(w, p);
         continue;
       }
-      if (dist(p.pos, approach) <= 2.5 && dist(p.pos, car.pos) > 8.5) {
+      if (withinBoardingReach(w, p.pos, car.pos) || dist(p.pos, car.pos) <= reach) {
+        if (boardPersonIntoVehicle(w, p, carKey!)) {
+          if (incomingPickup) completeCarPickup(car, p);
+          else addMessage(w, 'waiting', `${p.name} climbed into the ${VEHICLES[car.kind].name}.`, car.pos, p.id);
+        } else {
+          if (onRoad(w, p.pos)) p.pos = pavementBeside(w, p.pos);
+          p.streetOrder = null;
+          clearDestination(p);
+          standDown(w, p);
+        }
+      } else if (dist(p.pos, approach) <= 2.5) {
         p.dest = { ...car.pos };
         p.path = [{ ...car.pos }];
-      }
-      if (dist(p.pos, car.pos) <= 8.5 && boardPersonIntoVehicle(w, p, carKey!)) {
-        if (incomingPickup) completeCarPickup(car, p);
-        else addMessage(w, 'waiting', `${p.name} climbed into the ${VEHICLES[car.kind].name}.`, car.pos, p.id);
       }
       continue;
     }

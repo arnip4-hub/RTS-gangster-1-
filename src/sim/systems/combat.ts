@@ -2,6 +2,7 @@ import { notifyAiIncident } from '../ai';
 import { recordBossTrauma } from '../ai/memory';
 import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { cityBlockAt } from '../cityLayout';
+import { CELL } from '../constants';
 import { inAmbushArea, isOnStreet, validAmbushTarget } from '../ambush';
 import { clearDestination } from '../movement';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
@@ -17,13 +18,13 @@ import type { CrimeRecord, ID, Person, WorldState } from '../types';
 import { dist2 } from '../world';
 import { blockClaimants } from '../territory';
 import { peopleList } from '../entityLists';
+import { onGangPayroll } from '../payrollMark';
 import { tryCaseArrest } from '../policeCases';
+import { hasWitnessLineOfSight } from '../witnessStatements';
 
 /** Optional snapshot for isolated combat fixtures. The game reads live claims
  * on demand so extortion, sales and destruction take effect during the week. */
 export type TerritoryIndex = readonly (readonly ID[])[];
-
-const CELLSIZE = 54;
 
 interface Bucket {
   [key: number]: Person[];
@@ -32,8 +33,8 @@ interface Bucket {
 function buildGrid(people: Person[], w: WorldState): Bucket {
   const grid: Bucket = {};
   for (const p of people) {
-    const gx = Math.floor(p.pos.x / CELLSIZE);
-    const gy = Math.floor(p.pos.y / CELLSIZE);
+    const gx = Math.floor(p.pos.x / CELL);
+    const gy = Math.floor(p.pos.y / CELL);
     const key = gy * (w.gridW + 4) + gx;
     (grid[key] ??= []).push(p);
   }
@@ -41,8 +42,8 @@ function buildGrid(people: Person[], w: WorldState): Bucket {
 }
 
 function neighbours(grid: Bucket, w: WorldState, p: Person): Person[] {
-  const gx = Math.floor(p.pos.x / CELLSIZE);
-  const gy = Math.floor(p.pos.y / CELLSIZE);
+  const gx = Math.floor(p.pos.x / CELL);
+  const gy = Math.floor(p.pos.y / CELL);
   const out: Person[] = [];
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
@@ -69,6 +70,117 @@ export function combatants(w: WorldState): Person[] {
 export const UNDER_FIRE_MINUTES = 30;
 export const absoluteMinute = stampedMinute;
 
+const ACTIVE_GUNMAN_WINDOW_MINUTES = 3;
+const PROTECTED_LAW_ROLES = new Set<Person['role']>([
+  'police', 'fbi', 'mayor', 'policeChief', 'judge', 'da', 'fbiHead',
+]);
+
+function isTargetingLawOrOfficial(w: WorldState, suspect: Person): boolean {
+  const so = suspect.streetOrder;
+  if (so && (so.type === 'kill' || so.type === 'assault') && so.targetPersonId != null) {
+    const target = w.people[so.targetPersonId];
+    if (target && target.status === 'active' && PROTECTED_LAW_ROLES.has(target.role)) return true;
+  }
+  if (suspect.orderId != null) {
+    const ord = w.orders[suspect.orderId];
+    if (
+      ord &&
+      (ord.state === 'executing' || ord.state === 'travelling') &&
+      (ord.type === 'kill' || ord.type === 'driveBy' || ord.type === 'assault') &&
+      ord.targetPersonId != null
+    ) {
+      const target = w.people[ord.targetPersonId];
+      if (target && target.status === 'active' && PROTECTED_LAW_ROLES.has(target.role)) return true;
+    }
+  }
+  return false;
+}
+
+function hasRecentGunfireCrime(w: WorldState, suspect: Person, loadout: Loadout): boolean {
+  const now = campaignMinute(w);
+  for (let i = w.crimes.length - 1; i >= 0; i--) {
+    const c = w.crimes[i];
+    if (c.perpetratorId !== suspect.id) continue;
+    const stamp = c.lastShotAt ?? c.police?.openedAt ?? c.reportedAt;
+    if (stamp == null || now - stamp > ACTIVE_GUNMAN_WINDOW_MINUTES) continue;
+    if (
+      c.kind === 'shootout' ||
+      c.kind === SHOOTOUT_HOMICIDE ||
+      c.kind === 'driveBy' ||
+      c.kind === 'streetKill' ||
+      (c.kind === 'kill' && loadout.has(suspect.id))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** True only when an armed gangster is actively shooting or attacking law enforcement / civic officials. */
+export function isActiveArmedThreatToLaw(
+  w: WorldState,
+  officer: Person,
+  suspect: Person,
+  loadout: Loadout,
+): boolean {
+  if ((officer.role !== 'police' && officer.role !== 'fbi') || officer.status !== 'active') return false;
+  if (suspect.gangId == null || suspect.status !== 'active' || !isOnStreet(suspect, w)) return false;
+  if (!loadout.has(suspect.id)) return false;
+  const officerUnderFire = (officer.underFireUntil ?? 0) > absoluteMinute(w);
+  if (!officerUnderFire && (officer.bribedBy === suspect.gangId || onGangPayroll(officer, suspect.gangId))) {
+    return false;
+  }
+  const { weapon, spec } = attackProfile(loadout, officer);
+  if (!weapon) return false;
+  if (dist2(officer.pos, suspect.pos) > spec.range * spec.range) return false;
+  if (!hasWitnessLineOfSight(w, officer.pos, suspect.pos)) return false;
+  return (
+    hasRecentGunfireCrime(w, suspect, loadout) ||
+    officerUnderFire ||
+    isTargetingLawOrOfficial(w, suspect)
+  );
+}
+
+function dismountLawVehicleForGunfight(w: WorldState, officer: Person): void {
+  if (!officer.inVehicle) return;
+  const fleetKey = officer.emergencyResponse?.squadCarKey ?? officer.policeTask?.squadCarKey;
+  const cruiser = (fleetKey ? w.policeFleet?.[fleetKey] : undefined)
+    ?? Object.values(w.policeFleet ?? {}).find(
+      c =>
+        (c.driverId === officer.id || c.partnerId === officer.id) &&
+        (c.state === 'responding' || c.state === 'patrolling' || c.state === 'returning'),
+    );
+  if (cruiser) {
+    const curb = { ...officer.pos };
+    cruiser.pos = curb;
+    cruiser.state = 'parkedScene';
+    const sidewalk = pavementBeside(w, curb);
+    for (const riderId of [cruiser.driverId, cruiser.partnerId]) {
+      if (riderId == null) continue;
+      const rider = w.people[riderId];
+      if (!rider || rider.status !== 'active') continue;
+      rider.inVehicle = false;
+      rider.buildingId = null;
+      rider.pos = { ...sidewalk };
+      clearDestination(rider);
+      if (rider.emergencyResponse && rider.emergencyResponse.squadCarKey === cruiser.key) {
+        rider.emergencyResponse.curbSpot = { ...curb };
+        if (rider.emergencyResponse.stage === 'approaching') {
+          rider.emergencyResponse.stage = 'working';
+        }
+      }
+      if (rider.policeTask && rider.policeTask.squadCarKey === cruiser.key) {
+        rider.policeTask.parkedCarPos = { ...curb };
+      }
+    }
+    return;
+  }
+  officer.inVehicle = false;
+  officer.buildingId = null;
+  officer.pos = pavementBeside(w, officer.pos);
+  clearDestination(officer);
+}
+
 function gangHostile(w: WorldState, a: Person, b: Person, territory: TerritoryIndex | undefined): boolean {
   if (a.gangId == null || b.gangId == null || a.gangId === b.gangId) return false;
   const ga = w.gangs[a.gangId];
@@ -90,10 +202,10 @@ function gangHostile(w: WorldState, a: Person, b: Person, territory: TerritoryIn
 }
 
 function blockIndex(w: WorldState, x: number, y: number): number | null {
-  const gx = Math.floor(x / CELLSIZE);
-  const gy = Math.floor(y / CELLSIZE);
-  if (gx < 0 || gy < 0 || gx >= w.gridW || gy >= w.gridH) return null;
-  return cityBlockAt(w, gx, gy)!.id;
+  const gx = Math.floor(x / CELL);
+  const gy = Math.floor(y / CELL);
+  const blk = cityBlockAt(w, gx, gy);
+  return blk ? blk.id : null;
 }
 
 function hasExplicitTask(w: WorldState, p: Person): boolean {
@@ -202,6 +314,7 @@ export function fileGunfight(w: WorldState, rng: Rng, shooter: Person, pos: { x:
 
 /** Both deliberate combat and accidental fire use the same allocated weapon. */
 function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadout, shots = 1): void {
+  const lawShooter = a.gangId == null && (a.role === 'police' || a.role === 'fbi');
   const { weapon, spec, skill } = attackProfile(loadout, a);
   // Gunfire follows the original roll (fireRoll.ts): no hit points, a wound
   // class of 3 or 4 kills and anything less only staggers. Close combat keeps
@@ -214,6 +327,33 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
   const wasUnderFire = (b.underFireUntil ?? 0) > absoluteMinute(w);
   presentAttack(w, a, b, weapon, hit);
   b.underFireUntil = absoluteMinute(w) + UNDER_FIRE_MINUTES;
+
+  if (lawShooter) {
+    const agencyLabel = a.role === 'fbi' ? 'FBI agents' : 'Police';
+    const killerLabel = a.role === 'fbi' ? 'Federal agents' : 'the police';
+    const playerTarget = b.gangId != null && !!w.gangs[b.gangId]?.isPlayer;
+    if (hit) {
+      if (shot) { if (shot.kills) b.hp = 0; }
+      else b.hp -= spec.damage * rng.range(0.7, 1.25);
+      if (b.hp <= 0) {
+        killPerson(w, b, `gunned down by ${killerLabel}`, undefined, a.id);
+        if (playerTarget) {
+          addMessage(w, 'police', `${b.name} was shot dead by ${a.role === 'fbi' ? 'FBI agents' : 'police'} in a gunfight!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+        }
+      } else {
+        if (b.gangId != null && w.gangs[b.gangId]?.bossId === b.id) {
+          recordBossTrauma(w, b.gangId, 10 * 1440);
+        }
+        if (playerTarget) {
+          addMessage(w, 'police', `${agencyLabel} return fire — ${b.name} is hit!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+        }
+      }
+    } else if (!wasUnderFire && playerTarget) {
+      addMessage(w, 'police', `${agencyLabel} open fire — ${b.name} is pinned down!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+    }
+    return;
+  }
+
   if (weapon && b.gangId != null && b.gangId !== a.gangId) {
     notifyAiIncident(w, {
       victimGangId: b.gangId,
@@ -223,6 +363,9 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
       attackerPersonId: a.id,
     }, rng);
   }
+  const showCombatMsg =
+    (a.gangId != null && !!w.gangs[a.gangId]?.isPlayer) ||
+    (b.gangId != null && !!w.gangs[b.gangId]?.isPlayer);
   if (hit) {
     if (shot) { if (shot.kills) b.hp = 0; }
     else b.hp -= spec.damage * rng.range(0.7, 1.25);
@@ -234,7 +377,7 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
         gangId: a.gangId!, perpetratorId: a.id, type: 'kill',
         pos: b.pos, victimId: b.id, severity: 9,
       });
-      if (w.gangs[a.gangId!]?.isPlayer || w.gangs[b.gangId!]?.isPlayer) {
+      if (showCombatMsg) {
         addMessage(w, 'combat', `${b.name} was ${weapon ? 'shot dead' : 'killed in close combat'} in the street.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
       }
     } else {
@@ -242,7 +385,7 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
         recordBossTrauma(w, b.gangId, 10 * 1440);
       }
       if (weapon) fileGunfight(w, rng, a, b.pos, false);
-      if (w.gangs[a.gangId!]?.isPlayer || w.gangs[b.gangId!]?.isPlayer)
+      if (showCombatMsg)
         addMessage(w, 'combat', weapon ? `Shots exchanged — ${b.name} is hit.` : `${b.name} was struck in close combat.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
     }
   } else {
@@ -308,15 +451,51 @@ export function tickCombat(
       continue;
     }
     let inBattle = false;
-    for (const b of nearby) {
-      if (b.status !== 'active') continue;
-
-      // ---- police & FBI: arrest rather than shoot, when they can.
-      if ((a.role === 'police' || a.role === 'fbi') && b.gangId != null) {
+    if (a.role === 'police' || a.role === 'fbi') {
+      const armedThreats = nearby
+        .filter(b => b.status === 'active' && b.gangId != null && isActiveArmedThreatToLaw(w, a, b, loadout))
+        .sort((p, q) => dist2(a.pos, p.pos) - dist2(a.pos, q.pos) || p.id - q.id);
+      if (armedThreats.length > 0) {
+        const gunman = armedThreats[0];
+        inBattle = true;
+        if (a.inVehicle) dismountLawVehicleForGunfight(w, a);
+        if (!a.emergencyResponse && !a.policeTask) clearDestination(a);
+        const { weapon } = attackProfile(loadout, a);
+        if (rng.chance(Math.min(1, 0.35 * fireRate(weapon) * minutes))) {
+          exchange(w, rng, a, gunman, loadout);
+        }
+        continue;
+      }
+      for (const b of nearby) {
+        if (b.status !== 'active' || b.gangId == null) continue;
         // An RTS arrest needs an identified case and actual contact. General
         // heat, hostile opinion and FBI rank are not arrest authority.
         tryCaseArrest(w, rng, a, b);
-        continue;
+      }
+      continue;
+    }
+
+    for (const b of nearby) {
+      if (b.status !== 'active') continue;
+
+      // ---- gangster self-defense / explicit attack against law enforcement
+      if (a.gangId != null && (b.role === 'police' || b.role === 'fbi')) {
+        const { spec, weapon } = attackProfile(loadout, a);
+        if (!weapon) continue;
+        if (dist2(a.pos, b.pos) > spec.range * spec.range) continue;
+        const explicitTarget =
+          (a.streetOrder?.targetPersonId === b.id &&
+            (a.streetOrder.type === 'kill' || a.streetOrder.type === 'assault')) ||
+          (order?.targetPersonId === b.id &&
+            (order.type === 'kill' || order.type === 'driveBy' || order.type === 'assault'));
+        const underLawFire =
+          (a.underFireUntil ?? 0) > absoluteMinute(w) && isActiveArmedThreatToLaw(w, b, a, loadout);
+        if (!explicitTarget && !underLawFire) continue;
+        if (!hasWitnessLineOfSight(w, a.pos, b.pos)) continue;
+        inBattle = true;
+        if (!rng.chance(0.09 * fireRate(weapon) * minutes)) continue;
+        exchange(w, rng, a, b, loadout);
+        break;
       }
 
       // ---- gang on gang

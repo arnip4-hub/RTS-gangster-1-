@@ -782,17 +782,49 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   }
   for (const car of Object.values(w.policeFleet ?? {})) {
     const driver = car.driverId == null ? undefined : w.people[car.driverId];
-    host.drivers.push({
-      x: car.pos.x,
-      z: car.pos.y,
-      facing: car.state === 'parkedStation' ? car.stationSlotFacing : driver?.inVehicle ? roadHeading(w, driver.pos) : roadHeading(w, car.pos),
-      hex: vehiclePaintFor(car.key, 'police'),
-      kind: 'coupe',
-      role: 'police',
-      moving: !!driver?.inVehicle && !!driver.dest,
-      carKey: car.key,
-      emergency: car.state === 'responding' || car.state === 'parkedScene' || car.state === 'boardingScene',
-    });
+    const moving = driver != null && driver.status === 'active' && driver.inVehicle;
+    if (moving) {
+      const preview = previewActorMotion(driver, host.subMinute, host.actorPreview, w);
+      const rawPos = { ...previewStreetPosition(driver, w, host.subMinute, host.taggedPreview) };
+      host.pullIn(car.key, rawPos, !driver.dest, true);
+      const pulled = host.pulledIn.get(car.key) ?? 0;
+      const facing = resolveDrivingFacing(w, driver, rawPos, preview, host.lastVehicleYaw?.get(car.key));
+      host.drivers.push({
+        x: rawPos.x,
+        z: rawPos.y,
+        facing,
+        hex: vehiclePaintFor(car.key, 'police'),
+        kind: 'coupe',
+        role: 'police',
+        moving: pulled === 0 && (preview.moving || (!!driver.dest && !driver.halted)),
+        carKey: car.key,
+        emergency: car.state === 'responding' || car.state === 'parkedScene' || car.state === 'boardingScene',
+        pullingIn: pulled > 0.05 && pulled < 0.95,
+      });
+    } else {
+      const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });
+      host.pullIn(car.key, at, true);
+      const parkedPull = host.pulledIn.get(car.key) ?? 0;
+      const lastYaw = host.lastVehicleYaw?.get(car.key);
+      const facing =
+        car.state === 'parkedStation'
+          ? car.stationSlotFacing
+          : lastYaw != null
+            ? snapCardinalFacing(lastYaw + Math.PI / 2)
+            : roadHeading(w, car.pos);
+      host.drivers.push({
+        x: at.x,
+        z: at.y,
+        facing,
+        hex: vehiclePaintFor(car.key, 'police'),
+        kind: 'coupe',
+        role: 'police',
+        moving: false,
+        carKey: car.key,
+        emergency: car.state === 'responding' || car.state === 'parkedScene' || car.state === 'boardingScene',
+        pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
+      });
+    }
   }
   for (const [key, car] of Object.entries(w.vehicleFleet ?? {})) if (!car.occupantIds.length || car.boarding) {
     const at = previewVehicle(car, car.pos, host.subMinute, { x: 0, y: 0 });

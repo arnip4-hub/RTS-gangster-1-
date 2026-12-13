@@ -17,7 +17,7 @@ const OBSERVER_ROLES = new Set<Person['role']>([
   'mayor', 'policeChief', 'judge', 'da', 'fbiHead', 'snitch',
   'hood', 'lieutenant', 'boss', 'lawyer', 'accountant',
 ]);
-const DISCRETE_COUNTER_CRIMES = new Set(['extort', 'bribe']);
+const DISCRETE_COUNTER_CRIMES = new Set(['extort', 'bribe', 'intimidate']);
 
 /** A broad-phase block lookup keeps the sight test local even in a large city.
  * The segment is blocked by occupied building footprints, rather than letting

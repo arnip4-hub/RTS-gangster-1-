@@ -3,7 +3,7 @@ import { INCIDENT_HOSTILITY, provoke } from './aiStance';
 import { cityBlockAt } from './cityLayout';
 import { respondToBureauViolence } from './bureauViolence';
 import { campaignMinute } from './calendar';
-import { ORDERS } from './constants';
+import { CELL, ORDERS, minuteRate } from './constants';
 import { BUILDING_BY_ID } from './data/buildings';
 import { closestNewspaper, publishingNewspapers } from './newspaper';
 import type { Rng } from './rng';
@@ -25,7 +25,6 @@ import { buildingMapIntel } from './mapIntel';
 import { peopleList } from './entityLists';
 import { clearDestination, setDestination } from './movement';
 import { parkingSpot } from './vehicleNavigation';
-import { minuteRate } from './constants';
 import { policeOnDuty } from './duty';
 import { ensurePoliceFile } from './caseEvidence';
 import { rtsWitnessStatements } from './witnessStatements';
@@ -126,6 +125,7 @@ export interface CrimeParams {
 function activeRoadSpots(w: WorldState): Vec2[] {
   const spots: Vec2[] = [];
   for (const v of Object.values(w.vehicleFleet ?? {})) spots.push(v.pos);
+  for (const car of Object.values(w.policeFleet ?? {})) spots.push(car.pos);
   for (const d of Object.values(w.goodsDeliveries ?? {})) spots.push(d.path.at(-1) ?? d.pos);
   for (const q of peopleList(w)) {
     if (q.emergencyResponse?.curbSpot) spots.push(q.emergencyResponse.curbSpot);
@@ -415,11 +415,10 @@ function publishWitnessReports(w: WorldState, crime: CrimeRecord): void {
 
 /** Index of the block containing a world position, or null if off the grid. */
 export function blockAtPos(w: WorldState, pos: Vec2): number | null {
-  const CELLSIZE = 54; // BLOCK_SIZE + STREET_WIDTH, kept local to avoid a cycle
-  const gx = Math.floor(pos.x / CELLSIZE);
-  const gy = Math.floor(pos.y / CELLSIZE);
-  if (gx < 0 || gy < 0 || gx >= w.gridW || gy >= w.gridH) return null;
-  return cityBlockAt(w, gx, gy)!.id;
+  const gx = Math.floor(pos.x / CELL);
+  const gy = Math.floor(pos.y / CELL);
+  const block = cityBlockAt(w, gx, gy);
+  return block ? block.id : null;
 }
 
 /**

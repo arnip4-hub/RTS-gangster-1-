@@ -13,6 +13,8 @@ import { peopleList } from './entityLists';
 import { protectionFee } from './premises';
 import { shiftAttitude } from './attitudes';
 import { rememberPersonalEvent } from './personalHistory';
+import { dispatchPoliceFleet } from './policeFleet';
+import { parkingSpot } from './vehicleNavigation';
 type Outcome = {ok:true;message:string} | {ok:false;error:string};
 
 export function invalidateRansomOffersForCaptive(w: WorldState, captiveId: ID): void {
@@ -233,16 +235,43 @@ export function tickCaptivity(w: WorldState, rng: Rng): void {
     }
     if (hold.policeDispatched && !w.policeIds.some(id=>w.people[id]?.emergencyResponse?.rescueCaptiveId===p.id)) hold.policeDispatched=false;
     if (!hold.discovered || hold.policeDispatched || now<(hold.nextPoliceAt??0)) continue;
+    const target=buildingDoor(w,office);
+    const nearbyFootOfficer=w.policeIds.map(id=>w.people[id]).find(q=>q?.status==='active' && policeOnDuty(w,q) &&
+      !q.emergencyResponse && !q.policeTask && !q.streetOrder && q.orderId==null && !q.inVehicle &&
+      dist(q.buildingId==null?q.pos:buildingDoor(w,w.buildings[q.buildingId]),target)<=95);
+    if (nearbyFootOfficer) {
+      const home=nearbyFootOfficer.buildingId==null?undefined:w.buildings[nearbyFootOfficer.buildingId];
+      const homePos=home?buildingDoor(w,home):{...nearbyFootOfficer.pos};
+      if (home) {nearbyFootOfficer.buildingId=null;nearbyFootOfficer.pos={...homePos};}
+      nearbyFootOfficer.inVehicle=false; clearDestination(nearbyFootOfficer); setDestination(w,nearbyFootOfficer,target);
+      nearbyFootOfficer.emergencyResponse={week:w.week,buildingId:office.id,startMinute:w.minute,untilMinute:w.minute+240,
+        kind:'police',stage:'approaching',target,lookAt:target,home:homePos,vehicle:false,
+        ...(home?{homeBuildingId:home.id}:{}),rescueCaptiveId:p.id};
+      hold.policeDispatched=true;
+      continue;
+    }
+    const squad = dispatchPoliceFleet(w, {
+      desiredOfficers: 2,
+      buildingId: office.id,
+      lookAt: target,
+      durationMinutes: 240,
+      rescueCaptiveId: p.id,
+    });
+    if (squad.length) {
+      hold.policeDispatched = true;
+      continue;
+    }
     const officer=w.policeIds.map(id=>w.people[id]).find(q=>q?.status==='active' && policeOnDuty(w,q) &&
-      !q.emergencyResponse && !q.streetOrder && q.orderId==null);
+      !q.emergencyResponse && !q.policeTask && !q.streetOrder && q.orderId==null);
     if (!officer) continue;
     const home=officer.buildingId==null?undefined:w.buildings[officer.buildingId];
     const homePos=home?buildingDoor(w,home):{...officer.pos};
     if (home) {officer.buildingId=null;officer.pos={...homePos};}
-    const target=buildingDoor(w,office);
-    officer.inVehicle=true; clearDestination(officer); setDestination(w,officer,target);
+    const useCar = dist(officer.pos, target) > 95;
+    if (useCar) officer.pos = parkingSpot(w, homePos, []);
+    officer.inVehicle=useCar; clearDestination(officer); setDestination(w,officer,target);
     officer.emergencyResponse={week:w.week,buildingId:office.id,startMinute:w.minute,untilMinute:w.minute+240,
-      kind:'police',stage:'approaching',target,lookAt:target,home:homePos,vehicle:true,
+      kind:'police',stage:'approaching',target,lookAt:target,home:homePos,vehicle:useCar,
       ...(home?{homeBuildingId:home.id}:{}),rescueCaptiveId:p.id};
     hold.policeDispatched=true;
   }

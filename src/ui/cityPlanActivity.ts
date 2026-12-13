@@ -20,8 +20,12 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
   if (w.phase !== 'week') return [];
   const markers: CityPlanActivityMarker[] = [];
   for (const car of activeCarsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y }, axisX: car.axisX });
-  for (const car of Object.values(w.policeFleet ?? {}))
-    markers.push({ kind: 'policeCar', pos: { ...car.pos } });
+  for (const car of Object.values(w.policeFleet ?? {})) {
+    const driver = car.driverId == null ? undefined : w.people[car.driverId];
+    const moving = driver != null && driver.status === 'active' && driver.inVehicle;
+    const pos = moving ? previewStreetPosition(driver, w, subMinute, { x: 0, y: 0 }) : { ...car.pos };
+    markers.push({ kind: 'policeCar', pos });
+  }
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
   }

@@ -4,6 +4,7 @@ import { newId } from './citygen';
 import { CELL } from './constants';
 import { addMessage } from './events';
 import { clearDestination, setDestination, stepPerson } from './movement';
+import { onRoad, pavementBeside } from './vehicleNavigation';
 import { bribePrice, completeOfficialBribe, completePoliceEmployment, isBribableOfficial } from './officials';
 import { availableSpecialist } from './specialists';
 import { trafficContext } from './traffic';
@@ -247,7 +248,13 @@ function visitPosition(w: WorldState, p: Person): Vec2 {
 
 /** Preserve the next crossing when the person we are visiting moves. */
 function approach(w: WorldState, actor: Person, j: SpecialistJob, to: Vec2, minutes: number): boolean {
-  if (dist(actor.pos, to) <= 3) { dismount(w,actor); clearDestination(actor); return true; }
+  if (dist(actor.pos, to) <= 3) {
+    const wasSeated = actor.inVehicle;
+    dismount(w, actor);
+    if (wasSeated && onRoad(w, actor.pos)) actor.pos = pavementBeside(w, actor.pos);
+    clearDestination(actor);
+    return true;
+  }
   if(!j.targetPos){startStaffJourney(w,actor,to);j.targetPos={...to};}
   if (!actor.dest) { setDestination(w, actor, to); j.targetPos = { ...to }; }
   else if (j.targetPos && dist(j.targetPos, to) > 10) {
@@ -265,8 +272,12 @@ function approach(w: WorldState, actor: Person, j: SpecialistJob, to: Vec2, minu
     }
   }
   if (stepPerson(actor, minutes, trafficContext(w))) {
-    if (actor.inVehicle) { dismount(w,actor); clearDestination(actor); }
-    if (dist(actor.pos, to) <= 3) return true;
+    if (actor.inVehicle) {
+      dismount(w, actor);
+      if (onRoad(w, actor.pos)) actor.pos = pavementBeside(w, actor.pos);
+      clearDestination(actor);
+    }
+    if (dist(actor.pos, to) <= 3.5) return true;
   }
   return false;
 }

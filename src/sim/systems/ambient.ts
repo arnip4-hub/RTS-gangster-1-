@@ -6,6 +6,7 @@ import { addMessage } from '../events';
 import { presentPhoto } from '../presentationEvents';
 import { specialistParticipants, specialistVisitTargets } from '../specialistJobs';
 import { clearDestination, earlySteps, setDestination, stepPerson } from '../movement';
+import { onRoad, parkingSpot, pavementBeside } from '../vehicleNavigation';
 import { trafficContext } from '../traffic';
 import { peopleList } from '../entityLists';
 import { peopleSlice } from '../peopleSlices';
@@ -157,17 +158,6 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
         if(!p.dest && (w.minute+p.id)%17===0)presentPhoto(w,p);
         break;
       }
-      case 'judge':
-      case 'da':
-      case 'mayor':
-      case 'policeChief':
-      case 'fbiHead': {
-        // Civic officials leave the street and go home overnight. Their
-        // legal/political work still uses the existing simulation systems.
-        if (p.dest) stepPerson(p, minutes, traffic);
-        else if (!night && rng.chance(.03 * minutes)) wanderTo(w, rng, p, 1);
-        break;
-      }
       case 'police': {
         // Police do not run a random ambient walk. They stay at their home or
         // station until a witnessed crime gives them an emergencyResponse;
@@ -231,8 +221,9 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
 const CIVILIAN_RESTART = 3;
 
 const NIGHT_HOME_ROLES = new Set<PersonRole>([
-  'citizen', 'owner', 'snitch', 'police', 'policeChief', 'mayor', 'judge', 'da', 'fbiHead', 'fbi', 'reporter',
+  'citizen', 'owner', 'snitch', 'police', 'fbi', 'reporter',
 ]);
+const OFFICIAL_CAR_MIN_DISTANCE = 420;
 const OFFICIAL_ROLE_SET = new Set<PersonRole>(['mayor', 'policeChief', 'judge', 'da', 'fbiHead']);
 const OFFICIAL_EVENING_TYPES = [
   'restaurant', 'hotelLarge', 'hotelSmall', 'jazzClub', 'speakeasy', 'casino', 'whorehouse', 'theater',
@@ -559,7 +550,7 @@ export function homeFor(w: WorldState, p: Person, forceLocalCheck = false): Buil
 /** Deterministic world-creation pass binding everyone's local neighborhood home without touching `w.rng`. */
 export function assignNeighborhoodHomes(w: WorldState): void {
   for (const p of peopleList(w)) {
-    if (!NIGHT_HOME_ROLES.has(p.role)) continue;
+    if (!NIGHT_HOME_ROLES.has(p.role) && !isOfficialRole(p.role)) continue;
     homeFor(w, p, true);
   }
 }
@@ -715,13 +706,19 @@ function citizenDailyPlan(w: WorldState, p: Person, home: Building, t: AmbientTi
   const homePos = w.lots[home.lotId].center;
   let workplace: Building | undefined;
   if (wantsShiftWork) {
-    let candidates = localCitizenPlaces(w, places.workplaces, homePos, 2, 2.5);
-    if (!candidates.length) candidates = localCitizenPlaces(w, places.workplaces, homePos, 2, 3);
-    if (!candidates.length) candidates = localCitizenPlaces(w, places.workplaces, homePos, 2, 5);
+    const openMorning = (list: Building[]) =>
+      list.filter((b) => isBusinessOpen(w, b, day * FULL_DAY_MINUTES + 8 * 60 + 30));
+    let candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 2.5));
+    if (!candidates.length) candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 3));
+    if (!candidates.length) candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 5));
+    if (!candidates.length) candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 12));
     if (!candidates.length) candidates = localCitizenPlaces(w, places.workplaces, homePos, 2, 12);
     candidates.sort((a, b) =>
       dist(w.lots[a.lotId].center, homePos) - dist(w.lots[b.lotId].center, homePos) || a.id - b.id);
-    workplace = candidates[0];
+    workplace = stableCitizenChoice(
+      candidates.slice(0, Math.min(8, candidates.length)),
+      p.id * 1597334677 + day * 40503 + 19,
+    );
   }
   const shiftWorker = wantsShiftWork && workplace != null;
 
@@ -930,20 +927,18 @@ function goToPoliceStation(w: WorldState, p: Person, station: Building, minutes:
 
 function goHome(w: WorldState, p: Person, home: Building, minutes: number, traffic: ReturnType<typeof trafficContext>): boolean {
   if (p.buildingId === home.id) return true;
-  const target = buildingDoor(w, home);
-  const official = p.role === 'mayor' || p.role === 'policeChief' || p.role === 'judge' || p.role === 'da' || p.role === 'fbiHead';
-  // Officials make the longer evening commute by car. This is deliberately a
-  // lightweight service trip (no permanent fleet entry); the existing vehicle
-  // route, traffic and renderer still show a real period car on the street.
-  if (p.inVehicle && p.dest) {
-    if (stepPerson(p, minutes, traffic)) { p.inVehicle = false; enterHome(w, p, home); }
+  if (isOfficialRole(p.role)) {
+    commuteToOfficialBuilding(w, p, home, minutes, traffic, false);
     return true;
   }
-  if (p.inVehicle) p.inVehicle = false;
+  const target = buildingDoor(w, home);
+  if (p.inVehicle) {
+    alight(w, p);
+    p.inVehicle = false;
+  }
   const homeGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
   if (!homeGoal || dist(homeGoal, target) > 1) {
     clearDestination(p);
-    if (official && dist(p.pos, target) > DRIVE_MIN_DISTANCE) p.inVehicle = true;
     setDestination(w, p, target);
   }
   const stepped = stepPerson(p, minutes, traffic);
@@ -1122,8 +1117,6 @@ function goToNightVenue(w: WorldState, p: Person, venue: Building): void {
   }
   if (p.inVehicle) alight(w, p);
   clearDestination(p);
-  if (['mayor', 'policeChief', 'judge', 'da', 'fbiHead'].includes(p.role) &&
-      dist(p.pos, buildingDoor(w, venue)) > DRIVE_MIN_DISTANCE) p.inVehicle = true;
   setDestination(w, p, buildingDoor(w, venue));
 }
 
@@ -1182,25 +1175,67 @@ function commuteToOfficialBuilding(
     p.buildingId = null;
   }
   const target = buildingDoor(w, building);
-  if (dist(p.pos, target) <= 3.5) {
+  const finishEnter = () => {
     p.inVehicle = false;
     if (asNightVenue) enterNightVenue(w, p, building);
+    else if (building.id === p.homeBuildingId) enterHome(w, p, building);
     else enterBuilding(w, p, building);
+  };
+
+  if (!p.inVehicle && dist(p.pos, target) <= 3.5) {
+    finishEnter();
     return;
   }
-  if (p.inVehicle && p.dest && dist(building.id === p.homeBuildingId ? target : target, p.dest) <= 18) {
-    if (stepPerson(p, minutes, traffic)) {
+
+  if (p.inVehicle) {
+    if (!onRoad(w, p.pos)) {
       p.inVehicle = false;
-      if (asNightVenue) enterNightVenue(w, p, building);
-      else enterBuilding(w, p, building);
+      p.pos = pavementBeside(w, p.pos);
+      clearDestination(p);
+    } else {
+      const dropRoad = parkingSpot(w, target, []);
+      if (!p.dest || dist(p.dest, dropRoad) > 4) {
+        clearDestination(p);
+        setDestination(w, p, dropRoad);
+      }
+      const arrivedRoad = dist(p.pos, dropRoad) <= 2.5 || stepPerson(p, minutes, traffic);
+      if (arrivedRoad) {
+        p.inVehicle = false;
+        clearDestination(p);
+        p.pos = pavementBeside(w, p.pos);
+        if (dist(p.pos, target) < 4.8) finishEnter();
+        else setDestination(w, p, target);
+      }
+      return;
     }
-    return;
   }
-  if (p.inVehicle) p.inVehicle = false;
+
+  const boardRoad = parkingSpot(w, p.pos, []);
+  const boardKerb = pavementBeside(w, boardRoad);
+  const boardingReach = 5.5 + cityStreetInset(w);
+  const headingToCar = p.dest != null && dist(p.dest, boardKerb) <= 3.0 && dist(p.pos, target) > DRIVE_MIN_DISTANCE;
+  const wantsCar = !p.tramTrip && (dist(p.pos, target) > OFFICIAL_CAR_MIN_DISTANCE || headingToCar);
+
+  if (wantsCar) {
+    if (dist(p.pos, boardKerb) > 2.5) {
+      if (!p.dest || dist(p.dest, boardKerb) > 1.0) {
+        clearDestination(p);
+        setDestination(w, p, boardKerb);
+      }
+      if (!stepPerson(p, minutes, traffic) && dist(p.pos, boardKerb) > 2.5) return;
+    }
+    if (dist(p.pos, boardKerb) <= 2.5 || dist(p.pos, boardRoad) <= boardingReach) {
+      p.pos = { ...boardRoad };
+      p.inVehicle = true;
+      clearDestination(p);
+      setDestination(w, p, parkingSpot(w, target, []));
+      return;
+    }
+  }
+
   const curGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
   if (!curGoal || dist(curGoal, target) > 1.5) {
     clearDestination(p);
-    if (dist(p.pos, target) > DRIVE_MIN_DISTANCE) p.inVehicle = true;
     setDestination(w, p, target);
   }
   const stepped = stepPerson(p, minutes, traffic);
@@ -1208,10 +1243,8 @@ function commuteToOfficialBuilding(
     arriveAtTramPlatformIfClose(w, p);
     return;
   }
-  if (stepped) {
-    p.inVehicle = false;
-    if (asNightVenue) enterNightVenue(w, p, building);
-    else enterBuilding(w, p, building);
+  if (stepped || dist(p.pos, target) <= 3.5) {
+    finishEnter();
   }
 }
 
@@ -1358,7 +1391,6 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
   // A newspaper's editor runs the presses through the night; he does not go home.
   if (p.role === 'reporter' && p.buildingId != null && w.buildings[p.buildingId]?.ownerPersonId === p.id) return false;
   const home = homeFor(w, p);
-  const official = p.role === 'mayor' || p.role === 'policeChief' || p.role === 'judge' || p.role === 'da' || p.role === 'fbiHead';
   if (!home) return false;
   const station = p.role === 'police' ? assignedPoliceStation(w, p) : undefined;
   const weekend = t.weekend;
@@ -1368,10 +1400,6 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
   // the foot-beat share leaves below and patrols the precinct.
   if (station && !p.emergencyResponse && policeOnDuty(w, p) && !onFootBeat(w, p)) return goToPoliceStation(w, p, station, minutes, traffic);
   if (!offDuty) {
-    // Finish a long official car ride even if dawn arrives before the car
-    // reaches its kerb; otherwise the morning role pass would leave the car
-    // flag stranded on the road.
-    if (official && p.inVehicle && p.dest) return goHome(w, p, home, minutes, traffic);
     if (p.buildingId === home.id) leaveHome(w, p, home);
     else if (station && p.buildingId === station.id) leaveHome(w, p, station);
     else if (p.buildingId != null && w.buildings[p.buildingId]?.ownerPersonId !== p.id) {
@@ -1380,16 +1408,6 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
       p.pos = venue ? buildingDoor(w, venue) : buildingDoor(w, home);
     }
     return false;
-  }
-
-  // An official who has already reached their own front door is done for the
-  // night. Enter before considering an optional leisure trip: regenerated
-  // cities can assign different stable person IDs, but arriving home must not
-  // turn into an immediate drive back across town.
-  if (official && p.buildingId == null && !p.dest && dist(p.pos, buildingDoor(w, home)) < 5) {
-    delete p.leisureVisit;
-    enterHome(w, p, home);
-    return true;
   }
 
   const day = t.day;
@@ -1513,4 +1531,4 @@ function wanderTo(w: WorldState, rng: Rng, p: Person, radiusBlocks: number, nigh
   setDestination(w, p, candidates[0].pos);
 }
 
-import { activeBlocks, blockPavement, cityBlockAt, hasFootway } from '../cityLayout';
+import { activeBlocks, blockPavement, cityBlockAt, cityStreetInset, hasFootway } from '../cityLayout';

@@ -43,10 +43,14 @@ function workingInsideOrder(w: WorldState, p: Person): boolean {
 const rememberedOffice = new WeakMap<WorldState, Map<number, WorldState['buildings'][number]>>();
 
 function restingInsideOffice(w: WorldState, p: Person): boolean {
+  const holdingAtBase =
+    p.orderId != null &&
+    w.orders[p.orderId]?.state === 'waiting' &&
+    w.orders[p.orderId]?.businessHold != null;
   if (
     p.gangId == null ||
     p.status !== 'active' ||
-    p.orderId != null ||
+    (!holdingAtBase && p.orderId != null) ||
     p.resumeOrderId != null ||
     p.streetOrder ||
     p.dest ||

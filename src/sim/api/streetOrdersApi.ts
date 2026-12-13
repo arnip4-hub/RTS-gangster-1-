@@ -8,7 +8,7 @@ import { cancelSpecialistVisits } from '../specialistJobs';
 import { leaveStreetBuilding } from '../streetBuilding';
 import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
 import { cancelTramTrip } from '../tramCommute';
-import { alight, allocateStreetOrderTransport, boardPersonIntoVehicle, sendHome, syncVehicle } from '../transport';
+import { alight, allocateStreetOrderTransport, boardPersonIntoVehicle, boardingReachM, canPersonBoardVehicle, sendHome, syncVehicle, withinBoardingReach } from '../transport';
 import type { ID, Person, Vec2, WorldState } from '../types';
 import { onRoad, pavementBeside } from '../vehicleNavigation';
 import { allocateWeapons } from '../weapons';
@@ -645,7 +645,7 @@ export function orderBoardVehicle(
   const gang = w.gangs[gangId];
   if (!gang) return fail('No such gang.');
   const car = w.vehicleFleet?.[vehicleKey];
-  if (!car || car.gangId !== gangId || car.staffId != null) {
+  if (!car || car.gangId !== gangId) {
     return fail("Choose one of your gang's vehicles.");
   }
 
@@ -656,6 +656,16 @@ export function orderBoardVehicle(
     }
   }
 
+  if (car.staffId != null && !effectiveIds.some((id) => id === car.staffId && w.people[id]?.gangId === gangId)) {
+    return fail("Choose one of your gang's vehicles.");
+  }
+
+  const seatedCount = car.occupantIds.filter((id) => !!w.people[id]?.inVehicle).length;
+  const freeSeats = VEHICLES[car.kind].capacity - seatedCount;
+  if (freeSeats <= 0 && !effectiveIds.some((id) => w.people[id]?.inVehicle && w.people[id]?.vehicleKey === vehicleKey)) {
+    return fail(`That ${VEHICLES[car.kind].name} has no empty seats (${VEHICLES[car.kind].capacity}/${VEHICLES[car.kind].capacity}).`);
+  }
+
   const candidates = effectiveIds
     .map((id) => w.people[id])
     .filter(
@@ -663,18 +673,11 @@ export function orderBoardVehicle(
         !!p &&
         p.gangId === gangId &&
         p.status === 'active' &&
-        p.role !== 'accountant' &&
-        p.role !== 'lawyer' &&
+        canPersonBoardVehicle(w, p, vehicleKey) &&
         !(p.inVehicle && p.vehicleKey === vehicleKey),
     );
   if (!candidates.length) {
     return fail('Already aboard that vehicle.');
-  }
-
-  const seatedCount = car.occupantIds.filter((id) => !!w.people[id]?.inVehicle).length;
-  const freeSeats = VEHICLES[car.kind].capacity - seatedCount;
-  if (freeSeats <= 0) {
-    return fail(`That ${VEHICLES[car.kind].name} has no empty seats (${VEHICLES[car.kind].capacity}/${VEHICLES[car.kind].capacity}).`);
   }
 
   const chosen = candidates.slice(0, freeSeats);
@@ -691,7 +694,7 @@ export function orderBoardVehicle(
       alight(w, a);
     }
 
-    if (dist(a.pos, car.pos) <= 7.2 && boardPersonIntoVehicle(w, a, vehicleKey)) {
+    if ((withinBoardingReach(w, a.pos, car.pos) || dist(a.pos, car.pos) <= Math.max(7.2, boardingReachM(w))) && boardPersonIntoVehicle(w, a, vehicleKey)) {
       boardedNow++;
       continue;
     }
@@ -786,7 +789,7 @@ export function orderVehiclePickup(
   }
 
   // Already right beside the car: pull them straight in!
-  if (passenger.buildingId == null && dist(passenger.pos, car.pos) <= 7.2) {
+  if (passenger.buildingId == null && (withinBoardingReach(w, passenger.pos, car.pos) || dist(passenger.pos, car.pos) <= Math.max(7.2, boardingReachM(w)))) {
     cancelSpecialistVisits(w, passenger.id);
     detachActorFromPlannedOrder(w, passenger, true);
     if (passenger.tramTrip) cancelTramTrip(w, passenger);

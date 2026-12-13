@@ -1335,14 +1335,31 @@ function resolveTarget(
       const target = victim ?? (building?.ownerPersonId != null ? w.people[building.ownerPersonId] : null);
       if (!target) return;
       const success = rng.chance(orderChance(actors, 'intimidate', loadout, 0.25 + Math.max(0, -(target.opinion[gang.id] ?? 0)) / 220));
-      recordCrime(w, rng, {
-        gangId: gang.id,
-        perpetratorId: lead.id,
-        type: 'intimidate',
-        pos: here,
-        buildingId: building?.id ?? null,
-        victimId: target.id,
+      const door = building ? buildingDoor(w, building) : here;
+      const officerAtDoor = peopleList(w).find(p => {
+        if (p.status !== 'active' || (p.role !== 'police' && p.role !== 'fbi') ||
+            p.bribedBy != null || onGangPayroll(p, gang.id)) return false;
+        if (p.role === 'police' ? !policeOnDuty(w, p) : isWeekend(w)) return false;
+        return (building != null && p.buildingId === building.id) || (p.buildingId == null && dist(p.pos, door) <= 7);
       });
+      let shouldRecordCrime = officerAtDoor != null;
+      if (!success && !shouldRecordCrime && target.status === 'active') {
+        const influenceBlock = building ? (w.blocks[building.blockId]?.layout?.mergedInto ?? building.blockId) : null;
+        const influence = influenceBlock != null && claimedTerritoryBlocks(w, gang.id).has(influenceBlock);
+        const squeal = ownerSquealLevel(target, gang.id, influence);
+        const squealChance = Math.max(0.12, Math.min(0.30, 0.12 + Math.max(0, squeal - 80) / 700));
+        shouldRecordCrime = rng.chance(squealChance);
+      }
+      if (shouldRecordCrime) {
+        recordCrime(w, rng, {
+          gangId: gang.id,
+          perpetratorId: lead.id,
+          type: 'intimidate',
+          pos: here,
+          buildingId: building?.id ?? null,
+          victimId: target.id,
+        });
+      }
       if (success) {
         if (building?.protection?.gangId === gang.id) {
           building.protection.refusing = false;
