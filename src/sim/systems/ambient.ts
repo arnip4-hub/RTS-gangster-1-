@@ -156,9 +156,10 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
         // station until a witnessed crime gives them an emergencyResponse;
         // that response is the only route that puts an officer back in a car.
         if (p.dest) stepPerson(p, minutes, traffic);
-        else if (!night && !p.emergencyResponse && onFootBeat(w, p) && rng.chance(Math.min(1, .35 * minutes))) {
-          const home = homeFor(w, p), beatStation = home ? assignedPoliceStation(w, p, home) : policeStation(w);
-          if (beatStation) patrolBeatTo(w, rng, p, beatStation, 5);
+        else if (!night && policeOnDuty(w, p) && !p.emergencyResponse && onFootBeat(w, p) &&
+          rng.chance(Math.min(1, .35 * minutes))) {
+          const beat = officerBeatBlock(w, p);
+          if (beat) patrolBeatTo(w, rng, p, beat, 3);
         }
         break;
       }
@@ -241,6 +242,19 @@ interface ResidentialIndex {
 const residentialCache = new WeakMap<WorldState, ResidentialIndex>();
 const nightlifeCache = new WeakMap<WorldState, {day: number; venues: Building[]}>();
 const policeStationCache = new WeakMap<WorldState, Building | null>();
+interface PoliceBeatIndex {
+  blocks: Block[];
+  cumulativeWeights: number[];
+  totalWeight: number;
+  officers: Map<number, Block>;
+}
+interface PoliceDeployment {
+  policeCount: number;
+  facilities: Building[];
+  assignments: Map<number, Building>;
+}
+const policeBeatCache = new WeakMap<WorldState, PoliceBeatIndex>();
+const policeDeploymentCache = new WeakMap<WorldState, PoliceDeployment>();
 const officialOfficeCache = new WeakMap<WorldState, Map<PersonRole, Building | null>>();
 const ownerWorkplaceCache = new WeakMap<WorldState, { stamp: number; map: Map<number, Building> }>();
 
@@ -578,37 +592,106 @@ function policeFacilities(w: WorldState): Building[] {
     .sort((a, b) => a.id - b.id);
 }
 
-/** The precinct an officer reports to: the facility nearest his home, spread by id on a tie. */
-function assignedPoliceStation(w: WorldState, p: Person, home: Building): Building | undefined {
-  const stations = policeFacilities(w);
-  if (!stations.length) return policeStation(w);
-  const from = w.lots[home.lotId].center;
-  let best = stations[0], bestD = Infinity;
-  for (const s of stations) {
-    const d = dist(w.lots[s.lotId].center, from) + (hash32(p.id * 2654435761 + s.id) % 100) / 100;
-    if (d < bestD) { best = s; bestD = d; }
+function policeBeatIndex(w: WorldState): PoliceBeatIndex {
+  let index = policeBeatCache.get(w);
+  if (!index) {
+    const blocks = activeBlocks(w).filter(hasFootway).sort((a, b) => a.id - b.id);
+    const cumulativeWeights: number[] = [];
+    let totalWeight = 0;
+    for (const block of blocks) {
+      const crimeBoost = Math.min(3, Math.floor(Math.max(0, block.crimeHeat) / 20));
+      const districtBoost = block.district === 'downtown' || block.district === 'commercial' ? 1 : 0;
+      totalWeight += 10 + Math.max(crimeBoost, districtBoost);
+      cumulativeWeights.push(totalWeight);
+    }
+    index = { blocks, cumulativeWeights, totalWeight, officers: new Map() };
+    policeBeatCache.set(w, index);
   }
-  return best;
+  return index;
 }
 
-/** Roughly a third of the on-duty force walks a foot beat; the rest wait inside the station. Rotates every four hours. */
+/** Stable, weighted city-wide neighborhood beat sector for an officer. */
+function officerBeatBlock(w: WorldState, p: Person): Block | undefined {
+  const index = policeBeatIndex(w);
+  const cached = index.officers.get(p.id);
+  if (cached) return cached;
+  if (!index.blocks.length || !index.totalWeight) return undefined;
+  const slot = hash32(p.id * 2654435761) % index.totalWeight;
+  let low = 0, high = index.cumulativeWeights.length - 1;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (slot < index.cumulativeWeights[mid]) high = mid;
+    else low = mid + 1;
+  }
+  const block = index.blocks[low];
+  if (block) index.officers.set(p.id, block);
+  return block;
+}
+
+/** Assigns officers to their nearest beat-sector facility while capping each precinct near one fifth of the force. */
+function policeDeployment(w: WorldState): PoliceDeployment {
+  let deployment = policeDeploymentCache.get(w);
+  if (deployment && deployment.policeCount === w.policeIds.length &&
+    deployment.facilities.every((facility) => w.buildings[facility.id] === facility && facility.state !== 'destroyed')) {
+    return deployment;
+  }
+
+  const facilities = policeFacilities(w);
+  const officers = w.policeIds.map((id) => w.people[id])
+    .filter((p): p is Person => !!p && p.role === 'police' && p.status === 'active')
+    .sort((a, b) => a.id - b.id);
+  const assignments = new Map<number, Building>();
+  const counts = new Map<number, number>();
+  const capacity = facilities.length ? Math.ceil(officers.length / facilities.length) : 0;
+  for (const officer of officers) {
+    const beat = officerBeatBlock(w, officer);
+    const from = beat?.center ?? officer.pos;
+    const nearest = [...facilities].sort((a, b) =>
+      dist(w.lots[a.lotId].center, from) - dist(w.lots[b.lotId].center, from) || a.id - b.id);
+    const assigned = nearest.find((facility) => (counts.get(facility.id) ?? 0) < capacity) ?? nearest[0];
+    if (!assigned) continue;
+    assignments.set(officer.id, assigned);
+    counts.set(assigned.id, (counts.get(assigned.id) ?? 0) + 1);
+  }
+  deployment = { policeCount: w.policeIds.length, facilities, assignments };
+  policeDeploymentCache.set(w, deployment);
+  return deployment;
+}
+
+function assignedPoliceStation(w: WorldState, p: Person): Building | undefined {
+  const deployment = policeDeployment(w);
+  return deployment.assignments.get(p.id) ?? policeStation(w);
+}
+
+/** A quarter of on-duty officers patrol, with each officer's four-hour shift offset independently. */
 function onFootBeat(w: WorldState, p: Person): boolean {
-  return hash32(p.id * 2246822519 + Math.floor(w.minute / 240) * 40503) % 100 < 35;
+  const shiftBucket = Math.floor((w.minute + (hash32(p.id * 733) % 240)) / 240);
+  return hash32(p.id * 2246822519 + shiftBucket * 40503) % 100 < 25;
 }
 
-function patrolBeatTo(w: WorldState, rng: Rng, p: Person, station: Building, radiusBlocks: number): void {
-  const c = w.lots[station.lotId].center;
-  const gx = Math.floor(c.x / CELL), gy = Math.floor(c.y / CELL);
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const nx = Math.max(0, Math.min(w.gridW - 1, gx + rng.int(-radiusBlocks, radiusBlocks)));
-    const ny = Math.max(0, Math.min(w.gridH - 1, gy + rng.int(-radiusBlocks, radiusBlocks)));
-    const blk = cityBlockAt(w, nx, ny);
-    if (!blk || !hasFootway(blk)) continue;
-    if (w.cityLayout) { setDestination(w, p, blockPavement(blk, rng.int(0, 100000))); return; }
-    const out = (BLOCK_SIZE / 2 + 1.6) * (rng.range(-1, 1) < 0 ? -1 : 1), along = rng.range(-BLOCK_SIZE / 2, BLOCK_SIZE / 2);
-    setDestination(w, p, (p.id & 2) === 0 ? { x: blk.center.x + along, y: blk.center.y + out } : { x: blk.center.x + out, y: blk.center.y + along });
-    return;
+function nearbyBeatBlocks(w: WorldState, anchor: Block, radius: number): Block[] {
+  const found = new Map<number, Block>();
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const block = cityBlockAt(w, anchor.gx + dx, anchor.gy + dy);
+      if (block && hasFootway(block)) found.set(block.id, block);
+    }
   }
+  return [...found.values()];
+}
+
+function patrolBeatTo(w: WorldState, rng: Rng, p: Person, anchor: Block, radiusBlocks: number): void {
+  const nearby = nearbyBeatBlocks(w, anchor, radiusBlocks);
+  const hot = nearbyBeatBlocks(w, anchor, 6).filter((block) => block.crimeHeat > 20);
+  const targets = hot.length ? hot : nearby;
+  if (!targets.length) return;
+  const block = targets[rng.int(0, targets.length - 1)];
+  if (w.cityLayout) { setDestination(w, p, blockPavement(block, rng.int(0, 100000))); return; }
+  const out = (BLOCK_SIZE / 2 + 1.6) * (rng.range(-1, 1) < 0 ? -1 : 1);
+  const along = rng.range(-BLOCK_SIZE / 2, BLOCK_SIZE / 2);
+  setDestination(w, p, (p.id & 2) === 0
+    ? { x: block.center.x + along, y: block.center.y + out }
+    : { x: block.center.x + out, y: block.center.y + along });
 }
 
 function enterHome(w: WorldState, p: Person, home: Building): void {
@@ -922,7 +1005,7 @@ function homeAtNight(w: WorldState, p: Person, night: boolean, minutes: number,
   const home = homeFor(w, p);
   const official = p.role === 'mayor' || p.role === 'policeChief' || p.role === 'judge' || p.role === 'da' || p.role === 'fbiHead';
   if (!home) return false;
-  const station = p.role === 'police' ? assignedPoliceStation(w, p, home) : undefined;
+  const station = p.role === 'police' ? assignedPoliceStation(w, p) : undefined;
   const weekend = t.weekend;
   const offDuty = weekend || night || t.hour >= 18;
   if (station && policeOnDuty(w, p) && offDuty) return goToPoliceStation(w, p, station, minutes, traffic);
@@ -1049,4 +1132,4 @@ function wanderTo(w: WorldState, rng: Rng, p: Person, radiusBlocks: number, nigh
   );
 }
 
-import { blockPavement, cityBlockAt, hasFootway } from '../cityLayout';
+import { activeBlocks, blockPavement, cityBlockAt, hasFootway } from '../cityLayout';

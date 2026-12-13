@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { streetPersonVisible } from '../src/render/characterPresentation';
 import { cancelOrder, issueOrder, issueStreetOrder } from '../src/sim/api';
+import { CELL } from '../src/sim/constants';
 import { isCoastClearForHit, isFortifiedLawBuilding, resolveHitApproach, vantagePoint } from '../src/sim/hitTactics';
 import { Sim } from '../src/sim/sim';
 import type { Building, Person } from '../src/sim/types';
@@ -94,9 +95,18 @@ describe('witness hit modes', () => {
     const clear = spots.find((p) => isCoastClearForHit(s.w, p, [s.hood.id]).clear)!;
     expect(clear).toBeDefined();
     const farCop = { x: door.x - dir * 200, y: door.y + 200 };
+    const corners = [
+      { x: CELL, y: CELL },
+      { x: (s.w.gridW - 1) * CELL, y: CELL },
+      { x: CELL, y: (s.w.gridH - 1) * CELL },
+      { x: (s.w.gridW - 1) * CELL, y: (s.w.gridH - 1) * CELL },
+    ];
+    const remote = corners.sort((a, b) => dist(b, clear) - dist(a, clear))[0];
+    const otherCops = s.w.policeIds.filter((id) => id !== cop.id).map((id) => s.w.people[id]!);
     expect(isCoastClearForHit(s.w, clear, [s.hood.id]).clear).toBe(true);
     for (let i = 0; i < 90 && s.witness.status === 'active'; i++) {
       pin(cop, farCop.x, farCop.y, null);
+      for (const officer of otherCops) pin(officer, remote.x, remote.y, null);
       if (s.witness.status === 'active') pin(s.witness, clear.x, clear.y, null);
       s.sim.advance(1, 1);
     }

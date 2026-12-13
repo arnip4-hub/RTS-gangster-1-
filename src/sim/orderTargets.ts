@@ -1,7 +1,8 @@
 import { ORDERS } from './constants';
 import { purchasablePremisesType } from './premises';
-import type { Building, ID, Order, OrderOptions, OrderType, WorldState } from './types';
+import type { Building, ID, Order, OrderOptions, OrderType, Vec2, WorldState } from './types';
 import { buildingDoor, buildingsOfBlock, typeOf } from './world';
+import { nearestOffice } from './execution/teamLifecycle';
 
 /** Area targeting and route preparation are independent of order execution. */
 /** Expand a player/AI selection into the concrete list of buildings to work. */
@@ -81,35 +82,110 @@ export function standingBlocks(w: WorldState, order: Order): ID[] {
     .map(id => w.blocks[id]?.layout?.mergedInto ?? id))].filter(id => !!w.blocks[id]);
 }
 
-/** Extortion sites have no dependencies, so keep the player's first stop and
- * then send the crew to the closest remaining business. Large selections in
- * click order made a lieutenant criss-cross the city between every visit. */
-export function orderExtortionStops(w: WorldState, order: Order): void {
-  if (order.type !== 'extort' || order.targetBuildingIds.length < 3) return;
-  const first = w.buildings[order.targetBuildingIds[0]];
-  if (!first) return;
-  let current = buildingDoor(w, first);
-  const remaining = order.targetBuildingIds.slice(1);
-  const route: ID[] = [first.id];
+function manhattan(a: Vec2, b: Vec2): number {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+}
+
+function stopDistance(w: WorldState, from: Building | null, fromPos: Vec2, to: Building): number {
+  return manhattan(fromPos, buildingDoor(w, to)) - (from?.blockId === to.blockId ? 6 : 0);
+}
+
+function areaOrderOrigin(w: WorldState, order: Order, firstDoor: Vec2): Vec2 {
+  const team = w.teams[order.teamId];
+  const lieutenant = team ? w.people[team.lieutenantId] : undefined;
+  if (lieutenant?.status === 'active' && lieutenant.buildingId == null) return lieutenant.pos;
+
+  const doors = order.targetBuildingIds
+    .map(id => w.buildings[id])
+    .filter((b): b is Building => b != null)
+    .map(b => buildingDoor(w, b));
+  const fallback = doors.length
+    ? {
+        x: doors.reduce((sum, p) => sum + p.x, 0) / doors.length,
+        y: doors.reduce((sum, p) => sum + p.y, 0) / doors.length,
+      }
+    : firstDoor;
+  const office = nearestOffice(w, order.gangId, fallback);
+  return office ? buildingDoor(w, office) : fallback;
+}
+
+/** Reorder an area order's existing stops into a short, block-coherent open route. */
+export function orderAreaStops(w: WorldState, order: Order, startFrom?: Vec2): void {
+  const def = ORDERS[order.type];
+  const ids = order.targetBuildingIds;
+  if (def.target !== 'area' || def.wholeWeek || ids.length < 2) return;
+
+  const valid = ids.filter(id => w.buildings[id] != null);
+  const unresolved = ids.filter(id => w.buildings[id] == null);
+  if (valid.length < 2) return;
+  const first = w.buildings[valid[0]];
+  const origin = startFrom ?? areaOrderOrigin(w, order, buildingDoor(w, first));
+  const remaining = valid.slice();
+  const route: ID[] = [];
+
+  let firstIndex = 0;
+  let firstDistance = Infinity;
+  for (let i = 0; i < remaining.length; i++) {
+    const b = w.buildings[remaining[i]];
+    const distance = manhattan(origin, buildingDoor(w, b));
+    if (distance < firstDistance || distance === firstDistance && remaining[i] < remaining[firstIndex]) {
+      firstIndex = i;
+      firstDistance = distance;
+    }
+  }
+  const [firstId] = remaining.splice(firstIndex, 1);
+  route.push(firstId);
+
   while (remaining.length) {
-    let best = 0;
+    const currentId = route[route.length - 1];
+    const current = w.buildings[currentId];
+    const currentDoor = buildingDoor(w, current);
+    let bestIndex = 0;
     let bestDistance = Infinity;
     for (let i = 0; i < remaining.length; i++) {
-      const building = w.buildings[remaining[i]];
-      if (!building) continue;
-      const door = buildingDoor(w, building);
-      // Manhattan distance is a good fit for the city's orthogonal street grid.
-      const distance = Math.abs(door.x - current.x) + Math.abs(door.y - current.y);
-      if (distance < bestDistance || distance === bestDistance && remaining[i] < remaining[best]) {
-        best = i;
+      const b = w.buildings[remaining[i]];
+      const distance = stopDistance(w, current, currentDoor, b);
+      if (distance < bestDistance || distance === bestDistance && remaining[i] < remaining[bestIndex]) {
+        bestIndex = i;
         bestDistance = distance;
       }
     }
-    const [id] = remaining.splice(best, 1);
-    route.push(id);
-    const building = w.buildings[id];
-    if (building) current = buildingDoor(w, building);
+    route.push(remaining.splice(bestIndex, 1)[0]);
   }
-  order.targetBuildingIds = route;
+
+  if (route.length <= 64) {
+    let improved = true;
+    while (improved) {
+      improved = false;
+      for (let i = 0; i < route.length - 1 && !improved; i++) {
+        const previous = i === 0 ? null : w.buildings[route[i - 1]];
+        const previousPos = previous ? buildingDoor(w, previous) : origin;
+        for (let k = i + 1; k < route.length; k++) {
+          const firstInSegment = w.buildings[route[i]];
+          const lastInSegment = w.buildings[route[k]];
+          const next = k + 1 < route.length ? w.buildings[route[k + 1]] : null;
+          const oldCost =
+            stopDistance(w, previous, previousPos, firstInSegment) +
+            (next ? stopDistance(w, lastInSegment, buildingDoor(w, lastInSegment), next) : 0);
+          const newCost =
+            stopDistance(w, previous, previousPos, lastInSegment) +
+            (next ? stopDistance(w, firstInSegment, buildingDoor(w, firstInSegment), next) : 0);
+          if (newCost < oldCost) {
+            const reversed = route.slice(i, k + 1).reverse();
+            route.splice(i, reversed.length, ...reversed);
+            improved = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  order.targetBuildingIds = [...route, ...unresolved];
+}
+
+/** Backward-compatible name retained for callers of the old extortion sorter. */
+export function orderExtortionStops(w: WorldState, order: Order): void {
+  orderAreaStops(w, order);
 }
 

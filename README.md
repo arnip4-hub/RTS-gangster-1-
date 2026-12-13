@@ -46,8 +46,8 @@ branch. It is the sole active development branch; legacy prototypes are preserve
   25-metre avenues, clean right-angle river bends, and a continuous riverfront
   warehouse and industrial belt shape the map; inner yards provide vacant lots
   for illegal businesses, and warehouses remain clickable on the City Plan.
-  The police network has one central Police Headquarters and three district
-  Police Stations with indoor reserves and neighborhood foot beats. City Plan
+  The police network has one central Police Headquarters plus four district
+  Police Stations (one in every quadrant), with indoor reserves and neighborhood foot beats. City Plan
   emblems distinguish FBI HQ, Police HQ, Police Stations, City Hall, and the
   Courthouse.
 - **24-hour city life and operating hours:** The live clock runs continuously

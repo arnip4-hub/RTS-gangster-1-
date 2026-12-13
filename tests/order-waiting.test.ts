@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueOrder, rolloverOrders, setWaiting } from '../src/sim/api';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { allBuildings } from '../src/sim/world';
 import type { Order } from '../src/sim/types';
 
@@ -16,7 +17,7 @@ function fixture(wait: boolean) {
   return { sim, w, gang, order };
 }
 function until(sim: Sim, order: Order, state: Order['state']) {
-  for (let i = 0; i < 600 && order.state !== state; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+  for (let i = 0; i < 600 && order.state !== state; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
   expect(order.state, order.failReason ?? order.results.join(' ')).toBe(state);
 }
 
@@ -24,7 +25,7 @@ describe('planned Wait and live Continue', () => {
   it('waits before the job, then completes after Continue without waiting again', () => {
     const s = fixture(true), cash = s.gang.cash;
     until(s.sim, s.order, 'waiting');
-    for (let i = 0; i < 5; i++) s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 5; i++) s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(s.gang.cash).toBe(cash);
     expect(setWaiting(s.w, s.order.id, false).ok).toBe(true);
     until(s.sim, s.order, 'done');
@@ -37,7 +38,7 @@ describe('planned Wait and live Continue', () => {
     const s = fixture(false);
     until(s.sim, s.order, 'executing');
     const started = s.order.workLeft;
-    s.sim.advance(1 / MINUTES_PER_SECOND, 1);
+    s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     const remaining = s.order.workLeft;
     expect(remaining).toBe(started - s.order.assignedIds.length);
     expect(remaining).toBeGreaterThan(0);
@@ -45,10 +46,10 @@ describe('planned Wait and live Continue', () => {
     expect(setWaiting(s.w, s.order.id, true).ok).toBe(true); // An idempotent pause must not overwrite the resume phase.
     const sim = restore ? Sim.fromSave(structuredClone(s.w)) : s.sim;
     const order = sim.world.orders[s.order.id];
-    for (let i = 0; i < 3; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 3; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(order.workLeft).toBe(remaining);
     expect(setWaiting(sim.world, order.id, false).ok).toBe(true);
-    sim.advance(1 / MINUTES_PER_SECOND, 1);
+    sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(order.workLeft).toBe(remaining - order.assignedIds.length);
     until(sim, order, 'done');
     expect(sim.playerGang.cash).toBe(99_000);

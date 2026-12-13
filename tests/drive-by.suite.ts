@@ -8,7 +8,7 @@ import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
 import { allocateTransport, stepOut, tryBoard } from '../src/sim/transport';
 import { onRoad } from '../src/sim/vehicleNavigation';
 import { allocateWeapons } from '../src/sim/weapons';
-import { allBuildings, buildingDoor } from '../src/sim/world';
+import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 import type { Order } from '../src/sim/types';
 
 function fixture(seed = 404) {
@@ -28,7 +28,15 @@ function inCar(s: ReturnType<typeof fixture>, ids: number[]) {
   const people = ids.map(id => s.w.people[id]);
   const office = allBuildings(s.w).find(b => b.isHQ && b.ownerGangId === s.gang.id)!;
   for (const p of people) p.pos = buildingDoor(s.w, office);
-  allocateTransport(s.w, s.team, people, { x: 9 * CELL, y: 9 * CELL }, -1, 'goTo');
+  const destinations = [
+    { x: CELL, y: CELL },
+    { x: (s.w.gridW - 1) * CELL, y: CELL },
+    { x: CELL, y: (s.w.gridH - 1) * CELL },
+    { x: (s.w.gridW - 1) * CELL, y: (s.w.gridH - 1) * CELL },
+  ];
+  const destination = destinations.sort((a, b) =>
+    dist(b, buildingDoor(s.w, office)) - dist(a, buildingDoor(s.w, office)))[0];
+  allocateTransport(s.w, s.team, people, destination, -1, 'goTo');
   const car = s.w.vehicleFleet![people[0].vehicleKey!];
   tryBoard(s.w, car);
   expect(people.every(p => p.inVehicle)).toBe(true);

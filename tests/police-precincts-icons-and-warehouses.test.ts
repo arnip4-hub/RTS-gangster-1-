@@ -5,6 +5,7 @@ import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
 import { streetPersonVisible } from '../src/render/characterPresentation';
 import { createWorld } from '../src/sim/citygen';
 import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { CELL, RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { nearestPoliceStation } from '../src/sim/policeStations';
 import { buildingDoor, dist } from '../src/sim/world';
 import { blockTypeName } from '../src/ui/blockTypeName';
@@ -20,19 +21,23 @@ const worlds = [
 ];
 
 describe('police precincts, landmark icons and warehouse blocks', () => {
-  it.each([0, 1])('has 1 Police HQ and 3 district stations in separate sectors (world %i)', (i) => {
+  it.each([0, 1])('has 1 Police HQ and 4 district stations across all quadrants (world %i)', (i) => {
     const w = worlds[i];
     expect(ofType(w, 'policeHQ')).toHaveLength(1);
     const stations = ofType(w, 'policeStation');
-    expect(stations).toHaveLength(3);
+    expect(stations).toHaveLength(4);
     const hq = ofType(w, 'policeHQ')[0];
     const quad = (b: Building) => {
       const blk = w.blocks[b.blockId];
       return (blk.gx >= w.gridW / 2 ? 1 : 0) + (blk.gy >= w.gridH / 2 ? 2 : 0);
     };
-    const quads = new Set([hq, ...stations].map(quad));
-    expect(quads.size).toBe(4);
-    for (const s of stations) expect(nearestPoliceStation(w, w.lots[s.lotId].center)?.id).toBe(s.id);
+    expect(new Set(stations.map(quad)).size).toBe(4);
+    for (const s of stations) {
+      const stationBlock = w.blocks[s.blockId];
+      const hqBlock = w.blocks[hq.blockId];
+      expect(Math.hypot(stationBlock.gx - hqBlock.gx, stationBlock.gy - hqBlock.gy)).toBeGreaterThanOrEqual(i === 0 ? 4 : 2);
+      expect(nearestPoliceStation(w, w.lots[s.lotId].center)?.id).toBe(s.id);
+    }
   });
 
   it('gives each of the five landmarks its own plan icon', () => {
@@ -61,5 +66,29 @@ describe('police precincts, landmark icons and warehouse blocks', () => {
       const near = Object.values(w.people).filter((p) => p.role === 'police' && streetPersonVisible(p, null) && dist(p.pos, door) <= 4);
       expect(near.length).toBeLessThanOrEqual(2);
     }
+  });
+
+  it('spreads daytime foot beats across all four quadrants without a Police HQ swarm', () => {
+    const sim = new Sim({ ...newCampaignOptions(), seed: 404 });
+    sim.launchWeek();
+    sim.advance(90 / RTS_MINUTES_PER_SECOND, 1);
+    const w = sim.world;
+    const outdoorPolice = Object.values(w.people).filter((p) =>
+      p.role === 'police' && p.status === 'active' && p.buildingId == null && !p.inVehicle && streetPersonVisible(p, null));
+    const quadrant = (gx: number, gy: number) => (gx >= w.gridW / 2 ? 1 : 0) + (gy >= w.gridH / 2 ? 2 : 0);
+    const byQuadrant = new Map<number, number>([[0, 0], [1, 0], [2, 0], [3, 0]]);
+    for (const officer of outdoorPolice) {
+      const gx = Math.floor(officer.pos.x / CELL), gy = Math.floor(officer.pos.y / CELL);
+      const q = quadrant(gx, gy);
+      byQuadrant.set(q, (byQuadrant.get(q) ?? 0) + 1);
+    }
+    for (const count of byQuadrant.values()) expect(count).toBeGreaterThanOrEqual(8);
+
+    const hq = ofType(w, 'policeHQ')[0];
+    const hqBlock = w.blocks[hq.blockId];
+    const nearHq = outdoorPolice.filter((officer) =>
+      Math.abs(Math.floor(officer.pos.x / CELL) - hqBlock.gx) <= 5 &&
+      Math.abs(Math.floor(officer.pos.y / CELL) - hqBlock.gy) <= 5);
+    expect(nearHq.length / outdoorPolice.length).toBeLessThanOrEqual(0.3);
   });
 });

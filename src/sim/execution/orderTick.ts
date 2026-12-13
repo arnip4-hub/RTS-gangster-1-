@@ -94,7 +94,7 @@ import {
   starFactor,
   typeOf,
 } from '../world';
-import { huntStops, isValidAreaTarget, orderExtortionStops, standingBlocks, whereaboutsUnknown } from './orderPlanning';
+import { huntStops, isValidAreaTarget, orderAreaStops, standingBlocks, whereaboutsUnknown } from './orderPlanning';
 import { buildingValue, forgetWhatWasThere, premisesAskingPrice } from './sitePricing';
 import {
   burnBuilding,
@@ -349,18 +349,33 @@ function isProprietorOrder(order: Order): boolean {
  * Proprietor-facing orders deal with the owner at the counter: pick the next stop that is open (or opens
  * within the departure lead), pulling it to the cursor. `ok` is false when every remaining stop is closed.
  */
-function selectOpenStop(w: WorldState, order: Order): { ok: boolean; swapped: boolean } {
+function selectOpenStop(w: WorldState, order: Order, fromPos?: Vec2): { ok: boolean; swapped: boolean } {
   const ids = order.targetBuildingIds;
+  const fromBlockId = fromPos ? blockAtPos(w, fromPos) : null;
+  let best = -1;
+  let bestDistance = Infinity;
   for (let j = order.cursor; j < ids.length; j++) {
     const b = w.buildings[ids[j]];
-    // A vanished, destroyed or already-shut site resolves through its normal "closed" message.
-    if (!b || b.state !== 'trading' || isBusinessOpenSoon(w, b)) {
-      if (j === order.cursor) return { ok: true, swapped: false };
-      [ids[order.cursor], ids[j]] = [ids[j], ids[order.cursor]];
-      return { ok: true, swapped: true };
+    if (b && b.state === 'trading' && !isBusinessOpenSoon(w, b)) continue;
+    if (!fromPos) {
+      best = j;
+      break;
+    }
+    const door = b ? buildingDoor(w, b) : null;
+    const distance = door
+      ? Math.abs(fromPos.x - door.x) + Math.abs(fromPos.y - door.y)
+      : -Infinity;
+    const score = distance - (b && fromBlockId === b.blockId ? 6 : 0);
+    if (score < bestDistance || score === bestDistance && best >= 0 && ids[j] < ids[best]) {
+      best = j;
+      bestDistance = score;
     }
   }
-  return { ok: ids.length <= order.cursor, swapped: false };
+  if (best < 0) return { ok: ids.length <= order.cursor, swapped: false };
+  if (best === order.cursor) return { ok: true, swapped: false };
+  const [picked] = ids.splice(best, 1);
+  ids.splice(order.cursor, 0, picked);
+  return { ok: true, swapped: true };
 }
 
 /** Park the order in `waiting` until the first remaining proprietor is about to open. Never a failure. */
@@ -396,7 +411,7 @@ function releaseBusinessHold(w: WorldState, order: Order, actors: Person[]): voi
   }
   delete order.businessHold;
   order.state = 'travelling';
-  selectOpenStop(w, order);
+  selectOpenStop(w, order, actors[0]?.pos);
   const tp = targetPos(w, order);
   if (tp && team) allocateTransport(w, team, actors, tp, order.id, order.type);
 }
@@ -533,10 +548,10 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
     }
   }
 
-  orderExtortionStops(w, order);
+  orderAreaStops(w, order, atWeekStart ? undefined : chosen[0]?.pos);
 
   delete order.businessHold;
-  const holding = isProprietorOrder(order) && !selectOpenStop(w, order).ok;
+  const holding = isProprietorOrder(order) && !selectOpenStop(w, order, chosen[0]?.pos).ok;
   const tp = targetPos(w, order);
   for (const p of chosen) {
     if (atWeekStart && tp) {
@@ -626,6 +641,12 @@ function workForTarget(w: WorldState, order: Order, actors: Person[], loadout: L
   const def = ORDERS[order.type];
   const skill = starFactor(orderCrewSkill(actors, order.type, loadout));
   void w;
+  if (order.type === 'collectProtection') {
+    return Math.max(3, Math.round(def.minutesPerTarget * (1.3 - skill * 0.45)));
+  }
+  if (order.type === 'adjustProtection') {
+    return Math.max(5, Math.round(def.minutesPerTarget * (1.3 - skill * 0.45)));
+  }
   if (order.type === 'bomb') {
     return Math.max(12, 24 * (1.35 - skill * 0.5));
   }
@@ -2397,7 +2418,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
 
       if (order.state === 'travelling') {
         if (isProprietorOrder(order)) {
-          const stop = selectOpenStop(w, order);
+          const stop = selectOpenStop(w, order, actors[0]?.pos);
           if (!stop.ok) { startBusinessHold(w, order); continue; }
           if (stop.swapped) {
             const nextTp = targetPos(w, order);
@@ -2768,6 +2789,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             order.cursor++;
             const more = def.target === 'area' && order.cursor < order.targetBuildingIds.length;
             if (more && order.state === 'executing') {
+              if (isProprietorOrder(order)) selectOpenStop(w, order, actors[0]?.pos);
               order.state = 'travelling';
               const tp = targetPos(w, order);
               if (tp) reboardOrRouteActors(w, orderActors(w, order), tp);
@@ -2927,6 +2949,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           order.cursor++;
           const more = def.target === 'area' && order.cursor < order.targetBuildingIds.length;
           if (more && order.state === 'executing') {
+            if (isProprietorOrder(order)) selectOpenStop(w, order, actors[0]?.pos);
             order.state = 'travelling';
             const tp = targetPos(w, order);
             if (tp) {

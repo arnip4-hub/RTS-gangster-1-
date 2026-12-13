@@ -4,13 +4,13 @@ import { nearestExportTerminal } from '../exportGoods';
 import { crewOrderSkill } from '../orderSkills';
 import { personMapPosition } from '../mapIntel';
 import { crewPeople, crewWeaponLoadout, orderStaffing, readyForPlanning } from '../orderStaffing';
-import { expandTargets, isValidAreaTarget, orderExtortionStops, standingBlocks } from '../orderTargets';
+import { expandTargets, isValidAreaTarget, orderAreaStops, orderExtortionStops, standingBlocks } from '../orderTargets';
 import { plannedTravelSpeed, transportPlan } from '../transport';
 import type { Gang, ID, Order, Person, Team, Vec2, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist, starFactor } from '../world';
 import { nearestOffice } from './teamLifecycle';
 
-export { expandTargets, isValidAreaTarget, orderExtortionStops, standingBlocks };
+export { expandTargets, isValidAreaTarget, orderAreaStops, orderExtortionStops, standingBlocks };
 
 export function whereaboutsUnknown(gang: Gang, target: Person): boolean {
   if (target.gangId === gang.id) return false;
@@ -55,7 +55,8 @@ export function estimateMinutes(w: WorldState, team: Team, order: Order): number
   let targets = 1;
   if (def.target === 'area') targets = Math.max(1, order.targetBuildingIds.length);
 
-  let work = Math.max(20, def.minutesPerTarget * efficiency) * targets;
+  const minPerStop = order.type === 'collectProtection' ? 3 : order.type === 'adjustProtection' ? 5 : 20;
+  let work = Math.max(minPerStop, def.minutesPerTarget * efficiency) * targets;
 
   const office = nearestOffice(w, order.gangId, w.blocks[0].center);
   let travel = 0;

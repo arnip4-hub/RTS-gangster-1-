@@ -11,12 +11,12 @@ import {
   huntStops,
   isValidAreaTarget,
   nearestOffice,
-  orderExtortionStops,
   premisesAskingPrice,
   releaseGuardPost,
   weekCharge,
   whereaboutsUnknown,
 } from '../execution';
+import { orderAreaStops } from '../orderTargets';
 import { recoverExportGoods } from '../exportGoods';
 import { isStorageSite } from '../goodsStorage';
 import { clearDestination } from '../movement';
@@ -145,7 +145,7 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
       order.huntStopIds = huntStops(w, gangId);
     }
   }
-  orderExtortionStops(w, order);
+  orderAreaStops(w, order);
   order.estimatedMinutes = estimateMinutes(w, team, order);
   return order;
 }
@@ -395,6 +395,7 @@ export function rolloverOrders(w: WorldState): void {
           const picked = order.targetBuildingIds.filter(id => !blocks.has(w.buildings[id]?.blockId));
           order.targetBuildingIds = expandTargets(w, order.gangId, order.type, order.targetBlockIds, picked, order.opts);
         }
+        orderAreaStops(w, order);
         order.estimatedMinutes = estimateMinutes(w, team, order);
         team.timeUsed += weekCharge(w, team, order);
         keep.push(oid);

@@ -6,9 +6,10 @@ import { MINUTES_PER_WEEK, WEAPONS } from '../src/sim/constants';
 import { buildingValue } from '../src/sim/execution';
 import { payCash, receiveCash } from '../src/sim/finances';
 import { validateSaveWorld, validateSaveWorldResponsive } from '../src/sim/saveSchema';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { observeTargetRace } from '../src/sim/targetRace';
-import { gangWealth, territoryCount, territoryBlocks, typeOf } from '../src/sim/world';
+import { buildingDoor, gangWealth, territoryCount, territoryBlocks, typeOf } from '../src/sim/world';
 import type { Gang, Order, WorldState } from '../src/sim/types';
 
 function fixture(mode: 'wealth' | 'territory' = 'wealth', seed = 404) {
@@ -28,7 +29,7 @@ function queued(w: WorldState, g: Gang, type: Order['type'], buildingId: number)
   return w.orders[t.orderIds.at(-1)!];
 }
 function untilEnded(sim: Sim, limit = MINUTES_PER_WEEK) {
-  for (let i = 0; i < limit && sim.world.phase === 'week'; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+  for (let i = 0; i < limit && sim.world.phase === 'week'; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
   expect(sim.world.phase).toBe('gameOver');
 }
 afterEach(() => useGame.setState({ sim: null }));
@@ -66,11 +67,22 @@ describe('first completed target event wins', () => {
     sim.launchWeek();
     // Both couriers have already arrived. Resolve real collection work in the
     // next tick; the rival finishes first despite the player being iterated first.
+    for (const order of orders) {
+      const door = buildingDoor(w, w.buildings[order.targetBuildingIds[0]]);
+      for (const id of order.assignedIds) {
+        const actor = w.people[id];
+        actor.buildingId = null;
+        actor.pos = { ...door };
+        actor.dest = null;
+        actor.path = [];
+      }
+    }
     orders[0].state = orders[1].state = 'executing';
     orders[0].workLeft = 2; orders[1].workLeft = 1;
     const playerCash = player.cash;
-    sim.advance(1 / MINUTES_PER_SECOND, 1);
-    expect(w.phase).toBe('gameOver'); expect(w.minute).toBe(1);
+    const minute = w.minute;
+    sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    expect(w.phase).toBe('gameOver'); expect(w.minute).toBe(minute + 1);
     expect(w.outcome?.won).toBe(false); expect(w.targetRace?.gangId).toBe(rival.id);
     expect(player.cash).toBe(playerCash); expect(orders[0].workLeft).toBe(1);
     expect(orders[1].results.some(r => r.startsWith('Collected'))).toBe(true);
