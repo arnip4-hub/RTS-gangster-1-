@@ -21,7 +21,7 @@ import {
   moveToTeam,
   orderBoardVehicle,
 } from '../src/sim/api';
-import { DRIVE_MIN_DISTANCE, RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { CELL, DRIVE_MIN_DISTANCE, RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { Sim } from '../src/sim/sim';
 import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 import { handleMapHit, handleStreetRightClick, resetStreetRightClickState } from '../src/ui/mapClick';
@@ -97,7 +97,15 @@ describe('Vehicle re-boarding & ally pickup after a rider steps out onto foot', 
     const [aId, bId, cId] = crewIds;
 
     // Give the 3rd man (`cId`) an individual Go To command — he drops out onto foot while A & B stay in the car.
-    const sideSpot = { x: w.people[cId].pos.x + 18, y: w.people[cId].pos.y };
+    const sideSpot = [
+      { x: w.people[cId].pos.x + 18, y: w.people[cId].pos.y },
+      { x: w.people[cId].pos.x - 18, y: w.people[cId].pos.y },
+      { x: w.people[cId].pos.x, y: w.people[cId].pos.y + 18 },
+      { x: w.people[cId].pos.x, y: w.people[cId].pos.y - 18 },
+    ].find((point) => w.blocks.some(
+      (block) => block.gx === Math.floor(point.x / CELL) && block.gy === Math.floor(point.y / CELL),
+    ));
+    if (!sideSpot) throw new Error('Could not find a valid nearby Go To point for the pickup test.');
     expect(issueStreetOrder(w, gang.id, [cId], 'goTo', null, sideSpot).ok).toBe(true);
     expect(w.people[cId].inVehicle).toBe(false);
     expect(w.people[aId].inVehicle).toBe(true);

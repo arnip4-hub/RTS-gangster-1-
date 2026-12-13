@@ -128,7 +128,7 @@ describe('vehicle forward motion, corner steering, and avenue projection monoton
   });
 
   it('never drives a gang car backwards or sideways after walking on foot, boarding, and reversing 180° mid-drive', () => {
-    useGame.getState().startGame({ ...defaultGameOptions(), seed: 808, citySize: 12, startHoods: 4 });
+    useGame.getState().startGame({ ...defaultGameOptions(), seed: 808, citySize: 18, startHoods: 4 });
     const sim = useGame.getState().sim!;
     const w = sim.world;
     const gang = sim.playerGang;
@@ -153,9 +153,13 @@ describe('vehicle forward motion, corner steering, and avenue projection monoton
     // 2. Place hood at HQ door (beside the crew coupe), drive across town, then reverse 180° mid-drive!
     const hq = Object.values(w.buildings).find((b) => b.ownerGangId === gang.id && b.isHQ)!;
     const hqDoor = buildingDoor(w, hq);
-    const farA = Object.values(w.buildings).find(
-      (b) => b.cls === 'commercial' && Math.hypot(buildingDoor(w, b).x - hqDoor.x, buildingDoor(w, b).y - hqDoor.y) > 5 * CELL,
-    )!;
+    const farA = Object.values(w.buildings)
+      .filter((b) => b.cls === 'commercial')
+      .sort((a, b) => {
+        const distanceA = Math.hypot(buildingDoor(w, a).x - hqDoor.x, buildingDoor(w, a).y - hqDoor.y);
+        const distanceB = Math.hypot(buildingDoor(w, b).x - hqDoor.x, buildingDoor(w, b).y - hqDoor.y);
+        return distanceB - distanceA;
+      })[0]!;
     hood.pos = { ...hqDoor };
     const westTarget = buildingDoor(w, farA);
     const eastTarget = { ...hqDoor };
