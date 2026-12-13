@@ -12,6 +12,7 @@ import { INCIDENT_HOSTILITY, provoke } from '../aiStance';
 import { INDOOR_ORDERS, validAmbushTarget } from '../ambush';
 import {
   BLAST_DAMAGE,
+  attitudeScore,
   blastFear,
   effectiveHostility,
   fearOf,
@@ -61,6 +62,7 @@ import { startBuildingEmergency } from '../systems/buildingEmergency';
 import { originalHuntArrived, originalHuntFinds, startOriginalHunt } from '../systems/originalHunt';
 import { observeTargetRace } from '../targetRace';
 import { claimedTerritoryBlocks, distanceToTerritory } from '../territory';
+import { isWeekend, policeOnDuty } from '../duty';
 import { trafficContext } from '../traffic';
 import { arriveAtTramPlatformIfClose, cancelTramTrip } from '../tramCommute';
 import {
@@ -82,6 +84,7 @@ import {
 import type { Building, Gang, ID, Order, OrderType, Person, Skills, Team, Vec2, WorldState } from '../types';
 import { isCoastClearForHit, isFortifiedLawBuilding, policeWithin, resolveHitApproach, tailPoint, vantagePoint } from '../hitTactics';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
+import { onGangPayroll } from '../payrollMark';
 import {
   allBuildings,
   buildingDoor,
@@ -155,6 +158,34 @@ function orderChance(actors: Person[], type: OrderType, loadout: Loadout, diffic
 
 function roll(rng: Rng, actors: Person[], skills: (keyof Skills)[], difficulty: number): boolean {
   return rng.chance(successChance(actors, skills, difficulty));
+}
+
+export function extortSuccessChance(
+  w: WorldState,
+  gangId: ID,
+  actors: Person[],
+  loadout: Loadout,
+  building: Building,
+  owner: Person | null,
+  here: Vec2,
+): number {
+  const proprietor = owner ?? (building.ownerPersonId == null ? null : w.people[building.ownerPersonId]) ?? null;
+  const bestIntimidation = actors.length ? Math.max(...actors.map(actor => actor.skills.intimidation)) : 0;
+  const extraManpower = Math.min(3, Math.max(0, actors.length - 1)) * 0.055;
+  const armed = actors.some(actor => loadout.has(actor.id));
+  const attitude = proprietor ? attitudeScore(w, proprietor, gangId) : 0;
+  const compliance = proprietor
+    ? Math.min(0.18, Math.max(0, attitude) / 260) -
+      Math.min(0.24, Math.max(0, -attitude) / 220) +
+      Math.min(0.18, Math.max(0, fearOf(proprietor, gangId) - 90) / 550)
+    : 0;
+  const distance = distanceToTerritory(w, gangId, here);
+  const distancePenalty = distance <= 60
+    ? Math.max(0, distance / 60) * 0.04
+    : 0.04 + Math.min(0.30, (distance - 60) / 1400);
+  return Math.max(0.08, Math.min(0.96,
+    0.40 + starFactor(bestIntimidation) * 0.45 + extraManpower + (armed ? 0.06 : 0) +
+    compliance - distancePenalty));
 }
 
 function spend(w: WorldState, gang: Gang, amount: number, treatment: 'operating' | 'capital' = 'operating'): boolean {
@@ -1373,67 +1404,86 @@ function resolveTarget(
         return;
       }
       const owner = building.ownerPersonId != null ? w.people[building.ownerPersonId] : null;
+      const success = rng.chance(extortSuccessChance(w, gang.id, actors, loadout, building, owner, here));
+      if (!success && owner && !w.cityLayout?.original) opinionShift(owner, gang.id, -18, { hostility: 0, fear: 0 });
+      const influenceBlock = w.blocks[building.blockId]?.layout?.mergedInto ?? building.blockId;
+      const influence = claimedTerritoryBlocks(w, gang.id).has(influenceBlock);
+      const squeal = owner ? ownerSquealLevel(owner, gang.id, influence) : 140;
       const distance = distanceToTerritory(w, gang.id, here);
-      const difficulty =
-        0.12 + Math.min(0.5, distance / 900) + Math.max(0, -(owner?.opinion[gang.id] ?? 0)) / 240;
-      const success = roll(rng, actors, ['intimidation'], difficulty);
-      const extortCrime = recordCrime(w, rng, {
+      const door = buildingDoor(w, building);
+      const officerAtDoor = !success ? peopleList(w).find(p => {
+        if (p.status !== 'active' || (p.role !== 'police' && p.role !== 'fbi') ||
+            p.bribedBy != null || onGangPayroll(p, gang.id)) return false;
+        if (p.role === 'police' ? !policeOnDuty(w, p) : isWeekend(w)) return false;
+        return p.buildingId === building.id || p.buildingId == null && dist(p.pos, door) <= 7;
+      }) : undefined;
+      const baseSquealChance = squeal > 200 ? 0.42
+        : influence || distance <= 90 ? 0.08
+          : Math.max(0.08, Math.min(0.28, (squeal - 80) / 500));
+      const crewDeterrent = squeal > 200 || influence || distance <= 90 ? 0
+        : actors.length >= 2 || actors.some(actor => loadout.has(actor.id)) ? 0.05 : 0;
+      const ownerSquealed = !success && owner?.status === 'active' &&
+        rng.chance(Math.max(0.03, baseSquealChance - crewDeterrent));
+      const extortCrime = !success && (ownerSquealed || officerAtDoor) ? recordCrime(w, rng, {
         gangId: gang.id,
         perpetratorId: lead.id,
         type: 'extort',
         pos: here,
         buildingId: building.id,
         victimId: owner?.id ?? null,
-      });
+      }) : null;
       if (success) {
         if (owner) opinionShift(owner, gang.id, -8, { hostility: -16, fear: 16 });
         signUp(building);
       } else {
-        if (owner) {
-          if (w.cityLayout?.original) squealIfAbove200(w, gang, owner, building, here);
-          else {
-            opinionShift(owner, gang.id, -18, { hostility: 0, fear: 0 });
-            if (rng.chance(0.32)) {
-              recordSqueal(w, gang.id, owner);
-              reportToGang(w, gang.id, 'police', `${owner.name} squealed to the police about your hoods.`, here, owner.id);
-              gang.evidence = Math.min(100, gang.evidence + 3);
-              if (owner.status === 'active') {
-                const nowMin = campaignMinute(w);
-                extortCrime.reported = true;
-                extortCrime.reportedAt ??= nowMin;
-                if (!extortCrime.witnesses.includes(owner.id)) extortCrime.witnesses.push(owner.id);
-                const file = ensurePoliceFile(w, extortCrime, here);
-                const existing = file.statements.find((s) => s.witnessId === owner.id);
-                if (existing) {
-                  existing.observation = 'face';
-                  existing.suspectId = lead.id;
-                  existing.confidence = Math.max(existing.confidence, 82);
-                  existing.reliability = Math.max(existing.reliability, 78);
-                  existing.reportedAt ??= nowMin;
-                } else {
-                  file.statements.push({
-                    witnessId: owner.id,
-                    observation: 'face',
-                    suspectId: lead.id,
-                    confidence: 82,
-                    reliability: 78,
-                    observedAt: nowMin,
-                    reportedAt: nowMin,
-                    description: 'Premises owner identified the extortionist who demanded protection money.',
-                  });
-                }
-                addCaseEvidence(w, extortCrime, {
-                  kind: 'informant',
-                  strength: 18,
-                  personId: lead.id,
-                  witnessId: owner.id,
-                  buildingId: building.id,
-                  collectedAt: nowMin,
-                  note: `Sworn extortion complaint by owner ${owner.id} at ${building.id}`,
-                });
-              }
-            }
+        if (ownerSquealed && owner && extortCrime) {
+          recordSqueal(w, gang.id, owner);
+          gang.evidence = Math.min(100, gang.evidence + 3);
+          reportToGang(w, gang.id, 'police', `${owner.name} squealed to the police about your hoods.`, here, owner.id, undefined, building.id);
+          const nowMin = campaignMinute(w);
+          extortCrime.reported = true;
+          extortCrime.reportedAt ??= nowMin;
+          if (!extortCrime.witnesses.includes(owner.id)) extortCrime.witnesses.push(owner.id);
+          const file = ensurePoliceFile(w, extortCrime, here);
+          const existing = file.statements.find(s => s.witnessId === owner.id);
+          if (existing) {
+            existing.observation = 'face';
+            existing.suspectId = lead.id;
+            existing.confidence = Math.max(existing.confidence, 82);
+            existing.reliability = Math.max(existing.reliability, 78);
+            existing.reportedAt ??= nowMin;
+          } else {
+            file.statements.push({
+              witnessId: owner.id,
+              observation: 'face',
+              suspectId: lead.id,
+              confidence: 82,
+              reliability: 78,
+              observedAt: nowMin,
+              reportedAt: nowMin,
+              description: 'Premises owner identified the extortionist who demanded protection money.',
+            });
           }
+          addCaseEvidence(w, extortCrime, {
+            kind: 'informant',
+            strength: 18,
+            personId: lead.id,
+            witnessId: owner.id,
+            buildingId: building.id,
+            collectedAt: nowMin,
+            note: `Sworn extortion complaint by owner ${owner.id} at ${building.id}`,
+          });
+        } else if (officerAtDoor && extortCrime) {
+          reportToGang(
+            w,
+            gang.id,
+            'police',
+            `An officer witnessed the refused extortion at ${placeName(w, building)}.`,
+            here,
+            officerAtDoor.id,
+            undefined,
+            building.id,
+          );
         }
         if (!building.extortRefusedBy?.includes(gang.id)) (building.extortRefusedBy ??= []).push(gang.id);
         if (owner) ensureOwnerRelative(w, rng, owner);

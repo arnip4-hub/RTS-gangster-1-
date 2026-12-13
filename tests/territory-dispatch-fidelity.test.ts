@@ -113,7 +113,7 @@ describe('Extort resistance follows current territory (manual p.13)', () => {
         // A refusal is a failed attempt.
         expect(w.orders[order.id].state).toBe(paid ? 'done' : 'failed');
         rates[mode]+=Number(paid); outcomes.push(paid);
-        expect(w.crimes.some(c=>c.kind==='extort'&&c.buildingId===s.site.id)).toBe(true);
+        if (paid) expect(w.crimes.some(c=>c.kind==='extort'&&c.buildingId===s.site.id)).toBe(false);
       }
       expect(Number(outcomes[1])).toBeGreaterThanOrEqual(Number(outcomes[0]));
       expect(outcomes[2]).toBe(outcomes[0]); expect(outcomes[3]).toBe(outcomes[0]);

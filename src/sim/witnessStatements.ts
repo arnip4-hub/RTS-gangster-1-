@@ -3,12 +3,13 @@ import { memoryWitnessBonus } from './personalHistory';
 import { campaignMinute, hourOfDay } from './calendar';
 import { cityBlockAt, lotRect } from './cityLayout';
 import { CELL } from './constants';
+import { isWeekend, policeOnDuty } from './duty';
 import type { CrimeParams } from './events';
 import { onGangPayroll } from './payrollMark';
 import { plateForVehicleKey } from './licensePlates';
 import type { Rng } from './rng';
 import type { Person, Vec2, WitnessStatement, WorldState } from './types';
-import { dist } from './world';
+import { buildingDoor, dist } from './world';
 import { peopleList } from './entityLists';
 
 const OBSERVER_ROLES = new Set<Person['role']>([
@@ -16,6 +17,7 @@ const OBSERVER_ROLES = new Set<Person['role']>([
   'mayor', 'policeChief', 'judge', 'da', 'fbiHead', 'snitch',
   'hood', 'lieutenant', 'boss', 'lawyer', 'accountant',
 ]);
+const DISCRETE_COUNTER_CRIMES = new Set(['extort', 'bribe']);
 
 /** A broad-phase block lookup keeps the sight test local even in a large city.
  * The segment is blocked by occupied building footprints, rather than letting
@@ -94,33 +96,50 @@ export function rtsWitnessStatements(w: WorldState, rng: Rng, params: CrimeParam
     : victim?.buildingId != null && (dist(victim.pos, params.pos) <= 4 || (victimLotCenter != null && dist(victim.pos, victimLotCenter) <= 4))
       ? victim.buildingId
       : null;
+  const discreteCounterCrime = DISCRETE_COUNTER_CRIMES.has(params.type);
+  const counterDoor = params.buildingId == null || !w.buildings[params.buildingId]
+    ? undefined
+    : buildingDoor(w, w.buildings[params.buildingId]);
+  const counterOfficial = (p: Person): boolean => {
+    if (!discreteCounterCrime || (p.role !== 'police' && p.role !== 'fbi') ||
+        p.status !== 'active' || p.bribedBy != null || onGangPayroll(p, params.gangId)) return false;
+    if (p.role === 'police' ? !policeOnDuty(w, p) : isWeekend(w)) return false;
+    return p.buildingId === params.buildingId ||
+      p.buildingId == null && counterDoor != null && dist(p.pos, counterDoor) <= 7;
+  };
   const loud = params.type === 'shootout' || params.type === 'bomb' || params.type === 'torch';
   const soundRange = loud ? 70 : severity >= 5 ? 26 : 12;
   const visionRange = witnessNight(w) ? 22 : 38;
   const out: WitnessStatement[] = [];
-  const possible = peopleList(w).filter(p => p.id !== params.perpetratorId && p.gangId !== params.gangId &&
-    OBSERVER_ROLES.has(p.role) && (availableObserver(p) || directVictim(p)) &&
-    // A person at home does not see an unrelated street scene through walls.
-    (p.buildingId == null || p.buildingId === interior || directVictim(p)) && dist(p.pos, params.pos) <= Math.max(visionRange, soundRange))
+  const possible = peopleList(w).filter(p => {
+    if (p.id === params.perpetratorId || !OBSERVER_ROLES.has(p.role) ||
+        !(availableObserver(p) || directVictim(p))) return false;
+    if (discreteCounterCrime) return directVictim(p) || p.gangId !== params.gangId && counterOfficial(p);
+    return p.gangId !== params.gangId &&
+      // A person at home does not see an unrelated street scene through walls.
+      (p.buildingId == null || p.buildingId === interior || directVictim(p)) &&
+      dist(p.pos, params.pos) <= Math.max(visionRange, soundRange);
+  })
     .sort((a, b) => dist(a.pos, params.pos) - dist(b.pos, params.pos) || a.id - b.id).slice(0, 16);
   for (const p of possible) {
     const rawDist = dist(p.pos, params.pos), isDirectVictim = directVictim(p);
     const distance = isDirectVictim ? Math.min(rawDist, 2.5) : rawDist;
     const official = p.role === 'police' || p.role === 'fbi';
+    const counterOfficer = counterOfficial(p);
     if (official && severity < 9 && (onGangPayroll(p, params.gangId) || p.bribedBy === params.gangId)) continue;
-    const visual = isDirectVictim || distance <= visionRange && (interior != null && p.buildingId === interior ||
+    const visual = isDirectVictim || counterOfficer || distance <= visionRange && (interior != null && p.buildingId === interior ||
       interior == null && p.buildingId == null && hasWitnessLineOfSight(w, p.pos, params.pos));
     if (!visual && distance > soundRange) continue;
     const stealth = perp?.skills.stealth ?? 2.5;
-    const noticed = official && visual && distance <= 10 || rng.chance(visual
+    const noticed = counterOfficer || official && visual && distance <= 10 || rng.chance(visual
       ? Math.max(.15, .78 + severity * .012 - stealth * .07 - distance / 150)
       : loud ? .8 : .3);
     if (!noticed) continue;
     const faceRange = witnessNight(w) && interior == null ? 9 : 18;
     const rawConfidence = Math.round(Math.max(15, Math.min(98,
       (visual ? 90 - distance * 1.5 - stealth * 3 + p.skills.intelligence * 2 - (witnessNight(w) && interior == null ? 18 : 0) : 25))));
-    const confidence = official && visual && distance <= 10 ? Math.max(90, rawConfidence) : rawConfidence;
-    const recognizes = visual && distance <= faceRange && (official || rng.chance(confidence / 100));
+    const confidence = counterOfficer || official && visual && distance <= 10 ? Math.max(90, rawConfidence) : rawConfidence;
+    const recognizes = counterOfficer || visual && distance <= faceRange && (official || rng.chance(confidence / 100));
     const observation: WitnessStatement['observation'] = recognizes && official ? 'direct' : recognizes ? 'face'
       : visual && perp?.inVehicle && perp.vehicleKey ? 'vehicle' : visual ? 'description' : 'sound';
     // Fear affects willingness to report, not what the witness saw. Recent,
