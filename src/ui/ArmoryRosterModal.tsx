@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useState } from 'react';
 import { act, useGame, type ArmoryRosterTab } from '../app/store';
 import {
   assignedGuardsOfBuilding,
@@ -21,7 +21,8 @@ import type { Building, ID, Person, VehicleId, WeaponId, WorldState } from '../s
 import { allocateGangWeapons, type Firearm, type Loadout } from '../sim/weapons';
 import { buildingDoor, buildingName, money, ownedBuildings, skillAvg, teamsOf } from '../sim/world';
 import { Empty, Hint, Icon, Kicker, Modal, Pill, SkillList, Stars } from './common';
-import { isStaffRole, recruitVenueLabel, STAFF_SKILLS } from './organizer/recruitTabs';
+import { WeekClock, weekTime24 } from './WeekClock';
+import { filterRecruits, isStaffRole, recruitVenueLabel, STAFF_SKILLS } from './organizer/recruitTabs';
 import { Portrait } from './Portrait';
 
 export const PERSONAL_FIREARMS: readonly Firearm[] = ['pistol', 'shotgun', 'rifle', 'tommy', 'twinPistols'];
@@ -102,7 +103,7 @@ export function HoodWeaponSelector({
   );
 }
 
-type RecruitSortMode = 'found' | 'combatDesc' | 'overallAsc' | 'businessDesc';
+type RecruitSortMode = 'found' | 'combatDesc' | 'overallAsc' | 'businessDesc' | 'wage';
 type RecruitFilterRole = 'all' | 'hood' | 'staff';
 
 export function ArmoryRosterModal() {
@@ -115,6 +116,12 @@ export function ArmoryRosterModal() {
   const notify = useGame((s) => s.notify);
   useGame((s) => s.version);
 
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<ID | null>(null);
+  const paused = useGame(s => s.paused);
+  const toast = useGame(s => s.toast);
+  const [priorNotice] = useState(toast);
+  const clearToast = useGame(s => s.clearToast);
   const [sortMode, setSortMode] = useState<RecruitSortMode>('combatDesc');
   const [roleFilter, setRoleFilter] = useState<RecruitFilterRole>('all');
   const [hireTargetTeam, setHireTargetTeam] = useState<string>('pool');
@@ -124,17 +131,20 @@ export function ArmoryRosterModal() {
   const w = sim.world;
   const gang = sim.playerGang;
   const teams = teamsOf(w, gang);
-  const loadout = useMemo(() => allocateGangWeapons(w, gang.id), [w, gang.id, w.week, w.minute, sim]);
+  const loadout = allocateGangWeapons(w, gang.id);
 
   const recruits = gang.recruitIds
     .map((id) => w.people[id])
     .filter((p): p is Person => !!p && p.status === 'active' && p.gangId == null);
 
-  const sortedRecruits = [...recruits]
+  const wage = (p: Person) => isStaffRole(p.role) ? specialistAskingWage(w, p, gang.id) : p.payDemand;
+  const target = teams.find(t => String(t.id) === hireTargetTeam);
+  const sortedRecruits = filterRecruits(w, recruits, query)
     .filter((p) =>
-      roleFilter === 'all' ? true : roleFilter === 'hood' ? p.role === 'hood' : isStaffRole(p.role),
+      roleFilter === 'all' ? true : roleFilter === 'hood' ? !isStaffRole(p.role) : isStaffRole(p.role),
     )
     .sort((a, b) => {
+      if (sortMode === 'wage') return wage(a) - wage(b);
       if (sortMode === 'combatDesc') {
         return (
           b.skills.firearms + b.skills.fists + b.skills.intimidation * 0.5 -
@@ -202,11 +212,17 @@ export function ArmoryRosterModal() {
       title="HQ Armory, Garage & Roster"
       kicker={`${gang.name} · Safe ${money(gang.cash)}`}
       onClose={closeArmoryRoster}
-      width={780}
+      width={990}
       footer={
-        <button type="button" className="btn lg" onClick={closeArmoryRoster}>
-          Close [Esc]
-        </button>
+        <div className="hq-controls">
+          {toast && toast !== priorNotice && <div className="hq-notice" role={toast.bad ? 'alert' : 'status'}>
+            {toast.text}
+            <button type="button" aria-label="Dismiss message" onClick={clearToast}>×</button>
+          </div>}
+          <b>{weekTime24(w.minute, true)} · {paused ? 'Paused' : 'Live'}</b>
+          <WeekClock/>
+          <button type="button" className="btn" onClick={closeArmoryRoster}>Close [Esc]</button>
+        </div>
       }
     >
       <div className="sub-tabs" role="tablist" aria-label="Armory and Roster sections" style={{ marginBottom: 10 }}>
@@ -230,167 +246,71 @@ export function ArmoryRosterModal() {
       </div>
 
       {tab === 'recruits' && (
-        <div aria-label="Recruit Triage">
-          <Hint>
-            Send crews on <b>Recruit</b> orders at gyms, pool halls, docks, the labour exchange, or trade unions to
-            discover candidates. Triage elite talent into your street crews and sort lower-star bruisers into your{' '}
-            <b>Building Guard Roster</b> for dedicated premise defense.
-          </Hint>
-          <div className="row between wrap" style={{ gap: 8, margin: '8px 0 10px' }}>
-            <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
-              <span className="tiny muted">Sort:</span>
-              <button
-                type="button"
-                className={`btn sm${sortMode === 'combatDesc' ? ' brass' : ''}`}
-                onClick={() => setSortMode('combatDesc')}
-              >
-                Best Combat
-              </button>
-              <button
-                type="button"
-                className={`btn sm${sortMode === 'overallAsc' ? ' brass' : ''}`}
-                onClick={() => setSortMode('overallAsc')}
-                title="Surface cheaper 1–2 star bruisers first to hire as Building Guards"
-              >
-                Lowest Overall (Guard Triage)
-              </button>
-              <button
-                type="button"
-                className={`btn sm${sortMode === 'businessDesc' ? ' brass' : ''}`}
-                onClick={() => setSortMode('businessDesc')}
-              >
-                Best Business / Org
-              </button>
-              <button
-                type="button"
-                className={`btn sm${sortMode === 'found' ? ' brass' : ''}`}
-                onClick={() => setSortMode('found')}
-              >
-                As Found
-              </button>
-            </div>
-            <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
-              <span className="tiny muted">Filter:</span>
-              {(['all', 'hood', 'staff'] as const).map((rf) => (
-                <button
-                  key={rf}
-                  type="button"
-                  className={`btn sm${roleFilter === rf ? ' on' : ''}`}
-                  onClick={() => setRoleFilter(rf)}
-                >
-                  {rf === 'all' ? 'All' : rf === 'hood' ? 'Hoods' : 'Specialists'}
-                </button>
-              ))}
-              <span className="tiny muted" style={{ marginLeft: 4 }}>Crew target:</span>
-              <select
-                aria-label="Crew hire destination"
-                className="text-input"
-                style={{ padding: '2px 6px', height: 25, fontSize: 12 }}
-                value={hireTargetTeam}
-                onChange={(e) => setHireTargetTeam(e.target.value)}
-              >
-                <option value="pool">HQ Reserve Pool</option>
-                {teams.map((tm) => (
-                  <option key={tm.id} value={String(tm.id)}>
-                    {tm.name} ({tm.memberIds.length + 1}/9)
-                  </option>
-                ))}
+        <div className="hire-desk" aria-label="Recruit Triage">
+          <div className="hire-filters">
+            <input type="search" aria-label="Search recruits" placeholder="Name, skill or venue" value={query} onChange={e=>setQuery(e.target.value)}/>
+            <select aria-label="Recruit role" value={roleFilter} onChange={e=>setRoleFilter(e.target.value as RecruitFilterRole)}>
+              <option value="all">All roles</option>
+              <option value="hood">Hoods</option>
+              <option value="staff">Specialists</option>
+            </select>
+            <select aria-label="Sort recruits" value={sortMode} onChange={e=>setSortMode(e.target.value as RecruitSortMode)}>
+              <option value="combatDesc">Best combat</option>
+              <option value="overallAsc">Lowest overall</option>
+              <option value="businessDesc">Best business / org.</option>
+              <option value="wage">Lowest wage</option>
+              <option value="found">As found</option>
+            </select>
+            <label>Hire to
+              <select aria-label="Crew hire destination" value={target?.id ?? 'pool'} onChange={e=>setHireTargetTeam(e.target.value)}>
+                <option value="pool">HQ pool</option>
+                {teams.map(t=><option key={t.id} value={t.id}>{t.name} ({t.memberIds.length+1}/9)</option>)}
               </select>
-            </div>
+            </label>
           </div>
-
-          <div style={{ maxHeight: 410, overflowY: 'auto', paddingRight: 4 }}>
-            {sortedRecruits.length === 0 ? (
-              <Empty>
-                No discovered recruits waiting. Dispatch a crew on a <b>Recruit</b> order at a gymnasium, pool hall,
-                docks, labour exchange, or trade union to scout new muscle.
-              </Empty>
-            ) : (
-              sortedRecruits.map((p) => {
-                const staff = isStaffRole(p.role);
-                const wage = staff ? specialistAskingWage(w, p, gang.id) : p.payDemand;
-                const venue = recruitVenueLabel(w, p);
-                return (
-                  <div
-                    key={p.id}
-                    style={{
-                      padding: '8px 6px',
-                      borderBottom: '1px dotted var(--dots)',
-                    }}
-                  >
-                    <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
-                      <Portrait person={p} size={52} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="row between wrap">
-                          <b>{p.name}</b>
-                          <span className="tiny mono">
-                            {p.role} · <b>{money(wage)}/wk</b>
-                            {venue ? ` · at ${venue}` : ''}
-                          </span>
-                        </div>
-                        <div style={{ margin: '5px 0' }}>
-                          <SkillList skills={p.skills} columns={3} only={staff ? STAFF_SKILLS : undefined} />
-                        </div>
-                        <div className="row wrap" style={{ gap: 6 }}>
-                          {staff ? (
-                            <button
-                              type="button"
-                              className="btn sm brass"
-                              onClick={() => notify(act((s) => hireRecruit(s.world, gang.id, p.id, 'pool'))!)}
-                            >
-                              Hire as {p.role}
+          {!recruits.length ? <Empty>Send a crew on a <b>Recruit</b> order at a gym, pool hall, docks, labour exchange or trade union to find candidates.</Empty>
+            : !sortedRecruits.length ? <Empty>No matches. <button className="btn sm" onClick={()=>{setQuery('');setRoleFilter('all');}}>Clear filters</button></Empty>
+            : <div className="hire-scroll">
+              <table aria-label="Available recruits">
+                <thead><tr><th>Candidate</th><th>Guns</th><th>Fists</th><th>Drive</th><th>Stealth</th><th>Org.</th><th>Wage/wk</th><th>Assignment</th></tr></thead>
+                <tbody>{sortedRecruits.map(p=>{
+                  const staff = isStaffRole(p.role);
+                  const open = expanded === p.id;
+                  const venue = recruitVenueLabel(w,p);
+                  return <Fragment key={p.id}>
+                    <tr>
+                      <th scope="row">
+                        <button className="hire-profile" aria-expanded={open} onClick={()=>setExpanded(open?null:p.id)}>
+                          <Portrait person={p} size={40}/>
+                          <span>{p.name}<small>{open?'Close file':'View full file'} ›</small></span>
+                        </button>
+                      </th>
+                      {staff ? <td colSpan={5}>{p.role} · Intelligence <Stars value={p.skills.intelligence}/></td>
+                        : (['firearms','fists','driving','stealth','organization'] as const).map(skill=>
+                          <td key={skill} title={skill+' '+p.skills[skill]} aria-label={skill+' '+p.skills[skill]+' of 5'}><Stars value={p.skills[skill]}/></td>)}
+                      <td><b>{money(wage(p))}</b></td>
+                      <td><div className="hire-actions">
+                        {staff ? <button onClick={()=>notify(act(s=>hireRecruit(s.world,gang.id,p.id,'pool'))!)}>Hire as {p.role}</button>
+                          : <>
+                            <button title={target?.name ?? 'HQ pool'} onClick={()=>notify(act(s=>hireRecruit(s.world,gang.id,p.id,target?'team':'pool',target?.id))!)}>
+                              {target?'Hire to crew':'Hire to HQ pool'}
                             </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="btn sm brass"
-                                onClick={() => {
-                                  const teamId = hireTargetTeam === 'pool' ? undefined : Number(hireTargetTeam);
-                                  notify(
-                                    act((s) =>
-                                      hireRecruit(
-                                        s.world,
-                                        gang.id,
-                                        p.id,
-                                        teamId != null ? 'team' : 'pool',
-                                        teamId,
-                                      ),
-                                    )!,
-                                  );
-                                }}
-                              >
-                                {hireTargetTeam === 'pool'
-                                  ? 'Hire to HQ Pool'
-                                  : `Hire to ${w.teams[Number(hireTargetTeam)]?.name ?? 'Crew'}`}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn sm"
-                                title="Hire directly into your dedicated Building Guard Roster without using a crew slot"
-                                onClick={() =>
-                                  notify(act((s) => hireRecruitToGuardRoster(s.world, gang.id, p.id))!)
-                                }
-                              >
-                                🛡 Hire to Building Guard Roster
-                              </button>
-                              <button
-                                type="button"
-                                className="btn sm quiet"
-                                onClick={() => notify(act((s) => hireRecruit(s.world, gang.id, p.id, 'lieutenant'))!)}
-                              >
-                                Hire as Lieutenant
-                              </button>
-                            </>
-                          )}
-                        </div>
+                            <button onClick={()=>notify(act(s=>hireRecruitToGuardRoster(s.world,gang.id,p.id))!)}>Hire as guard</button>
+                          </>}
+                      </div></td>
+                    </tr>
+                    {open && <tr className="hire-detail"><td colSpan={8}>
+                      <div className="row between wrap">
+                        <b>{p.role}{venue && ' · '+venue}</b>
+                        {!staff && <button className="btn sm" onClick={()=>notify(act(s=>hireRecruit(s.world,gang.id,p.id,'lieutenant'))!)}>Hire as Lieutenant</button>}
                       </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+                      <SkillList skills={p.skills} columns={3} only={staff ? STAFF_SKILLS : undefined}/>
+                    </td></tr>}
+                  </Fragment>;
+                })}</tbody>
+              </table>
+            </div>}
+          <p>Guards use no crew slots. Open a candidate’s file for full skills and lieutenant hiring.</p>
         </div>
       )}
 

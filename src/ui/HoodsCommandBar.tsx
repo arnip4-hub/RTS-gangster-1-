@@ -16,11 +16,12 @@ import {
 } from '../sim/api';
 import { crewCanDriveBy } from '../sim/orderStaffing';
 import type { Person } from '../sim/types';
-import { openLiveBook } from './weekQuickNavigation';
+import { HudMenu } from './HudMenu';
+import { openWeekSection, openLiveBook } from './weekQuickNavigation';
 import { VIEW_ZOOM } from '../render/viewModes';
 import { cameraApi } from './CityView';
 import { Portrait } from './Portrait';
-import { HOOD_SLOTS, hoodPage, updateHoodSelection } from './hoodSelection';
+import { hoodPage, updateHoodSelection } from './hoodSelection';
 
 const ORDER_NAMES = {
   goTo: 'Moving',
@@ -58,7 +59,7 @@ function isFighter(p: Person): boolean {
   return p.role !== 'accountant' && p.role !== 'lawyer';
 }
 
-/** Pinned Boss portrait card, eight persistent visible hood slots, crew/pool paging and direct live RTS commands. */
+/** Pinned Boss portrait card, eight people per page, crew/pool paging and direct live RTS commands. */
 export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }) {
   const sim = useGame(s => s.sim)!;
   const selectedTeamId = useGame(s => s.selectedTeamId);
@@ -236,8 +237,9 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     if (!ownSelected.length) return;
     game().selectPerson(ownSelected[0].id);
   };
+  const selectedCrew = single ? (single.teamId == null ? null : w.teams[single.teamId]) : team;
   const openCrew = () => {
-    if (team) game().selectTeam(team.id);
+    if (selectedCrew) game().selectTeam(selectedCrew.id);
     openLiveBook();
   };
 
@@ -350,157 +352,18 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     </div>
   );
 
-  const commandControls = <>
-    <div className="rts-selection-card">
-      {single ? <>
-        <div className="rts-selected-heading"><Portrait person={single} gang={gang} size={42}/><b>{single.role === 'boss' ? `♛ ${single.name}` : single.name}</b></div>
-        <label>Health <meter min={0} max={100} value={Math.max(0, Math.min(100, single.hp))}/></label>
-        <label>Loyalty <meter min={0} max={100} value={single.loyalty}/></label>
-        {(['firearms','fists','driving','stealth'] as const).map(skill => <div className="rts-skill" key={skill}><span>{skill}</span><span title={String(single.skills[skill])}>{'★'.repeat(Math.max(0,Math.min(5,Math.round(single.skills[skill]))))}{'☆'.repeat(5-Math.max(0,Math.min(5,Math.round(single.skills[skill]))))}</span></div>)}
-        <div className="rts-equipment"><span>{singleWeapon && <Icon name={`weapons/${singleWeapon}`} size={13}/>} {singleWeapon ? WEAPONS[singleWeapon].name : 'Unarmed'}</span><span><Icon name={`vehicles/${singleCar?.kind ?? 'coupe'}`} size={13}/> {singleCar ? VEHICLES[singleCar.kind].name : single.inVehicle ? 'In vehicle' : 'On foot'}</span></div>
-      </> : ownSelected.length ? <>
-        <b>{bossSelected ? `♛ Boss + ${ownSelected.length - 1}` : `${ownSelected.length} Selected`}</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
-        <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={() => game().selectPeople([p.id])}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
-      </> : <><b>Gang readiness</b><small>{allIds.filter(id => w.people[id]?.status === 'active').length} available</small><button disabled={!gang.teamIds.length} onClick={() => showGroup(String(gang.teamIds[0]))}>Select crew</button></>}
-    </div>
-    {bossQuickControls}
-        <div className="hood-bar-controls">
-          <div className="hood-bar-selection">
-            <b>{ownSelected.length} selected</b>
-            <button onClick={() => { game().selectPeople(people.map(p => p.id)); setAnchor(null); }}
-              disabled={!people.length}>All</button>
-            <button onClick={() => { game().selectPeople([]); setAnchor(null); }} disabled={!selectedIds.length}>None</button>
-          </div>
-          <div className="hood-bar-orders" role="group" aria-label="Live orders">
-            {ownSelected.length > 0 && (
-              <button
-                type="button"
-                className={`hood-action hood-action-stance${runningActive ? ' is-running' : ''}`}
-                disabled={!movable.length}
-                aria-pressed={runningActive}
-                onClick={() => game().toggleSelectedRunMode()}
-                title="Toggle Walk / Run stance on foot [R] · Shift+Right-Click or Double-Right-Click on the street to sprint"
-              >
-                {runningActive ? 'Run [R]' : 'Walk / Run [R]'}
-              </button>
-            )}
-            {([
-              ['kill','Attack'],['guard','Guard'],['patrol','Patrol'],['goTo','Go To'],['enterBuilding','Enter Building'],['hideOut','Hide Out'],['assault','Assault'],['tail','Tail'],
-            ] as [LiveCommand,string][]).map(([kind,label]) =>
-              <button key={kind} className="hood-action" disabled={kind === 'tail' || kind === 'kill' || kind === 'assault' ? !fighters.length : !movable.length}
-                aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === kind}
-                onClick={() => startCommand(kind)} onContextMenu={e => { e.preventDefault(); game().setPickMode(null); }} title={kind === 'guard' ? 'Hold the position selected on the map' :
-                  kind === 'patrol' ? 'Keep travelling between current and selected positions' :
-                  kind === 'tail' ? 'Follow a person selected on the street' :
-                  kind === 'hideOut' ? 'Slip inside an owned premise or back-room safehouse and lay low out of sight' :
-                  kind === 'enterBuilding' ? 'Enter a gang-owned building and stay until given another command' :
-                  kind === 'goTo' ? 'Move selected people to a location' : `${label} a selected target`}>{label}</button>)}
-            <button className="hood-action" disabled={!fighters.length}
-              aria-pressed={activePick?.kind === 'streetOrder' && activePick.hitApproach === 'stakeoutTail'}
-              onClick={startStakeoutTail} title="Wait across the street, shadow the target and strike only once clear of police">Stakeout &amp; Tail</button>
-            {driveByTeam && (
-              <button
-                type="button"
-                className="hood-action"
-                aria-pressed={activePick?.kind === 'driveBy'}
-                onClick={() => {
-                  if (activePick?.kind === 'driveBy') {
-                    game().setPickMode(null);
-                    return;
-                  }
-                  if (weekPlanOpen) {
-                    game().setWeekPlanOpen(false);
-                    cameraApi.ref?.setZoom(VIEW_ZOOM.roof);
-                  }
-                  game().setPickMode({ kind: 'driveBy', teamId: driveByTeam.id });
-                  game().notify(`Click a rival building or outdoor rival target for ${driveByTeam.name}'s Drive-By.`);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  game().setPickMode(null);
-                }}
-                title="Sweep past a rival storefront OR gun down an outdoor rival target from a car without stepping onto the sidewalk"
-              >
-                Drive-By
-              </button>
-            )}
-            {footFighters.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className="hood-action"
-                  disabled={!hasAvailableFleetCar}
-                  aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'boardVehicle'}
-                  onClick={() => startCommand('boardVehicle')}
-                  onContextMenu={(e) => { e.preventDefault(); game().setPickMode(null); }}
-                  title="Click one of your gang's cars on the street (or right-click it directly) to walk over and get in"
-                >
-                  Board Car
-                </button>
-                <button
-                  type="button"
-                  className="hood-action"
-                  disabled={!hasAvailableFleetCar}
-                  onClick={() => {
-                    const res = act((s) =>
-                      callNearestVehiclePickup(s.world, s.playerGang.id, footFighters.map((p) => p.id)),
-                    );
-                    if (res) game().notify(res);
-                  }}
-                  title="Summon the nearest occupied gang car with an open seat to drive over and pick them up"
-                >
-                  Call Pickup
-                </button>
-              </>
-            )}
-            {seatedRiders.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className="hood-action"
-                  aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'pickUp'}
-                  onClick={() => startCommand('pickUp')}
-                  onContextMenu={(e) => { e.preventDefault(); game().setPickMode(null); }}
-                  title="Click one of your gang members on foot (or right-click them directly) to drive over and pick them up"
-                >
-                  Pick Up
-                </button>
-                <button
-                  type="button"
-                  className="hood-action"
-                  onClick={() => {
-                    const results = act((s) =>
-                      seatedRiders.map((p) => leaveVehicle(s.world, s.playerGang.id, p.id)),
-                    );
-                    const last = results?.at(-1);
-                    if (last) game().notify(last);
-                  }}
-                  title="Step out of the vehicle onto the sidewalk"
-                >
-                  Get Out
-                </button>
-              </>
-            )}
-            <button className="hood-action" onClick={() => openPanel('vehicles')}>Vehicle</button>
-            <button className="hood-action hood-action-retreat" disabled={!movable.length} onClick={flee}
-              title="Break off assignments and retreat to the nearest gang office">Flee / HQ</button>
-            <button className="hood-action" disabled={!streetOrders.length && activePick?.kind !== 'streetOrder'} onClick={() => { if (activePick?.kind === 'streetOrder') game().setPickMode(null); else stop(); }}
-              title="Cancel selected live street orders; do not cancel planned weekly work">Override / Stop</button>
-          </div>
-        </div>
-        <div className="hood-bar-resources">
-          <span className="hood-bar-hint">Click: select · Right-click map: move · Shift/2×Right-click: sprint</span>
-          <button disabled={!ownSelected.length} onClick={openDetails}>Hood details</button>
-          <button disabled={!team} onClick={openCrew}>Crew details</button>
-          <button onClick={() => openPanel('hoods')}>Hood pool</button>
-          <button onClick={() => openPanel('recruits')}>Recruit</button>
-          <button onClick={() => openPanel('weapons')}>Weapons</button>
-          <button onClick={() => openPanel('vehicles')}>Cars</button>
-        </div>
-
-  </>;
-  return <>
-    <section className="hood-command-bar" aria-label="Hoods command bar">
+  const orderButton = (kind: LiveCommand, label: string) =>
+    <button key={kind} className="hood-action" disabled={kind === 'tail' || kind === 'kill' || kind === 'assault' ? !fighters.length : !movable.length}
+      aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === kind}
+      onClick={() => startCommand(kind)} onContextMenu={e => { e.preventDefault(); game().setPickMode(null); }} title={kind === 'guard' ? 'Hold the position selected on the map' :
+        kind === 'patrol' ? 'Keep travelling between current and selected positions' :
+        kind === 'tail' ? 'Follow a person selected on the street' :
+        kind === 'hideOut' ? 'Slip inside an owned premise or back-room safehouse and lay low out of sight' :
+        kind === 'enterBuilding' ? 'Enter a gang-owned building and stay until given another command' :
+        kind === 'goTo' ? 'Move selected people to a location' : `${label} a selected target`}>{label}</button>;
+  const roster = <>
+    <div className="rts-sidebar-scroll">
+      <div className="desk-label">Roster</div>
       {boss && (
         <button
           type="button"
@@ -511,14 +374,13 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
           onClick={selectBossCard}
           onDoubleClick={focusBossCamera}
         >
-          <span className="hood-boss-crown">♛ BOSS</span>
-          <Portrait person={boss} gang={gang} size={30} />
+          <Portrait person={boss} gang={gang} size={36} />
           <span className="rts-slot-badges">
             {loadout.has(boss.id) && <Icon name={`weapons/${loadout.get(boss.id)}`} size={12} />}
             {boss.inVehicle && <Icon name="vehicles/coupe" size={12} />}
             {bossInfo.escortIds.length > 0 && <span className="boss-escort-count" title={`${bossInfo.escortIds.length} bodyguards`}>+{bossInfo.escortIds.length}</span>}
           </span>
-          <span className="hood-boss-status">{bossInfo.statusLabel}</span>
+          <span><b>The Boss</b><small>{bossInfo.statusLabel}</small></span>
         </button>
       )}
       <div className="hood-bar-header">
@@ -528,26 +390,202 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
           {gang.teamIds.map(id => w.teams[id] && <option key={id} value={String(id)}>{w.teams[id].name}</option>)}
           <option value="pool">Pool ({gang.poolIds.length})</option>
         </select>
-        <div className="hood-bar-pages" aria-label="Hood pages">
+        {pageCount > 1 && <div className="hood-bar-pages" aria-label="Hood pages">
           <button disabled={activePage === 0} onClick={() => setPage(Math.max(0, activePage - 1))} aria-label="Previous eight hoods">‹</button>
           <span>{activePage + 1} / {pageCount}</span>
           <button disabled={activePage >= pageCount - 1} onClick={() => setPage(activePage + 1)} aria-label="Next eight hoods">›</button>
-        </div>
+        </div>}
       </div>
-      <div className="hood-bar-roster" role="group" aria-label="Eight Hoods slots">
+      <div className="hood-bar-roster" role="group" aria-label="Crew members">
         {slots.map((p, index) => p ? <button key={p.id} className="hood-bar-slot" aria-pressed={selectedIds.includes(p.id)}
           aria-label={`Slot ${index + 1}: ${p.name}, ${personDuty(p)}`} title={`${p.name} · ${personDuty(p)} · Ctrl-click to multi-select; Shift-click for a range`}
           onClick={e => choose(p, e)} onDoubleClick={() => game().centreOnPerson(p.id)}>
-          <span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span>
-          <Portrait person={p} gang={gang} size={30}/>
+          <Portrait person={p} gang={gang} size={36}/>
           <span className="rts-slot-badges">{loadout.has(p.id) && <Icon name={`weapons/${loadout.get(p.id)}`} size={12}/>}
           {p.inVehicle && <Icon name="vehicles/coupe" size={12}/>}
           <i className="rts-activity-dot" title={personDuty(p)} data-duty={p.wanted > 0 ? 'police' : p.layingLow ? 'hideOut' : p.streetOrder?.type ?? (p.dest ? 'goTo' : p.buildingId != null ? 'inside' : 'idle')}/></span>
-          <span className="hood-slot-text"><b>{p.name}</b></span>
-        </button> : <div className="hood-bar-empty" key={`empty-${index}`} aria-label={`Empty slot ${index + 1}`}><span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span></div>)}
+          <span className="hood-slot-text"><b>{p.name}</b><small>{personDuty(p)}</small></span>
+        </button> : null)}
       </div>
-    </section>
-    {!organizerOpen && (weekPlanOpen ? <details className="rts-map-orders"><summary>Hood orders &amp; details</summary><div>{commandControls}{sidebarFooter}</div></details> :
-      <aside className="rts-left-sidebar" aria-label="Live hood orders"><div className="rts-sidebar-scroll">{commandControls}</div>{sidebarFooter}</aside>)}
+
+      <div className="hood-bar-selection">
+        <b>{ownSelected.length} selected</b>
+        <button onClick={() => { game().selectPeople(people.map(p => p.id)); setAnchor(null); }}
+          disabled={!people.length}>All</button>
+        <button onClick={() => { game().selectPeople([]); setAnchor(null); }} disabled={!selectedIds.length}>None</button>
+      </div>
+
+      <div className="desk-label">Office</div>
+      <div className="desk-office">
+        <button onClick={() => openPanel('hoods')}><Icon name="groups/personnel" size={17}/>HQ pool <b>{gang.poolIds.length}</b></button>
+        <button onClick={() => game().openArmoryRoster('recruits')}><Icon name="orders/recruit" size={17}/>Recruits <b>{gang.recruitIds.length}</b></button>
+        <button onClick={() => game().openArmoryRoster('guards')}><Icon name="orders/guardBusiness" size={17}/>Guards <b>{gang.guardPoolIds?.length ?? 0}</b></button>
+        <button onClick={() => openWeekSection('accountant')}><Icon name="tabs/accountant" size={17}/>Accountant</button>
+        <button onClick={() => openWeekSection('lawyer')}><Icon name="tabs/lawyer" size={17}/>Lawyer</button>
+      </div>
+    </div>
+    {sidebarFooter}
+  </>;
+
+  if (organizerOpen) return null;
+  return <>
+    {weekPlanOpen
+      ? <details className="rts-map-orders"><summary>Roster &amp; crews</summary>{roster}</details>
+      : <aside className="rts-left-sidebar" aria-label="Hoods command bar">{roster}</aside>}
+    {ownSelected.length > 0 && <section className="command-dock" aria-label="Live hood orders">
+      <div className="rts-selection-card">
+        {single ? <>
+          <div className="rts-selected-heading"><Portrait person={single} gang={gang} size={52}/><div><small>{single.role} · {personDuty(single)}</small><b>{single.role === 'boss' ? `♛ ${single.name}` : single.name}</b></div></div>
+          <label>Health <meter min={0} max={100} value={Math.max(0, Math.min(100, single.hp))}/></label>
+          <label>Loyalty <meter min={0} max={100} value={single.loyalty}/></label>
+          <HudMenu label="Skills">
+            {(['firearms','fists','driving','stealth'] as const).map(skill => {
+              const rating = Math.max(0, Math.min(5, Math.round(single.skills[skill])));
+              return <div className="rts-skill" key={skill}>
+                <span>{skill}</span>
+                <span title={String(single.skills[skill])}>{'★'.repeat(rating)}{'☆'.repeat(5 - rating)}</span>
+              </div>;
+            })}
+          </HudMenu>
+          <div className="rts-equipment"><span>{singleWeapon && <Icon name={`weapons/${singleWeapon}`} size={13}/>} {singleWeapon ? WEAPONS[singleWeapon].name : 'Unarmed'}</span><span><Icon name={`vehicles/${singleCar?.kind ?? 'coupe'}`} size={13}/> {singleCar ? VEHICLES[singleCar.kind].name : single.inVehicle ? 'In vehicle' : 'On foot'}</span></div>
+        </> : <>
+          <b>{bossSelected ? `♛ Boss + ${ownSelected.length - 1}` : `${ownSelected.length} Selected`}</b><small>{ownSelected.filter(p => loadout.has(p.id)).length} armed · {ownSelected.filter(p => p.inVehicle).length} in vehicles</small>
+          <div className="rts-squad">{ownSelected.map(p => <button key={p.id} title={p.name} onClick={() => game().selectPeople([p.id])}><Portrait person={p} gang={gang} size={25}/></button>)}</div>
+        </>}
+      </div>
+
+      <div className="dock-files">
+        <button onClick={openDetails}>Details ›</button>
+        <button disabled={!selectedCrew} onClick={openCrew}>Crew ›</button>
+        {bossQuickControls && <HudMenu label="Boss">{bossQuickControls}</HudMenu>}
+      </div>
+      <div className="dock-orders" role="group" aria-label="Live orders">
+        {orderButton('goTo','Move')}
+        {orderButton('guard','Guard')}
+        {orderButton('patrol','Patrol')}
+        {orderButton('tail','Tail')}
+        <button
+          type="button"
+          className={`hood-action hood-action-stance${runningActive ? ' is-running' : ''}`}
+          disabled={!movable.length}
+          aria-pressed={runningActive}
+          onClick={() => game().toggleSelectedRunMode()}
+          title="Toggle Walk / Run stance on foot [R] · Shift+Right-Click or Double-Right-Click on the street to sprint"
+        >
+          {runningActive ? 'Running [R]' : 'Walk [R]'}
+        </button>
+        <HudMenu label="Vehicle">
+          {footFighters.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="hood-action"
+                disabled={!hasAvailableFleetCar}
+                aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'boardVehicle'}
+                onClick={() => startCommand('boardVehicle')}
+                onContextMenu={(e) => { e.preventDefault(); game().setPickMode(null); }}
+                title="Click one of your gang's cars on the street (or right-click it directly) to walk over and get in"
+              >
+                Board Car
+              </button>
+              <button
+                type="button"
+                className="hood-action"
+                disabled={!hasAvailableFleetCar}
+                onClick={() => {
+                  const res = act((s) =>
+                    callNearestVehiclePickup(s.world, s.playerGang.id, footFighters.map((p) => p.id)),
+                  );
+                  if (res) game().notify(res);
+                }}
+                title="Summon the nearest occupied gang car with an open seat to drive over and pick them up"
+              >
+                Call Pickup
+              </button>
+            </>
+          )}
+          {seatedRiders.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="hood-action"
+                aria-pressed={activePick?.kind === 'streetOrder' && activePick.orderType === 'pickUp'}
+                onClick={() => startCommand('pickUp')}
+                onContextMenu={(e) => { e.preventDefault(); game().setPickMode(null); }}
+                title="Click one of your gang members on foot (or right-click them directly) to drive over and pick them up"
+              >
+                Pick Up
+              </button>
+              <button
+                type="button"
+                className="hood-action"
+                onClick={() => {
+                  const results = act((s) =>
+                    seatedRiders.map((p) => leaveVehicle(s.world, s.playerGang.id, p.id)),
+                  );
+                  const last = results?.at(-1);
+                  if (last) game().notify(last);
+                }}
+                title="Step out of the vehicle onto the sidewalk"
+              >
+                Get Out
+              </button>
+            </>
+          )}
+          <button className="hood-action" onClick={() => openPanel('vehicles')}>Fleet details</button>
+        </HudMenu>
+        <button className="hood-action" disabled={!streetOrders.length && activePick?.kind !== 'streetOrder'}
+          onClick={() => {
+            if (activePick?.kind !== 'streetOrder') return stop();
+            game().setPickMode(null);
+            game().clearToast();
+          }}
+          title={activePick?.kind === 'streetOrder' ? 'Cancel destination selection' : 'Stop active street orders'}>
+          Stop
+        </button>
+
+        <HudMenu label="More">
+          {orderButton('enterBuilding','Enter Building')}
+          {orderButton('hideOut','Hide Out')}
+          {orderButton('kill','Attack')}
+          {orderButton('assault','Assault')}
+          <button className="hood-action" disabled={!fighters.length}
+            aria-pressed={activePick?.kind === 'streetOrder' && activePick.hitApproach === 'stakeoutTail'}
+            onClick={startStakeoutTail} title="Wait across the street, shadow the target and strike only once clear of police">Stakeout &amp; Tail</button>
+          {driveByTeam && (
+            <button
+              type="button"
+              className="hood-action"
+              aria-pressed={activePick?.kind === 'driveBy'}
+              onClick={() => {
+                if (activePick?.kind === 'driveBy') {
+                  game().setPickMode(null);
+                  return;
+                }
+                if (weekPlanOpen) {
+                  game().setWeekPlanOpen(false);
+                  cameraApi.ref?.setZoom(VIEW_ZOOM.roof);
+                }
+                game().setPickMode({ kind: 'driveBy', teamId: driveByTeam.id });
+                game().notify(`Click a rival building or outdoor rival target for ${driveByTeam.name}'s Drive-By.`);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                game().setPickMode(null);
+              }}
+              title="Sweep past a rival storefront OR gun down an outdoor rival target from a car without stepping onto the sidewalk"
+            >
+              Drive-By
+            </button>
+          )}
+          <button className="hood-action hood-action-retreat" disabled={!movable.length} onClick={flee}
+            title="Break off assignments and retreat to the nearest gang office">Flee / HQ</button>
+
+          <button onClick={() => openPanel('weapons')}>Crew equipment</button>
+          <button onClick={() => openPanel('recruits')}>Recruit files</button>
+          <small>Right-click to move · Shift + right-click to sprint</small>
+        </HudMenu>
+      </div>
+    </section>}
   </>;
 }

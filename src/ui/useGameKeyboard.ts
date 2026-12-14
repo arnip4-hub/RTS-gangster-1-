@@ -38,7 +38,22 @@ export function useGameKeyboard() {
   const bump = useGame((s) => s.bump);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      if (e.defaultPrevented) return;
+      const modal = document.querySelector('[aria-modal="true"]:not([inert] *)');
+      if (modal) {
+        const key = e.key.toLowerCase();
+        if (!modal.querySelector('.hq-controls') || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey ||
+            (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]'))) return;
+        if (key === 'i' || key === 'p') {
+          e.preventDefault();
+          if (!e.repeat) {
+            const s = useGame.getState();
+            if (key === 'i') s.closeArmoryRoster();
+            else s.setPaused(!s.paused);
+          }
+        }
+        return;
+      }
       const target = e.target instanceof Element ? e.target : null;
       if (useGame.getState().businessOverviewOpen && e.key === 'Escape') { e.preventDefault(); closeLiveBook(); useGame.getState().setPlanningView('city'); return; }
       if (target?.closest('button, [role=tab]') && (e.key === ' ' || e.key === 'Enter')) return;
@@ -71,8 +86,7 @@ export function useGameKeyboard() {
       if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         if (!e.repeat) {
-          if (s.armoryRosterOpen) s.closeArmoryRoster();
-          else s.openArmoryRoster();
+          s.openArmoryRoster();
         }
         return;
       }
