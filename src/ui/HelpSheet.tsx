@@ -30,8 +30,7 @@ export function HelpSheet({ onClose, onStartLesson }: { onClose: () => void; onS
             orders on the street — kill, assault, tail or go to. Select a person to open a Tagged Window:
             it follows them while you explore elsewhere. Its Street/Rooftop toggle is independent of the main
             view; Center View brings the main camera back to them. Roofs open automatically in Street View.
-            Use Remove buildings (B) to expose all the pavements. The top icon bar opens Tagged Characters;
-            People and Orders switch the list, and Clear Tagged Windows closes the character view.
+            Use Remove buildings (Shift+B) to expose all the pavements. Press B to open Businesses, or I for HQ Armory &amp; Roster. The top bar selects crews (1–8), HQ Pool, or Guards (G); T pins or unpins a Tagged Watch Window.
             The clock and its speed controls are at the bottom right. Use &lt; and &gt; to change speed.
             P pauses time. W/A/S/D or the arrow keys pan the map. Message buttons (F5–F8) open reports;
             the separate filters inside the Message Box control which reports slow accelerated time.
@@ -69,13 +68,14 @@ export function HelpSheet({ onClose, onStartLesson }: { onClose: () => void; onS
       <div className="help-keys">
         <h4>Keys</h4>
         <p>
-          <b>Organizer:</b> F1–F8 sections · 1–8 lieutenants · C clipboard · H hoods · V vehicles · W weapons ·
+          <b>Organizer:</b> O open/close Book · F1–F8 sections · 1–8 lieutenants · C clipboard · H hoods · V vehicles · W weapons ·
           Enter confirms a job card · Esc cancels · Ctrl+S save · Ctrl+L load · Ctrl+Q quit · ? this sheet
         </p>
         <p>
-          <b>City:</b> P pause · W/A/S/D or arrows pan · Insert / Home / Page Up for City Plan, Rooftop, Street · Space toggles Street
-          and Rooftop · 1–8 cycle a crew's people · &lt; &gt; time · B hide/show buildings · F flip the view · F1–F4 street orders
-          (Kill, Assault, Tail, Go To) · F5–F8 message boxes · Esc cancel · Ctrl+Q quit
+          <b>City:</b> P pause · W/A/S/D or arrows pan (Shift faster) · M or Insert City Plan · Home Rooftop · Page Up Street · Tab toggles Street
+          and Rooftop · Space jumps/cycles live alerts · 1–8 select crews (double-tap centers) · G guards · T pin watch · R run mode · &lt; &gt; time ·
+          B Businesses · I HQ Armory &amp; Roster · Shift+B Hide / Remove buildings · F Find · Shift+F Flip / Reverse camera · F1–F4 street orders
+          (Kill, Assault, Tail, Go To) · F5–F8 message boxes (F5 Combat, F6 Police, F7 Failed, F8 Waiting) · Esc cancel · Ctrl+Q quit
         </p>
       </div>
     </Modal>

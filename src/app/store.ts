@@ -9,7 +9,7 @@ import { FLAT_OUT_BUDGET_MS, SPEED_STAGES, isFlatOut, nearestStage, stageIndex }
 import { VIEW_ZOOM, automaticRoofsPreference } from '../render/viewModes';
 import { bossInsideOffice } from '../render/characterPresentation';
 import { create } from 'zustand';
-import { fitAreaToWeek, setRunMode, siteAlreadyOrdered, type ApiResult } from '../sim/api';
+import { fitAreaToWeek, issueOrder, replaceOrder, setRunMode, siteAlreadyOrdered, type ApiResult } from '../sim/api';
 import { ORDERS } from '../sim/constants';
 import { isValidAreaTarget, weekCharge } from '../sim/execution';
 import { Sim } from '../sim/sim';
@@ -108,6 +108,11 @@ export type OrganizerTab =
   | 'maps'
   | 'options';
 
+/** Which Organizer tab owns a specialist draft card (`audit` -> Accountant, legal jobs -> Lawyer). */
+export function specialistOwnerTab(type: SpecialistJob['type']): OrganizerTab {
+  return type === 'audit' ? 'accountant' : 'lawyer';
+}
+
 export interface JobCard {
   /** The confirmed job remains intact until this replacement is accepted. */
   editingOrderId?: ID;
@@ -198,7 +203,9 @@ interface GameState {
   businessOverviewOpen: boolean;
   armoryRosterOpen: boolean;
   armoryRosterTab: ArmoryRosterTab;
+  hqModalTab: ArmoryRosterTab;
   armoryTargetBuildingId: ID | null;
+  guardContextBuildingId: ID | null;
   organizerCollapsed: boolean;
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
@@ -257,6 +264,10 @@ interface GameState {
   setTab: (t: OrganizerTab) => void;
   openArmoryRoster: (tab?: ArmoryRosterTab, targetBuildingId?: ID | null) => void;
   closeArmoryRoster: () => void;
+  openHqModal: (tab?: ArmoryRosterTab, targetBuildingId?: ID | null) => void;
+  closeHqModal: () => void;
+  setHqModalTab: (tab: ArmoryRosterTab) => void;
+  setGuardContextBuilding: (buildingId: ID | null) => void;
   recordTutorialVisit: (view: 'lieutenantsViewed' | 'reportsViewed') => void;
   selectTeam: (id: ID | null) => void;
   selectBuilding: (id: ID | null) => void;
@@ -301,7 +312,9 @@ interface GameState {
   cancelSpecialistCard: () => void;
   updateJobCard: (patch: Partial<JobCard>) => void;
   updateJobOpts: (patch: Partial<OrderOptions>) => void;
+  commitJobCard: () => ApiResult | undefined;
   cancelJobCard: () => void;
+  resumeDraftOrder: () => void;
   toggleJobTargetBuilding: (id: ID) => void;
   toggleJobTargetBlock: (id: ID) => void;
 
@@ -401,7 +414,7 @@ function freshWorldUi() {
     selectedBuildingId: null, selectedPersonId: null, selectedPersonIds: [] as ID[], taggedPersonIds: [] as ID[],
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
-    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: 'recruits' as ArmoryRosterTab, armoryTargetBuildingId: null as ID | null, hudCrewTab: 'team:default', organizerCollapsed: false,
+    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: 'armory' as ArmoryRosterTab, hqModalTab: 'armory' as ArmoryRosterTab, armoryTargetBuildingId: null as ID | null, guardContextBuildingId: null as ID | null, hudCrewTab: 'team:default', organizerCollapsed: false,
     sheet: null, planningView: 'city' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false,
     dismissedAlertIds: [] as ID[], readAlertIds: [] as ID[], alertCycleIndex: 0, lastAlertJumpMs: 0,
@@ -444,8 +457,10 @@ export const useGame = create<GameState>((set, get) => ({
   organizerOpen: false,
   businessOverviewOpen: false,
   armoryRosterOpen: false,
-  armoryRosterTab: 'recruits',
+  armoryRosterTab: 'armory',
+  hqModalTab: 'armory',
   armoryTargetBuildingId: null,
+  guardContextBuildingId: null,
   organizerCollapsed: false,
   sheet: null,
   planningView: 'city',
@@ -695,16 +710,39 @@ export const useGame = create<GameState>((set, get) => ({
     }
   },
 
-  // Opening the page already shown (C/H/V/W, or a crew number) keeps a job
-  // card in progress; only leaving the page puts it away.
-  setTab: (organizerTab) => set(s => s.organizerTab === organizerTab
-    ? { organizerCollapsed: false, sheet: null }
-    : { organizerTab, jobCard: null, specialistCard: null, pickMode: null, organizerCollapsed: false, sheet: null }),
+  // Switching Organizer sections preserves any unfinished draft jobCard or
+  // specialistCard so checking Finances, Court Cases, or City Maps never wipes targets.
+  setTab: (organizerTab) =>
+    set((s) => {
+      const clearTerritoryPick =
+        s.organizerTab !== organizerTab && s.pickMode?.kind === 'lieutenantArea';
+      let restoredPick: PickMode | undefined;
+      if (organizerTab === 'lieutenants' && s.jobCard && !s.pickMode) {
+        restoredPick = { kind: 'order' };
+      } else if (
+        s.specialistCard &&
+        organizerTab === specialistOwnerTab(s.specialistCard.type) &&
+        !s.pickMode
+      ) {
+        restoredPick = {
+          kind:
+            s.specialistCard.type === 'employPolice' && s.specialistCard.personId == null
+              ? 'policeArea'
+              : 'specialist',
+        };
+      }
+      return {
+        organizerTab,
+        organizerCollapsed: false,
+        sheet: null,
+        ...(clearTerritoryPick ? { pickMode: null } : {}),
+        ...(restoredPick !== undefined ? { pickMode: restoredPick } : {}),
+      };
+    }),
   openArmoryRoster: (tab, targetBuildingId) => {
     const s = get();
-    const defaultTab: ArmoryRosterTab =
-      tab ?? ((s.sim?.playerGang.recruitIds.length ?? 0) > 0 ? 'recruits' : 'armory');
-    let nextTarget = s.armoryTargetBuildingId;
+    const chosenTab: ArmoryRosterTab = tab ?? s.hqModalTab;
+    let nextTarget = s.guardContextBuildingId ?? s.armoryTargetBuildingId;
     if (targetBuildingId !== undefined) {
       nextTarget = targetBuildingId;
     } else if (!s.armoryRosterOpen) {
@@ -720,11 +758,23 @@ export const useGame = create<GameState>((set, get) => ({
     }
     set({
       armoryRosterOpen: true,
-      armoryRosterTab: defaultTab,
+      armoryRosterTab: chosenTab,
+      hqModalTab: chosenTab,
       armoryTargetBuildingId: nextTarget,
+      guardContextBuildingId: nextTarget,
     });
   },
-  closeArmoryRoster: () => set({ armoryRosterOpen: false, armoryTargetBuildingId: null }),
+  closeArmoryRoster: () =>
+    set({
+      armoryRosterOpen: false,
+      armoryTargetBuildingId: null,
+      guardContextBuildingId: null,
+    }),
+  openHqModal: (tab, targetBuildingId) => get().openArmoryRoster(tab, targetBuildingId),
+  closeHqModal: () => get().closeArmoryRoster(),
+  setHqModalTab: (tab) => set({ hqModalTab: tab, armoryRosterTab: tab }),
+  setGuardContextBuilding: (buildingId) =>
+    set({ guardContextBuildingId: buildingId, armoryTargetBuildingId: buildingId }),
   recordTutorialVisit: (view) => {
     const sim = get().sim, w = sim?.world;
     if (!sim || !w || w.options.tutorialId !== 1 || (w.phase !== 'planning' && w.phase !== 'week')) return;
@@ -919,7 +969,53 @@ export const useGame = create<GameState>((set, get) => ({
     set({ jobCard: 'manpower' in patch ? fitJobCard(sim, next, true) : next });
   },
 
+  commitJobCard: () => {
+    const jc = get().jobCard;
+    if (!jc) return undefined;
+    const res = act((s) => {
+      const input = {
+        teamId: jc.teamId,
+        type: jc.type,
+        buildingIds: jc.buildingIds,
+        blockIds: jc.blockIds,
+        personId: jc.personId,
+        pos: jc.pos,
+        opts: jc.opts,
+      };
+      return jc.editingOrderId != null
+        ? replaceOrder(s.world, s.playerGang.id, jc.editingOrderId, input)
+        : issueOrder(s.world, s.playerGang.id, input);
+    });
+    if (res) {
+      get().notify(res);
+      if (res.ok) get().cancelJobCard();
+    }
+    return res;
+  },
   cancelJobCard: () => set({ jobCard: null, pickMode: null, organizerCollapsed: false }),
+  resumeDraftOrder: () => {
+    const s = get();
+    if (s.jobCard) {
+      set({
+        organizerTab: 'lieutenants',
+        organizerCollapsed: false,
+        sheet: null,
+        pickMode: { kind: 'order' },
+      });
+    } else if (s.specialistCard) {
+      set({
+        organizerTab: specialistOwnerTab(s.specialistCard.type),
+        organizerCollapsed: false,
+        sheet: null,
+        pickMode: {
+          kind:
+            s.specialistCard.type === 'employPolice' && s.specialistCard.personId == null
+              ? 'policeArea'
+              : 'specialist',
+        },
+      });
+    }
+  },
   beginSpecialistOrder: (type, personId) => set({ specialistCard: { type, personId: personId ?? null }, jobCard: null,
     selectedBuildingId: null, selectedPersonId: null,
     pickMode: { kind: type === 'employPolice' && personId == null ? 'policeArea' : 'specialist' },

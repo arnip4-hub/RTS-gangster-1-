@@ -380,23 +380,38 @@ export function handleGameKeyDown(
     return true;
   }
 
-  if (planning && !e.ctrlKey && !e.altKey) {
+  // In Organizer (both planning and live Book), C/H/V open their resource sheets directly.
+  if (
+    (planning || s.organizerOpen) &&
+    !s.jobCard &&
+    !s.specialistCard &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.shiftKey
+  ) {
     const letter = e.key.toLowerCase();
     if (letter === 'c') {
+      prevent();
       s.setTab('lieutenants');
       s.setSheet({ kind: 'clipboard' });
       return true;
     }
     if (letter === 'h') {
+      prevent();
       s.setTab('lieutenants');
       s.setSheet({ kind: 'hoods' });
       return true;
     }
     if (letter === 'v') {
+      prevent();
       s.setTab('lieutenants');
       s.setSheet({ kind: 'vehicles' });
       return true;
     }
+  }
+  if (planning && !e.ctrlKey && !e.altKey) {
+    const letter = e.key.toLowerCase();
     if (letter === 'w' && s.organizerOpen) {
       s.setTab('lieutenants');
       s.setSheet({ kind: 'weapons' });
@@ -631,21 +646,29 @@ export function handleGameKeyDown(
     }
     case 'b':
     case 'B':
-      if (e.shiftKey) {
+      if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        prevent();
         cameraApi.ref?.toggleBuildingsRemoved();
         return true;
       }
       break;
     case 'f':
     case 'F':
-      if (!planning && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (typeof document !== 'undefined') {
-          (document.querySelector('.rts-find') as HTMLButtonElement | null)?.click();
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.shiftKey) {
+          prevent();
+          cameraApi.ref?.flipView();
+          return true;
         }
+        if (typeof document !== 'undefined') {
+          const btn = (document.querySelector('.rts-find') ??
+            document.querySelector('.map-access-floating')) as HTMLButtonElement | null;
+          btn?.click();
+        }
+        prevent();
         return true;
       }
-      cameraApi.ref?.flipView();
-      return true;
+      break;
     case 'Escape':
       if (s.sheet) s.setSheet(null);
       else if (s.jobCard) s.cancelJobCard();

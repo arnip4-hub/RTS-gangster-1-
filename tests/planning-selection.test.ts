@@ -213,13 +213,15 @@ describe('specialist planning targets', () => {
     expect(Object.values(sim.world.specialistJobs ?? {})).toEqual([]);
   });
 
-  it('selects only its own audit subjects and clears a draft when changing organizer tabs', () => {
+  it('selects only its own audit subjects and preserves a draft across organizer tab switches until cancelled', () => {
     const w = sim.world, g = sim.playerGang;
     state().beginSpecialistOrder('audit');
     const own = w.people[w.teams[g.teamIds[0]].lieutenantId];
     state().selectSpecialistTarget(own.id); expect(state().specialistCard?.personId).toBe(own.id);
     state().selectSpecialistTarget(w.policeChiefId); expect(state().specialistCard?.personId).toBe(own.id);
     state().setTab('lawyer');
+    expect(state().specialistCard?.personId).toBe(own.id);
+    state().cancelSpecialistCard();
     expect(state().specialistCard).toBeNull(); expect(state().pickMode).toBeNull();
     expect(w.auditTargets[g.id]).toBeUndefined();
   });

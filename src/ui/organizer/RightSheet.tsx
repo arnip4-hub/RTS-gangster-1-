@@ -3,8 +3,6 @@ import { act, useGame } from '../../app/store';
 import {
   buyVehicle,
   buyWeapon,
-  hireRecruit,
-  hireRecruitToGuardRoster,
   killMember,
   moveToPool,
   outOfReach,
@@ -21,7 +19,7 @@ import {
 } from '../../sim/api';
 import { HoodWeaponSelector } from '../ArmoryRosterModal';
 import { GANG_COLORS, ORDERS, ORDER_GROUPS, VEHICLES, VEHICLE_ORDER, WEAPONS, WEAPON_ORDER, type OrderDef } from '../../sim/constants';
-import { SKILLS, SKILL_LABELS, type Building, type ID, type OrderType, type Person, type Skill, type VehicleId, type WeaponId } from '../../sim/types';
+import { SKILLS, SKILL_LABELS, type Building, type ID, type OrderType, type Person, type VehicleId, type WeaponId } from '../../sim/types';
 import { buildingName, money, placeName } from '../../sim/world';
 import { orderSkillText } from '../../sim/orderSkills';
 import { specialistAskingWage } from '../../sim/originalWages';
@@ -32,24 +30,14 @@ import { ConfirmDialog, Empty, Hint, Icon, Kicker, Rivets, SkillList, Stamp, Sta
 /** Roles that have an engraved glyph of their own. */
 const ROLE_ICON = new Set(['police', 'policeChief', 'fbi', 'fbiHead', 'judge', 'da', 'mayor', 'reporter', 'clergy', 'snitch', 'accountant', 'lawyer', 'citizen']);
 import { Portrait } from '../Portrait';
-import {
-  RECRUIT_TABS,
-  STAFF_SKILLS,
-  filterRecruits,
-  isStaffRole,
-  recruitVenueLabel,
-  recruitsOnTab,
-  staffHireLabel,
-  tabForRecruitRole,
-  type RecruitTabId,
-} from './recruitTabs';
+import { RecruitRosterPanel } from '../RecruitRosterPanel';
+import { STAFF_SKILLS, isStaffRole } from './recruitTabs';
 import { handleMapHit } from '../mapClick';
 import { selectableOrderPerson, selectableOrderSite, selectedOrderSites } from '../../app/orderSelection';
 import { resourceDragProps, useResourceDrop } from '../resourceDrag';
 import { refusedOwnerSites } from '../../sim/captivity';
 
 import { buildingList } from '../../sim/entityLists';
-import { siteBuilding } from '../../sim/premises';
 export function hours(minutes: number): string {
   if (minutes < 60) return `${Math.round(minutes)}m`;
   const h = minutes / 60;
@@ -158,14 +146,14 @@ export function RightSheet() {
       body = <WeaponsSheet teamId={team?.id} />;
       break;
     case 'vehicles':
-      title = 'Motor Cars';
+      title = 'Vehicles';
       kicker = 'Resource details · vehicles';
       body = <VehiclesSheet teamId={team?.id} />;
       break;
     case 'recruits':
       title = 'Recruitment';
       kicker = 'Character selection · willing to work';
-      body = <RecruitsSheet teamId={team?.id ?? null} />;
+      body = <RecruitRosterPanel defaultTeamId={team?.id ?? null} showManagersNote />;
       break;
     case 'person': {
       const p = w.people[sheet.id];
@@ -421,191 +409,6 @@ function VehiclesSheet({ teamId }: { teamId?: ID }) {
           const result=act(s=>offer.action==='buy'?buyVehicle(s.world,gang.id,offer.kind,targetTeam):sellVehicle(s.world,gang.id,offer.kind,targetTeam));
           if(result){notify(result);setOffer(null);}
         }}/>}
-    </>
-  );
-}
-
-/** The sheet unmounts when it closes; this brings the player back to the same tab. */
-let lastRecruitTab: RecruitTabId = 'hood';
-/** ...and to the same ordering of the recruits ('' = as they were found). */
-let lastRecruitSort: Skill | '' = '';
-
-function RecruitsSheet({ teamId }: { teamId: ID | null }) {
-  const sim = useGame((s) => s.sim)!;
-  const notify = useGame((s) => s.notify);
-  const focusRecruit = useGame((s) => s.focusRecruit);
-  const selectedBuildingId = useGame((s) => s.selectedBuildingId);
-  const selectedPersonId = useGame((s) => s.selectedPersonId);
-  const [tab, setTab] = useState(lastRecruitTab);
-  const [sortBy, setSortByState] = useState<Skill | ''>(lastRecruitSort);
-  const [query, setQuery] = useState('');
-  const setSortBy = (k: Skill | '') => { lastRecruitSort = k; setSortByState(k); };
-  const w = sim.world;
-  const gang = sim.playerGang;
-  const recruits = gang.recruitIds.map((id) => w.people[id]).filter(Boolean);
-  const filteredAll = filterRecruits(w, recruits, query);
-  // As they were found, unless a skill is chosen: then the best at it first.
-  const onTab = recruitsOnTab(filteredAll, tab);
-  const shown = sortBy ? [...onTab].sort((a, b) => b.skills[sortBy] - a.skills[sortBy]) : onTab;
-  const singleMatch = query.trim().length > 0 && filteredAll.length === 1 ? filteredAll[0] : null;
-  const autoFocusedKey = useRef('');
-
-  useEffect(() => {
-    if (!singleMatch) {
-      autoFocusedKey.current = '';
-      return;
-    }
-    const key = `${query.trim().toLowerCase()}:${singleMatch.id}`;
-    if (autoFocusedKey.current === key) return;
-    autoFocusedKey.current = key;
-    const matchTab = tabForRecruitRole(singleMatch.role);
-    if (matchTab !== tab) {
-      lastRecruitTab = matchTab;
-      setTab(matchTab);
-    }
-    focusRecruit(singleMatch.id);
-  }, [query, singleMatch, tab, focusRecruit]);
-
-  const openTab = (id: RecruitTabId, list: HTMLElement | null) => {
-    lastRecruitTab = id;
-    setTab(id);
-    list?.scrollTo({ top: 0 });
-  };
-  return (
-    <>
-      <div className="row recruit-search" style={{ gap: 6, marginBottom: 8 }}>
-        <input
-          type="search"
-          aria-label="Search recruits"
-          className="text-input"
-          style={{ flex: 1 }}
-          placeholder="Search name, skill or venue..."
-          value={query}
-          onChange={(e) => {
-            const nextQuery = e.target.value;
-            setQuery(nextQuery);
-            if (nextQuery.trim()) {
-              const matches = filterRecruits(w, recruits, nextQuery);
-              if (recruitsOnTab(matches, tab).length === 0 && matches.length > 0) {
-                const nextTab = tabForRecruitRole(matches[0].role);
-                lastRecruitTab = nextTab;
-                setTab(nextTab);
-              }
-            }
-          }}
-        />
-        {query && (
-          <button type="button" className="btn sm quiet" onClick={() => setQuery('')} aria-label="Clear search">
-            Clear
-          </button>
-        )}
-      </div>
-      <div className="sub-tabs recruit-tabs">
-        {RECRUIT_TABS.map((t) => (
-          <button key={t.id} aria-pressed={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={(e) => openTab(t.id, e.currentTarget.closest('.rs-body'))}>
-            {t.label} · {recruitsOnTab(filteredAll, t.id).length}
-          </button>
-        ))}
-      </div>
-      {onTab.length > 1 && (
-        <label className="row tiny recruit-sort" style={{ gap: 6, margin: '8px 0 2px' }}>
-          <span className="muted">Best first at</span>
-          <select aria-label="Order recruits by skill" className="text-input" style={{ flex: 1 }} value={sortBy} onChange={(e) => setSortBy(e.target.value as Skill | '')}>
-            <option value="">no skill: as they were found</option>
-            {(tab === 'hood' ? SKILLS : STAFF_SKILLS).map((k) => <option key={k} value={k}>{SKILL_LABELS[k]}</option>)}
-          </select>
-        </label>
-      )}
-      {shown.length === 0 ? (
-        <Empty>{query.trim() ? `No recruits match "${query.trim()}".` : RECRUIT_TABS.find((t) => t.id === tab)!.empty}</Empty>
-      ) : (
-        shown.map((p) => {
-          const venue = recruitVenueLabel(w, p);
-          const rawVenue = p.buildingId != null ? w.buildings[p.buildingId] : undefined;
-          const siteId = rawVenue ? siteBuilding(w, rawVenue).id : null;
-          const isFocused = (siteId != null && selectedBuildingId === siteId) || selectedPersonId === p.id;
-          return (
-            <div
-              key={p.id}
-              onClick={() => focusRecruit(p.id)}
-              style={{
-                padding: '8px 6px',
-                borderBottom: '1px dotted var(--dots)',
-                cursor: 'pointer',
-                borderRadius: 4,
-                background: isFocused ? 'rgba(181, 138, 80, 0.16)' : undefined,
-              }}
-              title="Click to locate on the 2D City Plan"
-            >
-              <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
-                <div className="avatar">
-                  <Portrait person={p} size={64} />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div className="row between">
-                    <b style={{ fontWeight: 500, fontSize: 15 }}>{p.name}</b>
-                    <span className="muted">
-                      {sortBy && <><Stars value={p.skills[sortBy]} /> · </>}{p.role} · wants {money(isStaffRole(p.role) ? specialistAskingWage(w, p, gang.id) : p.payDemand)}/week
-                    </span>
-                  </div>
-                  <div className="tiny muted" style={{ marginTop: 2 }}>
-                    {venue ? <>At <b>{venue}</b></> : 'Out on the street'}
-                  </div>
-                  <div style={{ margin: '5px 0' }}>
-                    <SkillList skills={p.skills} columns={2} only={isStaffRole(p.role) ? STAFF_SKILLS : undefined} />
-                  </div>
-                </div>
-              </div>
-              <div className="row wrap" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn sm quiet"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    focusRecruit(p.id);
-                  }}
-                >
-                  Locate
-                </button>
-                {isStaffRole(p.role) ? (
-                  // A specialist has one post to fill, wherever the button says they are going.
-                  <button className="btn sm brass" onClick={(e) => { e.stopPropagation(); notify(act((s) => hireRecruit(s.world, gang.id, p.id, 'pool'))!); }}>
-                    {staffHireLabel(p.role, w.people[(p.role === 'lawyer' ? gang.lawyerId : gang.accountantId) ?? -1]?.name)}
-                  </button>
-                ) : (
-                  <>
-                    {teamId != null && (
-                      <button className="btn sm brass" onClick={(e) => { e.stopPropagation(); notify(act((s) => hireRecruit(s.world, gang.id, p.id, 'team', teamId))!); }}>
-                        Hire to team
-                      </button>
-                    )}
-                    <button className="btn sm" onClick={(e) => { e.stopPropagation(); notify(act((s) => hireRecruit(s.world, gang.id, p.id, 'pool'))!); }}>
-                      Hire to pool
-                    </button>
-                    {p.role === 'hood' && (
-                      <>
-                        <button className="btn sm" onClick={(e) => { e.stopPropagation(); notify(act((s) => hireRecruitToGuardRoster(s.world, gang.id, p.id))!); }}>
-                          🛡 Guard roster
-                        </button>
-                        <button className="btn sm" onClick={(e) => { e.stopPropagation(); notify(act((s) => hireRecruit(s.world, gang.id, p.id, 'lieutenant'))!); }}>
-                          As lieutenant (+$50)
-                        </button>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          );
-        })
-      )}
-      <div className="muted" style={{ marginTop: 8 }}>
-        Managers currently running your businesses:{' '}
-        {Object.values(w.buildings)
-          .filter((b) => b.ownerGangId === gang.id && b.managerId != null)
-          .map((b) => `${w.people[b.managerId!]?.name} (${buildingName(w, b.id)})`)
-          .join(', ') || 'none'}
-      </div>
     </>
   );
 }

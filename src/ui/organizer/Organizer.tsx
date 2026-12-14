@@ -1,7 +1,7 @@
 import { MoneyRoll } from '../MoneyRoll';
 import { MapAccess } from '../MapAccess';
 import { JobCardPanel } from '../JobCardPanel';
-import { useGame, type OrganizerTab } from '../../app/store';
+import { specialistOwnerTab, useGame, type OrganizerTab } from '../../app/store';
 import type { OverlayKind } from '../../render/scene';
 import { ORDERS } from '../../sim/constants';
 import { weekDuration } from '../../sim/calendar';
@@ -100,7 +100,7 @@ export function Organizer() {
             <button className="hud-btn" onClick={() => { if (live) useGame.getState().setWeekPlanOpen(false); cameraApi.ref?.setZoom(VIEW_ZOOM.street); }} title="Street (Page Up)">
               Street
             </button>
-            <button className="hud-btn" onClick={() => cameraApi.ref?.flipView()} title="Flip the view (F)">
+            <button className="hud-btn" onClick={() => cameraApi.ref?.flipView()} title="Flip the view (Shift+F)">
               Flip
             </button>
             <button
@@ -194,14 +194,24 @@ export function Organizer() {
   const wages = Object.values(w.people)
     .filter((p) => p.gangId === gang.id && p.role !== 'boss' && p.status !== 'dead')
     .reduce((s, p) => s + p.pay, 0);
-  const withStrip = tab === 'lieutenants' && !jobCard && !staff;
-  const bookMode = !!(jobCard || staff);
+  const staffTab = staff ? specialistOwnerTab(staff.type) : null;
+  const activeJobOnThisTab = !!jobCard && tab === 'lieutenants';
+  const activeStaffOnThisTab = !!staff && tab === staffTab;
+  const activeDraftOnThisTab = activeJobOnThisTab || activeStaffOnThisTab;
+  const hasPausedDraft = !!(jobCard || staff) && !activeDraftOnThisTab;
+  const draftOrderName = jobCard
+    ? ORDERS[jobCard.type].name
+    : staff
+      ? SPECIALIST_JOB_NAMES[staff.type]
+      : '';
+  const withStrip = tab === 'lieutenants' && !activeJobOnThisTab;
   const compactBook = live;
+  const bookMode = compactBook && activeDraftOnThisTab;
 
   return (
     <>
       <div className={`organizer-frame${live ? ' live-organizer' : ''}${bookMode ? ' job-book-mode' : ''}${compactBook ? ' compact-live-book' : ''}`}>
-        {!bookMode && !compactBook && <div className="journal-tabs" role="tablist" aria-label="Organizer sections">
+        {!compactBook && <div className="journal-tabs" role="tablist" aria-label="Organizer sections">
           {TABS.map((t) => (
             <button key={t.id} role="tab" tabIndex={(tab === 'graphs' ? 'accountant' : tab) === t.id ? 0 : -1} onKeyDown={e => {
               const i = TABS.findIndex(x => x.id === t.id);
@@ -220,8 +230,8 @@ export function Organizer() {
             {compactBook ? <div className="book-heading-summary"><Kicker className="gold">Gang Organizer</Kicker><span>Cash <b><MoneyRoll value={gang.cash} /></b></span><span>Week {w.week} · {WEEK_DAYS[dayIndex(w.minute, !!w.options.continuousTime)]}</span></div> : <Kicker className="gold">Gang Organizer · Week {w.week}{live ? ' · Live' : ''}</Kicker>}
             <div className="journal-tools">
               <button className="journal-help" aria-label="Help" title="Help (?)" onClick={()=>useGame.getState().setHelpOpen(true)}>?</button>
-              {!jobCard && <MapAccess />}
-              {!bookMode && (
+              {!activeJobOnThisTab && <MapAccess />}
+              {!activeDraftOnThisTab && (
                 <button
                   className="btn sm"
                   title="Open HQ Armory, Garage, Guard Roster & Recruits (I)"
@@ -231,19 +241,57 @@ export function Organizer() {
                   {gang.recruitIds.length > 0 ? ` (${gang.recruitIds.length})` : ''}
                 </button>
               )}
-              {!bookMode && <button className="btn sm" onClick={()=>openWeekSection('businesses')}>Businesses [B]</button>}
-              {compactBook && !bookMode && <select className="book-section-select" aria-label="Organizer section" value={tab === 'graphs' ? 'accountant' : tab} onChange={e => setTab(e.target.value as typeof tab)}>
+              {!activeDraftOnThisTab && <button className="btn sm" onClick={()=>openWeekSection('businesses')}>Businesses [B]</button>}
+              {compactBook && <select className="book-section-select" aria-label="Organizer section" value={tab === 'graphs' ? 'accountant' : tab} onChange={e => setTab(e.target.value as typeof tab)}>
                 {TABS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>}
-              <button className={`journal-fold${compactBook && !bookMode ? ' book-return' : ''}`} onClick={() => live && !jobCard && !staff ? closeLiveOrganizer() : setCollapsed(true)} title={live && !jobCard && !staff ? 'Close the Organizer and return to the city' : 'Fold the journal away to see the whole city'}>
-                {live && !jobCard && !staff ? (compactBook ? 'BACK TO THE CITY [ESC]' : '× Close Organizer') : jobCard ? '▼ Pick on map' : '▼ See the city'}
+              <button className={`journal-fold${compactBook && !activeDraftOnThisTab ? ' book-return' : ''}`} onClick={() => live && !jobCard && !staff ? closeLiveOrganizer() : setCollapsed(true)} title={live && !jobCard && !staff ? 'Close the Organizer and return to the city' : 'Fold the journal away to see the whole city'}>
+                {live && !jobCard && !staff ? (compactBook ? 'BACK TO THE CITY [ESC]' : '× Close Organizer') : activeJobOnThisTab ? '▼ Pick on map' : '▼ See the city'}
               </button>
             </div>
           </div>
+          {hasPausedDraft && (
+            <div
+              className="draft-order-banner row between wrap"
+              role="status"
+              aria-label="Draft order in progress"
+              style={{
+                gap: 8,
+                padding: '6px 12px',
+                borderBottom: '1px solid var(--brass-line)',
+                background: 'linear-gradient(180deg, rgba(184, 134, 42, 0.22), rgba(120, 82, 22, 0.14))',
+                alignItems: 'center',
+              }}
+            >
+              <span className="tiny">
+                Draft order in progress: <b>{draftOrderName}</b>
+              </span>
+              <span className="row wrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn sm brass"
+                  onClick={() => useGame.getState().resumeDraftOrder()}
+                >
+                  Resume Order
+                </button>
+                <button
+                  type="button"
+                  className="btn sm quiet"
+                  onClick={() =>
+                    jobCard
+                      ? useGame.getState().cancelJobCard()
+                      : useGame.getState().cancelSpecialistCard()
+                  }
+                >
+                  Discard
+                </button>
+              </span>
+            </div>
+          )}
           {withStrip && <LieutenantStrip />}
 
-          <div key={staff ? `staff-${staff.type}` : jobCard ? `job-${jobCard.type}` : tab} id="organizer-page" className="paper page" role="tabpanel" aria-label={TABS.find(t => t.id === tab)?.label}>
-            {staff ? <SpecialistJobCard /> : jobCard ? <JobCardPanel /> : <>
+          <div key={activeStaffOnThisTab && staff ? `staff-${staff.type}` : activeJobOnThisTab && jobCard ? `job-${jobCard.type}` : tab} id="organizer-page" className="paper page" role="tabpanel" aria-label={TABS.find(t => t.id === tab)?.label}>
+            {activeStaffOnThisTab ? <SpecialistJobCard /> : activeJobOnThisTab ? <JobCardPanel /> : <>
               {withStrip && <label className="mobile-crew">Lieutenant <select aria-label="Crew" value={selectedTeamId ?? ''} onChange={e => useGame.getState().selectTeam(Number(e.target.value))}>
                 {gang.teamIds.map(id => <option key={id} value={id}>{w.teams[id]?.name}</option>)}
               </select></label>}
