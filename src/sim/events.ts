@@ -25,6 +25,7 @@ import { buildingMapIntel } from './mapIntel';
 import { peopleList } from './entityLists';
 import { clearDestination, setDestination } from './movement';
 import { parkingSpot } from './vehicleNavigation';
+import { parkedSpots } from './transport';
 import { policeOnDuty } from './duty';
 import { ensurePoliceFile } from './caseEvidence';
 import { rtsWitnessStatements } from './witnessStatements';
@@ -121,19 +122,9 @@ export interface CrimeParams {
 
 
 
-/** Collect currently occupied or targeted kerb spots so responding squad cars park neatly in line. */
-function activeRoadSpots(w: WorldState): Vec2[] {
-  const spots: Vec2[] = [];
-  for (const v of Object.values(w.vehicleFleet ?? {})) spots.push(v.pos);
-  for (const car of Object.values(w.policeFleet ?? {})) spots.push(car.pos);
-  for (const car of Object.values(w.vipFleet ?? {})) spots.push(car.pos);
-  for (const d of Object.values(w.goodsDeliveries ?? {})) spots.push(d.path.at(-1) ?? d.pos);
-  for (const q of peopleList(w)) {
-    if (q.emergencyResponse?.curbSpot) spots.push(q.emergencyResponse.curbSpot);
-    else if (q.emergencyResponse?.vehicle && q.emergencyResponse.stage === 'approaching') spots.push(q.emergencyResponse.target);
-    if (q.policeTask?.parkedCarPos) spots.push(q.policeTask.parkedCarPos);
-  }
-  return spots;
+/** Collect currently occupied or targeted kerb spots so responding squad cars, hearses, and engines park neatly in line. */
+export function activeRoadSpots(w: WorldState, exceptKey = ''): Vec2[] {
+  return parkedSpots(w, exceptKey);
 }
 
 function isBodySceneCrime(w: WorldState, crime: CrimeRecord, pos: Vec2): boolean {

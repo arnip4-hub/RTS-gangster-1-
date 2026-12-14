@@ -84,6 +84,7 @@ function ambientPerson(w: WorldState, rng: Rng, p: Person, minutes: number, traf
   meeting: ReturnType<typeof specialistParticipants>, awaited: ReturnType<typeof specialistVisitTargets>, t: AmbientTime): void {
   {
     if (p.orderId != null || p.streetOrder != null || p.assignedGuardBuildingId != null) return; // already handled by an order or building guard system
+    if (p.shockReaction && p.shockReaction.week === w.week && w.minute < p.shockReaction.untilMinute) return;
     if (p.fbiAssignment || p.policeTask) return;
     if (p.role === 'police' && policeFleetOfficer(w, p.id)) return;
     const night = t.night;
@@ -1430,7 +1431,7 @@ function commuteToOfficialBuilding(
       p.pos = pavementBeside(w, p.pos);
       clearDestination(p);
     } else {
-      const dropRoad = parkingSpot(w, target, []);
+      const dropRoad = parkingSpot(w, target, parkedSpots(w, `p${p.id}`));
       if (!p.dest || dist(p.dest, dropRoad) > 4) {
         clearDestination(p);
         setDestination(w, p, dropRoad);
@@ -1447,7 +1448,7 @@ function commuteToOfficialBuilding(
     }
   }
 
-  const boardRoad = parkingSpot(w, p.pos, []);
+  const boardRoad = parkingSpot(w, p.pos, parkedSpots(w, `p${p.id}`));
   const boardKerb = pavementBeside(w, boardRoad);
   const boardingReach = 5.5 + cityStreetInset(w);
   const headingToCar = p.dest != null && dist(p.dest, boardKerb) <= 3.0 && dist(p.pos, target) > DRIVE_MIN_DISTANCE;
@@ -1465,7 +1466,7 @@ function commuteToOfficialBuilding(
       p.pos = { ...boardRoad };
       p.inVehicle = true;
       clearDestination(p);
-      setDestination(w, p, parkingSpot(w, target, []));
+      setDestination(w, p, parkingSpot(w, target, parkedSpots(w, `p${p.id}`)));
       return;
     }
   }

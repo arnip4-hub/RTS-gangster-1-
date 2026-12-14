@@ -71,7 +71,7 @@ import { centreLotNeedsFront, protectionFee, purchasablePremisesType } from '../
 import { presentAttack, presentBuildingEffect, presentThrow, THROW_TIMING } from '../presentationEvents';
 import type { Rng } from '../rng';
 import { recordSqueal } from '../squealers';
-import { replanPursuit } from '../streetPursuit';
+import { replanPursuit, shoutToHaltTarget } from '../streetPursuit';
 import { startBuildingEmergency } from '../systems/buildingEmergency';
 import { originalHuntArrived, originalHuntFinds, startOriginalHunt } from '../systems/originalHunt';
 import { observeTargetRace } from '../targetRace';
@@ -688,7 +688,14 @@ function workForTarget(w: WorldState, order: Order, actors: Person[], loadout: L
   if (order.kidnapDelivery) return 10;
   if (order.type === 'driveBy') return Math.max(1, actors.length);
   // A hit is over in minutes once the crew is at the door, not hours (planning budgets keep `minutesPerTarget`).
-  if (order.type === 'kill' || order.type === 'assault') return 10 + (order.id % 7);
+  if (order.type === 'kill') {
+    const outdoorTarget = order.targetPersonId != null ? w.people[order.targetPersonId] : null;
+    if (outdoorTarget && outdoorTarget.buildingId == null && actors.some((a) => loadout.has(a.id))) {
+      return 3 + (order.id % 3);
+    }
+    return 10 + (order.id % 7);
+  }
+  if (order.type === 'assault') return 10 + (order.id % 7);
   if (order.type === 'pressureWitness' || order.type === 'kidnap') return 12 + (order.id % 9);
   const def = ORDERS[order.type];
   const skill = starFactor(orderCrewSkill(actors, order.type, loadout));
@@ -2753,6 +2760,13 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             arriveAtTramPlatformIfClose(w, a);
             continue;
           }
+          if (order.type === 'kill' && !order.hunting && order.targetPersonId != null) {
+            const quarryOnFoot = w.people[order.targetPersonId];
+            if (quarryOnFoot && onTheStreet(quarryOnFoot) && !a.inVehicle && loadout.has(a.id)) {
+              shoutToHaltTarget(w, a, quarryOnFoot, attackProfile(loadout, a).spec.range);
+              if (quarryOnFoot.dest != null && dist(a.pos, quarryOnFoot.pos) > 6) a.sprintLeg = true;
+            }
+          }
           if (!boarding && (stepped || (dist(a.pos, tp) <= (a.inVehicle ? reachDist : 6) && !a.dest))) arrived++;
         }
         if (order.kidnapDelivery) {
@@ -3067,10 +3081,32 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
               : order.type === 'bribe' && siteBuilding?.ownerPersonId != null
                 ? w.people[siteBuilding.ownerPersonId]
                 : null;
-          if (victim && onTheStreet(victim) && victim.dest && dist(actors[0].pos, victim.pos) > 12) {
-            order.state = 'travelling';
-            for (const a of actors) replanPursuit(w, a, victim.pos);
-            continue;
+          if (victim && onTheStreet(victim)) {
+            if (order.type === 'kill') {
+              for (const a of actors) {
+                if (!a.inVehicle && loadout.has(a.id)) {
+                  shoutToHaltTarget(w, a, victim, attackProfile(loadout, a).spec.range);
+                }
+              }
+            }
+            if (victim.dest && dist(actors[0].pos, victim.pos) > 20) {
+              order.state = 'travelling';
+              for (const a of actors) {
+                if (!a.inVehicle && (order.type === 'kill' || order.type === 'assault')) a.sprintLeg = true;
+                replanPursuit(w, a, victim.pos);
+              }
+              continue;
+            }
+            if (victim.dest && dist(actors[0].pos, victim.pos) > 4.5) {
+              for (const a of actors) {
+                if (a.inVehicle) continue;
+                if (order.type === 'kill' || order.type === 'assault') a.sprintLeg = true;
+                replanPursuit(w, a, victim.pos);
+                stepPerson(a, minutes, trafficContext(w));
+              }
+            } else {
+              for (const a of actors) delete a.sprintLeg;
+            }
           }
         }
         order.workLeft -= workingActors * minutes;

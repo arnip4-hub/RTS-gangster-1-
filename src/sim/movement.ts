@@ -90,7 +90,12 @@ export function setDestination(w: WorldState, p: Person, to: Vec2): void {
   p.halted = false;
   if (p.inVehicle) {
     const prevX = p.pos.x, prevY = p.pos.y;
-    const route = vehicleRoute(w, p.pos, to, (p.id & 1) === 0, p.vehicleKey ? parkedSpots(w, p.vehicleKey) : []);
+    const selfVehicleKey =
+      p.vehicleKey ??
+      p.emergencyResponse?.squadCarKey ??
+      p.policeTask?.squadCarKey ??
+      (w.vipFleet?.[`vip:${p.id}`] ? `vip:${p.id}` : `p${p.id}`);
+    const route = vehicleRoute(w, p.pos, to, (p.id & 1) === 0, parkedSpots(w, selfVehicleKey));
     if (Math.hypot(route.start.x - prevX, route.start.y - prevY) > 0.25) {
       driveFrom.delete(p);
       if (car) driveFrom.delete(car);

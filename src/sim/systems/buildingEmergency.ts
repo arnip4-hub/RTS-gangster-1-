@@ -6,6 +6,7 @@ import {killPerson} from '../execution';
 import {clearDestination,setDestination,stepPerson} from '../movement';
 import {presentPhoto} from '../presentationEvents';
 import {trafficContext} from '../traffic';
+import {parkedSpots} from '../transport';
 import {onRoad,parkingSpot,pavementBeside,roadHeading} from '../vehicleNavigation';
 import {buildingDoor,dist} from '../world';
 import {escapeSample} from '../burningEscape';
@@ -106,8 +107,10 @@ function assignFireEngineCrew(
   untilMinute: number,
 ): void {
   if (fireCrew.length === 0) return;
-  const stationRoad = parkingSpot(w, firehouse, []);
-  const curbSpot = parkingSpot(w, pavement, []);
+  const taken = parkedSpots(w, `p${fireCrew[0].id}`);
+  const stationRoad = parkingSpot(w, firehouse, taken);
+  taken.push(stationRoad);
+  const curbSpot = parkingSpot(w, pavement, taken);
   const parkedFacing = roadHeading(w, curbSpot);
   const lead = fireCrew[0];
   lead.buildingId = null;
@@ -465,16 +468,17 @@ function routeResponderFootStep(w: WorldState, p: Person, goal: Vec2): void {
     clearDestination(p);
     return;
   }
+  const crossAllowance = 16 + cityStreetInset(w) * 2.2;
   const dx = Math.abs(goal.x - p.pos.x);
   const dy = Math.abs(goal.y - p.pos.y);
-  if (dx <= 42 && dy <= 16) {
+  if (dx <= 44 && dy <= crossAllowance) {
     const mid = { x: p.pos.x, y: goal.y };
     p.dest = { ...goal };
     p.halted = false;
     p.path = dist(p.pos, mid) > 0.5 && dist(mid, goal) > 0.5 ? [mid, { ...goal }] : [{ ...goal }];
     return;
   }
-  if (dy <= 42 && dx <= 16) {
+  if (dy <= 44 && dx <= crossAllowance) {
     const mid = { x: goal.x, y: p.pos.y };
     p.dest = { ...goal };
     p.halted = false;
@@ -581,10 +585,26 @@ function tickPoliceSquadResponse(w: WorldState, lead: Person, minutes: number,
       return;
     }
     car.pos = { ...car.stationSlotPos };
+    const station = w.buildings[car.homeStationId];
+    if (station && dist(car.stationSlotPos, buildingDoor(w, station)) <= 28) {
+      for (const officer of [lead, partner]) {
+        clearDestination(officer);
+        officer.inVehicle = false;
+        officer.buildingId = station.id;
+        officer.pos = { ...w.lots[station.lotId].center };
+      }
+      delete lead.emergencyResponse;
+      delete partner.emergencyResponse;
+      car.state = 'parkedStation';
+      car.driverId = car.partnerId = null;
+      delete car.destination;
+      delete car.crimeId;
+      delete car.taskTarget;
+      return;
+    }
     for (const officer of [lead, partner]) {
       officer.inVehicle = false;
       clearDestination(officer);
-      const station = w.buildings[car.homeStationId];
       if (station) setDestination(w, officer, buildingDoor(w, station));
     }
     syncPoliceFleetPassenger(w, car);

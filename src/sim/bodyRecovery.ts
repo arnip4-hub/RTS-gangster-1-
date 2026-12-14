@@ -3,13 +3,30 @@ import { campaignMinute } from './calendar';
 import { peopleList } from './entityLists';
 import { buildingDoor, dist } from './world';
 import { parkingSpot, vehicleRoute } from './vehicleNavigation';
-import type { CrimeRecord, Person, Vec2, WorldState } from './types';
+import type { CrimeRecord, ID, Person, Vec2, WorldState } from './types';
 import { addCaseEvidence, ensurePoliceFile } from './caseEvidence';
 import { minuteRate } from './constants';
 import { addNews, dispatchCrimePolice } from './events';
+import { type Driver } from './traffic';
+import { parkedSpots } from './transport';
 import { hasWitnessLineOfSight } from './witnessStatements';
 
 const HEARSE_METRES_PER_MINUTE = 9;
+const activeHearseIdsByWorld = new WeakMap<WorldState, Set<ID>>();
+
+function trackedHearseSet(w: WorldState): Set<ID> {
+  let set = activeHearseIdsByWorld.get(w);
+  if (!set) {
+    set = new Set<ID>();
+    for (const p of peopleList(w)) {
+      if (p.status === 'dead' && p.bodyRecovery?.hearseRoute?.length) {
+        set.add(p.id);
+      }
+    }
+    activeHearseIdsByWorld.set(w, set);
+  }
+  return set;
+}
 const COVER_RADIUS = 12;
 const DEATH_KINDS = new Set(['kill', 'streetKill', 'shootout', 'assault', 'streetAssault', 'bomb', 'torch', 'suspiciousDeath']);
 const BODY_DISCOVERERS = new Set(['citizen', 'owner', 'reporter', 'clergy', 'firefighter']);
@@ -58,8 +75,9 @@ export function tickBodyRecovery(w: WorldState): void {
       const policeHQ = nearestPoliceStation(w, p.pos);
       return policeHQ ? buildingDoor(w, policeHQ) : officers[0].pos;
     })();
-    const destination = parkingSpot(w, p.pos, []);
-    const route = vehicleRoute(w, station, destination, (p.id & 1) === 0);
+    const taken = parkedSpots(w, `hearse:${p.id}`);
+    const destination = parkingSpot(w, p.pos, taken);
+    const route = vehicleRoute(w, station, destination, (p.id & 1) === 0, taken);
     const points = [route.start, ...route.path];
     const travel = Math.max(3, Math.ceil(routeLength(points) / HEARSE_METRES_PER_MINUTE));
     p.bodyRecovery.coveredAt = now;
@@ -67,6 +85,24 @@ export function tickBodyRecovery(w: WorldState): void {
     p.bodyRecovery.hearseArriveAt = now + 5 + travel;
     p.bodyRecovery.collectedAt = now + 5 + travel + 9;
     p.bodyRecovery.hearseRoute = points;
+    trackedHearseSet(w).add(p.id);
+  }
+
+  // Prune completed hearse entries from the O(1) active tracking set.
+  const tracked = trackedHearseSet(w);
+  if (tracked.size > 0) {
+    for (const vid of [...tracked]) {
+      const vp = w.people[vid];
+      const rec = vp?.bodyRecovery;
+      if (!vp || vp.status !== 'dead' || !rec || rec.hearseStartAt == null || rec.hearseArriveAt == null || rec.collectedAt == null) {
+        tracked.delete(vid);
+        continue;
+      }
+      const travel = rec.hearseArriveAt - rec.hearseStartAt;
+      if (now > rec.collectedAt + travel + 1) {
+        tracked.delete(vid);
+      }
+    }
   }
 }
 
@@ -132,7 +168,7 @@ export function bodySceneStage(p: Person, now: number): 'body' | 'sheet' | 'gone
 }
 
 /** The same black coroner van drives in, pauses while loading, and leaves. */
-export function hearseAt(p: Person, now: number): { pos: Vec2; facing: number } | null {
+export function hearseAt(p: Person, now: number): { pos: Vec2; facing: number; remainingPath?: Vec2[] } | null {
   const recovery = p.bodyRecovery;
   const points = recovery?.hearseRoute;
   const start = recovery?.hearseStartAt, arrival = recovery?.hearseArriveAt, collected = recovery?.collectedAt;
@@ -140,7 +176,14 @@ export function hearseAt(p: Person, now: number): { pos: Vec2; facing: number } 
   const travel = arrival - start;
   if (now < start || now > collected + travel) return null;
   const back = now >= collected;
-  const fraction = now < arrival ? (now - start) / travel : back ? 1 - (now - collected) / travel : 1;
+  const parkedAtScene = now >= arrival && now < collected;
+  if (parkedAtScene) {
+    const end = points[points.length - 1];
+    const prev = points.length > 1 ? points[points.length - 2] : points[0];
+    const facing = dist(prev, end) > 1e-4 ? Math.atan2(end.x - prev.x, end.y - prev.y) : 0;
+    return { pos: { ...end }, facing, remainingPath: [] };
+  }
+  const fraction = now < arrival ? (now - start) / travel : 1 - (now - collected) / travel;
   const total = routeLength(points);
   let remaining = Math.max(0, Math.min(1, fraction)) * total;
   for (let i = 1; i < points.length; i++) {
@@ -149,11 +192,36 @@ export function hearseAt(p: Person, now: number): { pos: Vec2; facing: number } 
       const t = leg ? Math.min(1, remaining / leg) : 0;
       const pos = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
       const facing = Math.atan2((back ? -1 : 1) * (b.x - a.x), (back ? -1 : 1) * (b.y - a.y));
-      return { pos, facing };
+      const remainingPath: Vec2[] = back
+        ? [{ ...a }, ...points.slice(0, i - 1).reverse().map((pt) => ({ ...pt }))]
+        : [{ ...b }, ...points.slice(i + 1).map((pt) => ({ ...pt }))];
+      return { pos, facing, remainingPath: remainingPath.filter((pt) => dist(pos, pt) > 0.35) };
     }
     remaining -= leg;
   }
-  return { pos: points[0], facing: 0 };
+  return { pos: points[0], facing: 0, remainingPath: [] };
+}
+
+/** Active coroner hearses currently driving or standing on city roads, for traffic & crossing yielding. */
+export function activeHearseDrivers(w: WorldState): Driver[] {
+  if (w.phase !== 'week') return [];
+  const tracked = trackedHearseSet(w);
+  if (tracked.size === 0) return [];
+  const now = campaignMinute(w);
+  const out: Driver[] = [];
+  for (const id of tracked) {
+    const p = w.people[id];
+    if (!p || p.status !== 'dead' || !p.bodyRecovery) continue;
+    const sample = hearseAt(p, now);
+    if (!sample) continue;
+    out.push({
+      id: -800_000 - p.id,
+      pos: sample.pos,
+      halted: !(sample.remainingPath && sample.remainingPath.length > 0),
+      path: sample.remainingPath ?? [],
+    });
+  }
+  return out;
 }
 
 export interface CoronerAttendantSample {

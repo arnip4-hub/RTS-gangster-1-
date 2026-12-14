@@ -6,6 +6,11 @@ type RoadAnchor = { a: Vec2; b: Vec2; centre: Vec2; pos: Vec2 };
 const length = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
+/** Minimum centre-to-centre kerb spacing so hearses, trucks, fire engines, and squad cars park with clean bumper clearance. */
+export const MIN_PARKING_GAP = 6.8;
+const PARKING_OFFSETS: readonly number[] = [0, 6.9, -6.9, 13.8, -13.8, 20.7, -20.7, 27.6, -27.6, 34.5, -34.5];
+const ROUTE_SHIFT_OFFSETS: readonly number[] = [6.9, 13.8, 20.7, 27.6, 34.5, -6.9, -13.8, -20.7, -27.6, -34.5];
+
 /** Project onto an existing road, including the perimeter of a joined block.
  * The lane nearest the building is its stopping place, never the shop floor. */
 function anchor(w: WorldState, p: Vec2): RoadAnchor {
@@ -31,7 +36,7 @@ export function roadPosition(w: WorldState, p: Vec2): Vec2 {
 
 /**
  * Where a car parks near `near`: in the lane by the kerb, at least 8 m from
- * either junction, and 6 m clear of the spots in `taken` — every car of a gang
+ * either junction, and 6 m clear of the spots in `taken` â€” every car of a gang
  * parked on one point at its office, and cars stood in the middle of junctions.
  */
 export function parkingSpot(w: WorldState, near: Vec2, taken: Vec2[]): Vec2 {
@@ -41,13 +46,39 @@ export function parkingSpot(w: WorldState, near: Vec2, taken: Vec2[]): Vec2 {
   const at = (s: number): Vec2 => horizontal ? { x: s, y: pos.y } : { x: pos.x, y: s };
   if (lo > hi) return at((lo + hi) / 2);
   const base = clamp(horizontal ? centre.x : centre.y, lo, hi);
-  let first: Vec2 | null = null;
-  for (const off of [0, 6, -6, 12, -12, 18, -18, 24, -24, 30, -30]) {
+  let bestFallback: Vec2 | null = null;
+  let bestClearance = -1;
+  for (const off of PARKING_OFFSETS) {
     const spot = at(clamp(base + off, lo, hi));
-    first ??= spot;
-    if (taken.every(t => length(t, spot) >= 5.5)) return spot;
+    let minGap = Infinity;
+    for (const t of taken) {
+      const d = length(t, spot);
+      if (d < minGap) minGap = d;
+    }
+    if (minGap >= MIN_PARKING_GAP) return spot;
+    if (minGap > bestClearance) {
+      bestClearance = minGap;
+      bestFallback = spot;
+    }
   }
-  return first!;
+  const oppOff = horizontal ? pos.y - centre.y : pos.x - centre.x;
+  const atOpposite = (s: number): Vec2 =>
+    horizontal ? { x: s, y: centre.y - oppOff } : { x: centre.x - oppOff, y: s };
+  for (const off of PARKING_OFFSETS) {
+    const spot = atOpposite(clamp(base + off, lo, hi));
+    if (!onRoad(w, spot)) continue;
+    let minGap = Infinity;
+    for (const t of taken) {
+      const d = length(t, spot);
+      if (d < minGap) minGap = d;
+    }
+    if (minGap >= MIN_PARKING_GAP) return spot;
+    if (minGap > bestClearance) {
+      bestClearance = minGap;
+      bestFallback = spot;
+    }
+  }
+  return bestFallback ?? at(base);
 }
 
 /** A standing car's centre from the street's centre line: in against the
@@ -112,7 +143,7 @@ export function vehiclePathOnRoad(w: WorldState, from: Vec2, path: Vec2[]): bool
 const HEADINGS: readonly Vec2[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
 /**
  * A car's way through the streets, under the original's rules for its traffic
- * (pathfinding_spec �2): it carries on the way its lane goes and turns right
+ * (pathfinding_spec §2): it carries on the way its lane goes and turns right
  * or left at a junction, never straight back (Route_bfsSearch 0x5F6880's
  * first-step gate); and reaching the destination's street from either end is
  * arriving (Route_arrivalOrOppositeLane 0x5F5BE0). Away from the river the
@@ -188,7 +219,7 @@ function turnRoute(w: WorldState, start: number, heading: number, setOff: number
  * it stands in runs (right-hand traffic), never pulling across the road; it
  * goes round a block rather than turn back; and it stops in its own lane by
  * the destination, across the road from it if it came that way, and the
- * crew walk over (the original's arrival rule) — it slid diagonally across.
+ * crew walk over (the original's arrival rule) â€” it slid diagonally across.
  */
 export function vehicleRoute(w: WorldState, from: Vec2, to: Vec2, zig: boolean, taken: Vec2[] = []): { start: Vec2; dest: Vec2; path: Vec2[] } {
   const a = anchor(w, from), b = anchor(w, to);
@@ -253,17 +284,22 @@ export function vehicleRoute(w: WorldState, from: Vec2, to: Vec2, zig: boolean, 
   let dest = !last || length(last, b.pos) <= length(opposite(last, b.centre), b.pos) ? b.pos : last;
   // Not on top of a car already standing there (one for a building across
   // the road stops in the same lane): on along the kerb, or back short of it.
-  if (taken.some(t => length(t, dest) < 5.5)) {
+  if (taken.some(t => length(t, dest) < MIN_PARKING_GAP)) {
     const along = b.a.y === b.b.y, before = path.length > 1 ? path[path.length - 2] : (path[0] ?? dest);
     const dir = Math.sign(along ? dest.x - before.x : dest.y - before.y) || 1;
     const lo = Math.min(along ? b.a.x : b.a.y, along ? b.b.x : b.b.y) + 8, hi = Math.max(along ? b.a.x : b.a.y, along ? b.b.x : b.b.y) - 8;
     const back = along ? before.x : before.y;
-    for (const off of [6, 12, 18, -6, -12, -18]) {
+    let bestSpot = dest;
+    let bestGap = Math.min(...taken.map(t => length(t, dest)));
+    for (const off of ROUTE_SHIFT_OFFSETS) {
       const s = (along ? dest.x : dest.y) + off * dir;
       if (s < lo || s > hi || (off < 0 && (s - back) * dir < 1)) continue;
       const spot = along ? { x: s, y: dest.y } : { x: dest.x, y: s };
-      if (taken.every(t => length(t, spot) >= 5.5)) { dest = spot; break; }
+      const gap = Math.min(...taken.map(t => length(t, spot)));
+      if (gap >= MIN_PARKING_GAP) { bestSpot = spot; break; }
+      if (gap > bestGap) { bestGap = gap; bestSpot = spot; }
     }
+    dest = bestSpot;
   }
   push(dest);
   return { start: onRoad(w, from) ? { ...from } : { ...(centres.length > 1 ? path[0] : a.pos) }, dest: { ...dest }, path };

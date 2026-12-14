@@ -10,6 +10,7 @@ import { MINUTES_PER_SECOND, movementScale } from './constants';
  */
 
 import { CELL, LANE_OFFSET, STREET_WIDTH } from './constants';
+import { activeHearseDrivers } from './bodyRecovery';
 import { campaignMinute, hourOfDay } from './calendar';
 import { h2, r01, rint } from './hash';
 import { C as OC } from './originalCityGen';
@@ -618,6 +619,7 @@ export function tickTraffic(w: WorldState): void {
   const ahead: Vec2[] = [];
   for (const d of scan.drivers) ahead.push(d.pos);
   for (const d of Object.values(w.goodsDeliveries ?? {})) if (d.path.length) ahead.push(d.pos);
+  for (const h of activeHearseDrivers(w)) if (h.path.length) ahead.push(h.pos);
   if (ahead.length) {
     const inRoad = byStreet(ahead.flatMap(onStreets));
     for (let k = 0; k < cars.length; k++) {
@@ -725,6 +727,7 @@ export function trafficContext(w: WorldState): TrafficContext {
   // tickTraffic has usually just scanned the streets this minute.
   const drivers = w === scanWorld && w.minute === scanMinute ? [...scanDrivers] : scanStreets(w).drivers;
   for (const delivery of Object.values(w.goodsDeliveries ?? {})) if (delivery.path.length) drivers.push(delivery);
+  for (const hearse of activeHearseDrivers(w)) if (hearse.path.length) drivers.push(hearse);
   const cars = activeCarsAt(w, w.minute);
   ctx = { world:w, cars, carsByStreet: byStreet(cars), drivers, crossings: crossingsInUse(w) };
   ctxWorld = w;

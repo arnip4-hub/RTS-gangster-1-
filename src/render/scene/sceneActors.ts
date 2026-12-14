@@ -9,7 +9,7 @@ import { driveFrom, previewVehicle } from '../../sim/movement';
 import { specialistParticipants } from '../../sim/specialistJobs';
 import { atOffice, officeDoors, vehicleDriver, vehicleOf } from '../../sim/transport';
 import type { ID, Person, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
-import { roadHeading } from '../../sim/vehicleNavigation';
+import { kerbside, roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
 import { projectPoint, projectVehiclePose, projectX, projectY } from '../avenueProjection';
 import { BurningPeople } from '../burningPeople';
@@ -412,7 +412,44 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         exempt,
       });
     }
-    flowPositions = host.pedestrianFlow.update(w, flowInputs, host.actionDelta);
+    const vehicleObstacles: { x: number; z: number; facing: number; halfL: number; halfW: number }[] = [];
+    const kerbTmp = { x: 0, y: 0 };
+    const pushCarBox = (raw: { x: number; y: number }, parked: boolean, facing: number, halfL = 2.45, halfW = 0.96) => {
+      const p = parked ? kerbside(w, raw, kerbTmp) : raw;
+      const vp = projectVehiclePose(w, p.x, p.y, facing);
+      if (Math.abs(vp.x - cx) > reach || Math.abs(vp.y - cz) > reach) return;
+      vehicleObstacles.push({ x: vp.x, z: vp.y, facing, halfL, halfW });
+    };
+    for (const car of Object.values(w.policeFleet ?? {})) {
+      const drv = car.driverId == null ? undefined : w.people[car.driverId];
+      const moving = drv != null && drv.status === 'active' && drv.inVehicle;
+      pushCarBox(moving ? drv.pos : car.pos, !moving, car.state === 'parkedStation' ? car.stationSlotFacing : roadHeading(w, car.pos));
+    }
+    for (const car of Object.values(w.vipFleet ?? {})) {
+      const owner = w.people[car.ownerId];
+      const moving = car.state === 'driving' && owner != null && owner.status === 'active' && owner.inVehicle;
+      pushCarBox(moving ? owner.pos : car.pos, !moving, car.facing);
+    }
+    for (const car of Object.values(w.vehicleFleet ?? {})) {
+      const drv = car.driverId == null ? undefined : w.people[car.driverId];
+      const moving = drv != null && drv.status === 'active' && drv.inVehicle;
+      const isTruck = car.kind === 'truck';
+      pushCarBox(moving ? drv.pos : car.pos, !moving, roadHeading(w, car.pos), isTruck ? 2.95 : 2.45, isTruck ? 1.05 : 0.96);
+    }
+    const flowBodyTime = campaignMinute(w, w.minute + host.subMinute);
+    for (const p of people) {
+      if (p.status === 'dead' && p.bodyRecovery) {
+        const hearse = hearseAt(p, flowBodyTime);
+        if (hearse) {
+          const moving = flowBodyTime < (p.bodyRecovery.hearseArriveAt ?? 0) || flowBodyTime >= (p.bodyRecovery.collectedAt ?? Infinity);
+          pushCarBox(hearse.pos, !moving, hearse.facing, 2.95, 1.02);
+        }
+      } else if (p.emergencyResponse?.curbSpot && p.emergencyResponse.stage === 'working') {
+        const isFire = p.emergencyResponse.vehicleKind === 'fireEngine';
+        pushCarBox(p.emergencyResponse.curbSpot, true, p.emergencyResponse.parkedFacing ?? roadHeading(w, p.emergencyResponse.curbSpot), isFire ? 3.25 : 2.45, isFire ? 1.08 : 0.96);
+      }
+    }
+    flowPositions = host.pedestrianFlow.update(w, flowInputs, host.actionDelta, vehicleObstacles);
   }
 
   for (const p of people) {

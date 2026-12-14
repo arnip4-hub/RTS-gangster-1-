@@ -150,8 +150,8 @@ export function edgeOutVehicle(
   let out = 0;
   for (const s of standingCars) {
     const across = (c.axisX ? s.y : s.x) - centre, along = Math.abs(c.axisX ? s.x - c.x : s.y - c.y);
-    if (Math.sign(across) !== side || Math.abs(across) > 4.2 || along > 8) continue;
-    out = Math.max(out, 1.15 * Math.min(1, (8 - along) / 3.5));
+    if (Math.sign(across) !== side || Math.abs(across) > 4.4 || along > 9.5) continue;
+    out = Math.max(out, 1.42 * Math.min(1, (9.5 - along) / 4.2));
   }
   return out * side;
 }

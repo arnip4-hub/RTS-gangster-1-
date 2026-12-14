@@ -13,7 +13,7 @@ import { clearDestination, setDestination, stepPerson } from '../movement';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { trafficContext } from '../traffic';
 import { ORDERS, VEHICLES } from '../constants';
-import { prepareStreetPursuit, streetOrderRange } from '../streetPursuit';
+import { prepareStreetPursuit, shoutToHaltTarget, streetOrderRange } from '../streetPursuit';
 import { alight, boardPersonIntoVehicle, boardingReachM, canPersonBoardVehicle, sendHome, syncVehicle, vehicleOf, walkToParkedVehicle, withinBoardingReach } from '../transport';
 import { onRoad, pavementBeside, roadPosition } from '../vehicleNavigation';
 import { leaveStreetBuilding } from '../streetBuilding';
@@ -737,9 +737,23 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       }
       if (so.shadowing) { so.shadowing = false; delete so.hitStatus; }
     }
-    if (!prepareStreetPursuit(w,p,target,range)) {
+    if (so.type === 'kill' && weapon && isOnStreet(target, w)) {
+      shoutToHaltTarget(w, p, target, range);
+    }
+    let settledInHoldRange = prepareStreetPursuit(w, p, target, range);
+    if (!settledInHoldRange) {
       stepPerson(p, minutes, trafficContext(w));
-      if (!prepareStreetPursuit(w,p,target,range)) continue;
+      if (so.type === 'kill' && weapon && isOnStreet(target, w)) {
+        shoutToHaltTarget(w, p, target, range);
+      }
+      settledInHoldRange = prepareStreetPursuit(w, p, target, range);
+      const canFireWhileClosing =
+        so.type === 'kill' &&
+        !!weapon &&
+        !p.inVehicle &&
+        !vehicleOf(w, p)?.boarding &&
+        dist(p.pos, target.pos) <= range;
+      if (!settledInHoldRange && !canFireWhileClosing) continue;
     }
     if (so.type === 'tail') continue;
     if (!isOnStreet(target, w)) continue;
@@ -749,8 +763,9 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       if (dist(p.pos, target.pos) > range) continue;
     }
 
-    // In reach: stop the route so interpolation cannot slide a stationary attacker.
-    clearDestination(p);
+    // Only clear the pursuit route once comfortably inside hold range (or when target stopped),
+    // so an armed pursuer firing at 70-100% range keeps closing instead of losing range next tick.
+    if (settledInHoldRange) clearDestination(p);
     if (p.gangId == null) {
       p.streetOrder = null;
       clearDestination(p);

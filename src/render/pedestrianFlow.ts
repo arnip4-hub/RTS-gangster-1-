@@ -24,6 +24,14 @@ export interface FlowPosition {
   offsetZ: number;
 }
 
+export interface FlowVehicleObstacle {
+  x: number;
+  z: number;
+  facing: number;
+  halfL: number;
+  halfW: number;
+}
+
 interface AgentWork {
   input: PedestrianFlowInput;
   tx: number;
@@ -87,6 +95,7 @@ export class PedestrianFlow {
     world: WorldState,
     inputs: readonly PedestrianFlowInput[],
     dt: number,
+    vehicles?: readonly FlowVehicleObstacle[],
   ): Map<ID, FlowPosition> {
     const out = new Map<ID, FlowPosition>();
     if (inputs.length === 0) return out;
@@ -346,6 +355,41 @@ export class PedestrianFlow {
           a.tz -= dz * overlap * shareA;
           b.tx += dx * overlap * shareB;
           b.tz += dz * overlap * shareB;
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // D2. Vehicle Body Anti-Clipping (walkers step clear of parked/standing cars)
+    // -------------------------------------------------------------------------
+    if (vehicles && vehicles.length > 0) {
+      for (const a of active) {
+        const ax = a.input.x + a.tx;
+        const az = a.input.z + a.tz;
+        for (const v of vehicles) {
+          const dx = ax - v.x;
+          const dz = az - v.z;
+          if (Math.abs(dx) > 5.0 || Math.abs(dz) > 5.0) continue;
+          const fx = Math.sin(v.facing);
+          const fz = Math.cos(v.facing);
+          const rx = fz;
+          const rz = -fx;
+          const along = dx * fx + dz * fz;
+          const across = dx * rx + dz * rz;
+          const padL = v.halfL + 0.36;
+          const padW = v.halfW + 0.38;
+          if (Math.abs(along) >= padL || Math.abs(across) >= padW) continue;
+          const pushLat = padW - Math.abs(across);
+          const pushFwd = padL - Math.abs(along);
+          if (pushLat <= pushFwd + 0.35) {
+            const sign = across >= 0 ? 1 : -1;
+            a.tx += rx * sign * pushLat;
+            a.tz += rz * sign * pushLat;
+          } else {
+            const sign = along >= 0 ? 1 : -1;
+            a.tx += fx * sign * pushFwd;
+            a.tz += fz * sign * pushFwd;
+          }
         }
       }
     }

@@ -14,6 +14,7 @@ import { protectionFee } from './premises';
 import { shiftAttitude } from './attitudes';
 import { rememberPersonalEvent } from './personalHistory';
 import { dispatchPoliceFleet } from './policeFleet';
+import { parkedSpots } from './transport';
 import { parkingSpot } from './vehicleNavigation';
 type Outcome = {ok:true;message:string} | {ok:false;error:string};
 
@@ -268,7 +269,7 @@ export function tickCaptivity(w: WorldState, rng: Rng): void {
     const homePos=home?buildingDoor(w,home):{...officer.pos};
     if (home) {officer.buildingId=null;officer.pos={...homePos};}
     const useCar = dist(officer.pos, target) > 95;
-    if (useCar) officer.pos = parkingSpot(w, homePos, []);
+    if (useCar) officer.pos = parkingSpot(w, homePos, parkedSpots(w, `p${officer.id}`));
     officer.inVehicle=useCar; clearDestination(officer); setDestination(w,officer,target);
     officer.emergencyResponse={week:w.week,buildingId:office.id,startMinute:w.minute,untilMinute:w.minute+240,
       kind:'police',stage:'approaching',target,lookAt:target,home:homePos,vehicle:useCar,

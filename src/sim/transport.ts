@@ -1,7 +1,8 @@
 import { DRIVE_MIN_DISTANCE, DRIVE_SPEED, movementScale, ORDERS, VEHICLES, WALK_SPEED } from './constants';
 import { cityStreetInset } from './cityLayout';
 import { municipalResponderSpeedMultiplier } from './data/vehicles';
-import { stampedMinute } from './calendar';
+import { campaignMinute, stampedMinute } from './calendar';
+import { peopleList } from './entityLists';
 import { hash32 } from './hash';
 import { cargoWarehouse, routeCargoReturn, unloadCargo } from './cargo';
 import { clearDestination, setDestination } from './movement';
@@ -126,24 +127,57 @@ export function restingStatus(w: WorldState, p: Person): string {
   if (p.dest) return ganged && ownOffice(w, p.gangId!) ? 'Returning to the office' : 'Travelling';
   return 'Idle';
 }
-/** Where the gang's other cars stand, or are going to stand. */
-export function parkedSpots(w: WorldState, exceptKey: string): Vec2[] {
+/** Where every parked or targeted vehicle across the city stands (gang cars, squad cars, VIP cars, hearses, fire engines, deliveries). */
+export function parkedSpots(w: WorldState, exceptKey = ''): Vec2[] {
   const out: Vec2[] = [];
+  const now = campaignMinute(w);
   for (const [key, v] of Object.entries(w.vehicleFleet ?? {})) {
     if (key === exceptKey) continue;
     const driver = v.driverId == null ? undefined : w.people[v.driverId];
-    out.push(driver?.inVehicle && driver.dest ? driver.dest : v.pos);
+    if (driver?.inVehicle && driver.dest) {
+      out.push(driver.dest);
+    } else {
+      out.push(v.pos);
+      if (v.destination && dist(v.destination, v.pos) > 0.5) out.push(v.destination);
+    }
   }
   for (const car of Object.values(w.policeFleet ?? {})) {
     if (car.key === exceptKey) continue;
     out.push(car.pos);
+    if (car.destination && dist(car.destination, car.pos) > 0.5) out.push(car.destination);
   }
   for (const car of Object.values(w.vipFleet ?? {})) {
     if (car.key === exceptKey) continue;
     out.push(car.pos);
     if (car.targetSlotPos && dist(car.targetSlotPos, car.pos) > 0.5) out.push(car.targetSlotPos);
   }
-  for (const d of Object.values(w.goodsDeliveries ?? {})) out.push(d.path.at(-1) ?? d.pos);
+  for (const d of Object.values(w.goodsDeliveries ?? {})) {
+    if (`delivery:${d.sourceId}` === exceptKey) continue;
+    out.push(d.pos);
+    const end = d.path.at(-1);
+    if (end && dist(end, d.pos) > 0.5) out.push(end);
+  }
+  for (const q of peopleList(w)) {
+    if (q.status === 'dead' && q.bodyRecovery?.hearseRoute?.length) {
+      const hKey = `hearse:${q.id}`;
+      if (hKey !== exceptKey && now < (q.bodyRecovery.collectedAt ?? 0)) {
+        const hearseTarget = q.bodyRecovery.hearseRoute.at(-1);
+        if (hearseTarget) out.push(hearseTarget);
+      }
+      continue;
+    }
+    const respKey = q.emergencyResponse?.squadCarKey ?? `p${q.id}`;
+    if (respKey !== exceptKey) {
+      if (q.emergencyResponse?.curbSpot) out.push(q.emergencyResponse.curbSpot);
+      else if (q.emergencyResponse?.vehicle && q.emergencyResponse.stage === 'approaching') {
+        out.push(q.emergencyResponse.target);
+      }
+    }
+    const taskKey = q.policeTask?.squadCarKey ?? `p${q.id}`;
+    if (taskKey !== exceptKey && q.policeTask?.parkedCarPos) {
+      out.push(q.policeTask.parkedCarPos);
+    }
+  }
   return out;
 }
 function makeVehicle(w: WorldState, key: string, kind: VehicleId, gangId: ID, teamId: ID|null, staffId: ID|null, slot: number, near: Vec2): FleetVehicle {

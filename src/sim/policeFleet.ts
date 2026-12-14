@@ -4,6 +4,7 @@ import { activeBlocks, cityStreetInset, hasFootway } from './cityLayout';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import { policeFacilities } from './policeStations';
 import { trafficContext } from './traffic';
+import { parkedSpots } from './transport';
 import type { Building, Person, PoliceSquadCar, Vec2, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { onRoad, parkingSpot, pavementBeside, roadHeading } from './vehicleNavigation';
@@ -262,7 +263,7 @@ function patrolDestination(w: WorldState, car: PoliceSquadCar): Vec2 | undefined
   const hot = blocks.filter((block) => block.crimeHeat > 20);
   const candidates = hot.length ? hot : blocks;
   const index = (car.slot * 17 + Math.floor(w.minute / 37) + car.homeStationId) % candidates.length;
-  return parkingSpot(w, candidates[index].center, []);
+  return parkingSpot(w, candidates[index].center, parkedSpots(w, car.key));
 }
 
 function tickStationBoarding(w: WorldState, car: PoliceSquadCar, minutes: number, traffic: ReturnType<typeof trafficContext>): void {
