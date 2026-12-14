@@ -85,6 +85,15 @@ export function activeCrewMemberIds(w: WorldState, gangId: ID, team: Team): ID[]
   });
 }
 
+/** Compact top-bar crew label using the lieutenant's first name without repeating `'s Crew`. */
+export function compactCrewTabLabel(w: WorldState, team: Team): string {
+  const lt = w.people[team.lieutenantId];
+  const firstName = lt?.name.trim().split(/\s+/)[0];
+  if (firstName) return firstName;
+  const stripped = team.name.replace(/(?:'s|\u2019s)?\s+crew$/i, '').trim();
+  return stripped || team.name;
+}
+
 export function crewTabStatus(w: WorldState, team: Team): { tag: string; inCombat: boolean } {
   const now = campaignMinute(w);
   const members = [team.lieutenantId, ...team.memberIds]
@@ -491,6 +500,13 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
     ? guardIds.filter((id) => w.people[id]?.gangId === gang.id && w.people[id]?.status === 'active')
         .length
     : 0;
+  const validTeams = gang.teamIds
+    .map((tid, idx) => ({ team: w.teams[tid], idx }))
+    .filter((entry): entry is { team: Team; idx: number } => !!entry.team);
+  const totalTopTabs =
+    (boss ? 1 : 0) + validTeams.length + 1 + (guardIds != null ? 1 : 0);
+  const multiRowTabs = totalTopTabs > 4;
+  const compactCards = memberList.length >= 5;
 
   const sidebarBody = (
     <>
@@ -546,7 +562,11 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
 
       {bossQuickControls}
 
-      <div className="rts-member-list" role="list" aria-label={`${activeTabTitle} members`}>
+      <div
+        className={`rts-member-list${compactCards ? ' is-compact-list' : ''}`}
+        role="list"
+        aria-label={`${activeTabTitle} members`}
+      >
         {memberList.length === 0 ? (
           <div className="rts-member-empty">
             {activeTab === 'pool'
@@ -598,7 +618,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
                 }}
               >
                 <div className="rts-member-top">
-                  <Portrait person={p} gang={gang} size={28} />
+                  <Portrait person={p} gang={gang} size={compactCards ? 22 : 28} />
                   <div className="rts-member-meta">
                     <div className="rts-member-name-row">
                       {rankTag && <span className="rts-member-rank">{rankTag}</span>}
@@ -633,7 +653,10 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
 
   return (
     <>
-      <nav className="hood-command-bar rts-crew-tabs" aria-label="Crew and roster tabs">
+      <nav
+        className={`hood-command-bar rts-crew-tabs${multiRowTabs ? ' is-multi-row' : ''}`}
+        aria-label="Crew and roster tabs"
+      >
         {boss && (
           <button
             type="button"
@@ -651,15 +674,14 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             )}
           </button>
         )}
-        {gang.teamIds.map((tid, idx) => {
-          const t = w.teams[tid];
-          if (!t) return null;
+        {validTeams.map(({ team: t, idx }) => {
           const count = activeCrewMemberIds(w, gang.id, t).length;
           const status = crewTabStatus(w, t);
-          const tabKey: HudCrewTabKey = `team:${tid}`;
+          const tabKey: HudCrewTabKey = `team:${t.id}`;
+          const shortName = compactCrewTabLabel(w, t);
           return (
             <button
-              key={tid}
+              key={t.id}
               type="button"
               className={`rts-crew-tab${status.inCombat ? ' is-combat' : ''}`}
               aria-pressed={activeTab === tabKey}
@@ -668,7 +690,7 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
               onDoubleClick={() => selectCrewTab(tabKey, { centerCamera: true })}
             >
               <span className="rts-crew-tab-key">[{idx + 1}]</span>
-              <b>{t.name}</b>
+              <b>{shortName}</b>
               <span className="rts-crew-tab-status">· {status.tag}</span>
               <span className="rts-crew-tab-count">({count})</span>
             </button>
@@ -700,19 +722,6 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             <span className="rts-crew-tab-count">({guardsActiveCount})</span>
           </button>
         )}
-        <button
-          type="button"
-          className="rts-crew-tab rts-crew-tab-aux"
-          title="Open Recruits directly over the 3D city without leaving street play"
-          onClick={() =>
-            game().openArmoryRoster('recruits', {
-              teamId: activeTeam?.id ?? null,
-            })
-          }
-        >
-          <b>Recruit</b>
-          <span className="rts-crew-tab-count">({gang.recruitIds.length})</span>
-        </button>
       </nav>
       {!organizerOpen && (
         <aside className="rts-left-sidebar" aria-label="Active crew roster">

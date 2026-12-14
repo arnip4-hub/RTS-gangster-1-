@@ -6,12 +6,14 @@ import { useGame } from '../src/app/store';
 import type { CityRenderer } from '../src/render/scene';
 import { VIEW_ZOOM } from '../src/render/viewModes';
 import { ORDERS } from '../src/sim/constants';
+import { promoteToLieutenant } from '../src/sim/execution';
+import { hireRecruit } from '../src/sim/api';
 import { atOffice } from '../src/sim/transport';
 import { buildingDoor, buildingName, dist } from '../src/sim/world';
 import { buildingActions } from '../src/ui/buildingActions';
 import { cameraApi } from '../src/ui/CityView';
 import { dispatchBuildingOrderDirect } from '../src/ui/directBuildingOrder';
-import { crewTabStatus, selectCrewTab } from '../src/ui/HoodsCommandBar';
+import { compactCrewTabLabel, crewTabStatus, selectCrewTab } from '../src/ui/HoodsCommandBar';
 import { handleMapHit } from '../src/ui/mapClick';
 import {
   getMinimapZoom,
@@ -170,9 +172,11 @@ describe('Crew Tabs, 1–8 indoor HQ selection & 1-click direct building dispatc
     selectCrewTab(`team:${team1.id}`);
     const hudHtml = renderLiveMarkup(createElement(WeekHud));
     expect(hudHtml).toContain('[1]');
+    expect(hudHtml).toContain(`<b>${compactCrewTabLabel(w, team1)}</b>`);
     expect(hudHtml).toContain(team1.name);
     expect(hudHtml).toContain('Pin Watch [T]');
     expect(hudHtml).not.toContain('hood-bar-empty');
+    expect(hudHtml).not.toContain('<b>Recruit</b>');
 
     const cmdBarHtml = renderLiveMarkup(createElement(RtsBottomCommandBar));
     expect(cmdBarHtml).toContain('Extort');
@@ -308,5 +312,42 @@ describe('Tactical RTS Minimap: drag camera scrub, 1×/2× zoom toggle & right-c
     expect(hood.streetOrder?.running).toBe(true);
     expect(hood.streetOrder?.pos).toEqual(moveDest);
     expect(dist(hood.pos, moveDest!)).toBeGreaterThan(25);
+  });
+
+  it('switches top-bar crew tabs to 2-row .is-multi-row for up to 8 lieutenants and enables .is-compact-list for >= 5 members', () => {
+    const { w, gang } = startLiveCity(864);
+
+    // With 1 crew + Boss + Pool + Guards = 4 tabs -> stays single-row (no .is-multi-row)
+    const initialHtml = renderLiveMarkup(createElement(WeekHud));
+    expect(initialHtml).toContain('hood-command-bar rts-crew-tabs"');
+    expect(initialHtml).not.toContain('is-multi-row');
+    expect(initialHtml).not.toContain('is-compact-list');
+
+    // Promote up to 8 lieutenants (MAX_TEAMS = 8) and put >= 5 members in Crew 1
+    const freeHoods = Object.values(w.people)
+      .filter((p) => p.gangId == null && p.role === 'hood' && p.status === 'active')
+      .slice(0, 14);
+    for (const h of freeHoods) {
+      gang.recruitIds.push(h.id);
+      hireRecruit(w, gang.id, h.id, 'pool');
+    }
+    while (gang.teamIds.length < 8 && gang.poolIds.length > 0) {
+      const pid = gang.poolIds[0];
+      promoteToLieutenant(w, gang, w.people[pid]);
+    }
+    expect(gang.teamIds).toHaveLength(8);
+
+    const team1 = w.teams[gang.teamIds[0]];
+    while (team1.memberIds.length < 5 && gang.poolIds.length > 0) {
+      const pid = gang.poolIds.shift()!;
+      w.people[pid].teamId = team1.id;
+      team1.memberIds.push(pid);
+    }
+    selectCrewTab(`team:${team1.id}`);
+
+    const multiHtml = renderLiveMarkup(createElement(WeekHud));
+    expect(multiHtml).toContain('rts-crew-tabs is-multi-row');
+    expect(multiHtml).toContain('[8]');
+    expect(multiHtml).toContain('rts-member-list is-compact-list');
   });
 });
