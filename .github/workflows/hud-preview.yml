@@ -1,0 +1,25 @@
+name: HUD preview checks
+
+on:
+  push:
+    branches: [rts-hud-overhaul]
+
+permissions:
+  contents: read
+
+# Pages on the default branch listens for this run. Only that branch can deploy.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run tests/saves.test.ts tests/hall-of-fame.test.ts tests/rts-controls.test.ts tests/week-quick-navigation.test.ts

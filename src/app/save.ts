@@ -72,7 +72,9 @@ async function migrateBrowserSaves(disk: DesktopSaves): Promise<void> {
   try { localStorage.setItem(MIGRATED_KEY, '1'); } catch { /* retried next launch; writes skip existing slots */ }
 }
 
-const DB_NAME = 'original-gangster';
+// GitHub Pages shares one origin across paths. Keep preview autosaves and scores separate.
+const previewSuffix = import.meta.env.BASE_URL.endsWith('/hud-preview/') ? '-hud-preview' : '';
+const DB_NAME = 'original-gangster' + previewSuffix;
 const STORE = 'saves';
 const VERSION = 1;
 
@@ -311,7 +313,7 @@ export interface HallEntry {
   legend?: { kills: number };
 }
 
-const HALL_KEY = 'og.hallOfFame';
+const HALL_KEY = 'og.hallOfFame' + previewSuffix;
 
 /**
  * The original's default Hall (Data\DefaultHST.xtx): eleven legends of the
