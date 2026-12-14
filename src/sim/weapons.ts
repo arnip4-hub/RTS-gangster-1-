@@ -111,11 +111,12 @@ export function allocateWeapons(w: WorldState, participants: readonly Person[] =
         : 0;
   const assignedGuard = (p: Person) => (p.assignedGuardBuildingId != null ? 1 : 0);
   const working = (p: Person) => (p.orderId != null || p.streetOrder != null ? 1 : 0);
-  // Active street/pool/guard hoods draw from HQ Armory ahead of an idle indoor Boss or shop manager;
-  // when no active pool/guard hood competes, the Boss still claims the HQ cache rifle ahead of managers.
+  // Active street/crew/pool/guard fighters draw from HQ Armory ahead of an idle indoor Boss or shop manager;
+  // deployed Boss/escorts and dedicated stationed guards retain top priority above.
   const cacheFighterRank = (p: Person) => {
-    if (p.assignedGuardBuildingId != null) return 3;
-    if (p.role === 'hood' && p.buildingId == null) return 2;
+    if (p.assignedGuardBuildingId != null) return 4;
+    if (p.buildingId == null && (p.teamId != null || p.role === 'hood')) return 3;
+    if (p.teamId != null) return 2;
     if (p.role === 'boss') return 1;
     return 0;
   };
@@ -202,7 +203,18 @@ export function allocateWeapons(w: WorldState, participants: readonly Person[] =
     }
   }
 
-  // Pass 2B: Auto-equip remaining HQ Pool, Building Guards, Boss, and Managers from remaining `gang.weapons`.
+  // Pass 2B: Auto-equip remaining Crew fighters (in live play), HQ Pool, Building Guards,
+  // Boss, and Managers from remaining `gang.weapons` (`HQ Armory`).
+  if (w.phase !== 'planning') {
+    for (const members of teamMembers.values()) {
+      for (const p of members) {
+        if (result.has(p.id) || unarmedIds.has(p.id) || p.gangId == null) continue;
+        const list = gangCacheMembers.get(p.gangId);
+        if (list) list.push(p);
+        else gangCacheMembers.set(p.gangId, [p]);
+      }
+    }
+  }
   for (const [gangId, members] of gangCacheMembers) {
     const remaining = members.filter((p) => !result.has(p.id) && !unarmedIds.has(p.id));
     if (!remaining.length) continue;

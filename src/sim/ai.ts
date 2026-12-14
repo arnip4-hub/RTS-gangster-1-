@@ -2,6 +2,8 @@ import { originalWeeklyStance, rollOriginalProfile, stanceOfHostility, startingH
 import { cityBlockAt } from './cityLayout';
 import { campaignMinute, FULL_DAY_MINUTES, hourOfDay } from './calendar';
 import {
+  assignedGuardsOfBuilding,
+  assignGuardToBuilding,
   buyVehicle,
   buyWeapon,
   callWildcatStrike,
@@ -11,6 +13,7 @@ import {
   moveToTeam,
   issueOrder,
   promote,
+  setBuildingGuardPolicy,
   setDiplomacy,
   setRunForOffice,
   settleWildcatStrike,
@@ -19,8 +22,10 @@ import {
   bribePrice,
   employPoliceOfficer,
   toggleEvadeTax,
+  transferToGuardRoster,
   transferVehicle,
   transferWeapon,
+  unassignedGuardRoster,
   interrogatePrisoner,
   killPrisoner,
   repairBuilding,
@@ -82,6 +87,7 @@ import {
 import { gangDoctrine, type LiveJob } from './ai/doctrines';
 import {
   canAffordPayrollExpansion,
+  estimateOwnedBuildingWeeklyProfit,
   evaluateGangFinances,
   isCrewOperational,
   ratchetVentureEscrow,
@@ -1521,10 +1527,59 @@ function manageStaff(w: WorldState, rng: Rng, gang: Gang): void {
   }
 
   // Put spare pool hoods onto active street crews, reserving 1 free pool hood if an
-  // unmanaged premise or in-flight single-LT opening needs `assignManager(..., fromReserve)`.
+  // unmanaged premise or in-flight single-LT opening needs `assignManager(..., fromReserve)`,
+  // and stationing 1 dedicated Building Guard Roster sentry on the gang's top unguarded illegal
+  // racket when under attack or running >= 2 profitable illegal operations with sufficient manpower.
   const reserveOneForManager = needsManagerReserveHood(w, gang);
-  const freePoolIds = gang.poolIds.filter((id) => freeHoodForReassignment(w.people[id]));
-  const assignablePoolIds = reserveOneForManager ? freePoolIds.slice(1) : freePoolIds;
+  let freePoolIds = gang.poolIds.filter((id) => freeHoodForReassignment(w.people[id]));
+  let assignablePoolIds = reserveOneForManager ? freePoolIds.slice(1) : freePoolIds;
+
+  const finForGuards = evaluateGangFinances(w, gang);
+  const highValueGuardTypes = new Set(['brewery', 'distillery', 'casino', 'speakeasy', 'whorehouse']);
+  const tradingIllicitVenues = ownedBuildings(w, gang.id).filter(
+    (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
+  );
+  const wantsDedicatedPremiseGuard =
+    (gang.tacticalMo?.premisesAttacked ?? 0) >= 1 ||
+    (tradingIllicitVenues.length >= 2 &&
+      gangManpower(w, gang) >= 7 &&
+      finForGuards.discretionaryCash >= 1200);
+  if (wantsDedicatedPremiseGuard) {
+    const unguardedTarget = [...tradingIllicitVenues]
+      .filter((b) => assignedGuardsOfBuilding(w, b.id).length === 0)
+      .sort(
+        (a, b) =>
+          Number(highValueGuardTypes.has(b.typeId)) - Number(highValueGuardTypes.has(a.typeId)) ||
+          estimateOwnedBuildingWeeklyProfit(w, gang, b) - estimateOwnedBuildingWeeklyProfit(w, gang, a) ||
+          a.id - b.id,
+      )[0];
+    if (unguardedTarget) {
+      const existingFreeGuard = unassignedGuardRoster(w, gang.id)[0];
+      if (existingFreeGuard) {
+        if (assignGuardToBuilding(w, gang.id, unguardedTarget.id, existingFreeGuard.id).ok) {
+          setBuildingGuardPolicy(w, gang.id, unguardedTarget.id, { autoReplace: true });
+        }
+      } else if (assignablePoolIds.length > 0 && finForGuards.hasMinimumStreetCrew) {
+        const lowestSkillPoolId = [...assignablePoolIds].sort((idA, idB) => {
+          const pA = w.people[idA];
+          const pB = w.people[idB];
+          const sumA = pA.skills.business + pA.skills.organization + pA.skills.intelligence + pA.skills.firearms;
+          const sumB = pB.skills.business + pB.skills.organization + pB.skills.intelligence + pB.skills.firearms;
+          return sumA - sumB || idA - idB;
+        })[0];
+        if (
+          lowestSkillPoolId != null &&
+          transferToGuardRoster(w, gang.id, lowestSkillPoolId).ok &&
+          assignGuardToBuilding(w, gang.id, unguardedTarget.id, lowestSkillPoolId).ok
+        ) {
+          setBuildingGuardPolicy(w, gang.id, unguardedTarget.id, { autoReplace: true });
+          freePoolIds = gang.poolIds.filter((id) => freeHoodForReassignment(w.people[id]));
+          assignablePoolIds = reserveOneForManager ? freePoolIds.slice(1) : freePoolIds;
+        }
+      }
+    }
+  }
+
   for (const id of assignablePoolIds) {
     const room = teamsOf(w, gang)
       .filter((t) => w.people[t.lieutenantId]?.status === 'active' && t.memberIds.length < MAX_TEAM_SIZE - 1)

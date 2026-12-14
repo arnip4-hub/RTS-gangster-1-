@@ -60,7 +60,20 @@ export function weeklyFbi(w: WorldState, rng: Rng): void {
     for (const gang of Object.values(w.gangs)) {
       if (!gang.eliminated) recordAccountantWeek(w, gang);
     }
-    payrollCrackdown(w, rng);
+    payrollCrackdown(w, rng, CRACKDOWN_PAYROLL);
+  } else {
+    const scaledThreshold = Math.max(
+      12,
+      Math.round(CRACKDOWN_PAYROLL * (w.blocks.length / 1280)),
+    );
+    payrollCrackdown(w, rng, scaledThreshold);
+  }
+  for (const gang of Object.values(w.gangs).sort((a, b) => a.id - b.id)) {
+    if (!gang.eliminated && gang.courtClerkPayroll && gang.suspicion >= 85) {
+      if (rng.chance(0.25)) {
+        exposeCourtClerkOnCrackdown(w, rng, gang.id);
+      }
+    }
   }
   weeklyRtsFbi(w);
 }
@@ -114,12 +127,12 @@ export function evasionWeeks(p: Person): number {
   return (p.taxEvasionWeeks ?? []).filter(n => n > 0).length;
 }
 
-/** 0x4F6750: payroll crackdown when total city payroll exceeds CRACKDOWN_PAYROLL. */
-export function payrollCrackdown(w: WorldState, rng: Rng): void {
+/** 0x4F6750: payroll crackdown when total city payroll exceeds threshold (default CRACKDOWN_PAYROLL). */
+export function payrollCrackdown(w: WorldState, rng: Rng, threshold = CRACKDOWN_PAYROLL): void {
   if (!w.fbiCrackdownDue) {
     const clerkMoles = Object.values(w.gangs).filter(g => !g.eliminated && g.courtClerkPayroll).length;
     const n = peopleList(w).filter(p => (p.employedBy != null || !!p.quitPayrollOf?.length) && p.status !== 'dead').length + clerkMoles;
-    if (n > CRACKDOWN_PAYROLL) w.fbiCrackdownDue = true;
+    if (n > threshold) w.fbiCrackdownDue = true;
     return;
   }
   delete w.fbiCrackdownDue;

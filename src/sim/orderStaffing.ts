@@ -33,18 +33,30 @@ export function crewPeople(w: WorldState, team: Team): Person[] {
       (p.id === team.lieutenantId ? p.role === 'lieutenant' : p.role === 'hood'));
 }
 
-/** Current jobs and return journeys can finish before a queued job begins. */
+/** Current jobs and return journeys can finish before a queued job begins.
+ *  Crew members resting inside HQ or an owned non-managed premise (not locked as `managerId`)
+ *  are ready to step out the front door and take orders. */
 export function readyForPlanning(w: WorldState, p: Person): boolean {
-  return p.status === 'active' && p.buildingId == null && p.burningEscape?.week !== w.week;
+  if (p.status !== 'active' || p.burningEscape?.week === w.week) return false;
+  if (p.buildingId == null) return true;
+  const site = w.buildings[p.buildingId];
+  if (!site || site.managerId === p.id) return false;
+  return site.ownerGangId === p.gangId;
 }
 
-/** True when a live street order is solely walking/driving back to one of the gang's own offices/HQ. */
+/** True when a live street order is solely walking/driving back to (or resting inside) one of the gang's own buildings. */
 export function isHomeboundStreetOrder(w: WorldState, p: Person): boolean {
   const so = p.streetOrder;
   if (!so || p.gangId == null) return false;
   if (so.type === 'enterBuilding') {
     const b = so.buildingId != null ? w.buildings[so.buildingId] : null;
-    return !!b && b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed' && p.buildingId == null;
+    return (
+      !!b &&
+      b.ownerGangId === p.gangId &&
+      b.state !== 'destroyed' &&
+      b.managerId !== p.id &&
+      (b.typeId === 'office' || b.isHQ || p.buildingId === b.id)
+    );
   }
   if (so.type === 'goTo' && so.pos) {
     return allBuildings(w).some(

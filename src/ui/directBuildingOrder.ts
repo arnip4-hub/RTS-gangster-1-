@@ -1,7 +1,12 @@
 import { act, useGame } from '../app/store';
 import { defaultOptions, issueOrder } from '../sim/api';
 import { ORDERS } from '../sim/constants';
-import { crewDriveBySeatCapacity, orderStaffing } from '../sim/orderStaffing';
+import {
+  crewDriveBySeatCapacity,
+  freeForDispatch,
+  orderStaffing,
+  readyForPlanning,
+} from '../sim/orderStaffing';
 import type { ID, OrderType, Team, WorldState } from '../sim/types';
 import { buildingDoor, buildingName, dist } from '../sim/world';
 import { buildingActions, type BuildingAction } from './buildingActions';
@@ -107,14 +112,12 @@ function chooseDirectManpower(
 ): number {
   const def = ORDERS[action.type];
   const crewIds = [team.lieutenantId, ...team.memberIds];
-  const selectedInTeam = selectedPersonIds.filter((id) => {
+  const isDispatchable = (id: ID): boolean => {
     const p = w.people[id];
-    return crewIds.includes(id) && !!p && p.status === 'active' && p.buildingId == null;
-  });
-  const totalActive = crewIds.filter((id) => {
-    const p = w.people[id];
-    return !!p && p.status === 'active' && p.buildingId == null;
-  }).length;
+    return !!p && crewIds.includes(id) && readyForPlanning(w, p) && freeForDispatch(w, p);
+  };
+  const selectedInTeam = selectedPersonIds.filter(isDispatchable);
+  const totalActive = crewIds.filter(isDispatchable).length;
   const maxAllowed =
     action.type === 'driveBy'
       ? Math.max(1, Math.min(def.maxManpower, crewDriveBySeatCapacity(team), Math.max(1, totalActive)))

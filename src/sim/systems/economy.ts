@@ -235,6 +235,15 @@ export function dailyBusinessIncome(w: WorldState, rng: Rng): void {
   }
 }
 
+export function isLoanSharkDampenedByResentment(w: WorldState, b: Building): boolean {
+  if (b.typeId !== 'loanShark' || b.ownerGangId == null) return false;
+  const locals = localProprietorsNearBlock(w, b.blockId, 1);
+  if (locals.length === 0) return false;
+  const avgBlockHostility =
+    locals.reduce((sum, entry) => sum + hostilityOf(entry.owner, b.ownerGangId!), 0) / locals.length;
+  return avgBlockHostility > 185 && !hasRecentSectorCharityRelief(w, b.ownerGangId, b.blockId, 4);
+}
+
 export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
   const t = BUILDING_BY_ID[b.typeId];
   if (!t) return 0;
@@ -252,15 +261,8 @@ export function businessProfit(w: WorldState, b: Building, rng: Rng): number {
 
   let profit = t.profit * econ * market * locFactor;
 
-  if (t.id === 'loanShark' && b.ownerGangId != null && profit > 0) {
-    const locals = localProprietorsNearBlock(w, b.blockId, 1);
-    if (locals.length > 0) {
-      const avgBlockHostility =
-        locals.reduce((sum, entry) => sum + hostilityOf(entry.owner, b.ownerGangId!), 0) / locals.length;
-      if (avgBlockHostility > 185 && !hasRecentSectorCharityRelief(w, b.ownerGangId, b.blockId, 4)) {
-        profit *= 0.85;
-      }
-    }
+  if (t.id === 'loanShark' && profit > 0 && isLoanSharkDampenedByResentment(w, b)) {
+    profit *= 0.85;
   }
 
   // A speakeasy is only worth having if there is liquor behind the bar.

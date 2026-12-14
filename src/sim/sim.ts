@@ -1,6 +1,10 @@
 import { carryBuildingEmergencies, tickBuildingEmergencies } from './systems/buildingEmergency';
 import { tickBodyRecovery } from './bodyRecovery';
-import { tickBuildingGuards } from './buildingGuards';
+import {
+  releaseAssignedBuildingGuard,
+  tickBuildingGuards,
+  transferGuardToPool,
+} from './buildingGuards';
 import { driveFrom, earlySteps, finishMovementTick, repairVehicleRoutes } from './movement';
 import { reconcileTransport, restoreLegacyTransport } from './transport';
 import { beginSpecialistJobs, settleSpecialistJobs, tickSpecialistJobs } from './specialistJobs';
@@ -203,6 +207,7 @@ export class Sim {
     if (w.phase === 'week') {
       beginWeekOrders(w);
       beginSpecialistJobs(w);
+      tickBuildingGuards(w, 0);
       return;
     }
     if (w.phase !== 'planning') return;
@@ -234,6 +239,7 @@ export class Sim {
     beginSpecialistJobs(w);
     repairVehicleRoutes(w);
     for (const b of buildingList(w)) b.guardIds = b.guardIds.filter((id) => id === -1);
+    tickBuildingGuards(w, 0);
     dispatchFbi(w, this.rng);
     for (const gang of Object.values(w.gangs)) planIdleCrews(w, gang, this.autopilot);
   }
@@ -643,6 +649,9 @@ export class Sim {
         const poolCandidates = gang.poolIds
           .map((id) => w.people[id])
           .filter((p): p is NonNullable<typeof p> => !!p && p.status === 'active');
+        const guardCandidates = (gang.guardPoolIds ?? [])
+          .map((id) => w.people[id])
+          .filter((p): p is NonNullable<typeof p> => !!p && p.status === 'active');
 
         if (poolCandidates.length) {
           poolCandidates.sort(
@@ -650,6 +659,15 @@ export class Sim {
               b.skills.organization + b.skills.intelligence - (a.skills.organization + a.skills.intelligence),
           );
           const heir = poolCandidates[0];
+          promoteToLieutenant(w, gang, heir);
+          w.weekLog.push(`${heir.name} took charge of a crew for ${gang.name}.`);
+        } else if (guardCandidates.length) {
+          guardCandidates.sort(
+            (a, b) =>
+              b.skills.organization + b.skills.intelligence - (a.skills.organization + a.skills.intelligence),
+          );
+          const heir = guardCandidates[0];
+          transferGuardToPool(w, gang.id, heir.id);
           promoteToLieutenant(w, gang, heir);
           w.weekLog.push(`${heir.name} took charge of a crew for ${gang.name}.`);
         } else if (!gang.isPlayer) {
@@ -717,20 +735,30 @@ export class Sim {
       // Anybody still standing can take over: a lieutenant first, then a hood,
       // a man from the pool, or whoever is minding a shop. A gang with eighty
       // businesses does not dissolve because its leader is in prison.
+      const seenCandidateIds = new Set<number>();
       const candidates = [
         ...teamsOf(w, gang).map((t) => w.people[t.lieutenantId]),
         ...teamsOf(w, gang).flatMap((t) => t.memberIds.map((id) => w.people[id])),
         ...gang.poolIds.map((id) => w.people[id]),
+        ...(gang.guardPoolIds ?? []).map((id) => w.people[id]),
         ...ownedBuildings(w, gang.id)
           .filter((b) => b.managerId != null)
           .map((b) => w.people[b.managerId!]),
       ]
         .filter(
-          (p): p is NonNullable<typeof p> =>
-            !!p &&
-            p.status !== 'dead' &&
-            !(p.status === 'jailed' && p.jailWeeks >= 999) &&
-            p.id !== gang.bossId,
+          (p): p is NonNullable<typeof p> => {
+            if (
+              !p ||
+              p.status === 'dead' ||
+              (p.status === 'jailed' && p.jailWeeks >= 999) ||
+              p.id === gang.bossId ||
+              seenCandidateIds.has(p.id)
+            ) {
+              return false;
+            }
+            seenCandidateIds.add(p.id);
+            return true;
+          },
         )
         .sort(
           (a, b) =>
@@ -742,6 +770,12 @@ export class Sim {
 
       if (lieutenants.length) {
         const heir = lieutenants[0];
+        if (heir.assignedGuardBuildingId != null || (gang.guardPoolIds ?? []).includes(heir.id)) {
+          releaseAssignedBuildingGuard(w, heir, false);
+          if (gang.guardPoolIds) {
+            gang.guardPoolIds = gang.guardPoolIds.filter((id) => id !== heir.id);
+          }
+        }
         if (heir.buildingId != null) {
           const site = w.buildings[heir.buildingId];
           if (site && site.managerId === heir.id) site.managerId = null;

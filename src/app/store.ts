@@ -1313,7 +1313,7 @@ export const useGame = create<GameState>((set, get) => ({
     if (at) get().requestCamera({ ...at }); else get().notify(`You do not know where ${p.name} is.`);
   },
   focusRecruit: (id) => {
-    const { sim, sheet } = get();
+    const { sim, sheet, armoryRosterOpen, organizerOpen } = get();
     const w = sim?.world;
     const p = w?.people[id];
     if (!sim || !w || !p) return;
@@ -1322,6 +1322,21 @@ export const useGame = create<GameState>((set, get) => ({
     const pos = site
       ? w.lots[site.lotId]?.center ?? null
       : personMapPosition(w, sim.playerGang.id, p);
+    if (armoryRosterOpen && !organizerOpen) {
+      set({
+        armoryRosterOpen: false,
+        armoryTargetBuildingId: null,
+        guardContextBuildingId: null,
+        armoryContextTeamId: null,
+        organizerOpen: false,
+        weekPlanOpen: false,
+        planningView: 'city',
+        selectedBuildingId: site ? site.id : null,
+        selectedPersonId: p.id,
+        ...(pos ? { cameraRequest: { x: pos.x, y: pos.y, zoom: VIEW_ZOOM.street } } : {}),
+      });
+      return;
+    }
     set({
       organizerOpen: true,
       organizerCollapsed: false,

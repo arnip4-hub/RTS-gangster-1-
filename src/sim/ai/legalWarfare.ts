@@ -1,11 +1,15 @@
 import {
   bribeOfficial,
   bribePrice,
+  CLERK_JURY_BRIBE_COST,
+  CLERK_PAYROLL_WEEKLY_COST,
   COURT_APPEAL_COST,
   employPoliceInArea,
   employPoliceOfficer,
   fileCourtAppeal,
   orderCrimeInquiry,
+  queueClerkJuryBribe,
+  queueEmployCourtClerk,
 } from '../api';
 import { campaignMinute, FULL_DAY_MINUTES } from '../calendar';
 import { caseHasWarrant } from '../caseEvidence';
@@ -362,6 +366,36 @@ export function manageLegalWarfare(w: WorldState, rng: Rng | undefined, gang: Ga
     }
 
     const caseReserve = val >= 95 ? Math.min(reserve, leadershipReserve) : reserve;
+
+    // Sealed jury rolls: leverage the Courthouse Clerk ($175/wk mole or $350 one-off leak)
+    // BEFORE paying an expensive $2,500+ DA bribe solely to uncover jurors!
+    if (court.jurorIds.length > 0 && !court.knowsJurors) {
+      const pendingClerkJob = Object.values(w.specialistJobs ?? {}).some(
+        (j) =>
+          j.gangId === gang.id &&
+          specialistJobActive(j) &&
+          (j.type === 'employCourtClerk' || (j.type === 'bribeClerkJury' && j.caseId === court.id)),
+      );
+      if (!pendingClerkJob) {
+        if (
+          (doctrine === 'syndicate' || openCases.length >= 2) &&
+          !gang.courtClerkPayroll &&
+          canAffordPayrollExpansion(fin, CLERK_PAYROLL_WEEKLY_COST, 'specialist') &&
+          gang.cash - CLERK_PAYROLL_WEEKLY_COST >= caseReserve &&
+          queueEmployCourtClerk(w, gang.id).ok
+        ) {
+          return true;
+        }
+        if (
+          (val >= 45 || gang.cash >= caseReserve + 1500) &&
+          gang.cash - CLERK_JURY_BRIBE_COST >= caseReserve &&
+          queueClerkJuryBribe(w, gang.id, court.id).ok
+        ) {
+          return true;
+        }
+      }
+    }
+
     const officialCandidates: { official: Person; score: number; price: number }[] = [];
     const da = w.people[court.daId];
     const wantsDaWitnesses = !court.knowsWitnesses && court.witnessIds.length > 0;

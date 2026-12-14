@@ -90,6 +90,8 @@ export function RecruitRosterPanel({
   const focusRecruit = useGame((s) => s.focusRecruit);
   const selectedBuildingId = useGame((s) => s.selectedBuildingId);
   const selectedPersonId = useGame((s) => s.selectedPersonId);
+  const armoryRosterOpen = useGame((s) => s.armoryRosterOpen);
+  const organizerOpen = useGame((s) => s.organizerOpen);
   const storeGuardContextId = useGame(
     (s) => s.guardContextBuildingId ?? s.armoryTargetBuildingId,
   );
@@ -134,8 +136,10 @@ export function RecruitRosterPanel({
       lastRecruitTab = matchTab;
       setTab(matchTab);
     }
-    focusRecruit(singleMatch.id);
-  }, [query, singleMatch, tab, focusRecruit]);
+    if (!(armoryRosterOpen && !organizerOpen)) {
+      focusRecruit(singleMatch.id);
+    }
+  }, [query, singleMatch, tab, focusRecruit, armoryRosterOpen, organizerOpen]);
 
   if (!sim || !w || !gang) return null;
 
