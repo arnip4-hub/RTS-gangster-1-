@@ -745,9 +745,9 @@ export function BuildingPanel() {
                           className="btn sm"
                           title={`Open HQ Recruits / Guard Roster for ${buildingName(w, b.id)}`}
                           onClick={() =>
-                            useGame.getState().openHqModal(
+                            useGame.getState().openArmoryRoster(
                               gang.recruitIds.length > 0 ? 'recruits' : 'guards',
-                              b.id,
+                              { buildingId: b.id },
                             )
                           }
                         >
@@ -758,7 +758,9 @@ export function BuildingPanel() {
                           type="button"
                           className="btn sm"
                           title={`Open HQ Guard Roster with ${buildingName(w, b.id)} preselected`}
-                          onClick={() => useGame.getState().openHqModal('guards', b.id)}
+                          onClick={() =>
+                            useGame.getState().openArmoryRoster('guards', { buildingId: b.id })
+                          }
                         >
                           Guard Roster…
                         </button>

@@ -530,6 +530,17 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             >
               None
             </button>
+            <button
+              type="button"
+              title="Open Recruits in HQ Armory & Roster directly over the 3D city"
+              onClick={() =>
+                game().openArmoryRoster('recruits', {
+                  teamId: activeTeam?.id ?? null,
+                })
+              }
+            >
+              Recruits{gang.recruitIds.length > 0 ? ` (${gang.recruitIds.length})` : ''}
+            </button>
           </div>
         </div>
       </div>
@@ -690,6 +701,19 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             <span className="rts-crew-tab-count">({guardsActiveCount})</span>
           </button>
         )}
+        <button
+          type="button"
+          className="rts-crew-tab rts-crew-tab-aux"
+          title="Open Recruits directly over the 3D city without leaving street play"
+          onClick={() =>
+            game().openArmoryRoster('recruits', {
+              teamId: activeTeam?.id ?? null,
+            })
+          }
+        >
+          <b>Recruit</b>
+          <span className="rts-crew-tab-count">({gang.recruitIds.length})</span>
+        </button>
       </nav>
       {!organizerOpen &&
         (weekPlanOpen ? (

@@ -3,21 +3,18 @@ import { act, useGame, type ArmoryRosterTab } from '../app/store';
 import {
   assignedGuardsOfBuilding,
   assignGuardToBuilding,
-  buyVehicle,
-  buyWeapon,
   MAX_BUILDING_GUARDS,
-  sellVehicle,
-  sellWeapon,
   setPreferredWeapon,
   transferGuardToPool,
   transferToGuardRoster,
   unassignGuardFromBuilding,
 } from '../sim/api';
-import { VEHICLES, VEHICLE_ORDER, WEAPONS, WEAPON_ORDER } from '../sim/constants';
-import type { Building, ID, Person, VehicleId, WeaponId, WorldState } from '../sim/types';
+import { WEAPONS } from '../sim/constants';
+import type { Building, ID, Person, WeaponId, WorldState } from '../sim/types';
 import { allocateGangWeapons, type Firearm, type Loadout } from '../sim/weapons';
 import { buildingDoor, buildingName, money, ownedBuildings, teamsOf } from '../sim/world';
-import { Empty, Hint, Icon, Kicker, Modal, Pill, Stars } from './common';
+import { VehiclesGaragePanel, WeaponsArmoryPanel } from './ArmoryPanels';
+import { Empty, Hint, Kicker, Modal, Pill, Stars } from './common';
 import { RecruitRosterPanel } from './RecruitRosterPanel';
 
 export const PERSONAL_FIREARMS: readonly Firearm[] = ['pistol', 'shotgun', 'rifle', 'tommy', 'twinPistols'];
@@ -120,10 +117,11 @@ export function resolveGuardDestinationBuildingId(
 
 export function ArmoryRosterModal() {
   const sim = useGame((s) => s.sim);
-  const tab = useGame((s) => s.armoryRosterTab);
+  const storedTab = useGame((s) => s.armoryRosterTab);
   const guardContextBuildingId = useGame(
     (s) => s.guardContextBuildingId ?? s.armoryTargetBuildingId,
   );
+  const armoryContextTeamId = useGame((s) => s.armoryContextTeamId);
   const selectedBuildingId = useGame((s) => s.selectedBuildingId);
   const openArmoryRoster = useGame((s) => s.openArmoryRoster);
   const closeArmoryRoster = useGame((s) => s.closeArmoryRoster);
@@ -144,6 +142,8 @@ export function ArmoryRosterModal() {
   const recruits = gang.recruitIds
     .map((id) => w.people[id])
     .filter((p): p is Person => !!p && p.status === 'active' && p.gangId == null);
+  const tab: ArmoryRosterTab =
+    storedTab ?? (recruits.length > 0 ? 'recruits' : 'armory');
 
   const guardRoster = (gang.guardPoolIds ?? [])
     .map((id) => w.people[id])
@@ -163,36 +163,8 @@ export function ArmoryRosterModal() {
   const contextHasGuardRoom =
     contextBuilding != null && contextGuardCount < MAX_BUILDING_GUARDS;
 
-  const guardSet = new Set(gang.guardPoolIds ?? []);
-  const equippedByCrews: Record<WeaponId, number> = {
-    pistol: 0, shotgun: 0, rifle: 0, tommy: 0, twinPistols: 0, explosives: 0,
-  };
-  const equippedByGuards: Record<WeaponId, number> = {
-    pistol: 0, shotgun: 0, rifle: 0, tommy: 0, twinPistols: 0, explosives: 0,
-  };
-  for (const [pid, wid] of loadout.entries()) {
-    if (guardSet.has(pid)) equippedByGuards[wid] = (equippedByGuards[wid] ?? 0) + 1;
-    else equippedByCrews[wid] = (equippedByCrews[wid] ?? 0) + 1;
-  }
-
-  const buyMultipleWeapons = (wid: WeaponId, count: number) => {
-    let bought = 0;
-    let lastRes = null;
-    for (let i = 0; i < count; i++) {
-      const res = act((s) => buyWeapon(s.world, gang.id, wid));
-      lastRes = res;
-      if (!res?.ok) break;
-      bought++;
-    }
-    if (bought > 1) {
-      notify({ ok: true, message: `Bought ${bought} × ${WEAPONS[wid].name} into HQ Vault.` });
-    } else if (lastRes) {
-      notify(lastRes);
-    }
-  };
-
-  const TABS: { id: ArmoryRosterTab; label: string; badge?: number }[] = [
-    { id: 'recruits', label: 'Recruits', badge: recruits.length || undefined },
+  const TABS: { id: ArmoryRosterTab; label: string; countPill?: number }[] = [
+    { id: 'recruits', label: `Recruits (${recruits.length})`, countPill: recruits.length || undefined },
     { id: 'guards', label: `Guards & Weapons (${guardRoster.length})` },
     { id: 'armory', label: 'HQ Armory' },
     { id: 'garage', label: 'Vehicles' },
@@ -221,9 +193,9 @@ export function ArmoryRosterModal() {
             onClick={() => openArmoryRoster(t.id)}
           >
             {t.label}
-            {t.badge != null && (
+            {t.countPill != null && (
               <span className="tag good" style={{ marginLeft: 6, padding: '0 5px' }}>
-                {t.badge}
+                {t.countPill}
               </span>
             )}
           </button>
@@ -298,6 +270,7 @@ export function ArmoryRosterModal() {
             <b>Building Guard Roster</b> for dedicated premise defense.
           </Hint>
           <RecruitRosterPanel
+            defaultTeamId={armoryContextTeamId}
             contextBuildingId={contextBuilding?.id ?? null}
             onLocated={closeArmoryRoster}
             maxListHeight={395}
@@ -485,153 +458,15 @@ export function ArmoryRosterModal() {
       )}
 
       {tab === 'armory' && (
-        <div aria-label="HQ Armory" style={{ maxHeight: 470, overflowY: 'auto', paddingRight: 4 }}>
-          <Hint>
-            Buy and sell firearms and explosives directly into your central <b>HQ Vault</b> without needing a free
-            lieutenant. Building Guards, HQ Reserve hoods, the Boss, and any hood with an explicit weapon preference
-            draw directly from HQ Vault stock.
-          </Hint>
-          {WEAPON_ORDER.map((wid) => {
-            const spec = WEAPONS[wid];
-            const hqVault = gang.weapons[wid] ?? 0;
-            const teamTotal = teams.reduce((sum, tm) => sum + (tm.weapons[wid] ?? 0), 0);
-            const inCrewHands = equippedByCrews[wid] ?? 0;
-            const inGuardHands = equippedByGuards[wid] ?? 0;
-            const concealTag =
-              wid === 'pistol' || wid === 'twinPistols'
-                ? 'Concealable sidearm'
-                : wid === 'explosives'
-                  ? 'Demolition charge (Bomb orders)'
-                  : 'Heavy longarm (visible to police when drawn)';
-            return (
-              <div key={wid} style={{ padding: '8px 4px', borderBottom: '1px dotted var(--dots)' }}>
-                <div className="row between wrap" style={{ gap: 8 }}>
-                  <div>
-                    <b>
-                      <Icon name={`weapons/${wid}`} size={18} /> {spec.name}
-                    </b>{' '}
-                    <span className="tiny muted">· {concealTag}</span>
-                    <div className="tiny muted" style={{ marginTop: 2 }}>
-                      {spec.desc}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <b className="mono">{money(spec.cost)}</b>
-                    <div className="tiny muted">resale {money(Math.round(spec.cost * 0.5))}</div>
-                  </div>
-                </div>
-                <div className="row between wrap" style={{ gap: 8, marginTop: 6, alignItems: 'center' }}>
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <span className="tag good">HQ Vault: {hqVault}</span>
-                    <span className="tag">Team Caches: {teamTotal}</span>
-                    {wid !== 'explosives' && (
-                      <>
-                        <span className="tag">Equipped by Crews: {inCrewHands}</span>
-                        <span className="tag">Equipped by Guards: {inGuardHands}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="row wrap" style={{ gap: 5 }}>
-                    <button
-                      type="button"
-                      className="btn sm brass"
-                      disabled={gang.cash < spec.cost}
-                      onClick={() => buyMultipleWeapons(wid, 1)}
-                    >
-                      Buy +1
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={gang.cash < spec.cost}
-                      onClick={() => buyMultipleWeapons(wid, 5)}
-                    >
-                      Buy +5
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={hqVault <= 0}
-                      onClick={() => notify(act((s) => sellWeapon(s.world, gang.id, wid))!)}
-                    >
-                      Sell −1
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <WeaponsArmoryPanel
+          defaultTeamId={armoryContextTeamId}
+          loadout={loadout}
+          maxHeight={470}
+        />
       )}
 
       {tab === 'garage' && (
-        <div aria-label="HQ Garage" style={{ maxHeight: 470, overflowY: 'auto', paddingRight: 4 }}>
-          <Hint>
-            Cars bought into <b>HQ Curb</b> park immediately outside your headquarters so the Boss, bodyguards, or any
-            street hood can board them directly — no lieutenant required.
-          </Hint>
-          {VEHICLE_ORDER.map((vid: VehicleId) => {
-            const spec = VEHICLES[vid];
-            const hqCars = gang.vehicles[vid] ?? 0;
-            const teamCars = teams.reduce((sum, tm) => sum + (tm.vehicles[vid] ?? 0), 0);
-            const staffCars =
-              (gang.staffVehicles?.accountant === vid ? 1 : 0) + (gang.staffVehicles?.lawyer === vid ? 1 : 0);
-            const fleetEntries = Object.entries(w.vehicleFleet ?? {}).filter(
-              ([, fv]) => fv.gangId === gang.id && fv.kind === vid,
-            );
-            const movingOnStreet = fleetEntries.filter(([, fv]) => fv.occupantIds.length > 0).length;
-            return (
-              <div key={vid} style={{ padding: '10px 4px', borderBottom: '1px dotted var(--dots)' }}>
-                <div className="row between wrap" style={{ gap: 8 }}>
-                  <div>
-                    <b>
-                      <Icon name={`vehicles/${vid}`} size={18} /> {spec.name}
-                    </b>
-                    <div className="tiny muted" style={{ marginTop: 2 }}>
-                      {spec.desc}
-                    </div>
-                    <div className="tiny" style={{ marginTop: 3 }}>
-                      Seats <b>{spec.capacity}</b> · Trunk cargo <b>{spec.cargo}</b> cases · Speed{' '}
-                      <b>{Math.round(spec.speed * 100)}%</b> · Clean local plates
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <b className="mono">{money(spec.cost)}</b>
-                    <div className="tiny muted">resale {money(Math.round(spec.cost * 0.5))}</div>
-                  </div>
-                </div>
-                <div className="row between wrap" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <span className="tag good">HQ Curbside: {hqCars}</span>
-                    <span className="tag">Team Cars: {teamCars}</span>
-                    {staffCars > 0 && <span className="tag">Specialist Cars: {staffCars}</span>}
-                    <span className="tag">
-                      {movingOnStreet > 0 ? `${movingOnStreet} active on street` : `${fleetEntries.length} parked ready`}
-                    </span>
-                  </div>
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn sm brass"
-                      disabled={gang.cash < spec.cost}
-                      onClick={() => notify(act((s) => buyVehicle(s.world, gang.id, vid))!)}
-                    >
-                      Buy to HQ Curb ({money(spec.cost)})
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={hqCars <= 0}
-                      onClick={() => notify(act((s) => sellVehicle(s.world, gang.id, vid))!)}
-                    >
-                      Sell from HQ
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <VehiclesGaragePanel defaultTeamId={armoryContextTeamId} maxHeight={470} />
       )}
     </Modal>
   );

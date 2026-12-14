@@ -98,6 +98,11 @@ export type Screen = 'menu' | 'newGame' | 'game' | 'gameOver' | 'halloFame';
 
 export type ArmoryRosterTab = 'recruits' | 'guards' | 'armory' | 'garage';
 
+export interface ArmoryRosterOpenOptions {
+  buildingId?: ID | null;
+  teamId?: ID | null;
+}
+
 export type OrganizerTab =
   | 'lieutenants'
   | 'accountant'
@@ -202,10 +207,11 @@ interface GameState {
   organizerOpen: boolean;
   businessOverviewOpen: boolean;
   armoryRosterOpen: boolean;
-  armoryRosterTab: ArmoryRosterTab;
-  hqModalTab: ArmoryRosterTab;
+  armoryRosterTab: ArmoryRosterTab | null;
+  hqModalTab: ArmoryRosterTab | null;
   armoryTargetBuildingId: ID | null;
   guardContextBuildingId: ID | null;
+  armoryContextTeamId: ID | null;
   organizerCollapsed: boolean;
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
@@ -262,9 +268,15 @@ interface GameState {
   advance: (seconds: number) => void;
 
   setTab: (t: OrganizerTab) => void;
-  openArmoryRoster: (tab?: ArmoryRosterTab, targetBuildingId?: ID | null) => void;
+  openArmoryRoster: (
+    requestedTab?: ArmoryRosterTab,
+    opts?: ArmoryRosterOpenOptions | ID | null,
+  ) => void;
   closeArmoryRoster: () => void;
-  openHqModal: (tab?: ArmoryRosterTab, targetBuildingId?: ID | null) => void;
+  openHqModal: (
+    requestedTab?: ArmoryRosterTab,
+    opts?: ArmoryRosterOpenOptions | ID | null,
+  ) => void;
   closeHqModal: () => void;
   setHqModalTab: (tab: ArmoryRosterTab) => void;
   setGuardContextBuilding: (buildingId: ID | null) => void;
@@ -414,7 +426,7 @@ function freshWorldUi() {
     selectedBuildingId: null, selectedPersonId: null, selectedPersonIds: [] as ID[], taggedPersonIds: [] as ID[],
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
-    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: 'armory' as ArmoryRosterTab, hqModalTab: 'armory' as ArmoryRosterTab, armoryTargetBuildingId: null as ID | null, guardContextBuildingId: null as ID | null, hudCrewTab: 'team:default', organizerCollapsed: false,
+    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: null as ArmoryRosterTab | null, hqModalTab: null as ArmoryRosterTab | null, armoryTargetBuildingId: null as ID | null, guardContextBuildingId: null as ID | null, armoryContextTeamId: null as ID | null, hudCrewTab: 'team:default', organizerCollapsed: false,
     sheet: null, planningView: 'city' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false,
     dismissedAlertIds: [] as ID[], readAlertIds: [] as ID[], alertCycleIndex: 0, lastAlertJumpMs: 0,
@@ -457,10 +469,11 @@ export const useGame = create<GameState>((set, get) => ({
   organizerOpen: false,
   businessOverviewOpen: false,
   armoryRosterOpen: false,
-  armoryRosterTab: 'armory',
-  hqModalTab: 'armory',
+  armoryRosterTab: null,
+  hqModalTab: null,
   armoryTargetBuildingId: null,
   guardContextBuildingId: null,
+  armoryContextTeamId: null,
   organizerCollapsed: false,
   sheet: null,
   planningView: 'city',
@@ -739,12 +752,27 @@ export const useGame = create<GameState>((set, get) => ({
         ...(restoredPick !== undefined ? { pickMode: restoredPick } : {}),
       };
     }),
-  openArmoryRoster: (tab, targetBuildingId) => {
+  openArmoryRoster: (requestedTab, optsOrBuildingId) => {
     const s = get();
-    const chosenTab: ArmoryRosterTab = tab ?? s.hqModalTab;
+    const chosenTab: ArmoryRosterTab =
+      requestedTab !== undefined
+        ? requestedTab
+        : s.armoryRosterTab !== null
+          ? s.armoryRosterTab
+          : (s.sim?.playerGang.recruitIds.length ?? 0) > 0
+            ? 'recruits'
+            : 'armory';
+
+    const opts: ArmoryRosterOpenOptions | undefined =
+      typeof optsOrBuildingId === 'object' && optsOrBuildingId !== null
+        ? optsOrBuildingId
+        : optsOrBuildingId !== undefined
+          ? { buildingId: optsOrBuildingId }
+          : undefined;
+
     let nextTarget = s.guardContextBuildingId ?? s.armoryTargetBuildingId;
-    if (targetBuildingId !== undefined) {
-      nextTarget = targetBuildingId;
+    if (opts && 'buildingId' in opts) {
+      nextTarget = opts.buildingId ?? null;
     } else if (!s.armoryRosterOpen) {
       const selId = s.selectedBuildingId;
       const b = selId != null ? s.sim?.world.buildings[selId] : null;
@@ -756,12 +784,21 @@ export const useGame = create<GameState>((set, get) => ({
         b.fbiClosedWeek == null;
       nextTarget = isOwnedGuardable ? selId : null;
     }
+
+    let nextTeam = s.armoryContextTeamId;
+    if (opts && 'teamId' in opts) {
+      nextTeam = opts.teamId ?? null;
+    } else if (!s.armoryRosterOpen) {
+      nextTeam = s.selectedTeamId ?? null;
+    }
+
     set({
       armoryRosterOpen: true,
       armoryRosterTab: chosenTab,
       hqModalTab: chosenTab,
       armoryTargetBuildingId: nextTarget,
       guardContextBuildingId: nextTarget,
+      armoryContextTeamId: nextTeam,
     });
   },
   closeArmoryRoster: () =>
@@ -769,8 +806,9 @@ export const useGame = create<GameState>((set, get) => ({
       armoryRosterOpen: false,
       armoryTargetBuildingId: null,
       guardContextBuildingId: null,
+      armoryContextTeamId: null,
     }),
-  openHqModal: (tab, targetBuildingId) => get().openArmoryRoster(tab, targetBuildingId),
+  openHqModal: (requestedTab, opts) => get().openArmoryRoster(requestedTab, opts),
   closeHqModal: () => get().closeArmoryRoster(),
   setHqModalTab: (tab) => set({ hqModalTab: tab, armoryRosterTab: tab }),
   setGuardContextBuilding: (buildingId) =>

@@ -1,25 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { act, useGame } from '../../app/store';
 import {
-  buyVehicle,
-  buyWeapon,
   killMember,
   moveToPool,
   outOfReach,
   moveToTeam,
   promote,
   sackPerson,
-  sellVehicle,
-  sellWeapon,
   setPay,
   transferGuardToPool,
   transferToGuardRoster,
-  transferVehicle,
-  transferWeapon,
 } from '../../sim/api';
+import { VehiclesGaragePanel, WeaponsArmoryPanel } from '../ArmoryPanels';
 import { HoodWeaponSelector } from '../ArmoryRosterModal';
-import { GANG_COLORS, ORDERS, ORDER_GROUPS, VEHICLES, VEHICLE_ORDER, WEAPONS, WEAPON_ORDER, type OrderDef } from '../../sim/constants';
-import { SKILLS, SKILL_LABELS, type Building, type ID, type OrderType, type Person, type VehicleId, type WeaponId } from '../../sim/types';
+import { GANG_COLORS, ORDERS, ORDER_GROUPS, type OrderDef } from '../../sim/constants';
+import { SKILLS, SKILL_LABELS, type Building, type ID, type OrderType, type Person } from '../../sim/types';
 import { buildingName, money, placeName } from '../../sim/world';
 import { orderSkillText } from '../../sim/orderSkills';
 import { specialistAskingWage } from '../../sim/originalWages';
@@ -142,13 +137,13 @@ export function RightSheet() {
       break;
     case 'weapons':
       title = 'Weapons';
-      kicker = 'Resource details · black market';
-      body = <WeaponsSheet teamId={team?.id} />;
+      kicker = 'Resource details · HQ Armory & crew caches';
+      body = <WeaponsArmoryPanel defaultTeamId={team?.id ?? null} />;
       break;
     case 'vehicles':
       title = 'Vehicles';
-      kicker = 'Resource details · vehicles';
-      body = <VehiclesSheet teamId={team?.id} />;
+      kicker = 'Resource details · HQ Curb & crew fleet';
+      body = <VehiclesGaragePanel defaultTeamId={team?.id ?? null} />;
       break;
     case 'recruits':
       title = 'Recruitment';
@@ -259,9 +254,15 @@ function PoolSheet({ teamId }: { teamId?: ID }) {
               {p.name}
             </button>
             <Stars value={p.skills[sortBy]} />
+            <HoodWeaponSelector person={p} compact />
             {teamId != null && (
               <button className="btn sm" onClick={() => notify(act((s) => moveToTeam(s.world, gang.id, p.id, teamId))!)}>
                 → Team
+              </button>
+            )}
+            {Array.isArray(gang.guardPoolIds) && p.status === 'active' && (
+              <button className="btn sm" title="Move to dedicated Building Guard Roster" onClick={() => notify(act((s) => transferToGuardRoster(s.world, gang.id, p.id))!)}>
+                🛡 Guard
               </button>
             )}
             {/* Reachable even with no crews at all — otherwise losing your
@@ -273,143 +274,6 @@ function PoolSheet({ teamId }: { teamId?: ID }) {
         ))
       )}
     </div>
-  );
-}
-
-function WeaponsSheet({ teamId }: { teamId?: ID }) {
-  const sim = useGame((s) => s.sim)!;
-  const notify = useGame((s) => s.notify);
-  const gang = sim.playerGang;
-  const team = teamId != null ? sim.world.teams[teamId] : undefined;
-  const [offer,setOffer]=useState<{kind:WeaponId;action:'buy'|'sell';fromTeam:boolean}|null>(null);
-  useEffect(()=>setOffer(null),[teamId,sim]);
-  return (
-    <>
-      <Hint>
-        Each active hood carries one firearm. Buy directly into HQ Cache or for a crew. Building guards, HQ pool hoods,
-        and hoods with an explicit weapon preference draw directly from HQ Cache.
-      </Hint>
-      {WEAPON_ORDER.map((id: WeaponId) => (
-        <div key={id} style={{ padding: '7px 0', borderBottom: '1px dotted var(--dots)' }}
-          {...(gang.weapons[id] ? { ...resourceDragProps({ kind: 'weapon', id }), title: 'Drag onto a lieutenant to hand one over from the cache' } : {})}>
-          <div className="row between">
-            <b style={{ fontWeight: 500 }}>
-              <Icon name={`weapons/${id}`} size={18} /> {WEAPONS[id].name}
-            </b>
-            <span className="mono">{money(WEAPONS[id].cost)}</span>
-          </div>
-          <div className="muted" style={{ margin: '2px 0 5px' }}>
-            {WEAPONS[id].desc}
-          </div>
-          <div className="row wrap" style={{ gap: 4 }}>
-            <span className="tiny muted">
-              HQ cache {gang.weapons[id] ?? 0}{team ? ` · team ${team.weapons[id] ?? 0}` : ''}
-            </span>
-            <button className="btn sm brass" onClick={() => notify(act((s) => buyWeapon(s.world, gang.id, id))!)}>
-              Buy to HQ
-            </button>
-            {team && (
-              <button className="btn sm" onClick={() => setOffer({kind:id,action:'buy',fromTeam:true})}>
-                Buy to team
-              </button>
-            )}
-            {team && (
-              <button className="btn sm" disabled={!team.weapons[id]} onClick={() => setOffer({kind:id,action:'sell',fromTeam:true})}>
-                Sell from team
-              </button>
-            )}
-            <button className="btn sm" disabled={!gang.weapons[id]} onClick={() => setOffer({kind:id,action:'sell',fromTeam:false})}>
-              Sell from HQ
-            </button>
-            {team && teamId != null && (
-              <>
-                <button className="btn sm" onClick={() => notify(act((s) => transferWeapon(s.world, gang.id, id, teamId, true))!)}>
-                  → Team
-                </button>
-                <button className="btn sm" onClick={() => notify(act((s) => transferWeapon(s.world, gang.id, id, teamId, false))!)}>
-                  → HQ
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      ))}
-      {offer&&<ConfirmDialog text={offer.action==='buy'?
-        `Buy ${WEAPONS[offer.kind].name} for ${money(WEAPONS[offer.kind].cost)}${offer.fromTeam && team ? ` and give it to ${team.name}` : ' into HQ Cache'}? Cash in the safe: ${money(gang.cash)}.`:
-        `Sell ${WEAPONS[offer.kind].name} from ${offer.fromTeam && team ? team.name : 'HQ Cache'} for ${money(Math.round(WEAPONS[offer.kind].cost*.5))}?`}
-        onNo={()=>setOffer(null)} onYes={()=>{
-          const targetTeam = offer.fromTeam ? teamId : undefined;
-          const result=act(s=>offer.action==='buy'?buyWeapon(s.world,gang.id,offer.kind,targetTeam):sellWeapon(s.world,gang.id,offer.kind,targetTeam));
-          if(result){notify(result);setOffer(null);}
-        }}/>}
-    </>
-  );
-}
-
-function VehiclesSheet({ teamId }: { teamId?: ID }) {
-  const sim = useGame((s) => s.sim)!;
-  const notify = useGame((s) => s.notify);
-  const gang = sim.playerGang;
-  const team = teamId != null ? sim.world.teams[teamId] : undefined;
-  const [offer,setOffer]=useState<{kind:VehicleId;action:'buy'|'sell';fromTeam:boolean}|null>(null);
-  useEffect(()=>setOffer(null),[teamId,sim]);
-  return (
-    <>
-      {VEHICLE_ORDER.map((id: VehicleId) => (
-        <div key={id} style={{ padding: '7px 0', borderBottom: '1px dotted var(--dots)' }}
-          {...(gang.vehicles[id] ? { ...resourceDragProps({ kind: 'vehicle', id }), title: 'Drag onto a lieutenant to hand one over from the cache' } : {})}>
-          <div className="row between">
-            <b style={{ fontWeight: 500 }}>
-              <Icon name={`vehicles/${id}`} size={18} /> {VEHICLES[id].name}
-            </b>
-            <span className="mono">{money(VEHICLES[id].cost)}</span>
-          </div>
-          <div className="muted" style={{ margin: '2px 0 5px' }}>
-            {VEHICLES[id].desc}
-            <div className="tiny">Seats {VEHICLES[id].capacity} · cargo {VEHICLES[id].cargo} cases</div>
-          </div>
-          <div className="row wrap" style={{ gap: 4 }}>
-            <span className="tiny muted">
-              HQ curb {gang.vehicles[id] ?? 0}{team ? ` · team ${team.vehicles[id] ?? 0}` : ''}
-            </span>
-            <button className="btn sm brass" title="Purchase directly to HQ curb" onClick={() => notify(act((s) => buyVehicle(s.world, gang.id, id))!)}>
-              Buy to HQ
-            </button>
-            {team && (
-              <button className="btn sm" title="Purchase for this crew" onClick={() => setOffer({kind:id,action:'buy',fromTeam:true})}>
-                Buy to team
-              </button>
-            )}
-            {team && (
-              <button className="btn sm" disabled={!team.vehicles[id]} onClick={() => setOffer({kind:id,action:'sell',fromTeam:true})}>
-                Sell from team
-              </button>
-            )}
-            <button className="btn sm" disabled={!gang.vehicles[id]} onClick={() => setOffer({kind:id,action:'sell',fromTeam:false})}>
-              Sell from HQ
-            </button>
-            {team && teamId != null && (
-              <>
-                <button className="btn sm" onClick={() => notify(act((s) => transferVehicle(s.world, gang.id, id, teamId, true))!)}>
-                  → Team
-                </button>
-                <button className="btn sm" onClick={() => notify(act((s) => transferVehicle(s.world, gang.id, id, teamId, false))!)}>
-                  → HQ
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      ))}
-      {offer&&<ConfirmDialog text={offer.action==='buy'?
-        `Buy a ${VEHICLES[offer.kind].name} for ${money(VEHICLES[offer.kind].cost)}${offer.fromTeam && team ? ` and give it to ${team.name}` : ' at HQ curb'}? Cash in the safe: ${money(gang.cash)}.`:
-        `Sell a ${VEHICLES[offer.kind].name} from ${offer.fromTeam && team ? team.name : 'HQ curb'} for ${money(Math.round(VEHICLES[offer.kind].cost*.5))}?`}
-        onNo={()=>setOffer(null)} onYes={()=>{
-          const targetTeam = offer.fromTeam ? teamId : undefined;
-          const result=act(s=>offer.action==='buy'?buyVehicle(s.world,gang.id,offer.kind,targetTeam):sellVehicle(s.world,gang.id,offer.kind,targetTeam));
-          if(result){notify(result);setOffer(null);}
-        }}/>}
-    </>
   );
 }
 
