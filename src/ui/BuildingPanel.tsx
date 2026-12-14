@@ -3,7 +3,7 @@ import { ArtImage } from './ArtImage';
 import { BuildingDispatch } from './BuildingDispatch';
 import { BuildingOrders } from './BuildingOrders';
 import { buildingActions } from './buildingActions';
-import { dispatchBuildingOrderDirect } from './directBuildingOrder';
+import { dispatchBuildingOrderDirect, resolveDirectDispatchTeamId } from './directBuildingOrder';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
 import {
@@ -68,6 +68,7 @@ export function BuildingPanel() {
   const id = useGame((s) => s.selectedBuildingId);
   const selectedTeamId = useGame((s) => s.selectedTeamId);
   const selectedPersonIds = useGame((s) => s.selectedPersonIds);
+  const selectedPersonId = useGame((s) => s.selectedPersonId);
   const selectBuilding = useGame((s) => s.selectBuilding);
   const notify = useGame((s) => s.notify);
   useGame((s) => s.version);
@@ -110,11 +111,21 @@ export function BuildingPanel() {
   );
   const watchListed = !!shopkeeper && personListIds(w, gang.id, 'watch').includes(shopkeeper.id);
   const hitListed = !!shopkeeper && personListIds(w, gang.id, 'hit').includes(shopkeeper.id);
-  const defaultTeamId = selectedTeamId != null && gang.teamIds.includes(selectedTeamId)
-    ? selectedTeamId
-    : gang.teamIds[0] ?? null;
+  const effectiveSelectedIds = selectedPersonIds.length
+    ? selectedPersonIds
+    : selectedPersonId != null
+      ? [selectedPersonId]
+      : [];
+  const defaultTeamId = resolveDirectDispatchTeamId(
+    w,
+    gang.id,
+    b.id,
+    selectedTeamId,
+    effectiveSelectedIds,
+    selectedTeamId,
+  );
   const proprietorActions = shopkeeper
-    ? buildingActions(w, gang.id, b.id).filter(
+    ? buildingActions(w, gang.id, b.id, defaultTeamId).filter(
         (action) => action.personId === shopkeeper.id || action.type === 'intimidate',
       )
     : [];

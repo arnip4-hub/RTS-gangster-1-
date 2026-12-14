@@ -104,6 +104,29 @@ export function resolveDirectDispatchTeamId(
   return pool[0] ?? null;
 }
 
+const SINGLE_MANPOWER_ERRANDS: ReadonlySet<OrderType> = new Set<OrderType>([
+  'explore',
+  'buyPremises',
+  'donate',
+  'bribe',
+  'runBusiness',
+  'collectProtection',
+]);
+
+const MULTI_MANPOWER_OPERATIONS: ReadonlySet<OrderType> = new Set<OrderType>([
+  'raid',
+  'smashUp',
+  'torch',
+  'bomb',
+  'driveBy',
+  'kill',
+  'assault',
+  'kidnap',
+  'ambush',
+  'patrol',
+  'guardBusiness',
+]);
+
 function chooseDirectManpower(
   w: WorldState,
   team: Team,
@@ -123,14 +146,17 @@ function chooseDirectManpower(
       ? Math.max(1, Math.min(def.maxManpower, crewDriveBySeatCapacity(team), Math.max(1, totalActive)))
       : Math.max(1, Math.min(def.maxManpower, Math.max(1, totalActive)));
 
-  const desired =
-    selectedInTeam.length > 0
-      ? Math.min(maxAllowed, selectedInTeam.length)
-      : action.type === 'driveBy'
-        ? maxAllowed
-        : ['raid', 'smashUp', 'torch', 'bomb', 'kill', 'assault', 'kidnap'].includes(action.type)
-          ? Math.min(maxAllowed, 2)
-          : 1;
+  const desired = SINGLE_MANPOWER_ERRANDS.has(action.type)
+    ? 1
+    : MULTI_MANPOWER_OPERATIONS.has(action.type)
+      ? selectedInTeam.length > 0
+        ? Math.min(maxAllowed, selectedInTeam.length)
+        : action.type === 'driveBy'
+          ? maxAllowed
+          : Math.min(maxAllowed, Math.min(4, Math.max(2, totalActive)))
+      : selectedInTeam.length > 0
+        ? Math.min(maxAllowed, selectedInTeam.length)
+        : 1;
 
   for (let mp = desired; mp >= 1; mp--) {
     const opts = defaultOptions({ ...action.opts, manpower: mp });

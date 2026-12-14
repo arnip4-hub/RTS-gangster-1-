@@ -283,7 +283,6 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
   const selectedIds = useGame((s) => s.selectedPersonIds);
   const selectedPersonId = useGame((s) => s.selectedPersonId);
   const taggedIds = useGame((s) => s.taggedPersonIds);
-  const weekPlanOpen = useGame((s) => s.weekPlanOpen);
   const organizerOpen = useGame((s) => s.organizerOpen);
   const activePick = useGame((s) => s.pickMode);
   useGame((s) => s.version);
@@ -715,21 +714,12 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
           <span className="rts-crew-tab-count">({gang.recruitIds.length})</span>
         </button>
       </nav>
-      {!organizerOpen &&
-        (weekPlanOpen ? (
-          <details className="rts-map-orders">
-            <summary>Active crew ({activeTabTitle})</summary>
-            <div>
-              {sidebarBody}
-              {sidebarFooter}
-            </div>
-          </details>
-        ) : (
-          <aside className="rts-left-sidebar" aria-label="Active crew roster">
-            <div className="rts-sidebar-scroll">{sidebarBody}</div>
-            {sidebarFooter}
-          </aside>
-        ))}
+      {!organizerOpen && (
+        <aside className="rts-left-sidebar" aria-label="Active crew roster">
+          <div className="rts-sidebar-scroll">{sidebarBody}</div>
+          {sidebarFooter}
+        </aside>
+      )}
     </>
   );
 }

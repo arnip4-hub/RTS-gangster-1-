@@ -115,9 +115,8 @@ function projectedWeeklyNetFor(w: WorldState, gang: Gang): number {
     return netDeltaCache.net;
   }
   const snap = evaluateGangFinances(w, gang);
-  const clerkCost = gang.courtClerkPayroll ? 175 : 0;
   const net = Math.round(
-    snap.realisticWeeklyRevenue - snap.fixedWeeklyOverhead - snap.projectedFullWeekTax - clerkCost,
+    snap.realisticWeeklyRevenue - snap.fixedWeeklyOverhead - snap.projectedFullWeekTax,
   );
   netDeltaCache = { w, gangId: gang.id, week: w.week, bucket, cash: gang.cash, net };
   return net;
@@ -243,6 +242,10 @@ export function WeekHud() {
   const roster = rosterFor(w, gang);
   const loadout = rosterOpen ? gangLoadoutFor(w, gang) : null;
   const weeklyNet = projectedWeeklyNetFor(w, gang);
+  const suspicionPct = Math.max(0, Math.min(100, Math.round(gang.suspicion ?? 0)));
+  const openTrialCount = Object.values(w.cases).filter(
+    (c) => c.gangId === gang.id && (c.status === 'awaiting' || c.status === 'onTrial'),
+  ).length;
   const state = useGame.getState;
   const worldRef = useRef(w);
   worldRef.current = w;
@@ -421,6 +424,15 @@ export function WeekHud() {
           </div>
           <div className="rts-speed-row">
             <WeekClock />
+            <button
+              type="button"
+              className={`rts-heat-pill${suspicionPct >= 65 ? ' is-hot' : ''}${openTrialCount > 0 ? ' has-trials' : ''}`}
+              title={`FBI / Police Heat: ${suspicionPct}%${openTrialCount > 0 ? ` · ${openTrialCount} open court case${openTrialCount === 1 ? '' : 's'}` : ''} — Click to open Lawyer & Court Cases`}
+              onClick={() => openWeekSection('lawyer')}
+            >
+              <span>Heat {suspicionPct}%</span>
+              {openTrialCount > 0 ? <em className="rts-trial-badge">⚖{openTrialCount}</em> : null}
+            </button>
             <div className="rts-autopause-wrap">
               <button
                 type="button"

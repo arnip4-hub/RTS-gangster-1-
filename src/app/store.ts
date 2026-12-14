@@ -750,6 +750,9 @@ export const useGame = create<GameState>((set, get) => ({
         sheet: null,
         ...(clearTerritoryPick ? { pickMode: null } : {}),
         ...(restoredPick !== undefined ? { pickMode: restoredPick } : {}),
+        ...(organizerTab === 'maps' && s.organizerOpen
+          ? { planningView: 'plan' as const, weekPlanOpen: true }
+          : {}),
       };
     }),
   openArmoryRoster: (requestedTab, optsOrBuildingId) => {
@@ -1097,7 +1100,14 @@ export const useGame = create<GameState>((set, get) => ({
     set({ jobCard: fitJobCard(sim, { ...jc, ...toggleOrderBlock(sim.world, sim.playerGang.id, asked, id) }) });
   },
 
-  setPickMode: (pickMode) => set({ pickMode }),
+  setPickMode: (pickMode) =>
+    set((s) => ({
+      pickMode,
+      ...(s.organizerOpen &&
+      (pickMode?.kind === 'lieutenantArea' || pickMode?.kind === 'policeArea')
+        ? { planningView: 'plan' as const, weekPlanOpen: true }
+        : {}),
+    })),
   setSelectedStreetIds: (selectedStreetIds) => set({ selectedStreetIds }),
 
   setSpeed: (speed) => set({ speed: nearestStage(speed) }),

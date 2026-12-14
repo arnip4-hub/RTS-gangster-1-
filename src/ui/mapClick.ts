@@ -22,6 +22,7 @@ import { specialistPeopleBySite } from '../app/specialistSelection';
 import { canonicalAreaBlocks, lieutenantAreaChoices } from '../sim/lieutenantAreas';
 import { buildingList } from '../sim/entityLists';
 import { isConcealedFromGang } from '../sim/mapIntel';
+import { allocateGangWeapons } from '../sim/weapons';
 import { typeOf } from '../sim/world';
 import type { Building, WorldState } from '../sim/types';
 
@@ -63,7 +64,7 @@ export function isDoubleRightClick(
  */
 export function handleStreetRightClick(
   hit: PickResult,
-  opts: { shiftKey?: boolean; now?: number } = {},
+  opts: { shiftKey?: boolean; altKey?: boolean; now?: number } = {},
 ): boolean {
   const state = useGame.getState();
   const s = state.sim;
@@ -123,6 +124,38 @@ export function handleStreetRightClick(
     ) {
       const res = act((sim) =>
         orderVehiclePickup(sim.world, sim.playerGang.id, carRider.vehicleKey!, ally.id),
+      );
+      if (res) state.notify(res);
+      return !!res?.ok;
+    }
+  }
+
+  // 3. Selected combatants right-clicking an active, non-concealed rival gang member attack immediately!
+  const fighters = activeActors.filter((a) => a.role !== 'accountant' && a.role !== 'lawyer');
+  if (fighters.length > 0 && hit.personId != null) {
+    const target = w.people[hit.personId];
+    if (
+      target &&
+      target.gangId != null &&
+      target.gangId !== gang.id &&
+      target.status === 'active' &&
+      !isConcealedFromGang(w, gang.id, target)
+    ) {
+      const loadout = allocateGangWeapons(w, gang.id);
+      const anyArmed = fighters.some((f) => loadout.has(f.id));
+      const attackKind: 'kill' | 'assault' = opts.altKey || !anyArmed ? 'assault' : 'kill';
+      const fighterIds = fighters.map((f) => f.id);
+      const res = act((sim) =>
+        issueStreetOrder(
+          sim.world,
+          sim.playerGang.id,
+          fighterIds,
+          attackKind,
+          target.id,
+          null,
+          null,
+          sprint ? { running: true } : undefined,
+        ),
       );
       if (res) state.notify(res);
       return !!res?.ok;

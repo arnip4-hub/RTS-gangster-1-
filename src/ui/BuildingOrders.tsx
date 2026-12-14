@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useGame } from '../app/store';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { ORDERS } from '../sim/constants';
@@ -10,6 +9,7 @@ import {
   isDirectDispatchSupported,
   resolveDirectDispatchTeamId,
 } from './directBuildingOrder';
+import { selectCrewTab } from './HoodsCommandBar';
 
 const GROUPS: { id: BuildingActionGroup; label: string }[] = [
   { id: 'property', label: 'Property and business' },
@@ -27,27 +27,23 @@ export function BuildingOrders({ buildingId }: { buildingId: ID }) {
   const sim = useGame(s => s.sim)!;
   const preferredTeamId = useGame(s => s.selectedTeamId);
   const selectedPersonIds = useGame(s => s.selectedPersonIds);
+  const selectedPersonId = useGame(s => s.selectedPersonId);
   const organizerOpen = useGame(s => s.organizerOpen);
-  const [teamChoice, setTeamChoice] = useState<ID | null>(() =>
-    resolveDirectDispatchTeamId(
-      sim.world,
-      sim.playerGang.id,
-      buildingId,
-      preferredTeamId,
-      selectedPersonIds,
-      preferredTeamId,
-    ),
-  );
-  useEffect(() => {
-    if (preferredTeamId != null && sim.playerGang.teamIds.includes(preferredTeamId)) {
-      setTeamChoice(preferredTeamId);
-    }
-  }, [preferredTeamId, sim.playerGang.teamIds]);
   useGame(s => s.version);
   const w = sim.world, gang = sim.playerGang;
-  const teamId = teamChoice != null && gang.teamIds.includes(teamChoice)
-    ? teamChoice
-    : resolveDirectDispatchTeamId(w, gang.id, buildingId, preferredTeamId, selectedPersonIds, preferredTeamId);
+  const effectiveSelectedIds = selectedPersonIds.length
+    ? selectedPersonIds
+    : selectedPersonId != null
+      ? [selectedPersonId]
+      : [];
+  const teamId = resolveDirectDispatchTeamId(
+    w,
+    gang.id,
+    buildingId,
+    preferredTeamId,
+    effectiveSelectedIds,
+    preferredTeamId,
+  );
   const actions = buildingActions(w, gang.id, buildingId, teamId);
   const liveDirectMode = w.phase === 'week' && !organizerOpen;
 
@@ -61,8 +57,8 @@ export function BuildingOrders({ buildingId }: { buildingId: ID }) {
       <select aria-label="Crew for building order" value={teamId ?? ''}
         onChange={event => {
           const next = Number(event.target.value);
-          setTeamChoice(next);
-          useGame.getState().selectTeam(next);
+          if (liveDirectMode) selectCrewTab(`team:${next}`);
+          else useGame.getState().selectTeam(next);
         }}>
         {gang.teamIds.map(id => w.teams[id]?.gangId === gang.id &&
           <option key={id} value={id}>{w.teams[id].name}</option>)}

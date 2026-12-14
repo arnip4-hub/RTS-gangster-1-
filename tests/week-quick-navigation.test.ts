@@ -20,8 +20,8 @@ describe('working week top-bar navigation', () => {
     expect(new Set(RTS_BOOK_LINKS.map(link => link.id)).size).toBe(6);
   });
 
-  it.each(['lieutenants', 'diplomacy', 'accountant', 'lawyer', 'newspaper', 'graphs', 'maps', 'options'] as const)(
-    'opens the %s page in the live Organizer',
+  it.each(['lieutenants', 'maps'] as const)(
+    'opens the %s spatial page with the live 2D CityPlan enabled',
     section => {
       useGame.setState({
         organizerTab: 'lieutenants', organizerOpen: false,
@@ -34,6 +34,22 @@ describe('working week top-bar navigation', () => {
       expect(state.organizerCollapsed).toBe(false);
       expect(state.planningView).toBe('plan');
       expect(state.weekPlanOpen).toBe(true);
+    },
+  );
+
+  it.each(['diplomacy', 'accountant', 'lawyer', 'newspaper', 'graphs', 'options'] as const)(
+    'opens the %s non-spatial page over the live 3D street when 2D map was closed',
+    section => {
+      useGame.setState({
+        organizerTab: 'lieutenants', organizerOpen: false,
+        organizerCollapsed: true, planningView: 'city', weekPlanOpen: false,
+      });
+      openWeekSection(section);
+      const state = useGame.getState();
+      expect(state.organizerTab).toBe(section);
+      expect(state.organizerOpen).toBe(true);
+      expect(state.organizerCollapsed).toBe(false);
+      expect(state.weekPlanOpen).toBe(false);
     },
   );
 

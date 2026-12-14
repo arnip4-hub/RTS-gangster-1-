@@ -2357,6 +2357,14 @@ input[type='range']::-moz-range-thumb {
   max-width: 62vw;
   animation: rise 0.18s ease-out;
 }
+body:has(.working-interface) .toast {
+  top: 62px;
+  bottom: auto;
+  pointer-events: none;
+}
+body:has(.working-interface) .toast button {
+  pointer-events: auto;
+}
 .toast.bad {
   border-left-color: var(--red);
 }
@@ -4732,7 +4740,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .compact-live-book .page-foot .brass:has(.hit-streets) { display: none; }
 .compact-live-book .queued-orders { max-height: none; }
 .compact-live-book .queued-orders .report-item { padding-block: 6px; }
-.live-organizer-interface:has(.compact-live-book) .classic-hud .hood-command-bar,
+.live-organizer-interface:has(.compact-live-book) .classic-hud .hood-command-bar:not(.rts-crew-tabs),
 .live-organizer-interface:has(.compact-live-book) .classic-hud .week-windows,
 .live-organizer-interface:has(.compact-live-book) .classic-hud .week-minimap,
 .live-organizer-interface:has(.compact-live-book) .classic-hud .week-clock,
@@ -4772,6 +4780,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
    the desk or the size of the floating controls. */
 .city-plan-pane { position:absolute; inset:0; background:#2b2c2d; z-index:2; overflow:hidden; }
 .week-plan-interface .city-plan-pane { top:54px; }
+.week-plan-interface:not(.live-organizer-interface) .city-plan-pane { left:188px; }
 .week-plan-interface .city-plan-pane.city-plan-split { left:45%; }
 .game-shell .city-plan-pane .blueprint { inset:0; width:100%; height:100%; background:#2b2c2d; background-image:none; }
 .city-plan-floating-tools,.city-plan-overlays,.city-plan-bottom { position:absolute; z-index:3; color:#f3e5c6; font:600 12px var(--font-body); }
@@ -4783,7 +4792,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .city-plan-pane .city-plan-tools button,.city-plan-overlays button,.city-plan-bottom > button,.city-plan-block button { background:linear-gradient(#e7d6b1,#bda271); color:#362418; border:1px solid #96723f; border-radius:3px; padding:4px 7px; min-height:26px; font:700 12px var(--font-body); }
 .city-plan-pane button[aria-pressed="true"] { background:linear-gradient(#b88a47,#73512b); color:#fff5d9; border-color:#ebcd91; }
 .city-plan-bottom { bottom:10px; left:10px; display:flex; align-items:center; gap:5px; max-width:calc(100% - 20px); }
-.week-plan-interface:not(.live-organizer-interface) .city-plan-bottom { bottom:52px; }
+.week-plan-interface:not(.live-organizer-interface) .city-plan-bottom { bottom:98px; }
 .city-plan-block { background:#392125; border:1px solid #b58a50; border-radius:3px; padding:3px 6px; }
 .city-plan-block button { min-height:20px; padding:1px 5px; }
 .game-shell .city-plan-pane .city-plan-key { position:absolute; bottom:calc(100% + 6px); top:auto; left:0; width:min(460px,40vw); max-width:calc(100vw - 24px); padding:9px; border:1px solid #b58a50; border-radius:3px; background:#efe2c1; color:#36291e; box-shadow:0 3px 9px #0008; }

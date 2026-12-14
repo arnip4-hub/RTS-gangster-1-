@@ -230,11 +230,10 @@ export function RtsBottomCommandBar() {
       return;
     }
     const first = siteActions[0];
-    if (first && resolvedDispatchTeamId != null) {
-      prepareBuildingOrder(selectedBuildingId, resolvedDispatchTeamId, first);
-    } else {
-      openLiveBook();
+    if (first && prepareBuildingOrder(selectedBuildingId, resolvedDispatchTeamId, first)) {
+      return;
     }
+    openLiveBook();
   };
 
   return (

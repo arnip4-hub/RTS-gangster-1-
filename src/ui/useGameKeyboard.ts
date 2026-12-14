@@ -258,14 +258,39 @@ export function handleGameKeyDown(
   target: Element | null = null,
   nowMs?: number,
 ): boolean {
-  if (
-    e.defaultPrevented ||
-    (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]'))
-  ) {
+  if (e.defaultPrevented) {
     clearHeldNavKeys();
     return false;
   }
   const prevent = () => e.preventDefault?.();
+  const s0 = useGame.getState();
+  const activeEl =
+    target ?? (typeof document !== 'undefined' ? document.activeElement : null);
+  if (!isEditableElement(activeEl) && !s0.quitPrompt && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (!e.shiftKey && e.key.toLowerCase() === 'i' && s0.armoryRosterOpen) {
+      clearHeldNavKeys();
+      prevent();
+      if (!e.repeat) s0.closeArmoryRoster();
+      return true;
+    }
+    if (e.key === '?' && s0.helpOpen) {
+      clearHeldNavKeys();
+      prevent();
+      if (!e.repeat) s0.setHelpOpen(false);
+      return true;
+    }
+    if (e.key === 'Escape' && (s0.helpOpen || s0.armoryRosterOpen)) {
+      clearHeldNavKeys();
+      prevent();
+      if (s0.helpOpen) s0.setHelpOpen(false);
+      else s0.closeArmoryRoster();
+      return true;
+    }
+  }
+  if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]')) {
+    clearHeldNavKeys();
+    return false;
+  }
 
   if (useGame.getState().businessOverviewOpen && e.key === 'Escape') {
     prevent();
@@ -673,12 +698,17 @@ export function handleGameKeyDown(
       if (s.sheet) s.setSheet(null);
       else if (s.jobCard) s.cancelJobCard();
       else if (s.specialistCard) s.cancelSpecialistCard();
-      else if (!planning && s.organizerOpen && !s.pickMode) closeLiveBook();
-      else if (!s.pickMode && s.messageBox) s.setMessageBox(null);
-      else if (!planning && s.weekPlanOpen && !s.pickMode) {
+      else if (s.pickMode) s.setPickMode(null);
+      else if (!planning && s.organizerOpen) closeLiveBook();
+      else if (s.messageBox) s.setMessageBox(null);
+      else if (!planning && s.weekPlanOpen) {
         s.setWeekPlanOpen(false);
         cameraApi.ref?.setZoom(VIEW_ZOOM.street);
-      } else s.setPickMode(null);
+      } else if (s.selectedBuildingId != null) {
+        s.selectBuilding(null);
+      } else if (!planning && (s.selectedPersonIds.length > 0 || s.selectedPersonId != null)) {
+        s.selectPeople([]);
+      }
       return true;
     default:
       break;
