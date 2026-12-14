@@ -73,8 +73,21 @@ export function streetPersonVisible(person:Person,selected:number|null):boolean 
   if(person.status==='arrested') return person.custody?.transport==='scene' || person.custody?.transport==='escorted';
   // Inside a street tram: taken off the map while he rides (0x712810).
   if(person.tram?.phase==='riding' || person.tramTrip?.phase==='riding') return false;
-  // The boss or a hiding crew member indoors is off the street until they step back out.
+  // The boss or any gang member stationed indoors (shop manager, specialist at HQ, hiding crew) is off the street until stepping out.
   if (bossInsideOffice(person)) return false;
+  if (
+    person.gangId != null &&
+    person.buildingId != null &&
+    !person.inVehicle &&
+    !person.dest &&
+    person.orderId == null &&
+    !person.burningEscape &&
+    (!person.streetOrder ||
+      ((person.streetOrder.type === 'enterBuilding' || person.streetOrder.type === 'hideOut') &&
+        person.streetOrder.buildingId === person.buildingId))
+  ) {
+    return false;
+  }
   // A hitman who has gone in through the target's door is off the pavement until the job is done.
   if (person.streetOrder?.indoorBreachLeft != null && person.id !== selected) return false;
   if (person.layingLow && person.buildingId != null && !person.dest && !person.inVehicle) return false;

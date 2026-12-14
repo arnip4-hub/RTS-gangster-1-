@@ -345,7 +345,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       if (p.inVehicle || p.vehicleKey) {
         const car = p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
         const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
-        // Park together, then finish each person's journey to the door on foot.
+        // Park together, then finish each person's short kerb-to-door step on foot.
         for (const rider of riders) {
           if (
             !rider?.streetOrder ||
@@ -355,7 +355,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
           alight(w, rider);
           setDestination(w, rider, door);
         }
-        continue;
+        if (!stepPerson(p, minutes * 0.5, trafficContext(w))) continue;
       }
       p.buildingId = building.id;
       if (so.type === 'hideOut') p.layingLow = true;

@@ -71,6 +71,7 @@ import { centreLotNeedsFront, protectionFee, purchasablePremisesType } from '../
 import { presentAttack, presentBuildingEffect, presentThrow, THROW_TIMING } from '../presentationEvents';
 import type { Rng } from '../rng';
 import { recordSqueal } from '../squealers';
+import { leaveStreetBuilding } from '../streetBuilding';
 import { replanPursuit, shoutToHaltTarget } from '../streetPursuit';
 import { startBuildingEmergency } from '../systems/buildingEmergency';
 import { originalHuntArrived, originalHuntFinds, startOriginalHunt } from '../systems/originalHunt';
@@ -596,6 +597,7 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
       p.streetOrder = null;
       if (p.tramTrip) cancelTramTrip(w, p);
       if (p.vehicleKey) alight(w, p);
+      leaveStreetBuilding(w, p);
       clearDestination(p);
     }
   }

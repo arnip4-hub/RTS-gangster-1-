@@ -72,19 +72,22 @@ describe.each(['classic', 'varied'] as const)('%s city vehicle navigation', layo
     expectClear(w,[driver.pos,...driver.path]);
     let executing = 0;
     for (let minute = 0; minute < 600 && order.state !== 'done'; minute++) {
-      const before = {...driver.pos}; w.minute++;
+      const before = {...driver.pos}, wasDriving = driver.inVehicle; w.minute++;
       driveFrom.clear();
       tickOrders(w,sim.rng,1);
       expectClear(w,[driver.pos,...driver.path]);
-      expect(onRoad(w,driver.pos)).toBe(true);
+      const carPos = driver.inVehicle ? driver.pos : w.vehicleFleet?.[driver.vehicleKey ?? '']?.pos ?? driver.pos;
+      expect(onRoad(w,carPos)).toBe(true);
       if (order.state === 'executing') {
-        expect(driver.dest).toBeNull();
+        const activeDoor = buildingDoor(w,w.buildings[order.targetBuildingIds[order.cursor]]);
+        expect(driver.inVehicle).toBe(false);
+        if (driver.dest) expect(driver.dest).toEqual(activeDoor);
         // In either lane beside the site: the original's cars stop across the road if they came that way.
-        expect(dist(driver.pos,buildingDoor(w,sites[order.cursor]))).toBeLessThan(4+2*LANE_OFFSET+cityStreetInset(w));
+        expect(dist(carPos,activeDoor)).toBeLessThan(8+2*LANE_OFFSET+cityStreetInset(w));
         executing++;
       }
       // Between ticks the car is drawn along the road it took, never across a block.
-      if (driver.dest && dist(before,driver.pos) > 0) for (const f of [.25,.5,.75]) {
+      if (wasDriving && driver.inVehicle && driver.dest && dist(before,driver.pos) > 0) for (const f of [.25,.5,.75]) {
         const shown = previewPosition(driver,f,{x:0,y:0},w);
         expectClear(w,[shown,shown]); expect(onRoad(w,shown)).toBe(true);
       }

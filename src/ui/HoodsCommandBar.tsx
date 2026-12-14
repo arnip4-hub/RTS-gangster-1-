@@ -15,7 +15,8 @@ import {
   stepBossOutside,
 } from '../sim/api';
 import { crewCanDriveBy } from '../sim/orderStaffing';
-import type { Person } from '../sim/types';
+import { atOffice } from '../sim/transport';
+import type { Person, WorldState } from '../sim/types';
 import { openLiveBook } from './weekQuickNavigation';
 import { VIEW_ZOOM } from '../render/viewModes';
 import { cameraApi } from './CityView';
@@ -36,7 +37,7 @@ const ORDER_NAMES = {
 } as const;
 type LiveCommand = keyof typeof ORDER_NAMES;
 
-function personDuty(p: Person): string {
+function personDuty(w: WorldState, p: Person): string {
   if (p.status !== 'active') return p.status === 'beaten' ? 'Recovering' : p.status;
   if (p.tramTrip?.phase === 'riding') return 'Riding tram';
   if (p.tramTrip?.phase === 'waiting') return 'Waiting for tram';
@@ -51,6 +52,7 @@ function personDuty(p: Person): string {
   if (p.escortOfId != null) return running ? 'Escorting (Run)' : 'Escorting Boss';
   if (p.orderId != null) return 'On assignment';
   if (p.dest) return running ? 'Running' : 'Travelling';
+  if (p.buildingId != null || atOffice(w, p)) return p.runMode ? 'At HQ (Run)' : 'At HQ';
   return p.runMode ? 'Available (Run)' : 'Available';
 }
 
@@ -536,13 +538,13 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
       </div>
       <div className="hood-bar-roster" role="group" aria-label="Eight Hoods slots">
         {slots.map((p, index) => p ? <button key={p.id} className="hood-bar-slot" aria-pressed={selectedIds.includes(p.id)}
-          aria-label={`Slot ${index + 1}: ${p.name}, ${personDuty(p)}`} title={`${p.name} · ${personDuty(p)} · Ctrl-click to multi-select; Shift-click for a range`}
+          aria-label={`Slot ${index + 1}: ${p.name}, ${personDuty(w, p)}`} title={`${p.name} · ${personDuty(w, p)} · Ctrl-click to multi-select; Shift-click for a range`}
           onClick={e => choose(p, e)} onDoubleClick={() => game().centreOnPerson(p.id)}>
           <span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span>
           <Portrait person={p} gang={gang} size={30}/>
           <span className="rts-slot-badges">{loadout.has(p.id) && <Icon name={`weapons/${loadout.get(p.id)}`} size={12}/>}
           {p.inVehicle && <Icon name="vehicles/coupe" size={12}/>}
-          <i className="rts-activity-dot" title={personDuty(p)} data-duty={p.wanted > 0 ? 'police' : p.layingLow ? 'hideOut' : p.streetOrder?.type ?? (p.dest ? 'goTo' : p.buildingId != null ? 'inside' : 'idle')}/></span>
+          <i className="rts-activity-dot" title={personDuty(w, p)} data-duty={p.wanted > 0 ? 'police' : p.layingLow ? 'hideOut' : p.streetOrder?.type ?? (p.dest ? 'goTo' : (p.buildingId != null || atOffice(w, p)) ? 'inside' : 'idle')}/></span>
           <span className="hood-slot-text"><b>{p.name}</b></span>
         </button> : <div className="hood-bar-empty" key={`empty-${index}`} aria-label={`Empty slot ${index + 1}`}><span className="hood-slot-number">{index + 1 + activePage * HOOD_SLOTS}</span></div>)}
       </div>

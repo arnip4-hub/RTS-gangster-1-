@@ -1,17 +1,32 @@
-import { peopleList } from './entityLists';
+import { buildingList, peopleList } from './entityLists';
 import { addMessage } from './events';
 import { clearDestination } from './movement';
 import type { Building, Person, WorldState } from './types';
-import { buildingDoor, buildingName } from './world';
+import { buildingDoor, buildingName, dist } from './world';
 
 /**
- * Any held visitor, hiding member, bodyguard, or resident Boss leaves through
- * the pavement doorway (`buildingDoor`) rather than walking through solid walls from `lot.center`.
+ * Any held visitor, hiding member, bodyguard, resident Boss, or HQ office hood
+ * leaves through the pavement doorway (`buildingDoor`) rather than walking through
+ * solid brick walls from `lot.center`.
  */
 export function leaveStreetBuilding(w: WorldState, p: Person): void {
-  if (p.buildingId == null || p.inVehicle) return;
+  if (p.inVehicle) return;
+  if (p.buildingId == null) {
+    if (p.gangId == null) return;
+    for (const b of buildingList(w)) {
+      if (b.ownerGangId !== p.gangId || b.typeId !== 'office' || b.state === 'destroyed') continue;
+      const lot = w.lots[b.lotId];
+      if (lot && dist(p.pos, lot.center) <= 4.5) {
+        p.pos = { ...buildingDoor(w, b) };
+        return;
+      }
+    }
+    return;
+  }
   const isIndoorVisitor =
     p.role === 'boss' ||
+    p.role === 'accountant' ||
+    p.role === 'lawyer' ||
     p.layingLow === true ||
     p.escortOfId != null ||
     p.streetOrder?.type === 'enterBuilding' ||

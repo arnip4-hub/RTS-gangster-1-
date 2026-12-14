@@ -102,7 +102,7 @@ export function atOffice(w: WorldState, p: Person, doors?: Vec2[]): boolean {
     last.ownerGangId === p.gangId &&
     last.typeId === 'office' &&
     last.state !== 'destroyed' &&
-    dist(p.pos, buildingDoor(w, last)) <= OFFICE_DOOR_M
+    (dist(p.pos, buildingDoor(w, last)) <= OFFICE_DOOR_M || dist(p.pos, w.lots[last.lotId].center) <= OFFICE_DOOR_M)
   ) {
     return true;
   }
@@ -110,15 +110,20 @@ export function atOffice(w: WorldState, p: Person, doors?: Vec2[]): boolean {
     if (b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed') {
       if (!byGang) { byGang = new Map(); rememberedOfficeDoor.set(w, byGang); }
       byGang.set(p.gangId, b);
-      if (dist(p.pos, buildingDoor(w, b)) <= OFFICE_DOOR_M) return true;
+      if (dist(p.pos, buildingDoor(w, b)) <= OFFICE_DOOR_M || dist(p.pos, w.lots[b.lotId].center) <= OFFICE_DOOR_M) {
+        return true;
+      }
     }
   }
   return false;
 }
-/** The doors a gang's men go home to. The renderer asks once a frame and
- * passes the list to `atOffice`, rather than search the city for every man. */
+/** The doors (and interior office centres, so initial/hired HQ members count as inside) a gang's men wait at. */
 export function officeDoors(w: WorldState, gangId: ID): Vec2[] {
-  return allBuildings(w).filter(b => b.ownerGangId === gangId && b.typeId === 'office' && b.state !== 'destroyed').map(b => buildingDoor(w, b));
+  const offices = allBuildings(w).filter(b => b.ownerGangId === gangId && b.typeId === 'office' && b.state !== 'destroyed');
+  return [
+    ...offices.map(b => buildingDoor(w, b)),
+    ...offices.map(b => w.lots[b.lotId].center),
+  ];
 }
 /** What somebody with no order is doing, for the week's status lines. */
 export function restingStatus(w: WorldState, p: Person): string {
