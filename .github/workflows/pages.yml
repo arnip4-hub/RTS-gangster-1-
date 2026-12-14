@@ -1,15 +1,17 @@
-# Publishes the browser version to GitHub Pages on every push to the RTS development branch.
+# Publish both builds together. A Pages deployment replaces the whole site.
 name: Pages
 
 on:
   push:
     branches: [rts-development]
+  workflow_run:
+    workflows: [HUD preview checks]
+    branches: [rts-hud-overhaul]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -17,9 +19,19 @@ concurrency:
 
 jobs:
   pages-status:
+    if: >-
+      github.ref == 'refs/heads/rts-development' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      preview: ${{ steps.check.outputs.preview }}
     steps:
       - name: Check whether GitHub Pages is enabled
         id: check
@@ -30,6 +42,10 @@ jobs:
           if gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.html_url' >/dev/null 2>&1; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "GitHub Pages is enabled; proceeding with the deployment."
+            # Resolve the exact branch on this repository. Deleting it retires the preview.
+            preview=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/rts-hud-overhaul" \
+              --jq '.[] | select(.ref == "refs/heads/rts-hud-overhaul") | .object.sha')
+            echo "preview=$preview" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=GitHub Pages not configured::Enable Pages at https://github.com/$GITHUB_REPOSITORY/settings/pages and choose GitHub Actions as source; deployment is skipped until then."
@@ -44,6 +60,8 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -60,6 +78,25 @@ jobs:
         env:
           OG_BASE: /${{ github.event.repository.name }}/
 
+      - name: Check out the HUD preview separately
+        if: needs.pages-status.outputs.preview != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pages-status.outputs.preview }}
+          path: preview
+          persist-credentials: false
+
+      - name: Build the HUD preview
+        if: needs.pages-status.outputs.preview != ''
+        working-directory: preview
+        env:
+          OG_BASE: /${{ github.event.repository.name }}/hud-preview/
+        run: |
+          npm ci
+          npm run build:release
+          grep -Fq "src=\"${OG_BASE}assets/" dist/index.html
+          mv dist ../dist/hud-preview
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
@@ -67,6 +104,9 @@ jobs:
   deploy:
     needs: [pages-status, build]
     if: needs.pages-status.outputs.enabled == 'true'
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -76,3 +116,23 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+      - name: Verify the published game and HUD preview
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+          PREVIEW: ${{ needs.pages-status.outputs.preview }}
+          BASE: /${{ github.event.repository.name }}/
+        run: |
+          check_page() {
+            local url="${SITE%/}/$1"
+            for attempt in {1..8}; do
+              if curl -fsSL --max-time 20 "$url?run=$GITHUB_RUN_ID-$attempt" -o index.html &&
+                 grep -Fq "src=\"${BASE}${1}assets/" index.html; then
+                echo "Verified $url"
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+          check_page ""
+          if [[ -n "$PREVIEW" ]]; then check_page "hud-preview/"; fi
