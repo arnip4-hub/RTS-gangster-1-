@@ -18,27 +18,27 @@ export interface BuildingAction {
 }
 
 const SITE_ACTIONS: readonly BuildingAction[] = [
-  { type: 'buyPremises', label: 'Buy premises', group: 'property' },
-  { type: 'setUpBusiness', label: 'Set up business', group: 'property' },
-  { type: 'runBusiness', label: 'Assign manager', group: 'property' },
-  { type: 'export', label: 'Export goods', group: 'property' },
-  { type: 'donate', label: 'Make donation', group: 'property' },
-  { type: 'extort', label: 'Demand protection', group: 'protection' },
-  { type: 'collectProtection', label: 'Collect payment', group: 'protection' },
-  { type: 'adjustProtection', label: 'Change payment', group: 'protection' },
-  { type: 'intimidate', label: 'Intimidate refuser', group: 'protection' },
-  { type: 'guardBusiness', label: 'Guard business', group: 'people' },
-  { type: 'explore', label: 'Investigate site', group: 'people' },
-  { type: 'patrol', label: 'Patrol nearby', group: 'people' },
-  { type: 'recruit', label: 'Recruit hoods', group: 'people', opts: { recruitKind: 'hood' } },
-  { type: 'recruit', label: 'Recruit accountant', group: 'people', opts: { recruitKind: 'accountant' } },
-  { type: 'recruit', label: 'Recruit lawyer', group: 'people', opts: { recruitKind: 'lawyer' } },
-  { type: 'raid', label: 'Raid', group: 'crime' },
-  { type: 'driveBy', label: 'Drive-by', group: 'crime' },
-  { type: 'smashUp', label: 'Smash up', group: 'crime' },
-  { type: 'torch', label: 'Torch', group: 'crime' },
-  { type: 'bomb', label: 'Bomb', group: 'crime' },
-  { type: 'ambush', label: 'Ambush nearby', group: 'crime' },
+  { type: 'buyPremises', label: ORDERS.buyPremises.name, group: 'property' },
+  { type: 'setUpBusiness', label: ORDERS.setUpBusiness.name, group: 'property' },
+  { type: 'runBusiness', label: ORDERS.runBusiness.name, group: 'property' },
+  { type: 'export', label: ORDERS.export.name, group: 'property' },
+  { type: 'donate', label: ORDERS.donate.name, group: 'property' },
+  { type: 'extort', label: ORDERS.extort.name, group: 'protection' },
+  { type: 'collectProtection', label: ORDERS.collectProtection.name, group: 'protection' },
+  { type: 'adjustProtection', label: ORDERS.adjustProtection.name, group: 'protection' },
+  { type: 'intimidate', label: ORDERS.intimidate.name, group: 'protection' },
+  { type: 'guardBusiness', label: ORDERS.guardBusiness.name, group: 'people' },
+  { type: 'explore', label: ORDERS.explore.name, group: 'people' },
+  { type: 'patrol', label: ORDERS.patrol.name, group: 'people' },
+  { type: 'recruit', label: `${ORDERS.recruit.name} (Hoods)`, group: 'people', opts: { recruitKind: 'hood' } },
+  { type: 'recruit', label: `${ORDERS.recruit.name} (Accountant)`, group: 'people', opts: { recruitKind: 'accountant' } },
+  { type: 'recruit', label: `${ORDERS.recruit.name} (Lawyer)`, group: 'people', opts: { recruitKind: 'lawyer' } },
+  { type: 'raid', label: ORDERS.raid.name, group: 'crime' },
+  { type: 'driveBy', label: ORDERS.driveBy.name, group: 'crime' },
+  { type: 'smashUp', label: ORDERS.smashUp.name, group: 'crime' },
+  { type: 'torch', label: ORDERS.torch.name, group: 'crime' },
+  { type: 'bomb', label: ORDERS.bomb.name, group: 'crime' },
+  { type: 'ambush', label: ORDERS.ambush.name, group: 'crime' },
 ];
 
 /** Action availability comes from the same target rules as the Organizer/map,
@@ -64,18 +64,18 @@ export function buildingActions(w: WorldState, gangId: ID, buildingId: ID, selec
       selectableOrderSite(w, gangId, { type: action.type, opts: defaultOptions(action.opts) }, building);
   }).map((action) =>
     onStrike && action.type === 'intimidate'
-      ? { ...action, label: 'Break picket line' }
+      ? { ...action, label: `${ORDERS.intimidate.name} (Break Picket)` }
       : action,
   );
   const isUnion = building.typeId === 'tradeUnion';
-  const roleNoun = isUnion ? 'Union Boss' : 'proprietor';
+  const roleNoun = isUnion ? 'Union Boss' : 'Proprietor';
   const shopkeeper = knownShopkeeper(w, building, gangId);
   if (shopkeeper) for (const [type, label, group] of [
-    ['bribe', `Bribe ${roleNoun}`, 'protection'],
-    ['assault', `Assault ${roleNoun}`, 'crime'],
-    ['kidnap', `Kidnap ${roleNoun}`, 'crime'],
-    ['kill', `Kill ${roleNoun}`, 'crime'],
-    ...(driveByEligible ? ([['driveBy', `Drive-by ${roleNoun}`, 'crime']] as const) : []),
+    ['bribe', `${ORDERS.bribe.name} (${roleNoun})`, 'protection'],
+    ['assault', `${ORDERS.assault.name} (${roleNoun})`, 'crime'],
+    ['kidnap', `${ORDERS.kidnap.name} (${roleNoun})`, 'crime'],
+    ['kill', `${ORDERS.kill.name} (${roleNoun})`, 'crime'],
+    ...(driveByEligible ? ([['driveBy', `Drive-By (${roleNoun})`, 'crime']] as const) : []),
   ] as const) {
     if (selectableOrderPerson(w, gangId, type, shopkeeper))
       actions.push({ type, label, group, personId: shopkeeper.id });

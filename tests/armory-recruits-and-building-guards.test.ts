@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
+import { useGame } from '../src/app/store';
 import {
   assignedGuardsOfBuilding,
   assignGuardToBuilding,
@@ -19,8 +22,15 @@ import { Rng } from '../src/sim/rng';
 import { Sim } from '../src/sim/sim';
 import { weeklyEconomy } from '../src/sim/systems/economy';
 import { allocateWeapons } from '../src/sim/weapons';
-import { allBuildings, buildingDoor, dist, gangManpower, gangMembers } from '../src/sim/world';
+import { allBuildings, buildingDoor, buildingName, dist, gangManpower, gangMembers, ownedBuildings } from '../src/sim/world';
+import { ArmoryRosterModal, resolveGuardDestinationBuildingId } from '../src/ui/ArmoryRosterModal';
 import { staffFirstCrew } from './helpers/crew';
+
+const initialStore = { ...useGame.getState() };
+afterEach(() => {
+  Object.assign(useGame.getInitialState(), initialStore);
+  useGame.setState(initialStore, true);
+});
 
 function makeLiveSim(seed = 5150, citySize = 10): Sim {
   const sim = new Sim({
@@ -255,5 +265,78 @@ describe('HQ Armory, Garage, preferredWeapon & Building Guard Roster', () => {
     expect(sackPerson(w, gang.id, backupBruiser.id).ok).toBe(true);
     expect(gang.guardPoolIds).not.toContain(backupBruiser.id);
     expect(speakeasy.guardIds).not.toContain(backupBruiser.id);
+  });
+
+  it('preserves the inspected building as preselected destination when jumping from BuildingPanel into HQ Guard Roster / Recruits', () => {
+    useGame.getState().startGame({
+      ...defaultGameOptions(),
+      citySize: 10,
+      seed: 5404,
+      startMoney: 40_000,
+      startHoods: 7,
+    });
+    const sim = useGame.getState().sim!;
+    const w = sim.world;
+    const gang = sim.playerGang;
+
+    // Give the player a non-first owned building (e.g. a Warehouse with higher ID than HQ)
+    const owned0 = ownedBuildings(w, gang.id);
+    const extraSite = allBuildings(w)
+      .filter((b) => b.ownerGangId == null && b.cls !== 'empty' && b.state !== 'destroyed')
+      .sort((a, b) => b.id - a.id)[0]!;
+    extraSite.ownerGangId = gang.id;
+    extraSite.typeId = 'warehouse';
+    extraSite.cls = 'industrial';
+    extraSite.state = 'trading';
+
+    const guardable = ownedBuildings(w, gang.id).filter(
+      (b) => b.cls !== 'empty' && b.state !== 'destroyed' && b.fbiClosedWeek == null,
+    );
+    expect(guardable.length).toBeGreaterThanOrEqual(2);
+    expect(guardable[0].id).not.toBe(extraSite.id);
+    expect(owned0.length).toBeGreaterThanOrEqual(1);
+
+    // Put an unassigned guard in `guardPoolIds` and a candidate in `recruitIds`
+    const poolHoodId = gang.poolIds[0];
+    expect(transferToGuardRoster(w, gang.id, poolHoodId).ok).toBe(true);
+    const recruitCandidate = Object.values(w.people).find(
+      (p) => p.gangId == null && p.role === 'hood' && p.status === 'active',
+    )!;
+    gang.recruitIds.push(recruitCandidate.id);
+
+    // 1. Player is inspecting `extraSite` and opens Recruits / Guard Roster -> preserves `extraSite.id` across tab switches!
+    useGame.getState().selectBuilding(extraSite.id);
+    useGame.getState().openArmoryRoster('recruits', extraSite.id);
+    expect(useGame.getState().armoryTargetBuildingId).toBe(extraSite.id);
+
+    Object.assign(useGame.getInitialState(), useGame.getState());
+    const recruitsHtml = renderToStaticMarkup(createElement(ArmoryRosterModal)).replaceAll('&#x27;', "'");
+    expect(recruitsHtml).toContain(`Target premise:`);
+    expect(recruitsHtml).toContain(buildingName(w, extraSite.id));
+    expect(recruitsHtml).toContain(`Hire &amp; Station at ${buildingName(w, extraSite.id)}`);
+
+    // Switching tabs inside the modal (`openArmoryRoster('guards')` with no 2nd arg) keeps `extraSite.id` preselected!
+    useGame.getState().openArmoryRoster('guards');
+    expect(useGame.getState().armoryTargetBuildingId).toBe(extraSite.id);
+
+    Object.assign(useGame.getInitialState(), useGame.getState());
+    const guardsHtml = renderToStaticMarkup(createElement(ArmoryRosterModal)).replaceAll('&#x27;', "'");
+    expect(guardsHtml).toContain(`value="${extraSite.id}" selected=""`);
+    expect(guardsHtml).not.toContain(`value="${guardable[0].id}" selected=""`);
+
+    // 2. Also opening Armory via `[I]` while `selectedBuildingId === extraSite.id` automatically carries `extraSite.id`!
+    useGame.getState().closeArmoryRoster();
+    expect(useGame.getState().armoryTargetBuildingId).toBeNull();
+    useGame.getState().openArmoryRoster('guards');
+    expect(useGame.getState().armoryTargetBuildingId).toBe(extraSite.id);
+
+    // 3. Once `extraSite` fills up (excluded from `candidateSites`), `resolveGuardDestinationBuildingId` falls back cleanly
+    expect(resolveGuardDestinationBuildingId(guardable, undefined, extraSite.id)).toBe(
+      String(extraSite.id),
+    );
+    const withoutFullSite = guardable.filter((b) => b.id !== extraSite.id);
+    expect(resolveGuardDestinationBuildingId(withoutFullSite, undefined, extraSite.id)).toBe(
+      String(withoutFullSite[0].id),
+    );
   });
 });

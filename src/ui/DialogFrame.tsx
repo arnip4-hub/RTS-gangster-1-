@@ -5,10 +5,11 @@ import { createPortal } from 'react-dom';
 export function DialogFrame({ title, onClose, children, width, className }: {
   title: string; onClose: () => void; children: ReactNode; width?: number; className?: string;
 }) {
-  const [host] = useState(() => document.createElement('div'));
+  const [host] = useState(() => (typeof document === 'undefined' ? null : document.createElement('div')));
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   useEffect(() => {
+    if (!host) return;
     const previous = document.activeElement as HTMLElement | null;
     document.body.appendChild(host);
     const isolated = [...document.body.children].filter(el => el !== host && el instanceof HTMLElement)
@@ -38,10 +39,11 @@ export function DialogFrame({ title, onClose, children, width, className }: {
       if (previous?.isConnected && !previous.closest('[inert]')) previous.focus();
     };
   }, [host]);
-  return createPortal(<div className={`modal-back${className ? ` ${className}` : ''}`} onClick={onClose}>
+  const content = <div className={`modal-back${className ? ` ${className}` : ''}`} onClick={onClose}>
     <div ref={ref} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
       className="brass modal" style={{ width: `min(${width ?? 700}px, calc(100vw - 24px))` }} onClick={e => e.stopPropagation()}>
       {children}
     </div>
-  </div>, host);
+  </div>;
+  return host ? createPortal(content, host) : content;
 }

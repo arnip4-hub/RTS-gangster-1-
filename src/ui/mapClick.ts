@@ -428,8 +428,9 @@ export function handleMapHit(hit: PickResult, opts: MapClickOptions = {}): void 
     return;
   }
 
-  // ---- plain selection; Ctrl-click gathers your own people for one street order
-  if (hit.personId != null && opts.add && s.world.people[hit.personId]?.gangId === s.playerGang.id) state.togglePersonSelected(hit.personId);
+  // ---- plain selection; Shift/Ctrl-click gathers your own people; routine left-click focuses without auto-spawning TaggedWindow
+  if (hit.personId != null && (opts.add || opts.site) && s.world.people[hit.personId]?.gangId === s.playerGang.id) state.togglePersonSelected(hit.personId);
+  else if (hit.personId != null && s.world.phase === 'week') state.focusPerson(hit.personId);
   else if (hit.personId != null) state.selectPerson(hit.personId);
   else if (hit.buildingId != null) state.selectBuilding(hit.buildingId);
   else {

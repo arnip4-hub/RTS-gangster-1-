@@ -3,6 +3,7 @@ import { ArtImage } from './ArtImage';
 import { BuildingDispatch } from './BuildingDispatch';
 import { BuildingOrders } from './BuildingOrders';
 import { buildingActions } from './buildingActions';
+import { dispatchBuildingOrderDirect } from './directBuildingOrder';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
 import {
@@ -402,7 +403,11 @@ export function BuildingPanel() {
                       type="button"
                       className={`btn sm${action.group === 'crime' ? ' danger' : ''}`}
                       disabled={defaultTeamId == null}
-                      onClick={() => prepareBuildingOrder(b.id, defaultTeamId, action)}
+                      onClick={() =>
+                        w.phase === 'week' && !useGame.getState().organizerOpen
+                          ? dispatchBuildingOrderDirect(b.id, defaultTeamId, action)
+                          : prepareBuildingOrder(b.id, defaultTeamId, action)
+                      }
                     >
                       <Icon name={`orders/${action.type}`} size={14} /> {action.label}
                     </button>
@@ -734,15 +739,27 @@ export function BuildingPanel() {
                           </button>
                         </>
                       )}
-                      {freeGuards.length === 0 && stationedGuards.length < MAX_BUILDING_GUARDS && (
+                      {freeGuards.length === 0 && stationedGuards.length < MAX_BUILDING_GUARDS ? (
                         <button
                           type="button"
                           className="btn sm"
                           onClick={() =>
-                            useGame.getState().openArmoryRoster(gang.recruitIds.length > 0 ? 'recruits' : 'guards')
+                            useGame.getState().openArmoryRoster(
+                              gang.recruitIds.length > 0 ? 'recruits' : 'guards',
+                              b.id,
+                            )
                           }
                         >
                           Open Recruits / Guard Roster
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          title={`Open HQ Guard Roster with ${buildingName(w, b.id)} preselected`}
+                          onClick={() => useGame.getState().openArmoryRoster('guards', b.id)}
+                        >
+                          Guard Roster…
                         </button>
                       )}
                     </div>

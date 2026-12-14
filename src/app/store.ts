@@ -17,6 +17,7 @@ import { planGang } from '../sim/ai';
 import type { GameOptions, ID, MessageCategory, OrderOptions, OrderType, SimMessage, SpecialistJob, Vec2, WorldState } from '../sim/types';
 import { specialistTargetEligible } from '../sim/specialistJobs';
 import type { OverlayKind } from '../render/scene';
+import type { KeyboardPanMode } from '../render/scene/sceneCamera';
 import { defaultGameOptions, newCampaignOptions } from './newGame';
 import { cloneSavedWorldResponsive, loadGame, loadSlotWorld, saveGame, type SaveSlot } from './save';
 import { yieldForInput } from '../yieldForInput';
@@ -153,6 +154,7 @@ interface GameState {
 
   organizerTab: OrganizerTab;
   selectedTeamId: ID | null;
+  hudCrewTab: string;
   selectedBuildingId: ID | null;
   selectedPersonId: ID | null;
   /** Your own people picked together on the street, for one street order to all of them. */
@@ -171,6 +173,10 @@ interface GameState {
   roadNames: boolean;
   /** The original's Mouse Reversal (Advanced Options): dragging moves the view the other way. */
   mouseReversal: boolean;
+  /** Arrow/WASD camera pan alignment: isometric screen-aligned vs cardinal street-grid (N/S/E/W). */
+  keyboardPanMode: KeyboardPanMode;
+  /** Rotate the tactical Minimap to match the 3D isometric camera's viewing angle. */
+  minimapRotated: boolean;
   /** Show the Bureau's suspicion and the evidence against you as gauges. The
    *  original left the player to judge both from his own books; off hides them. */
   bureauGauges: boolean;
@@ -192,6 +198,7 @@ interface GameState {
   businessOverviewOpen: boolean;
   armoryRosterOpen: boolean;
   armoryRosterTab: ArmoryRosterTab;
+  armoryTargetBuildingId: ID | null;
   organizerCollapsed: boolean;
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
@@ -248,7 +255,7 @@ interface GameState {
   advance: (seconds: number) => void;
 
   setTab: (t: OrganizerTab) => void;
-  openArmoryRoster: (tab?: ArmoryRosterTab) => void;
+  openArmoryRoster: (tab?: ArmoryRosterTab, targetBuildingId?: ID | null) => void;
   closeArmoryRoster: () => void;
   recordTutorialVisit: (view: 'lieutenantsViewed' | 'reportsViewed') => void;
   selectTeam: (id: ID | null) => void;
@@ -269,6 +276,8 @@ interface GameState {
   setAutoLowerRoofs: (on: boolean) => void;
   setRoadNames: (on: boolean) => void;
   setMouseReversal: (on: boolean) => void;
+  setKeyboardPanMode: (mode: KeyboardPanMode) => void;
+  setMinimapRotated: (rotated: boolean) => void;
   setBureauGauges: (on: boolean) => void;
   setTextureQuality: (quality: TextureQuality) => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
@@ -348,6 +357,22 @@ function readMouseReversal(): boolean {
   try { return localStorage.getItem('og.mouseReversal') === '1'; } catch { return false; }
 }
 
+function readKeyboardPanMode(): KeyboardPanMode {
+  try {
+    return localStorage.getItem('og.keyboardPanMode') === 'grid' ? 'grid' : 'screen';
+  } catch {
+    return 'screen';
+  }
+}
+
+function readMinimapRotated(): boolean {
+  try {
+    return localStorage.getItem('og.minimapRotated') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function readBureauGauges(): boolean {
   try { return localStorage.getItem('og.bureauGauges') !== '0'; } catch { return true; }
 }
@@ -376,7 +401,7 @@ function freshWorldUi() {
     selectedBuildingId: null, selectedPersonId: null, selectedPersonIds: [] as ID[], taggedPersonIds: [] as ID[],
     selectedStreetIds: [] as ID[], policeAreaBlockIds: [] as ID[], reviewOrderId: null,
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
-    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: 'recruits' as ArmoryRosterTab, organizerCollapsed: false,
+    overlays: ['territory'] as OverlayKind[], organizerOpen: false, businessOverviewOpen: false, armoryRosterOpen: false, armoryRosterTab: 'recruits' as ArmoryRosterTab, armoryTargetBuildingId: null as ID | null, hudCrewTab: 'team:default', organizerCollapsed: false,
     sheet: null, planningView: 'city' as const, weekPlanOpen: false, speed: 1, paused: false,
     finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false,
     dismissedAlertIds: [] as ID[], readAlertIds: [] as ID[], alertCycleIndex: 0, lastAlertJumpMs: 0,
@@ -393,6 +418,7 @@ export const useGame = create<GameState>((set, get) => ({
 
   organizerTab: 'lieutenants',
   selectedTeamId: null,
+  hudCrewTab: 'team:default',
   selectedBuildingId: null,
   selectedPersonId: null,
   selectedPersonIds: [],
@@ -403,6 +429,8 @@ export const useGame = create<GameState>((set, get) => ({
   autoLowerRoofs: readAutoLower(),
   roadNames: readRoadNames(),
   mouseReversal: readMouseReversal(),
+  keyboardPanMode: readKeyboardPanMode(),
+  minimapRotated: readMinimapRotated(),
   bureauGauges: readBureauGauges(),
   textureQuality: readTextureQuality(),
   graphicsQuality: readGraphicsQuality(),
@@ -417,6 +445,7 @@ export const useGame = create<GameState>((set, get) => ({
   businessOverviewOpen: false,
   armoryRosterOpen: false,
   armoryRosterTab: 'recruits',
+  armoryTargetBuildingId: null,
   organizerCollapsed: false,
   sheet: null,
   planningView: 'city',
@@ -671,13 +700,31 @@ export const useGame = create<GameState>((set, get) => ({
   setTab: (organizerTab) => set(s => s.organizerTab === organizerTab
     ? { organizerCollapsed: false, sheet: null }
     : { organizerTab, jobCard: null, specialistCard: null, pickMode: null, organizerCollapsed: false, sheet: null }),
-  openArmoryRoster: (tab) => {
+  openArmoryRoster: (tab, targetBuildingId) => {
     const s = get();
     const defaultTab: ArmoryRosterTab =
       tab ?? ((s.sim?.playerGang.recruitIds.length ?? 0) > 0 ? 'recruits' : 'armory');
-    set({ armoryRosterOpen: true, armoryRosterTab: defaultTab });
+    let nextTarget = s.armoryTargetBuildingId;
+    if (targetBuildingId !== undefined) {
+      nextTarget = targetBuildingId;
+    } else if (!s.armoryRosterOpen) {
+      const selId = s.selectedBuildingId;
+      const b = selId != null ? s.sim?.world.buildings[selId] : null;
+      const isOwnedGuardable =
+        !!b &&
+        b.ownerGangId === s.sim?.playerGang.id &&
+        b.cls !== 'empty' &&
+        b.state !== 'destroyed' &&
+        b.fbiClosedWeek == null;
+      nextTarget = isOwnedGuardable ? selId : null;
+    }
+    set({
+      armoryRosterOpen: true,
+      armoryRosterTab: defaultTab,
+      armoryTargetBuildingId: nextTarget,
+    });
   },
-  closeArmoryRoster: () => set({ armoryRosterOpen: false }),
+  closeArmoryRoster: () => set({ armoryRosterOpen: false, armoryTargetBuildingId: null }),
   recordTutorialVisit: (view) => {
     const sim = get().sim, w = sim?.world;
     if (!sim || !w || w.options.tutorialId !== 1 || (w.phase !== 'planning' && w.phase !== 'week')) return;
@@ -737,6 +784,14 @@ export const useGame = create<GameState>((set, get) => ({
   setMouseReversal: (mouseReversal) => {
     try { localStorage.setItem('og.mouseReversal', mouseReversal ? '1' : '0'); } catch { /* session only */ }
     set({ mouseReversal });
+  },
+  setKeyboardPanMode: (keyboardPanMode) => {
+    try { localStorage.setItem('og.keyboardPanMode', keyboardPanMode); } catch { /* session only */ }
+    set({ keyboardPanMode });
+  },
+  setMinimapRotated: (minimapRotated) => {
+    try { localStorage.setItem('og.minimapRotated', minimapRotated ? '1' : '0'); } catch { /* session only */ }
+    set({ minimapRotated });
   },
   setBureauGauges: (bureauGauges) => {
     try { localStorage.setItem('og.bureauGauges', bureauGauges ? '1' : '0'); } catch { /* session only */ }

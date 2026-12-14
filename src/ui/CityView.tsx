@@ -28,6 +28,47 @@ import { WEEK_DAYS, weekTime } from './WeekClock';
 import { dayIndex } from '../sim/world';
 import { peopleList } from '../sim/entityLists';
 
+/** 1930s brass compass rose showing true North (`+45°` Up-Right, or `+225°` Down-Left when Reversed). */
+export function CompassBadge({
+  flipped,
+  onToggleFlip,
+}: {
+  flipped: boolean;
+  onToggleFlip: () => void;
+}) {
+  const deg = flipped ? 225 : 45;
+  return (
+    <button
+      type="button"
+      className={`rts-compass-badge${flipped ? ' is-flipped' : ''}`}
+      aria-label={flipped ? 'Compass: North is Down-Left (Reversed view)' : 'Compass: North is Up-Right'}
+      title={
+        flipped
+          ? '3D Compass: North is Down-Left (Reversed view) · Click to flip 180° [Shift+F]'
+          : '3D Compass: North is Up-Right, East is Down-Right · Click to flip 180° [Shift+F]'
+      }
+      onClick={onToggleFlip}
+    >
+      <svg
+        viewBox="0 0 28 28"
+        width={22}
+        height={22}
+        aria-hidden="true"
+        style={{
+          transform: `rotate(${deg}deg)`,
+          transition: 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        <circle cx="14" cy="14" r="12" fill="rgba(22,14,12,0.75)" stroke="#d9b26a" strokeWidth="1.4" />
+        <polygon points="14,3 17.2,14 10.8,14" fill="#dc2626" />
+        <polygon points="14,25 17.2,14 10.8,14" fill="#e7dac0" />
+        <circle cx="14" cy="14" r="2" fill="#f5d487" />
+      </svg>
+      <span className="rts-compass-label">N</span>
+    </button>
+  );
+}
+
 /**
  * The city itself: owns the Three.js renderer, drives the simulation clock and
  * turns clicks into selections or order targets.

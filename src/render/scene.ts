@@ -51,7 +51,15 @@ import {
   refreshSceneStreet,
   type SceneBuildingsHost,
 } from './scene/sceneBuildings';
-import { clampSceneTarget, computeGroundReach, renderSceneTaggedView, updateSceneCamera, type SceneCameraHost } from './scene/sceneCamera';
+import {
+  clampSceneTarget,
+  computeGroundReach,
+  panSceneKeyboard,
+  renderSceneTaggedView,
+  updateSceneCamera,
+  type KeyboardPanMode,
+  type SceneCameraHost,
+} from './scene/sceneCamera';
 import {
   applySceneTimeOfDay,
   buildSceneLights,
@@ -1000,6 +1008,16 @@ export class CityRenderer implements
     this.target.addScaledVector(fwd, -dyPixels * scale / Math.sin(CAMERA_ELEVATION));
     this.clampTarget();
     this.updateCamera();
+  }
+
+  panKeyboard(
+    nx: number,
+    ny: number,
+    dtSeconds: number,
+    mode: KeyboardPanMode = 'screen',
+    fast = false,
+  ): void {
+    panSceneKeyboard(this, nx, ny, dtSeconds, mode, fast);
   }
 
   centerOn(x: number, y: number): void {

@@ -61,6 +61,137 @@ export interface SceneCameraHost {
   useTaggedBuildings(hidden: boolean): (() => void) | null;
 }
 
+export type KeyboardPanMode = 'screen' | 'grid';
+
+/** Base keyboard pan speed in world metres/sec at zoom = 1. */
+export const KEYBOARD_BASE_PAN_SPEED = 210;
+/** Shift-key sprint multiplier for camera panning. */
+export const KEYBOARD_FAST_MULTIPLIER = 1.85;
+/** Balanced vertical-to-horizontal ground speed ratio in screen mode (replaces the 2.0× 1/sin(30°) skew). */
+export const SCREEN_VERTICAL_GROUND_RATIO = 1.25;
+
+/**
+ * Pure ground-plane camera pan delta `(dx, dz)` for keyboard navigation:
+ * - `'screen'` mode:
+ *   - Single Left/Right (`nx`) pans along screen horizontal `right = (side/√2, -side/√2)`.
+ *   - Single Up/Down (`ny`, Up = -1) pans along screen vertical `fwd = (side/√2, side/√2)`
+ *     using a balanced `1.25×` ground ratio instead of `1/sin(30°) = 2.0×`.
+ *   - Two perpendicular keys held simultaneously (`nx !== 0 && ny !== 0`) combine `right` and `fwd`
+ *     with equal `1:1` ground weights so `Up + Right` (`W+D` / `↑+→`) tracks pure `-Z` (or `+Z` when flipped)
+ *     and `Down + Right` (`S+D` / `↓+→`) tracks pure `+X` (or `-X` when flipped) straight down city streets!
+ * - `'grid'` mode:
+ *   - True N/S/E/W cardinal street-grid axes (`Right = +X`, `Left = -X`, `Up = -Z`, `Down = +Z`).
+ */
+export function computeKeyboardPanDelta(
+  nx: number,
+  ny: number,
+  dtSeconds: number,
+  zoom: number,
+  flipped: boolean,
+  mode: KeyboardPanMode = 'screen',
+  fast = false,
+): { dx: number; dz: number } {
+  if ((nx === 0 && ny === 0) || !(dtSeconds > 0) || !Number.isFinite(dtSeconds)) {
+    return { dx: 0, dz: 0 };
+  }
+  const dt = Math.min(0.1, dtSeconds);
+  const speed =
+    (KEYBOARD_BASE_PAN_SPEED / Math.max(0.25, zoom)) * (fast ? KEYBOARD_FAST_MULTIPLIER : 1);
+  const step = speed * dt;
+
+  if (mode === 'grid') {
+    const len = Math.hypot(nx, ny);
+    return {
+      dx: (nx / len) * step,
+      dz: (ny / len) * step,
+    };
+  }
+
+  const side = flipped ? -1 : 1;
+  const rx = side * Math.SQRT1_2;
+  const rz = -side * Math.SQRT1_2;
+  const fx = side * Math.SQRT1_2;
+  const fz = side * Math.SQRT1_2;
+
+  if (nx !== 0 && ny !== 0) {
+    const sx = Math.sign(nx);
+    const sy = Math.sign(ny);
+    const vx = sx * rx + sy * fx;
+    const vz = sx * rz + sy * fz;
+    const len = Math.hypot(vx, vz) || 1;
+    return {
+      dx: (vx / len) * step,
+      dz: (vz / len) * step,
+    };
+  }
+
+  if (nx !== 0) {
+    const s = Math.sign(nx) * step;
+    return { dx: rx * s, dz: rz * s };
+  }
+
+  const s = Math.sign(ny) * step * SCREEN_VERTICAL_GROUND_RATIO;
+  return { dx: fx * s, dz: fz * s };
+}
+
+export function panSceneKeyboard(
+  host: SceneCameraHost,
+  nx: number,
+  ny: number,
+  dtSeconds: number,
+  mode: KeyboardPanMode = 'screen',
+  fast = false,
+): void {
+  const { dx, dz } = computeKeyboardPanDelta(nx, ny, dtSeconds, host.zoom, host.flipped, mode, fast);
+  if (dx === 0 && dz === 0) return;
+  host.target.x += dx;
+  host.target.z += dz;
+  clampSceneTarget(host);
+  updateSceneCamera(host);
+}
+
+/**
+ * Exact 45°-rotated ground-plane (`y = 0`) corners `[topLeft, topRight, bottomRight, bottomLeft]`
+ * and look-direction unit vector of the 3D orthographic viewport in projected city metres.
+ */
+export function computeCameraGroundFootprint(
+  targetProj: { x: number; y: number },
+  zoom: number,
+  aspect: number,
+  flipped: boolean,
+): {
+  corners: [{ x: number; y: number }, { x: number; y: number }, { x: number; y: number }, { x: number; y: number }];
+  topMid: { x: number; y: number };
+  lookDir: { x: number; y: number };
+} {
+  const safeZoom = Math.max(0.25, zoom);
+  const safeAspect = Math.max(0.4, Math.min(4, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9));
+  const viewH = 240 / safeZoom;
+  const viewW = viewH * safeAspect;
+  const halfRight = viewW * 0.5;
+  const halfLook = viewH / (2 * Math.sin(CAMERA_ELEVATION));
+  const side = flipped ? -1 : 1;
+  // Screen right on ground = (+side/√2, -side/√2); Screen up (look) on ground = (-side/√2, -side/√2)
+  const rx = side * Math.SQRT1_2;
+  const ry = -side * Math.SQRT1_2;
+  const lx = -side * Math.SQRT1_2;
+  const ly = -side * Math.SQRT1_2;
+
+  const corner = (sr: number, sl: number) => ({
+    x: targetProj.x + sr * halfRight * rx + sl * halfLook * lx,
+    y: targetProj.y + sr * halfRight * ry + sl * halfLook * ly,
+  });
+
+  return {
+    corners: [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)],
+    topMid: {
+      x: targetProj.x + halfLook * lx,
+      y: targetProj.y + halfLook * ly,
+    },
+    lookDir: { x: lx, y: ly },
+  };
+}
+
 export function computeGroundReach(zoom: number, width: number, height: number): number {
   const viewH = 240 / zoom;
   const viewW = viewH * (width / height);

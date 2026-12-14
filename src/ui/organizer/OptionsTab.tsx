@@ -61,6 +61,8 @@ export function OptionsTab() {
   const autoLowerRoofs = useGame((s) => s.autoLowerRoofs);
   const roadNames = useGame((s) => s.roadNames);
   const mouseReversal = useGame((s) => s.mouseReversal);
+  const keyboardPanMode = useGame((s) => s.keyboardPanMode);
+  const minimapRotated = useGame((s) => s.minimapRotated);
   const textureQuality = useGame((s) => s.textureQuality);
   const graphicsQuality = useGame((s) => s.graphicsQuality);
   const bureauGauges = useGame((s) => s.bureauGauges);
@@ -184,6 +186,33 @@ export function OptionsTab() {
         </button>
         <div className="muted tiny" style={{ marginTop: 6 }}>
           The original's Advanced Options: with it on, dragging moves the view the other way.
+        </div>
+        <button
+          aria-pressed={keyboardPanMode === 'grid'}
+          className={`btn sm${keyboardPanMode === 'grid' ? ' on' : ''}`}
+          style={{ marginTop: 8 }}
+          onClick={() =>
+            useGame.getState().setKeyboardPanMode(keyboardPanMode === 'grid' ? 'screen' : 'grid')
+          }
+        >
+          {keyboardPanMode === 'grid'
+            ? 'Arrow / WASD pan: Street grid (N/S/E/W)'
+            : 'Arrow / WASD pan: 3D screen-aligned'}
+        </button>
+        <div className="muted tiny" style={{ marginTop: 6 }}>
+          Screen-aligned pans horizontally/vertically on screen (holding two keys glides straight down isometric streets);
+          Street grid maps Up/Down/Left/Right directly to North/South/West/East.
+        </div>
+        <button
+          aria-pressed={minimapRotated}
+          className={`btn sm${minimapRotated ? ' on' : ''}`}
+          style={{ marginTop: 8 }}
+          onClick={() => useGame.getState().setMinimapRotated(!minimapRotated)}
+        >
+          {minimapRotated ? 'Minimap: Camera-aligned (45°)' : 'Minimap: North-up'}
+        </button>
+        <div className="muted tiny" style={{ marginTop: 6 }}>
+          Rotates the corner minimap by 45° so its up/down/left/right directions match the 3D street view.
         </div>
         <button aria-pressed={textureQuality === 'standard'} className={`btn sm${textureQuality === 'standard' ? ' on' : ''}`} style={{ marginTop: 8 }}
           onClick={() => useGame.getState().setTextureQuality(textureQuality === 'high' ? 'standard' : 'high')}>

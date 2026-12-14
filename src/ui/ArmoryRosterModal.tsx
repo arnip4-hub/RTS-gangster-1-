@@ -105,9 +105,31 @@ export function HoodWeaponSelector({
 type RecruitSortMode = 'found' | 'combatDesc' | 'overallAsc' | 'businessDesc';
 type RecruitFilterRole = 'all' | 'hood' | 'staff';
 
+/**
+ * Resolve which owned building should be preselected for an unassigned guard:
+ * 1. Explicit per-row dropdown pick if still eligible (`< MAX_BUILDING_GUARDS`)
+ * 2. Preserved `contextBuildingId` from the building the player came from if eligible
+ * 3. First available candidate building
+ */
+export function resolveGuardDestinationBuildingId(
+  candidateSites: readonly Pick<Building, 'id'>[],
+  explicitPick: string | undefined,
+  contextBuildingId: ID | null,
+): string {
+  if (explicitPick && candidateSites.some((b) => String(b.id) === explicitPick)) {
+    return explicitPick;
+  }
+  if (contextBuildingId != null && candidateSites.some((b) => b.id === contextBuildingId)) {
+    return String(contextBuildingId);
+  }
+  return candidateSites[0] ? String(candidateSites[0].id) : '';
+}
+
 export function ArmoryRosterModal() {
   const sim = useGame((s) => s.sim);
   const tab = useGame((s) => s.armoryRosterTab);
+  const armoryTargetBuildingId = useGame((s) => s.armoryTargetBuildingId);
+  const selectedBuildingId = useGame((s) => s.selectedBuildingId);
   const openArmoryRoster = useGame((s) => s.openArmoryRoster);
   const closeArmoryRoster = useGame((s) => s.closeArmoryRoster);
   const requestCamera = useGame((s) => s.requestCamera);
@@ -161,6 +183,16 @@ export function ArmoryRosterModal() {
   const guardableBuildings: Building[] = ownedBuildings(w, gang.id).filter(
     (b) => b.cls !== 'empty' && b.state !== 'destroyed' && b.fbiClosedWeek == null,
   );
+  const rawContextId = armoryTargetBuildingId ?? selectedBuildingId;
+  const contextBuilding =
+    rawContextId != null
+      ? guardableBuildings.find((b) => b.id === rawContextId) ?? null
+      : null;
+  const contextGuardCount = contextBuilding
+    ? assignedGuardsOfBuilding(w, contextBuilding.id).length
+    : 0;
+  const contextHasGuardRoom =
+    contextBuilding != null && contextGuardCount < MAX_BUILDING_GUARDS;
 
   const guardSet = new Set(gang.guardPoolIds ?? []);
   const equippedByCrews: Record<WeaponId, number> = {
@@ -228,6 +260,47 @@ export function ArmoryRosterModal() {
           </button>
         ))}
       </div>
+
+      {(tab === 'recruits' || tab === 'guards') && contextBuilding && (
+        <div
+          className="row between wrap"
+          role="status"
+          style={{
+            gap: 8,
+            padding: '6px 10px',
+            marginBottom: 10,
+            border: '1px solid var(--brass-line)',
+            background: 'rgba(184, 134, 42, 0.14)',
+            alignItems: 'center',
+          }}
+        >
+          <span className="tiny">
+            🛡 Target premise: <b>{buildingName(w, contextBuilding.id)}</b> ({contextGuardCount}/
+            {MAX_BUILDING_GUARDS} guards)
+            {!contextHasGuardRoom ? ' · Full' : ' · Preselected for guard assignment'}
+          </span>
+          <span className="row wrap" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                selectBuilding(contextBuilding.id);
+                requestCamera(buildingDoor(w, contextBuilding));
+                closeArmoryRoster();
+              }}
+            >
+              Back to {buildingName(w, contextBuilding.id)}
+            </button>
+            <button
+              type="button"
+              className="btn sm quiet"
+              onClick={() => openArmoryRoster(tab, null)}
+            >
+              Clear target
+            </button>
+          </span>
+        </div>
+      )}
 
       {tab === 'recruits' && (
         <div aria-label="Recruit Triage">
@@ -364,16 +437,33 @@ export function ArmoryRosterModal() {
                                   ? 'Hire to HQ Pool'
                                   : `Hire to ${w.teams[Number(hireTargetTeam)]?.name ?? 'Crew'}`}
                               </button>
-                              <button
-                                type="button"
-                                className="btn sm"
-                                title="Hire directly into your dedicated Building Guard Roster without using a crew slot"
-                                onClick={() =>
-                                  notify(act((s) => hireRecruitToGuardRoster(s.world, gang.id, p.id))!)
-                                }
-                              >
-                                🛡 Hire to Building Guard Roster
-                              </button>
+                                <button
+                                  type="button"
+                                  className="btn sm"
+                                  title="Hire directly into your dedicated Building Guard Roster without using a crew slot"
+                                  onClick={() =>
+                                    notify(act((s) => hireRecruitToGuardRoster(s.world, gang.id, p.id))!)
+                                  }
+                                >
+                                  🛡 Hire to Building Guard Roster
+                                </button>
+                                {contextBuilding && contextHasGuardRoom && (
+                                  <button
+                                    type="button"
+                                    className="btn sm brass"
+                                    title={`Hire into Building Guard Roster and immediately station at ${buildingName(w, contextBuilding.id)}`}
+                                    onClick={() => {
+                                      const res = act((s) => {
+                                        const hired = hireRecruitToGuardRoster(s.world, gang.id, p.id);
+                                        if (!hired.ok) return hired;
+                                        return assignGuardToBuilding(s.world, gang.id, contextBuilding.id, p.id);
+                                      });
+                                      if (res) notify(res);
+                                    }}
+                                  >
+                                    🛡 Hire &amp; Station at {buildingName(w, contextBuilding.id)}
+                                  </button>
+                                )}
                               <button
                                 type="button"
                                 className="btn sm quiet"
@@ -415,7 +505,11 @@ export function ArmoryRosterModal() {
                 const candidateSites = guardableBuildings.filter(
                   (b) => assignedGuardsOfBuilding(w, b.id).length < MAX_BUILDING_GUARDS,
                 );
-                const chosenSiteId = guardBuildingPick[g.id] ?? (candidateSites[0] ? String(candidateSites[0].id) : '');
+                const chosenSiteId = resolveGuardDestinationBuildingId(
+                  candidateSites,
+                  guardBuildingPick[g.id],
+                  contextBuilding?.id ?? null,
+                );
                 return (
                   <div
                     key={g.id}
