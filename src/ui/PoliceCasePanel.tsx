@@ -1,12 +1,51 @@
 import { useState } from 'react';
+import { BUILDING_BY_ID } from '../sim/data/buildings';
+import { campaignMinute } from '../sim/calendar';
 import { isDisclosedActionableWitness } from '../sim/caseEvidence';
-import type { CrimeRecord, ID, Person, WorldState } from '../sim/types';
+import type { CourtCase, CrimeRecord, ID, Person, WitnessStatement, WorldState } from '../sim/types';
 import { bribePrice } from '../sim/api';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
-import { buildingName, money } from '../sim/world';
+import { buildingName, money, placeName } from '../sim/world';
 import { Empty, Hint, Modal, Panel, Pill } from './common';
 import { hitLocationPill } from './HitPlanModal';
-import { activeWarrants, lawDeadline, OBSERVATION_LABELS, policeCaseView } from './policeCaseView';
+import {
+  activeWarrants,
+  formatWitnessTally,
+  lawDeadline,
+  OBSERVATION_LABELS,
+  policeCaseView,
+  policeFileDisclosed,
+  summarizeWitnessStatuses,
+  witnessTestimonyStatus,
+  type WitnessTestimonyStatus,
+} from './policeCaseView';
+
+const WITNESS_ROLE_LABELS: Partial<Record<Person['role'], string>> = {
+  citizen: 'Citizen',
+  owner: 'Shopkeeper',
+  police: 'Police officer',
+  policeChief: 'Police Chief',
+  fbi: 'FBI agent',
+  fbiHead: 'Bureau Director',
+  reporter: 'Reporter',
+  clergy: 'Clergy',
+  snitch: 'Informant',
+  hood: 'Syndicate member',
+  lieutenant: 'Lieutenant',
+  accountant: 'Accountant',
+  lawyer: 'Lawyer',
+  judge: 'Judge',
+  da: 'Prosecutor',
+  mayor: 'Mayor',
+};
+
+export function WitnessStatusBadge({ status }: { status: WitnessTestimonyStatus }) {
+  return (
+    <span className={`pill witness-status-pill is-${status.kind}`}>
+      {status.label}
+    </span>
+  );
+}
 
 interface Props {
   world: WorldState;
@@ -52,19 +91,28 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
         {knownSite && siteLabel && (
           <div className="row wrap tiny" style={{ gap: 5, marginTop: 3 }} onClick={e => e.stopPropagation()}>
             <span style={{ flex: 1 }}>
-              Site: <b>{siteLabel}</b>{shopkeeper ? <> · Owner: <b>{shopkeeper.name}</b></> : null}
+              Site: <b>{siteLabel}</b>
+              {shopkeeper ? (
+                <>
+                  {' · Owner: '}
+                  <b className={shopkeeper.status === 'dead' ? 'witness-name-deceased' : undefined}>
+                    {shopkeeper.name}
+                  </b>
+                  {shopkeeper.status === 'dead' ? ' (deceased)' : ''}
+                </>
+              ) : null}
             </span>
             {onViewSite && (
               <button type="button" className="btn sm" onClick={() => onViewSite(knownSite.id)}>
                 View site
               </button>
             )}
-            {shopkeeper && onBribeCitizen && (
+            {shopkeeper && shopkeeper.status === 'active' && onBribeCitizen && (
               <button type="button" className="btn sm" disabled={!canHit} onClick={() => onBribeCitizen(shopkeeper.id)}>
                 Bribe owner
               </button>
             )}
-            {shopkeeper && onIntimidateSite && (
+            {shopkeeper && shopkeeper.status === 'active' && onIntimidateSite && (
               (knownSite.protection?.gangId === viewer && knownSite.protection.refusing) ||
               !!knownSite.extortRefusedBy?.includes(viewer)
             ) && (
@@ -72,11 +120,16 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
                 Intimidate
               </button>
             )}
-            {shopkeeper && (
+            {shopkeeper && shopkeeper.status === 'active' && (
               <button type="button" className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(shopkeeper.id)}>
                 Plan hit
               </button>
             )}
+          </div>
+        )}
+        {view.disclosed && view.witnessSummary.length > 0 && (
+          <div className="tiny witness-tally">
+            Witnesses: {formatWitnessTally(view.witnessCounts)}
           </div>
         )}
         {view.reason && <div className="muted tiny">{view.reason}</div>}
@@ -112,20 +165,38 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
               'no-comment': 'declined to answer', inconsistent: 'account changed', 'new-lead': 'gave a lead for follow-up',
             }[file.interrogation.outcome]} · {file.interrogation.reliability}% reliability</dd></>}
           </dl>
-          <details className="police-file-details" open={view.statements.some(s => !s.withdrawn)} onClick={e => e.stopPropagation()}>
+          <details className="police-file-details" open={view.statements.length > 0} onClick={e => e.stopPropagation()}>
             <summary className="tiny">Statements ({view.statements.length}) · Evidence ({view.evidence.length})</summary>
             {view.statements.length === 0 && <p className="tiny muted">No statements on file.</p>}
             {view.statements.map((statement, i) => {
               const witness = w.people[statement.witnessId];
-              const canActOnWitness = (view.disclosed || view.court?.knowsWitnesses) &&
-                witness && witness.status === 'active' && !['police', 'fbi'].includes(witness.role) && !statement.withdrawn;
+              const wStatus = witnessTestimonyStatus(w, viewer, statement.witnessId, {
+                crime,
+                court: view.court,
+                statement,
+              });
+              const isDisclosedCivilian =
+                (view.disclosed || view.court?.knowsWitnesses) &&
+                !!witness &&
+                !['police', 'fbi'].includes(witness.role);
+              const canActOnWitness = isDisclosedCivilian && wStatus.kind === 'testifying';
+              const showLocationOnly =
+                isDisclosedCivilian &&
+                witness.status === 'active' &&
+                (wStatus.kind === 'changed' || wStatus.kind === 'withdrawn');
               return <div className="police-statement tiny" key={`${statement.witnessId}-${i}`}>
-                <b>{view.disclosed || view.court?.knowsWitnesses ? witness?.name ?? `Witness ${i + 1}` : `Statement ${i + 1}`}</b>
-                {' · '}{OBSERVATION_LABELS[statement.observation]} · {Math.round(statement.confidence)}% confidence
-                {statement.withdrawn && <span> · withdrawn</span>}
-                {statement.interviewedAt == null && <span> · interview pending</span>}
+                <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+                  <b className={wStatus.kind === 'deceased' ? 'witness-name-deceased' : undefined}>
+                    {view.disclosed || view.court?.knowsWitnesses ? witness?.name ?? `Witness ${i + 1}` : `Statement ${i + 1}`}
+                  </b>
+                  <WitnessStatusBadge status={wStatus} />
+                </div>
+                <div>
+                  {OBSERVATION_LABELS[statement.observation]} · {Math.round(statement.confidence)}% confidence
+                  {statement.interviewedAt == null && <span> · interview pending</span>}
+                </div>
                 {statement.description && <div className="muted">{statement.description}</div>}
-                {canActOnWitness && (
+                {canActOnWitness && witness && (
                   <div className="row wrap" style={{ gap: 4, marginTop: 3 }}>
                     {onBribeCitizen && (
                       <button type="button" className="btn sm" disabled={!canHit} onClick={() => onBribeCitizen(witness.id)}>
@@ -141,6 +212,11 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
                     <button type="button" className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(witness.id)}>
                       Plan hit
                     </button>
+                  </div>
+                )}
+                {showLocationOnly && witness && (
+                  <div className="row wrap" style={{ gap: 4, marginTop: 3 }}>
+                    <span className="pill tiny" data-testid="witness-location">{hitLocationPill(w, witness.id)}</span>
                   </div>
                 )}
               </div>;
@@ -233,8 +309,10 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
       : view.statements.length === 0 ? <Slot empty="—  No witnesses on file." />
       : <div className="case-slots">{view.statements.map((s, i) => {
           const person = w.people[s.witnessId];
+          const wStatus = witnessTestimonyStatus(w, viewer, s.witnessId, { crime, court, statement: s });
           return <Slot key={`${s.witnessId}-${i}`} person={person} picked={picked} onPick={onPick}
-            tag={s.withdrawn ? 'withdrawn' : s.observation === 'face' || s.observation === 'direct' ? s.observation : ''} />;
+            deceased={wStatus.kind === 'deceased'}
+            tag={wStatus.label} />;
         })}</div>}
 
     <h4 className="tiny" style={{ margin: '12px 0 4px' }}>Jury</h4>
@@ -242,32 +320,245 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
       : !jurorsKnown ? <div className="case-slots">{Array.from({ length: 6 }, (_, i) =>
           <Slot key={i} empty="—  Not disclosed." />)}</div>
       : <div className="case-slots">{jurors.map(p => <Slot key={p.id} person={p} picked={picked} onPick={onPick}
-          tag={court.bribedJurorIds?.includes(p.id) ? 'bought' : ''} />)}</div>}
+          deceased={p.status === 'dead'}
+          tag={court.bribedJurorIds?.includes(p.id) ? 'Bought / Friendly' : ''} />)}</div>}
 
-    {chosen && <div style={{ marginTop: 12 }}>
-      <div className="muted tiny" style={{ marginBottom: 6 }}>{bribeEffect}</div>
-      <div className="row wrap tiny" style={{ gap: 6 }}>
-        <b style={{ flex: 1 }}>{chosen.name}{official ? ` · ${money(bribePrice(w, chosen, viewer))}` : ''}</b>
-        {official ? <button className="btn sm" disabled={!canInquire} onClick={() => { onClose(); onBribeOfficer(chosen.id); }}>Bribe</button>
-          : <>
+    {chosen && (() => {
+      const chosenIsJuror = !!court?.jurorIds.includes(chosen.id);
+      const chosenStatements = view.statements.filter(s => s.witnessId === chosen.id);
+      const chosenIsWitness = !official && !chosenIsJuror && (chosenStatements.length > 0 || !!court?.witnessIds.includes(chosen.id));
+      const chosenWitnessStatus = chosenIsWitness
+        ? witnessTestimonyStatus(w, viewer, chosen.id, {
+            crime,
+            court,
+            statement: chosenStatements.find(s => !s.withdrawn) ?? chosenStatements[chosenStatements.length - 1],
+          })
+        : null;
+      return <div style={{ marginTop: 12 }}>
+        <div className="muted tiny" style={{ marginBottom: 6 }}>{bribeEffect}</div>
+        <div className="row wrap tiny" style={{ gap: 6, alignItems: 'center' }}>
+          <b className={chosen.status === 'dead' ? 'witness-name-deceased' : undefined} style={{ flex: 1 }}>
+            {chosen.name}{official ? ` · ${money(bribePrice(w, chosen, viewer))}` : ''}
+          </b>
+          {chosenWitnessStatus && <WitnessStatusBadge status={chosenWitnessStatus} />}
+          {chosen.status === 'dead' ? null : official ? (
+            <>
+              <button className="btn sm" disabled={!canInquire} onClick={() => { onClose(); onBribeOfficer(chosen.id); }}>Bribe</button>
+              <button className="btn sm danger" disabled={!canHit} onClick={() => { onClose(); onPlanHit(chosen.id); }}>Plan hit</button>
+            </>
+          ) : chosenWitnessStatus && chosenWitnessStatus.kind !== 'testifying' ? null : (
+            <>
               <button className="btn sm" disabled={!canHit || !onBribeCitizen} onClick={() => { onClose(); onBribeCitizen?.(chosen.id); }}>Bribe</button>
               {onPressureCitizen && isDisclosedActionableWitness(w, viewer, chosen.id) && (
                 <button className="btn sm" disabled={!canHit} onClick={() => { onClose(); onPressureCitizen(chosen.id); }}>Pressure</button>
               )}
-            </>}
-        <button className="btn sm danger" disabled={!canHit} onClick={() => { onClose(); onPlanHit(chosen.id); }}>Plan hit</button>
-      </div>
-    </div>}
+              <button className="btn sm danger" disabled={!canHit} onClick={() => { onClose(); onPlanHit(chosen.id); }}>Plan hit</button>
+            </>
+          )}
+        </div>
+      </div>;
+    })()}
   </Modal>;
 }
 
-function Slot({ person, empty, picked, onPick, tag }: {
-  person?: Person; empty?: string; picked?: ID | null; onPick?: (id: ID) => void; tag?: string;
+function Slot({ person, empty, picked, onPick, tag, deceased }: {
+  person?: Person; empty?: string; picked?: ID | null; onPick?: (id: ID) => void; tag?: string; deceased?: boolean;
 }) {
   if (!person) return <div className="case-slot empty">{empty ?? '—'}</div>;
   return <button type="button" className={`case-slot${picked === person.id ? ' selected' : ''}`}
     aria-pressed={picked === person.id} onClick={() => onPick?.(person.id)}>
-    <span>{person.name}</span>
+    <span className={deceased ? 'witness-name-deceased' : undefined}>{person.name}</span>
     {tag && <span className="muted">{tag}</span>}
   </button>;
+}
+
+export function CourtCaseWitnessSection({
+  world: w,
+  viewer,
+  court,
+  canHit,
+  canBribeOfficial = false,
+  onBribeCitizen,
+  onPressureCitizen,
+  onBribeOfficial,
+  onPlanHit,
+  onViewSite,
+}: {
+  world: WorldState;
+  viewer: ID;
+  court: CourtCase;
+  canHit: boolean;
+  canBribeOfficial?: boolean;
+  onBribeCitizen: (personId: ID) => void;
+  onPressureCitizen: (personId: ID) => void;
+  onBribeOfficial?: (personId: ID) => void;
+  onPlanHit: (personId: ID) => void;
+  onViewSite?: (buildingId: ID) => void;
+}) {
+  const sourceCrime =
+    court.sourceCrimeId != null ? (w.crimes ?? []).find(cr => cr.id === court.sourceCrimeId) : undefined;
+  const companionCrimes = (court.companionCrimeIds ?? [])
+    .map(cid => (w.crimes ?? []).find(cr => cr.id === cid))
+    .filter((cr): cr is CrimeRecord => !!cr);
+  const linkedCrimes = [sourceCrime, ...companionCrimes].filter((cr): cr is CrimeRecord => !!cr);
+  const disclosedCrimes = linkedCrimes.filter(cr => policeFileDisclosed(w, cr, viewer));
+  if (!court.knowsWitnesses && disclosedCrimes.length === 0) return null;
+
+  const now = campaignMinute(w);
+  const visibleCrimes = court.knowsWitnesses ? linkedCrimes : disclosedCrimes;
+  const seen = new Set<ID>();
+  const witnessIds: ID[] = [];
+  const pushId = (id: ID | undefined) => {
+    if (id == null || seen.has(id)) return;
+    seen.add(id);
+    witnessIds.push(id);
+  };
+
+  if (court.knowsWitnesses) {
+    for (const id of court.witnessIds) pushId(id);
+    for (const id of court.bribedWitnessIds ?? []) pushId(id);
+    for (const id of court.silencedWitnessIds ?? []) pushId(id);
+    pushId(court.statesWitnessId);
+  }
+  for (const cr of visibleCrimes) {
+    for (const s of cr.police?.statements ?? []) {
+      if (s.reportedAt != null && s.reportedAt <= now) {
+        pushId(s.witnessId);
+      }
+    }
+  }
+
+  const allSites = Object.values(w.buildings ?? {});
+  const rows = witnessIds.map(wid => {
+    let matchedCrime: CrimeRecord | undefined;
+    const ws: WitnessStatement[] = [];
+    for (const cr of visibleCrimes) {
+      for (const s of cr.police?.statements ?? []) {
+        if (s.witnessId === wid && s.reportedAt != null && s.reportedAt <= now) {
+          if (!matchedCrime) matchedCrime = cr;
+          ws.push(s);
+        }
+      }
+    }
+    const repStatement = ws.find(s => !s.withdrawn) ?? ws[ws.length - 1];
+    const status = witnessTestimonyStatus(w, viewer, wid, {
+      crime: matchedCrime ?? sourceCrime,
+      court,
+      statement: repStatement,
+    });
+    const person = w.people?.[wid];
+    const shop = allSites.find(b => b.ownerPersonId === wid && b.state !== 'destroyed');
+    const knownShop = shop && buildingMapIntel(shop, viewer).siteKnown ? shop : undefined;
+    const roleLabel =
+      court.statesWitnessId === wid
+        ? "State's Witness"
+        : knownShop
+          ? w.lots?.[knownShop.lotId] && w.blocks?.[knownShop.blockId]
+            ? placeName(w, knownShop)
+            : BUILDING_BY_ID[knownShop.typeId]?.name ?? knownShop.typeId
+          : person
+            ? WITNESS_ROLE_LABELS[person.role] ?? person.role
+            : 'Witness';
+    return {
+      witnessId: wid,
+      person,
+      name: person?.name ?? `Witness #${wid}`,
+      role: person?.role ?? 'citizen',
+      roleLabel,
+      knownShopId: knownShop?.id ?? null,
+      status,
+    };
+  });
+
+  const counts = summarizeWitnessStatuses(rows);
+
+  return (
+    <div className="tiny" style={{ marginTop: 5 }}>
+      <div className="row between wrap" style={{ gap: 6 }}>
+        <b>Witnesses ({rows.length === 0 ? 'none on file' : formatWitnessTally(counts)})</b>
+      </div>
+      {rows.map(row => {
+        const isOfficialOfficer = row.role === 'police' || row.role === 'fbi';
+        const showActions =
+          row.status.kind === 'testifying' && ['awaiting', 'onTrial'].includes(court.status);
+        return (
+          <div
+            key={row.witnessId}
+            className="row wrap"
+            style={{ gap: 5, marginTop: 4, alignItems: 'center' }}
+          >
+            <span style={{ flex: 1, minWidth: 150 }}>
+              <b className={row.status.kind === 'deceased' ? 'witness-name-deceased' : undefined}>
+                {row.name}
+              </b>
+              {' · '}
+              {row.knownShopId != null && onViewSite ? (
+                <button
+                  type="button"
+                  className="name tiny"
+                  onClick={() => onViewSite(row.knownShopId!)}
+                  title="Inspect witness premises on street map"
+                >
+                  {row.roleLabel}
+                </button>
+              ) : (
+                <span className="muted">{row.roleLabel}</span>
+              )}
+            </span>
+            <WitnessStatusBadge status={row.status} />
+            {showActions && !isOfficialOfficer && (
+              <>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!canHit}
+                  onClick={() => onBribeCitizen(row.witnessId)}
+                >
+                  Bribe
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!canHit}
+                  onClick={() => onPressureCitizen(row.witnessId)}
+                >
+                  Pressure
+                </button>
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  disabled={!canHit}
+                  onClick={() => onPlanHit(row.witnessId)}
+                >
+                  Plan hit
+                </button>
+              </>
+            )}
+            {showActions && isOfficialOfficer && (
+              <>
+                {row.role === 'police' && onBribeOfficial && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={!canBribeOfficial}
+                    onClick={() => onBribeOfficial(row.witnessId)}
+                  >
+                    Bribe
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  disabled={!canHit}
+                  onClick={() => onPlanHit(row.witnessId)}
+                >
+                  Plan hit
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }

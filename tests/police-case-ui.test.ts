@@ -1,11 +1,23 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { defaultGameOptions } from '../src/app/newGame';
+import { useGame } from '../src/app/store';
+import { Sim } from '../src/sim/sim';
 import type { CourtCase, CrimeRecord, Person, PoliceFile, WorldState } from '../src/sim/types';
 import { registerDialogHost, unregisterDialogHost } from '../src/ui/DialogFrame';
 import { HitPlanModal } from '../src/ui/HitPlanModal';
-import { PoliceCaseFiles } from '../src/ui/PoliceCasePanel';
-import { activeWarrants, lawDeadline, personWantedLabel, policeCaseView, policeFileDisclosed } from '../src/ui/policeCaseView';
+import { LawyerTab } from '../src/ui/organizer/LawyerTab';
+import { CourtCaseWitnessSection, PoliceCaseFiles } from '../src/ui/PoliceCasePanel';
+import {
+  activeWarrants,
+  lawDeadline,
+  personWantedLabel,
+  policeCaseView,
+  policeFileDisclosed,
+  witnessTestimonyStatus,
+} from '../src/ui/policeCaseView';
 
 function fixture() {
   const person = (id: number, name: string, role: Person['role'], gangId: number | null) =>
@@ -232,5 +244,254 @@ describe('RTS police file presentation', () => {
     expect(modalHtml).toContain('Hit Plan');
     expect(modalHtml).toContain('Hidden witness');
     expect(modalHtml).toContain('Dispatch Hit');
+  });
+
+  it('keeps witness names and testimony statuses strictly hidden on undisclosed files and sealed court cases', () => {
+    const { w, crime, file } = fixture();
+    w.people[8] = {
+      id: 8,
+      name: 'Second Secret Witness',
+      role: 'citizen',
+      gangId: null,
+      status: 'dead',
+      wanted: 0,
+      employedBy: null,
+      bribedBy: null,
+    } as Person;
+    file.statements.push({
+      witnessId: 8,
+      observation: 'face',
+      confidence: 85,
+      reliability: 80,
+      observedAt: 500,
+      reportedAt: 515,
+    });
+    const court: CourtCase = {
+      id: 21,
+      sourceCrimeId: 1,
+      defendantId: 2,
+      gangId: 1,
+      crime: 'Homicide',
+      judgeId: 5,
+      daId: 5,
+      witnessIds: [4],
+      silencedWitnessIds: [8],
+      jurorIds: [],
+      weeksToTrial: 1,
+      status: 'awaiting',
+      knowsWitnesses: false,
+      knowsJurors: false,
+      judgeBribed: false,
+      strength: 70,
+    };
+    w.cases[21] = court;
+
+    const undisclosedView = policeCaseView(w, crime, 1);
+    expect(undisclosedView.disclosed).toBe(false);
+    expect(undisclosedView.statements).toEqual([]);
+    expect(undisclosedView.witnessSummary).toEqual([]);
+
+    const policeHtml = render(w, crime);
+    expect(policeHtml).not.toContain('Hidden witness');
+    expect(policeHtml).not.toContain('Second Secret Witness');
+    expect(policeHtml).not.toContain('Deceased — cannot testify');
+    expect(policeHtml).not.toContain('Testifying');
+
+    const courtHtml = renderToStaticMarkup(
+      createElement(CourtCaseWitnessSection, {
+        world: w,
+        viewer: 1,
+        court,
+        canHit: true,
+        onBribeCitizen() {},
+        onPressureCitizen() {},
+        onPlanHit() {},
+      }),
+    );
+    expect(courtHtml).toBe('');
+  });
+
+  it('renders Deceased, Changed testimony, Testimony withdrawn, Missing, and Testifying badges across PoliceCaseFiles and LawyerTab', () => {
+    const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10, cityLayout: 'classic' });
+    const w = sim.world;
+    const gang = sim.playerGang;
+    const citizens = Object.values(w.people).filter(
+      p => p.gangId == null && (p.role === 'citizen' || p.role === 'owner') && p.status === 'active',
+    );
+    const [wActive, wDead, wBribed, wWithdrawn, wMissing, jurorBought] = citizens;
+    wActive.name = 'Arthur ActiveWitness';
+    wDead.name = 'Doris DeceasedWitness';
+    wDead.status = 'dead';
+    wBribed.name = 'Benny BribedWitness';
+    wBribed.bribedBy = gang.id;
+    wWithdrawn.name = 'Walter WithdrawnWitness';
+    wMissing.name = 'Mona MissingWitness';
+    wMissing.status = 'kidnapped';
+    jurorBought.name = 'Jerome BoughtJuror';
+
+    const defendantId = w.teams[gang.teamIds[0]].lieutenantId;
+    const file: PoliceFile = {
+      agency: 'police',
+      stage: 'charged',
+      openedAt: 100,
+      pos: { x: 40, y: 40 },
+      suspectId: defendantId,
+      identityConfidence: 90,
+      disclosureKnown: true,
+      nextReviewAt: 300,
+      lastLeadAt: 150,
+      statements: [
+        { witnessId: wActive.id, observation: 'face', confidence: 82, reliability: 75, observedAt: 100, reportedAt: 110 },
+        { witnessId: wDead.id, observation: 'direct', confidence: 90, reliability: 80, observedAt: 100, reportedAt: 112, withdrawn: true },
+        { witnessId: wBribed.id, observation: 'description', confidence: 65, reliability: 70, observedAt: 100, reportedAt: 115 },
+        { witnessId: wWithdrawn.id, observation: 'face', confidence: 78, reliability: 72, observedAt: 100, reportedAt: 118, withdrawn: true },
+        { witnessId: wMissing.id, observation: 'vehicle', confidence: 60, reliability: 68, observedAt: 100, reportedAt: 120 },
+      ],
+      evidence: [],
+    };
+    const crime: CrimeRecord = {
+      id: 901,
+      week: w.week,
+      gangId: gang.id,
+      perpetratorId: defendantId,
+      kind: 'extort',
+      buildingId: null,
+      victimId: null,
+      witnesses: [wActive.id, wDead.id, wBribed.id, wWithdrawn.id, wMissing.id],
+      arrestRisk: 0.7,
+      reported: true,
+      reportedAt: 110,
+      investigatorId: w.policeIds[0],
+      police: file,
+    };
+    w.crimes.push(crime);
+    w.minute = Math.max(w.minute, 200);
+
+    const court: CourtCase = {
+      id: 501,
+      defendantId,
+      gangId: gang.id,
+      crime: 'Extortion',
+      sourceCrimeId: crime.id,
+      judgeId: w.judgeIds[0],
+      daId: w.daIds[0],
+      // Note: killPerson removes dead witnesses from court.witnessIds into silencedWitnessIds;
+      // LawyerTab must still display them from sourceCrime / silencedWitnessIds as Deceased!
+      witnessIds: [wActive.id, wBribed.id, wMissing.id],
+      bribedWitnessIds: [wBribed.id],
+      silencedWitnessIds: [wDead.id, wWithdrawn.id],
+      jurorIds: [jurorBought.id],
+      bribedJurorIds: [jurorBought.id],
+      weeksToTrial: 1,
+      status: 'awaiting',
+      knowsWitnesses: true,
+      knowsJurors: true,
+      judgeBribed: false,
+      strength: 62,
+      trialAt: w.minute + 4320,
+    };
+    w.cases[court.id] = court;
+
+    expect(witnessTestimonyStatus(w, gang.id, wDead.id, { crime, court }).kind).toBe('deceased');
+    expect(witnessTestimonyStatus(w, gang.id, wBribed.id, { crime, court }).kind).toBe('changed');
+    expect(witnessTestimonyStatus(w, gang.id, wWithdrawn.id, { crime, court }).kind).toBe('withdrawn');
+    expect(witnessTestimonyStatus(w, gang.id, wMissing.id, { crime, court }).kind).toBe('missing');
+    expect(witnessTestimonyStatus(w, gang.id, wActive.id, { crime, court }).kind).toBe('testifying');
+
+    // 1. Verify PoliceCaseFiles markup & single-active-witness action button counts
+    const policeMarkup = renderToStaticMarkup(
+      createElement(PoliceCaseFiles, {
+        world: w,
+        viewer: gang.id,
+        crimes: [crime],
+        canInquire: true,
+        canHit: true,
+        investigationStatus: () => null,
+        onInquiry() {},
+        onBribeOfficer() {},
+        onPlanHit() {},
+        onBribeCitizen() {},
+        onPressureCitizen() {},
+      }),
+    );
+    expect(policeMarkup).toContain('Deceased — cannot testify');
+    expect(policeMarkup).toContain('Changed testimony (bribed)');
+    expect(policeMarkup).toContain('Testimony withdrawn');
+    expect(policeMarkup).toContain('Missing — held captive');
+    expect(policeMarkup).toContain('Testifying');
+    expect(policeMarkup).toContain('1 testifying · 1 deceased · 1 changed testimony · 1 testimony withdrawn · 1 missing');
+
+    // Only the 1 still-testifying witness row gets a Pressure button (neutralized/deceased witnesses omit it)
+    const policePressureButtons = policeMarkup.match(/>Pressure<\/button>/g) ?? [];
+    expect(policePressureButtons).toHaveLength(1);
+
+    // Verify deceased-only file has zero Pressure / Plan hit buttons on witness rows
+    const deadOnlyCrime: CrimeRecord = {
+      ...crime,
+      id: 902,
+      investigatorId: undefined,
+      police: {
+        ...file,
+        statements: [
+          { witnessId: wDead.id, observation: 'direct', confidence: 90, reliability: 80, observedAt: 100, reportedAt: 112 },
+        ],
+      },
+    };
+    const deadOnlyMarkup = renderToStaticMarkup(
+      createElement(PoliceCaseFiles, {
+        world: w,
+        viewer: gang.id,
+        crimes: [deadOnlyCrime],
+        canInquire: true,
+        canHit: true,
+        investigationStatus: () => null,
+        onInquiry() {},
+        onBribeOfficer() {},
+        onPlanHit() {},
+        onBribeCitizen() {},
+        onPressureCitizen() {},
+      }),
+    );
+    expect(deadOnlyMarkup).toContain('Doris DeceasedWitness');
+    expect(deadOnlyMarkup).toContain('Deceased — cannot testify');
+    expect(deadOnlyMarkup).not.toContain('>Pressure</button>');
+    expect(deadOnlyMarkup).not.toContain('>Plan hit</button>');
+
+    // 2. Verify full LawyerTab markup (Legal Proceedings trial card + Juror Bought / Friendly pill)
+    const prevInitialSim = useGame.getInitialState().sim;
+    const prevSim = useGame.getState().sim;
+    useGame.setState({ sim });
+    Object.assign(useGame.getInitialState(), useGame.getState());
+    try {
+      const lawyerMarkup = renderToStaticMarkup(createElement(LawyerTab));
+      expect(lawyerMarkup).toContain('Arthur ActiveWitness');
+      expect(lawyerMarkup).toContain('Doris DeceasedWitness');
+      expect(lawyerMarkup).toContain('Benny BribedWitness');
+      expect(lawyerMarkup).toContain('Walter WithdrawnWitness');
+      expect(lawyerMarkup).toContain('Mona MissingWitness');
+      expect(lawyerMarkup).toContain('Deceased — cannot testify');
+      expect(lawyerMarkup).toContain('Changed testimony (bribed)');
+      expect(lawyerMarkup).toContain('Testimony withdrawn');
+      expect(lawyerMarkup).toContain('Missing — held captive');
+      expect(lawyerMarkup).toContain('Witnesses (1 testifying · 1 deceased · 1 changed testimony · 1 testimony withdrawn · 1 missing)');
+      expect(lawyerMarkup).toContain('Bought / Friendly');
+    } finally {
+      useGame.setState({ sim: prevSim });
+      useGame.getInitialState().sim = prevInitialSim;
+    }
+  });
+
+  it('defines framed 32px/34px primary close buttons and 26-28px secondary HUD close buttons in CSS', () => {
+    const stylesCss = readFileSync('src/styles.css', 'utf8');
+    const interfaceCss = readFileSync('src/ui/interface.css', 'utf8');
+    expect(stylesCss).toContain('.jobcard .head .sheet-close');
+    expect(stylesCss).toContain('.right-sheet .rs-head .sheet-close');
+    expect(stylesCss).toContain('width: 32px;');
+    expect(stylesCss).toContain('width: 34px;');
+    expect(stylesCss).toContain('.order-list .x');
+    expect(stylesCss).toContain('width: 26px;');
+    expect(interfaceCss).toContain('.building-dispatch-close');
+    expect(interfaceCss).toContain('width: 28px;');
+    expect(interfaceCss).toContain('width:22px;');
   });
 });

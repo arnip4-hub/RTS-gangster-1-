@@ -556,7 +556,7 @@ export function LieutenantsTab() {
                         <button className="btn sm" onClick={() => editOrder(o)} title="Open the job card again">
                           Edit
                         </button>
-                        <button className="btn sm red-text" aria-label={`Cancel ${ORDERS[o.type].name}`} onClick={() => notify(act((s) => cancelOrder(s.world, o.id))!)} title="Cancel this order">
+                        <button className="btn sm red-text order-cancel-x" aria-label={`Cancel ${ORDERS[o.type].name}`} onClick={() => notify(act((s) => cancelOrder(s.world, o.id))!)} title="Cancel this order">
                           ×
                         </button>
                       </span>

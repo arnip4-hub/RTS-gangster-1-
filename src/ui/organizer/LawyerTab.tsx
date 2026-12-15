@@ -53,7 +53,7 @@ import {
 } from '../../sim/prison';
 import { specialistAskingWage } from '../../sim/originalWages';
 import { campaignMinute } from '../../sim/calendar';
-import { PoliceCaseFiles } from '../PoliceCasePanel';
+import { CourtCaseWitnessSection, PoliceCaseFiles } from '../PoliceCasePanel';
 import { activeWarrants, lawDeadline } from '../policeCaseView';
 
 function formatTrialCountdown(nowMinute: number, trialAt: number): string {
@@ -657,21 +657,18 @@ export function LawyerTab() {
                     <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(officer.id)}>Plan hit</button>
                   </div> : null;
               })()}
-              {c.knowsWitnesses && (
-                <div className="tiny" style={{ marginTop: 4 }}>
-                  <b>Witnesses</b>
-                  {c.witnessIds.filter(id => w.people[id]?.status === 'active').length === 0 && <span>: none left</span>}
-                  {c.witnessIds.map(id => w.people[id]).filter((p): p is Person => !!p && p.status === 'active').map(p => (
-                    <div key={p.id} className="row wrap" style={{ gap: 5, marginTop: 3 }}>
-                      <span style={{ flex: 1 }}>{p.name}{c.bribedWitnessIds?.includes(p.id) ? ' · bought' : c.silencedWitnessIds?.includes(p.id) ? ' · silent' : ''}</span>
-                      <button className="btn sm" disabled={!gang.teamIds.length || !!c.silencedWitnessIds?.includes(p.id)} onClick={() => planAgainst('bribe', p.id)}>Bribe</button>
-                      <button className="btn sm" disabled={!gang.teamIds.length || !!c.bribedWitnessIds?.includes(p.id) || !!c.silencedWitnessIds?.includes(p.id)}
-                        onClick={() => planAgainst('pressureWitness', p.id)}>Pressure</button>
-                      <button className="btn sm danger" disabled={!gang.teamIds.length} onClick={() => setHitTarget(p.id)}>Plan hit</button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <CourtCaseWitnessSection
+                world={w}
+                viewer={gang.id}
+                court={c}
+                canHit={gang.teamIds.length > 0}
+                canBribeOfficial={!!lawyer}
+                onBribeCitizen={id => planAgainst('bribe', id)}
+                onPressureCitizen={id => planAgainst('pressureWitness', id)}
+                onBribeOfficial={id => beginSpecialistOrder('bribeOfficials', id)}
+                onPlanHit={id => setHitTarget(id)}
+                onViewSite={viewSiteOnStreet}
+              />
               {['awaiting', 'onTrial'].includes(c.status) && c.jurorIds.length > 0 && !c.knowsJurors && (
                 <div
                   className="panel tiny"
@@ -731,7 +728,7 @@ export function LawyerTab() {
                     const bought = !!c.bribedJurorIds?.includes(p.id);
                     const op = p.opinion[gang.id] ?? 0;
                     const inclination = bought
-                      ? { label: 'Bribed', kind: 'good' as const }
+                      ? { label: 'Bought / Friendly', kind: 'good' as const }
                       : op > 25
                         ? { label: 'Supports acquittal', kind: 'good' as const }
                         : op < -20

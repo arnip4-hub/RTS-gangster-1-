@@ -788,11 +788,63 @@ input[type='range']::-moz-range-thumb {
   color: #1a1208;
   text-shadow: 0 1px 0 rgba(255, 240, 200, 0.4);
 }
-.sheet-close {
-  color: var(--brass-ink);
-  font-size: 22px;
-  line-height: 1;
-  padding: 4px 8px;
+.sheet-close,
+.info-panel .close,
+.person-card .close,
+.tutorial-card .close,
+.jobcard .head .sheet-close,
+.right-sheet .rs-head .sheet-close {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 22px/1 var(--font-body);
+  border: 1.5px solid #8a6526;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #f3e4c2, #c9b080);
+  color: #2b1a0e;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 235, 0.7), 0 1px 3px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+.sheet-head .sheet-close {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  font-size: 24px;
+}
+.sheet-close:hover,
+.sheet-close:focus-visible,
+.info-panel .close:hover,
+.info-panel .close:focus-visible,
+.person-card .close:hover,
+.person-card .close:focus-visible,
+.tutorial-card .close:hover,
+.tutorial-card .close:focus-visible,
+.jobcard .head .sheet-close:hover,
+.jobcard .head .sheet-close:focus-visible,
+.right-sheet .rs-head .sheet-close:hover,
+.right-sheet .rs-head .sheet-close:focus-visible {
+  background: linear-gradient(180deg, #9e2f2c, #681a18);
+  border-color: #f0ca7d;
+  color: #fff6e0;
+  box-shadow: inset 0 1px 0 rgba(255, 225, 190, 0.35), 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.sheet-close:active,
+.info-panel .close:active,
+.person-card .close:active,
+.tutorial-card .close:active,
+.jobcard .head .sheet-close:active,
+.right-sheet .rs-head .sheet-close:active {
+  transform: translateY(1px);
+  background: linear-gradient(180deg, #741e1c, #4f1210);
 }
 .sheet .body {
   padding: 20px 24px;
@@ -1597,11 +1649,32 @@ input[type='range']::-moz-range-thumb {
 .order-list .hrs {
   color: var(--ink-2);
 }
-.order-list .x {
-  color: var(--red);
+.order-list .x,
+.btn.order-cancel-x {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 18px/1 var(--font-body);
+  border: 1.5px solid #8a6526;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #f3e4c2, #c9b080);
+  color: #741c1a;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 235, 0.7), 0 1px 2px rgba(0, 0, 0, 0.28);
   cursor: pointer;
-  font-size: 16px;
-  line-height: 1;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.order-list .x:hover,
+.order-list .x:focus-visible,
+.btn.order-cancel-x:hover,
+.btn.order-cancel-x:focus-visible {
+  background: linear-gradient(180deg, #9e2f2c, #681a18);
+  border-color: #f0ca7d;
+  color: #fff6e0;
 }
 
 /* ============================================================ job card */
@@ -1760,9 +1833,6 @@ input[type='range']::-moz-range-thumb {
   margin-top: 4px;
 }
 .info-panel .close {
-  color: var(--ink-2);
-  font-size: 18px;
-  line-height: 1;
   align-self: flex-start;
 }
 .info-panel .body {
@@ -2126,9 +2196,6 @@ input[type='range']::-moz-range-thumb {
   padding: 12px 18px 16px;
 }
 .person-card .close {
-  color: var(--ink-2);
-  font-size: 18px;
-  line-height: 1;
   align-self: flex-start;
 }
 
@@ -3524,7 +3591,7 @@ img.facade {
   border-bottom: 1px dotted var(--dots);
 }
 .tutorial-card .head h4 { font-size: 22px; line-height: 1; }
-.tutorial-card .close { color: var(--ink-2); font-size: 18px; line-height: 1; }
+.tutorial-card .close { align-self: flex-start; }
 .tutorial-card .steps {
   list-style: none;
   margin: 0;
@@ -3673,7 +3740,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .jobcard .foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
 .jobcard .head > .row { flex-wrap: wrap; flex: 1; }
 @media (max-width: 600px) {
-  .jobcard .head { position: relative; }
+  .jobcard .head { position: relative; padding-right: 52px; }
   .jobcard .head > .row > div { flex-basis: 100%; }
   .jobcard .head > .sheet-close { position: absolute; top: 10px; right: 10px; }
 }
@@ -5006,6 +5073,52 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   margin: 0 0 6px;
   font-size: 12px;
   line-height: 1.36;
+}
+
+/* Witness testimony status badges */
+.witness-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 2px;
+  letter-spacing: 0.03em;
+}
+.witness-status-pill.is-deceased {
+  background: #432424;
+  border-color: #7c4949;
+  color: #f2deda;
+}
+.witness-status-pill.is-changed {
+  background: #35583a;
+  border-color: #7aa36f;
+  color: #f3f8ec;
+}
+.witness-status-pill.is-withdrawn {
+  background: #3f6348;
+  border-color: #84aa88;
+  color: #f4faef;
+}
+.witness-status-pill.is-missing,
+.witness-status-pill.is-custody {
+  background: #6c5328;
+  border-color: #b58d47;
+  color: #fff1cf;
+}
+.witness-status-pill.is-testifying {
+  background: #8b2320;
+  border-color: #d67a6e;
+  color: #fff5f2;
+}
+.witness-name-deceased {
+  text-decoration: line-through;
+  opacity: 0.78;
+}
+.witness-tally {
+  color: var(--ink-2);
+  margin-top: 3px;
 }
 @media (max-width: 720px) {
   .chronicle-ears {
