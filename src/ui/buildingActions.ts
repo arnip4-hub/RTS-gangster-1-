@@ -4,7 +4,40 @@ import { ORDERS } from '../sim/constants';
 import { isBuildingOnStrike } from '../sim/laborUnions';
 import { knownShopkeeper, buildingMapIntel } from '../sim/mapIntel';
 import { crewCanDriveBy } from '../sim/orderStaffing';
-import type { ID, OrderOptions, OrderType, WorldState } from '../sim/types';
+import type { Building, ID, OrderOptions, OrderType, Team, WorldState } from '../sim/types';
+
+const ACTIVE_COLLECTION_STATES = new Set(['queued', 'travelling', 'executing', 'waiting']);
+
+/** Return the player/gang crew currently assigned an active `collectProtection` order covering `building`, if any. */
+export function activeCollectionTeamForBuilding(
+  w: WorldState,
+  gangId: ID,
+  building: Building,
+): Team | null {
+  const gang = w.gangs[gangId];
+  if (!gang) return null;
+  const mergedBlockId = w.blocks[building.blockId]?.layout?.mergedInto ?? building.blockId;
+  for (const tid of gang.teamIds) {
+    const team = w.teams[tid];
+    if (!team) continue;
+    for (const oid of team.orderIds) {
+      const o = w.orders[oid];
+      if (!o || o.type !== 'collectProtection' || !ACTIVE_COLLECTION_STATES.has(o.state)) continue;
+      const remainingSiteIds =
+        o.state === 'executing' || o.state === 'travelling'
+          ? o.targetBuildingIds.slice(Math.max(0, o.cursor))
+          : o.targetBuildingIds;
+      if (
+        remainingSiteIds.includes(building.id) ||
+        o.targetBlockIds.includes(building.blockId) ||
+        o.targetBlockIds.includes(mergedBlockId)
+      ) {
+        return team;
+      }
+    }
+  }
+  return null;
+}
 
 export type BuildingActionGroup = 'property' | 'protection' | 'people' | 'crime';
 
@@ -59,6 +92,10 @@ export function buildingActions(w: WorldState, gangId: ID, buildingId: ID, selec
     // Do not advertise purchase/ownership information about unknown rivals.
     if (action.type === 'buyPremises' && (building.knowledge[gangId] ?? 0) < 2) return false;
     if (action.type === 'setUpBusiness' && (building.discovered || building.fbiClosedWeek != null)) return false;
+    if (action.type === 'collectProtection' && building.protection?.gangId === gangId) {
+      if (building.protection.collectedWeek === w.week || building.protection.refusing) return false;
+      if (activeCollectionTeamForBuilding(w, gangId, building) != null) return false;
+    }
     const target = ORDERS[action.type].target;
     return (target === 'building' || target === 'area') &&
       selectableOrderSite(w, gangId, { type: action.type, opts: defaultOptions(action.opts) }, building);

@@ -822,6 +822,26 @@
 .rts-cmd-plan {
   background:linear-gradient(180deg,#6b4733,#3b261d); color:#f6e6c4; border-color:#b88e52;
 }
+.rts-cmd-sweep {
+  background:linear-gradient(180deg,#d8b66c,#9f7835); color:#1f1307; border-color:#f0cc7c;
+}
+.rts-prot-pill {
+  display:inline-flex; align-items:center; min-height:22px; padding:2px 6px; border-radius:3px;
+  font:700 10.5px/1 var(--font-body); white-space:nowrap; flex-shrink:0;
+  border:1px solid rgba(197,155,87,0.55); background:rgba(20,13,12,0.72); color:#f3dcb0;
+}
+.rts-prot-pill.is-paid {
+  background:linear-gradient(180deg,#254a2b,#16301b); color:#cbeed0; border-color:#5ea86b;
+}
+.rts-prot-pill.is-enroute {
+  background:linear-gradient(180deg,#3d3321,#241e13); color:#dfd0ae; border-color:#9e8554;
+}
+.rts-prot-pill.is-due {
+  background:linear-gradient(180deg,#614217,#3c270b); color:#ffe09c; border-color:#d89f41;
+}
+.rts-prot-pill.is-refusing {
+  background:linear-gradient(180deg,#5e1d1d,#3a1010); color:#ffd0cb; border-color:#c65850;
+}
 
 /* Right-Docked ~348px BuildingPanel & Companion Windows in Live 3D View */
 .working-interface:not(.live-organizer-interface) .info-panel {

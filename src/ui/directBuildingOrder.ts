@@ -1,3 +1,4 @@
+import { selectableOrderSite } from '../app/orderSelection';
 import { act, useGame } from '../app/store';
 import { defaultOptions, issueOrder } from '../sim/api';
 import { ORDERS } from '../sim/constants';
@@ -7,9 +8,13 @@ import {
   orderStaffing,
   readyForPlanning,
 } from '../sim/orderStaffing';
-import type { ID, OrderType, Team, WorldState } from '../sim/types';
-import { buildingDoor, buildingName, dist } from '../sim/world';
-import { buildingActions, type BuildingAction } from './buildingActions';
+import type { ID, OrderType, Team, Vec2, WorldState } from '../sim/types';
+import { allBuildings, buildingDoor, buildingName, dist } from '../sim/world';
+import {
+  activeCollectionTeamForBuilding,
+  buildingActions,
+  type BuildingAction,
+} from './buildingActions';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 
 /** Single-site and proprietor orders that can be dispatched in 1 click without opening the Organizer Book. */
@@ -247,5 +252,239 @@ export function dispatchBuildingOrderDirect(
     action.personId != null ? freshWorld.people[action.personId]?.name ?? siteTitle : siteTitle;
   const orderLabel = action.opts?.recruitKind ? action.label : ORDERS[action.type].name;
   state.notify(`${team.name}: ${orderLabel} -> ${targetTitle}`);
+  return true;
+}
+
+export interface SelectedBuildingProtectionInfo {
+  status: 'paid' | 'refusing' | 'enRoute' | 'due';
+  weekly: number;
+  uncollectedWeeks: number;
+  enRouteTeamName: string | null;
+}
+
+export interface ProtectionCollectionSummary {
+  selected: SelectedBuildingProtectionInfo | null;
+  uncoveredUnpaidIds: ID[];
+  uncoveredTotalDue: number;
+  uncoveredBlockIds: ID[];
+  uncoveredBlockDue: number;
+  inFlightCount: number;
+}
+
+function canonicalBlockId(w: WorldState, blockId: ID): ID {
+  return w.blocks[blockId]?.layout?.mergedInto ?? blockId;
+}
+
+export function getProtectionCollectionSummary(
+  w: WorldState,
+  gangId: ID,
+  selectedBuildingId?: ID | null,
+): ProtectionCollectionSummary {
+  const selectedBuilding =
+    selectedBuildingId != null ? w.buildings[selectedBuildingId] : undefined;
+  const selectedBlock =
+    selectedBuilding != null ? canonicalBlockId(w, selectedBuilding.blockId) : null;
+
+  let selected: SelectedBuildingProtectionInfo | null = null;
+  if (selectedBuilding && selectedBuilding.protection?.gangId === gangId) {
+    const prot = selectedBuilding.protection;
+    const enRouteTeam = activeCollectionTeamForBuilding(w, gangId, selectedBuilding);
+    const status: SelectedBuildingProtectionInfo['status'] =
+      prot.collectedWeek === w.week
+        ? 'paid'
+        : prot.refusing
+          ? 'refusing'
+          : enRouteTeam != null
+            ? 'enRoute'
+            : 'due';
+    selected = {
+      status,
+      weekly: prot.weekly,
+      uncollectedWeeks: selectedBuilding.uncollectedWeeks ?? 0,
+      enRouteTeamName: enRouteTeam?.name ?? null,
+    };
+  }
+
+  const uncoveredUnpaidIds: ID[] = [];
+  let uncoveredTotalDue = 0;
+  const uncoveredBlockIds: ID[] = [];
+  let uncoveredBlockDue = 0;
+  let inFlightCount = 0;
+  const collectDraft = { type: 'collectProtection' as const, opts: defaultOptions() };
+
+  const buildings = [...allBuildings(w)].sort((a, b) => a.id - b.id);
+  for (const b of buildings) {
+    const prot = b.protection;
+    if (
+      !prot ||
+      prot.gangId !== gangId ||
+      prot.refusing ||
+      prot.collectedWeek === w.week ||
+      b.state === 'destroyed' ||
+      b.state === 'empty' ||
+      b.fbiClosedWeek != null
+    ) {
+      continue;
+    }
+    if (!selectableOrderSite(w, gangId, collectDraft, b)) continue;
+    if (activeCollectionTeamForBuilding(w, gangId, b) != null) {
+      inFlightCount++;
+      continue;
+    }
+    uncoveredUnpaidIds.push(b.id);
+    uncoveredTotalDue += prot.weekly;
+    if (selectedBlock != null && canonicalBlockId(w, b.blockId) === selectedBlock) {
+      uncoveredBlockIds.push(b.id);
+      uncoveredBlockDue += prot.weekly;
+    }
+  }
+
+  return {
+    selected,
+    uncoveredUnpaidIds,
+    uncoveredTotalDue,
+    uncoveredBlockIds,
+    uncoveredBlockDue,
+    inFlightCount,
+  };
+}
+
+function orderCollectionRoute(w: WorldState, startPos: Vec2, buildingIds: readonly ID[]): ID[] {
+  if (buildingIds.length <= 1) return [...buildingIds];
+  const byBlock = new Map<ID, ID[]>();
+  for (const bid of buildingIds) {
+    const b = w.buildings[bid];
+    if (!b) continue;
+    const blk = canonicalBlockId(w, b.blockId);
+    const list = byBlock.get(blk);
+    if (list) list.push(bid);
+    else byBlock.set(blk, [bid]);
+  }
+
+  const ordered: ID[] = [];
+  let cursor = { ...startPos };
+
+  while (byBlock.size > 0) {
+    let bestBlock: ID | null = null;
+    let bestBlockDist = Number.POSITIVE_INFINITY;
+    for (const [blkId, ids] of byBlock.entries()) {
+      for (const bid of ids) {
+        const door = buildingDoor(w, w.buildings[bid]!);
+        const d = dist(cursor, door);
+        if (d < bestBlockDist || (d === bestBlockDist && (bestBlock == null || blkId < bestBlock))) {
+          bestBlockDist = d;
+          bestBlock = blkId;
+        }
+      }
+    }
+    if (bestBlock == null) break;
+    const remainingInBlock = [...(byBlock.get(bestBlock) ?? [])];
+    byBlock.delete(bestBlock);
+
+    while (remainingInBlock.length > 0) {
+      let bestIdx = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < remainingInBlock.length; i++) {
+        const bid = remainingInBlock[i]!;
+        const door = buildingDoor(w, w.buildings[bid]!);
+        const d = dist(cursor, door);
+        if (
+          d < bestDist ||
+          (d === bestDist && bid < remainingInBlock[bestIdx]!)
+        ) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      const chosenId = remainingInBlock.splice(bestIdx, 1)[0]!;
+      ordered.push(chosenId);
+      cursor = buildingDoor(w, w.buildings[chosenId]!);
+    }
+  }
+
+  return ordered;
+}
+
+/**
+ * 1-click sweep of all uncovered unpaid player-protected premises (either citywide or on one block)
+ * without opening the Organizer Book.
+ */
+export function dispatchCollectUnpaidDirect(
+  scope: 'all' | 'block',
+  blockId?: ID | null,
+  preferredTeamId?: ID | null,
+): boolean {
+  const state = useGame.getState();
+  const sim = state.sim;
+  if (!sim) return false;
+  const w = sim.world;
+  const gang = sim.playerGang;
+  const summary = getProtectionCollectionSummary(w, gang.id, state.selectedBuildingId);
+
+  let targetIds: ID[];
+  if (scope === 'block') {
+    const rawBlock =
+      blockId ??
+      (state.selectedBuildingId != null ? w.buildings[state.selectedBuildingId]?.blockId ?? null : null);
+    if (rawBlock == null) return false;
+    const mergedTarget = canonicalBlockId(w, rawBlock);
+    targetIds = summary.uncoveredUnpaidIds.filter((bid) => {
+      const b = w.buildings[bid];
+      return !!b && canonicalBlockId(w, b.blockId) === mergedTarget;
+    });
+  } else {
+    targetIds = summary.uncoveredUnpaidIds;
+  }
+
+  if (!targetIds.length) {
+    state.notify(
+      summary.inFlightCount > 0
+        ? 'A crew is already collecting your unpaid protection.'
+        : 'All compliant protection rackets are paid up this week.',
+    );
+    return false;
+  }
+
+  const anchorBuildingId = targetIds[0]!;
+  const teamId = resolveDirectDispatchTeamId(
+    w,
+    gang.id,
+    anchorBuildingId,
+    preferredTeamId ?? null,
+    state.selectedPersonIds,
+    state.selectedTeamId,
+  );
+  if (teamId == null || !w.teams[teamId]) {
+    state.notify('Promote a lieutenant and form a crew before giving orders.');
+    return false;
+  }
+
+  const team = w.teams[teamId]!;
+  const ltPos =
+    w.people[team.lieutenantId]?.pos ?? buildingDoor(w, w.buildings[anchorBuildingId]!);
+  const orderedIds = orderCollectionRoute(w, ltPos, targetIds);
+  const totalDue = orderedIds.reduce(
+    (sum, bid) => sum + (w.buildings[bid]?.protection?.weekly ?? 0),
+    0,
+  );
+
+  const res = act((s) =>
+    issueOrder(s.world, s.playerGang.id, {
+      teamId,
+      type: 'collectProtection',
+      buildingIds: orderedIds,
+      opts: { manpower: 1 },
+    }),
+  );
+  if (!res) return false;
+  if (!res.ok) {
+    state.notify(res);
+    return false;
+  }
+
+  state.selectTeam(teamId);
+  state.notify(
+    `${team.name}: ${ORDERS.collectProtection.name} -> ${orderedIds.length} unpaid premises ($${totalDue})`,
+  );
   return true;
 }

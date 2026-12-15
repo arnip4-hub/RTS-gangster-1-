@@ -3,7 +3,12 @@ import { ArtImage } from './ArtImage';
 import { BuildingDispatch } from './BuildingDispatch';
 import { BuildingOrders } from './BuildingOrders';
 import { buildingActions } from './buildingActions';
-import { dispatchBuildingOrderDirect, resolveDirectDispatchTeamId } from './directBuildingOrder';
+import {
+  dispatchBuildingOrderDirect,
+  dispatchCollectUnpaidDirect,
+  getProtectionCollectionSummary,
+  resolveDirectDispatchTeamId,
+} from './directBuildingOrder';
 import { prepareBuildingOrder } from './prepareBuildingOrder';
 import { act, useGame } from '../app/store';
 import {
@@ -124,6 +129,7 @@ export function BuildingPanel() {
     effectiveSelectedIds,
     selectedTeamId,
   );
+  const protSummary = getProtectionCollectionSummary(w, gang.id, b.id);
   const proprietorActions = shopkeeper
     ? buildingActions(w, gang.id, b.id, defaultTeamId).filter(
         (action) => action.personId === shopkeeper.id || action.type === 'intimidate',
@@ -634,13 +640,49 @@ export function BuildingPanel() {
           {mine && b.state==='ceased' && carryingCost>0 && <div className="note">Site costs continue at {money(carryingCost)} a week while ceased, plus the manager's wages.</div>}
           {b.repairCompleteWeek!=null&&<div className="note">Closed for fire repairs. Repairs finish in week {b.repairCompleteWeek}.</div>}
           {protection && (
-            <div className="kv">
-              <span>Protection</span>
-              <b>
-                {money(protection.weekly)}/wk to {w.gangs[protection.gangId]?.name}
-                {protection.refusing && ' — refusing'}
-              </b>
-            </div>
+            <>
+              <div className="kv">
+                <span>Protection</span>
+                <b>
+                  {money(protection.weekly)}/wk to {w.gangs[protection.gangId]?.name}
+                  {protection.refusing && ' — refusing'}
+                </b>
+              </div>
+              {protSummary.selected && (
+                <div className="row wrap" style={{ gap: 6, margin: '5px 0 4px', alignItems: 'center' }}>
+                  {protSummary.selected.status === 'paid' ? (
+                    <Pill kind="good">Paid this week ✓</Pill>
+                  ) : protSummary.selected.status === 'enRoute' ? (
+                    <Pill kind="warn">
+                      Collection en route ({protSummary.selected.enRouteTeamName ?? 'Crew'})
+                    </Pill>
+                  ) : protSummary.selected.status === 'refusing' ? (
+                    <Pill kind="bad">Refusing payment</Pill>
+                  ) : protSummary.selected.uncollectedWeeks >= 2 ? (
+                    <Pill kind="bad">
+                      {protSummary.selected.uncollectedWeeks} weeks uncollected — risks lapsing at 3 weeks
+                    </Pill>
+                  ) : protSummary.selected.uncollectedWeeks === 1 ? (
+                    <Pill kind="warn">
+                      Due this week (${protSummary.selected.weekly}) · 1 week uncollected
+                    </Pill>
+                  ) : (
+                    <Pill kind="warn">Due this week (${protSummary.selected.weekly})</Pill>
+                  )}
+                  {w.phase === 'week' && protSummary.uncoveredUnpaidIds.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn sm brass"
+                      disabled={defaultTeamId == null}
+                      title={`Send a crew to collect all ${protSummary.uncoveredUnpaidIds.length} unpaid protected shops ($${protSummary.uncoveredTotalDue})`}
+                      onClick={() => dispatchCollectUnpaidDirect('all', null, defaultTeamId)}
+                    >
+                      Collect All Unpaid ({protSummary.uncoveredUnpaidIds.length} · ${protSummary.uncoveredTotalDue})
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
           {knowledge >= 3 && !mine && t && (
             <div className="kv">

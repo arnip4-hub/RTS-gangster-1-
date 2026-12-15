@@ -96,15 +96,20 @@ describe('Canonical ORDERS-aligned naming in buildingActions', () => {
     expect(shopLabels).toContain('Kill (Proprietor)');
     expect(shopLabels).toContain('Drive-By (Proprietor)');
 
-    // 2. Protected shop -> Collect Protection, Adjust Protection, Intimidate
-    shop.protection = { gangId: gang.id, weekly: 95, base: 95, refusing: true, grievance: 0 };
-    const protLabels = buildingActions(w, gang.id, shop.id, team.id).map((a) => a.label);
-    expect(protLabels).toContain(ORDERS.collectProtection.name); // 'Collect Protection'
-    expect(protLabels).not.toContain('Collect payment');
-    expect(protLabels).toContain(ORDERS.adjustProtection.name); // 'Adjust Protection'
-    expect(protLabels).not.toContain('Change payment');
-    expect(protLabels).toContain(ORDERS.intimidate.name); // 'Intimidate'
-    expect(protLabels).not.toContain('Intimidate refuser');
+    // 2. Protected shop -> Collect Protection & Adjust Protection when compliant; Intimidate when refusing
+    shop.protection = { gangId: gang.id, weekly: 95, base: 95, refusing: false, grievance: 0 };
+    const compliantLabels = buildingActions(w, gang.id, shop.id, team.id).map((a) => a.label);
+    expect(compliantLabels).toContain(ORDERS.collectProtection.name); // 'Collect Protection'
+    expect(compliantLabels).not.toContain('Collect payment');
+    expect(compliantLabels).toContain(ORDERS.adjustProtection.name); // 'Adjust Protection'
+    expect(compliantLabels).not.toContain('Change payment');
+
+    shop.protection.refusing = true;
+    const refusingLabels = buildingActions(w, gang.id, shop.id, team.id).map((a) => a.label);
+    expect(refusingLabels).not.toContain(ORDERS.collectProtection.name);
+    expect(refusingLabels).toContain(ORDERS.adjustProtection.name);
+    expect(refusingLabels).toContain(ORDERS.intimidate.name); // 'Intimidate'
+    expect(refusingLabels).not.toContain('Intimidate refuser');
 
     // 3. Owned warehouse -> Run Business, Export Goods, Guard Business
     shop.protection = null;

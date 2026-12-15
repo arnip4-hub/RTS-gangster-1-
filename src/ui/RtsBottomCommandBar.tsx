@@ -15,6 +15,8 @@ import { cameraApi } from './CityView';
 import { Icon } from './common';
 import {
   dispatchBuildingOrderDirect,
+  dispatchCollectUnpaidDirect,
+  getProtectionCollectionSummary,
   isDirectDispatchSupported,
   resolveDirectDispatchTeamId,
 } from './directBuildingOrder';
@@ -223,6 +225,7 @@ export function RtsBottomCommandBar() {
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
     })
     .slice(0, 7);
+  const protSummary = getProtectionCollectionSummary(w, gang.id, selectedBuildingId);
 
   const openPlanForSite = () => {
     if (selectedBuildingId == null) {
@@ -424,7 +427,7 @@ export function RtsBottomCommandBar() {
         )}
       </div>
 
-      {selectedBuildingId != null && w.buildings[selectedBuildingId] && (
+      {selectedBuildingId != null && w.buildings[selectedBuildingId] ? (
         <div
           className="rts-cmd-group rts-cmd-building"
           role="group"
@@ -433,6 +436,22 @@ export function RtsBottomCommandBar() {
           <span className="rts-cmd-tag rts-cmd-crew-tag" title={buildingName(w, selectedBuildingId)}>
             {dispatchTeam ? dispatchTeam.name : 'No Crew'}
           </span>
+          {protSummary.selected && (
+            <span
+              className={`rts-prot-pill is-${protSummary.selected.status.toLowerCase()}`}
+              title={`Weekly protection status at ${buildingName(w, selectedBuildingId)}`}
+            >
+              {protSummary.selected.status === 'paid'
+                ? `Paid WK ${w.week} ✓ ($${protSummary.selected.weekly})`
+                : protSummary.selected.status === 'enRoute'
+                  ? `Collecting (${protSummary.selected.enRouteTeamName ?? 'Crew'})`
+                  : protSummary.selected.status === 'refusing'
+                    ? `Refusing ($${protSummary.selected.weekly}/wk)`
+                    : protSummary.selected.uncollectedWeeks >= 2
+                      ? `Due: $${protSummary.selected.weekly} · ${protSummary.selected.uncollectedWeeks}w overdue!`
+                      : `Due: $${protSummary.selected.weekly}`}
+            </span>
+          )}
           {quickSiteActions.map((action) => (
             <button
               key={`${action.type}:${action.opts?.recruitKind ?? ''}`}
@@ -448,6 +467,40 @@ export function RtsBottomCommandBar() {
               <span>{action.label}</span>
             </button>
           ))}
+          {protSummary.uncoveredBlockIds.length >= 2 && (
+            <button
+              type="button"
+              className="rts-cmd-btn rts-cmd-site rts-cmd-sweep"
+              disabled={dispatchTeam == null}
+              title={`Dispatch ${dispatchTeam?.name ?? 'crew'} to collect all ${protSummary.uncoveredBlockIds.length} unpaid shops on this block ($${protSummary.uncoveredBlockDue})`}
+              onClick={() =>
+                dispatchCollectUnpaidDirect(
+                  'block',
+                  w.buildings[selectedBuildingId]!.blockId,
+                  resolvedDispatchTeamId,
+                )
+              }
+            >
+              <Icon name="orders/collectProtection" size={13} />
+              <span>
+                Collect Block ({protSummary.uncoveredBlockIds.length} · ${protSummary.uncoveredBlockDue})
+              </span>
+            </button>
+          )}
+          {protSummary.selected?.status === 'paid' && protSummary.uncoveredUnpaidIds.length > 0 && (
+            <button
+              type="button"
+              className="rts-cmd-btn rts-cmd-site rts-cmd-sweep"
+              disabled={!gang.teamIds.length}
+              title={`Sweep all ${protSummary.uncoveredUnpaidIds.length} remaining unpaid protected premises across town ($${protSummary.uncoveredTotalDue})`}
+              onClick={() => dispatchCollectUnpaidDirect('all', null, resolvedDispatchTeamId)}
+            >
+              <Icon name="orders/collectProtection" size={13} />
+              <span>
+                Collect Unpaid ({protSummary.uncoveredUnpaidIds.length} · ${protSummary.uncoveredTotalDue})
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="rts-cmd-btn rts-cmd-plan"
@@ -458,6 +511,36 @@ export function RtsBottomCommandBar() {
             Plan…
           </button>
         </div>
+      ) : (
+        (protSummary.uncoveredUnpaidIds.length > 0 || protSummary.inFlightCount > 0) && (
+          <div
+            className="rts-cmd-group rts-cmd-building"
+            role="group"
+            aria-label="Direct building orders"
+          >
+            {protSummary.uncoveredUnpaidIds.length > 0 ? (
+              <button
+                type="button"
+                className="rts-cmd-btn rts-cmd-site rts-cmd-sweep"
+                disabled={!gang.teamIds.length}
+                title={`1-click sweep all ${protSummary.uncoveredUnpaidIds.length} unpaid protected premises ($${protSummary.uncoveredTotalDue})`}
+                onClick={() => dispatchCollectUnpaidDirect('all', null, selectedTeamId)}
+              >
+                <Icon name="orders/collectProtection" size={13} />
+                <span>
+                  Collect Unpaid ({protSummary.uncoveredUnpaidIds.length} · ${protSummary.uncoveredTotalDue})
+                </span>
+              </button>
+            ) : (
+              <span
+                className="rts-prot-pill is-enroute"
+                title="A crew is currently en route to collect all unpaid protection rackets"
+              >
+                Collecting ({protSummary.inFlightCount} en route)
+              </span>
+            )}
+          </div>
+        )
       )}
     </section>
   );
