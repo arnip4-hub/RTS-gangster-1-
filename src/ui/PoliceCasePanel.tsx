@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isDisclosedActionableWitness } from '../sim/caseEvidence';
 import type { CrimeRecord, ID, Person, WorldState } from '../sim/types';
 import { bribePrice } from '../sim/api';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
@@ -111,7 +112,7 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
               'no-comment': 'declined to answer', inconsistent: 'account changed', 'new-lead': 'gave a lead for follow-up',
             }[file.interrogation.outcome]} · {file.interrogation.reliability}% reliability</dd></>}
           </dl>
-          <details className="police-file-details" onClick={e => e.stopPropagation()}>
+          <details className="police-file-details" open={view.statements.some(s => !s.withdrawn)} onClick={e => e.stopPropagation()}>
             <summary className="tiny">Statements ({view.statements.length}) · Evidence ({view.evidence.length})</summary>
             {view.statements.length === 0 && <p className="tiny muted">No statements on file.</p>}
             {view.statements.map((statement, i) => {
@@ -138,7 +139,7 @@ export function PoliceCaseFiles({ world: w, viewer, crimes, canInquire, canHit,
                     )}
                     <span className="pill tiny" data-testid="witness-location">{hitLocationPill(w, witness.id)}</span>
                     <button type="button" className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(witness.id)}>
-                      Hit
+                      Plan hit
                     </button>
                   </div>
                 )}
@@ -250,7 +251,9 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
         {official ? <button className="btn sm" disabled={!canInquire} onClick={() => { onClose(); onBribeOfficer(chosen.id); }}>Bribe</button>
           : <>
               <button className="btn sm" disabled={!canHit || !onBribeCitizen} onClick={() => { onClose(); onBribeCitizen?.(chosen.id); }}>Bribe</button>
-              {onPressureCitizen && <button className="btn sm" disabled={!canHit} onClick={() => { onClose(); onPressureCitizen(chosen.id); }}>Pressure</button>}
+              {onPressureCitizen && isDisclosedActionableWitness(w, viewer, chosen.id) && (
+                <button className="btn sm" disabled={!canHit} onClick={() => { onClose(); onPressureCitizen(chosen.id); }}>Pressure</button>
+              )}
             </>}
         <button className="btn sm danger" disabled={!canHit} onClick={() => { onClose(); onPlanHit(chosen.id); }}>Plan hit</button>
       </div>

@@ -1,4 +1,5 @@
 import { BUY_REACH_BLOCKS, defaultOptions, nearTerritory, siteAlreadyOrdered, validBuildingTarget } from '../sim/api';
+import { isDisclosedActionableWitness } from '../sim/caseEvidence';
 import { ORDERS } from '../sim/constants';
 import { expandTargets, isValidAreaTarget } from '../sim/execution';
 import { buildingMapIntel } from '../sim/mapIntel';
@@ -34,9 +35,7 @@ export function selectableOrderPerson(w: WorldState, gangId: ID, type: OrderType
   if ((ORDERS[type].target !== 'person' && type !== 'driveBy') || ['dead', 'jailed', 'kidnapped'].includes(p.status)) return false;
   if (type === 'driveBy' && p.gangId === gangId) return false;
   if (type === 'kidnap' && !kidnappableBy(p, gangId)) return false;
-  if (type === 'pressureWitness' && !Object.values(w.cases).some(c => c.gangId === gangId &&
-    ['awaiting', 'onTrial'].includes(c.status) && c.knowsWitnesses && c.witnessIds.includes(p.id) &&
-    !c.bribedWitnessIds?.includes(p.id) && !c.silencedWitnessIds?.includes(p.id))) return false;
+  if (type === 'pressureWitness' && !isDisclosedActionableWitness(w, gangId, p.id)) return false;
   if (p.gangId == null || p.gangId === gangId || w.gangs[gangId].knownPeople.includes(p.id)) return true;
   // A stranger at a site you know can be named as a target: the crew has to
   // hunt for him first (previewOrder marks the order as hunting).

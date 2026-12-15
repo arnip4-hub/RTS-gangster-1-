@@ -118,6 +118,13 @@ export interface CrimeParams {
   isPublic?: boolean;
   /** Overrides the order table severity. */
   severity?: number;
+  /**
+   * When true, the recipient/victim does not auto-generate a self-reported
+   * `directVictim` statement in `rtsWitnessStatements` (e.g. an accepting bribe
+   * recipient, or `pressureWitness` where reporting is governed by its own
+   * explicit backfire/refusal roll while still allowing an officer at the door).
+   */
+  suppressVictimReport?: boolean;
 }
 
 

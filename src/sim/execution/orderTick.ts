@@ -26,7 +26,14 @@ import {
 import { respondToBureauViolence } from '../bureauViolence';
 import { resetBusinessInvestigation } from '../businessState';
 import { campaignMinute, weekDuration } from '../calendar';
-import { addCaseEvidence, ensurePoliceFile } from '../caseEvidence';
+import {
+  activeCaseStatements,
+  addCaseEvidence,
+  caseEvidenceStrength,
+  ensurePoliceFile,
+  refreshCaseIdentity,
+  refreshPoliceWanted,
+} from '../caseEvidence';
 import { freeCaptive, ransomQuote } from '../captivity';
 import { cargoVehicles, cargoWarehouse, emptyGoods, goodsTotal, loadCargo, refreshExportCargo, unloadCargo } from '../cargo';
 import { donationAmount, donationTarget } from '../charity';
@@ -1394,10 +1401,25 @@ function resolveTarget(
       const courtTargets = Object.values(w.cases).filter(c => c.gangId === gang.id &&
         (c.status === 'awaiting' || c.status === 'onTrial') &&
         (c.witnessIds.includes(victim.id) || c.jurorIds.includes(victim.id)));
-      if (courtTargets.length) recordCrime(w, rng, {
-        gangId: gang.id, perpetratorId: lead.id, type: 'bribe', pos: here, victimId: victim.id,
+      const nowMin = campaignMinute(w);
+      const policeWitnessFiles = w.crimes.filter(cr =>
+        (cr.gangId === gang.id || (cr.police?.suspectId != null && w.people[cr.police.suspectId]?.gangId === gang.id)) &&
+        cr.reported &&
+        (cr.reportedAt == null || cr.reportedAt <= nowMin) &&
+        cr.police != null &&
+        cr.police.stage !== 'closed' &&
+        cr.police.stage !== 'charged' &&
+        activeCaseStatements(w, cr).some(s => s.witnessId === victim.id));
+      const targetSite = building ?? (victim.buildingId != null ? w.buildings[victim.buildingId] : undefined);
+      const door = targetSite ? buildingDoor(w, targetSite) : here;
+      const officerAtDoor = peopleList(w).find(p => {
+        if (p.status !== 'active' || (p.role !== 'police' && p.role !== 'fbi') ||
+            p.bribedBy != null || onGangPayroll(p, gang.id)) return false;
+        if (p.role === 'police' ? !policeOnDuty(w, p) : isWeekend(w)) return false;
+        return (targetSite != null && p.buildingId === targetSite.id) || (p.buildingId == null && dist(p.pos, door) <= 7);
       });
-      if (roll(rng, actors, ['intelligence'], 0.2 + Math.max(0, -(victim.opinion[gang.id] ?? 0)) / 200)) {
+      const accepted = roll(rng, actors, ['intelligence'], 0.2 + Math.max(0, -(victim.opinion[gang.id] ?? 0)) / 200);
+      if (accepted) {
         victim.bribedBy = gang.id;
         opinionShift(victim, gang.id, Math.min(100, (victim.opinion[gang.id] ?? 0) + 35) - (victim.opinion[gang.id] ?? 0), NO_ORIGINAL_CHANNEL);
         for (const c of courtTargets) {
@@ -1406,10 +1428,40 @@ function resolveTarget(
           if (c.jurorIds.includes(victim.id) && !c.bribedJurorIds?.includes(victim.id))
             (c.bribedJurorIds ??= []).push(victim.id);
         }
+        if (policeWitnessFiles.length > 0) {
+          for (const cr of policeWitnessFiles) {
+            for (const s of cr.police?.statements ?? []) {
+              if (s.witnessId === victim.id) s.withdrawn = true;
+            }
+            refreshCaseIdentity(w, cr);
+          }
+          refreshPoliceWanted(w);
+        }
+        if (courtTargets.length > 0 || officerAtDoor != null) {
+          recordCrime(w, rng, {
+            gangId: gang.id,
+            perpetratorId: lead.id,
+            type: 'bribe',
+            pos: here,
+            buildingId: targetSite?.id ?? null,
+            victimId: victim.id,
+            suppressVictimReport: true,
+          });
+        }
         say(`${victim.name} took the money.`);
       } else {
         opinionShift(victim, gang.id, -10, NO_ORIGINAL_CHANNEL);
         miss(`${victim.name} refused the money.`);
+        if (courtTargets.length > 0 || policeWitnessFiles.length > 0 || officerAtDoor != null) {
+          recordCrime(w, rng, {
+            gangId: gang.id,
+            perpetratorId: lead.id,
+            type: 'bribe',
+            pos: here,
+            buildingId: targetSite?.id ?? null,
+            victimId: victim.id,
+          });
+        }
       }
       break;
     }
@@ -1483,23 +1535,80 @@ function resolveTarget(
 
     case 'pressureWitness': {
       if (!victim) return finishOrder(w, order, 'The witness could not be found.');
+      const nowMin = campaignMinute(w);
       const cases = Object.values(w.cases).filter(c => c.gangId === gang.id &&
         ['awaiting', 'onTrial'].includes(c.status) && c.witnessIds.includes(victim.id) &&
         !c.bribedWitnessIds?.includes(victim.id) && !c.silencedWitnessIds?.includes(victim.id));
-      if (!cases.length) return finishOrder(w, order, `${victim.name} is no longer due to testify.`);
-      const crime = recordCrime(w, rng, { gangId: gang.id, perpetratorId: lead.id,
-        type: 'pressureWitness', pos: victim.pos, victimId: victim.id });
+      const openCrimeFiles = w.crimes.filter(cr =>
+        (cr.gangId === gang.id || (cr.police?.suspectId != null && w.people[cr.police.suspectId]?.gangId === gang.id)) &&
+        cr.reported &&
+        (cr.reportedAt == null || cr.reportedAt <= nowMin) &&
+        cr.police != null &&
+        cr.police.stage !== 'closed' &&
+        cr.police.stage !== 'charged' &&
+        activeCaseStatements(w, cr).some(s => s.witnessId === victim.id));
+      if (!cases.length && !openCrimeFiles.length) {
+        return finishOrder(w, order, `${victim.name} is no longer due to testify.`);
+      }
+      const targetSite = building ?? (victim.buildingId != null ? w.buildings[victim.buildingId] : undefined);
+      const crime = recordCrime(w, rng, {
+        gangId: gang.id,
+        perpetratorId: lead.id,
+        type: 'pressureWitness',
+        pos: victim.pos,
+        buildingId: targetSite?.id ?? null,
+        victimId: victim.id,
+        suppressVictimReport: true,
+      });
+      const fileWitnessTamperingComplaint = () => {
+        crime.reported = true;
+        crime.reportedAt ??= nowMin;
+        if (!crime.witnesses.includes(victim.id)) crime.witnesses.push(victim.id);
+        const file = ensurePoliceFile(w, crime, victim.pos);
+        if (!file.statements.some(s => s.witnessId === victim.id)) {
+          file.statements.push({
+            witnessId: victim.id,
+            observation: 'face',
+            suspectId: lead.id,
+            confidence: 84,
+            reliability: Math.round(65 + victim.skills.intelligence * 5),
+            observedAt: nowMin,
+            reportedAt: nowMin,
+            description: 'Witness reported being threatened not to testify.',
+          });
+        }
+        refreshCaseIdentity(w, crime);
+        refreshPoliceWanted(w);
+      };
       if (roll(rng, actors, ['intimidation', 'stealth'], .3 + Math.max(0, -(victim.opinion[gang.id] ?? 0)) / 240)) {
-        for (const c of cases) (c.silencedWitnessIds ??= []).push(victim.id);
+        const linkedCrimeIds = new Set<number>(openCrimeFiles.map(cr => cr.id));
+        for (const c of cases) {
+          if (!c.silencedWitnessIds?.includes(victim.id)) (c.silencedWitnessIds ??= []).push(victim.id);
+          if (c.sourceCrimeId != null) linkedCrimeIds.add(c.sourceCrimeId);
+          for (const cid of c.companionCrimeIds ?? []) linkedCrimeIds.add(cid);
+        }
+        for (const cid of linkedCrimeIds) {
+          const cr = w.crimes.find(item => item.id === cid);
+          if (!cr?.police) continue;
+          for (const s of cr.police.statements) {
+            if (s.witnessId === victim.id) s.withdrawn = true;
+          }
+          const linkedCourt = cases.find(c => c.sourceCrimeId === cr.id);
+          refreshCaseIdentity(w, cr, linkedCourt);
+          if (linkedCourt) {
+            linkedCourt.strength = caseEvidenceStrength(w, cr, linkedCourt);
+          }
+        }
+        refreshPoliceWanted(w);
         opinionShift(victim, gang.id, -12, { hostility: 4, fear: 22 });
         say(`${victim.name} agreed not to testify.`);
         if (rng.chance(.12)) {
-          crime.reported = true;
+          fileWitnessTamperingComplaint();
           gang.evidence = Math.min(100, gang.evidence + 2);
           say(`${victim.name} still reported the threat to police.`);
         }
       } else {
-        crime.reported = true;
+        fileWitnessTamperingComplaint();
         gang.evidence = Math.min(100, gang.evidence + 5);
         for (const c of cases) c.strength = Math.min(100, c.strength + 6);
         miss(`${victim.name} refused and reported the threat to police.`);

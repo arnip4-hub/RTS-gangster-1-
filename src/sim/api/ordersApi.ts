@@ -1,4 +1,5 @@
 import { FULL_WEEK_MINUTES, weekDuration } from '../calendar';
+import { hasUndisclosedWitnessLinkAgainstGang, isDisclosedActionableWitness } from '../caseEvidence';
 import { freeCaptive } from '../captivity';
 import { donationAmount, donationTarget } from '../charity';
 import { newId } from '../citygen';
@@ -229,10 +230,13 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
     if (!target || ['dead', 'jailed', 'kidnapped'].includes(target.status)) return fail('Choose an available target.');
     if (isPersonDriveBy && target.gangId === gangId) return fail('Choose a rival or non-gang street target.');
     if (input.type === 'kidnap' && !kidnappableBy(target, gangId)) return fail('Choose an active rival or civilian.');
-    if (input.type === 'pressureWitness' && !Object.values(w.cases).some(c => c.gangId === gangId &&
-      ['awaiting', 'onTrial'].includes(c.status) && c.knowsWitnesses && c.witnessIds.includes(target.id) &&
-      !c.bribedWitnessIds?.includes(target.id) && !c.silencedWitnessIds?.includes(target.id)))
-      return fail('Choose a named witness who still plans to testify in your open case.');
+    if (input.type === 'pressureWitness' && !isDisclosedActionableWitness(w, gangId, target.id)) {
+      return fail(
+        hasUndisclosedWitnessLinkAgainstGang(w, gangId, target.id)
+          ? 'Have your lawyer inspect the police file (or bribe the DA) to confirm who is testifying first.'
+          : 'Choose a named witness who still plans to testify in your open case.',
+      );
+    }
   }
   if (def.target === 'point' && !validPoint(w, input.pos)) return fail('Choose a place inside the city.');
 

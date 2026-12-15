@@ -534,7 +534,7 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
         crime.investigatorId = w.policeIds.find(id => w.people[id]?.status === 'active');
       crime.investigatorKnown = true;
       if (crime.police) crime.police.disclosureKnown = true;
-      for (const c of Object.values(w.cases)) if (c.sourceCrimeId === crime.id && c.gangId === gang.id) {
+      for (const c of Object.values(w.cases)) if ((c.sourceCrimeId === crime.id || c.companionCrimeIds?.includes(crime.id)) && c.gangId === gang.id) {
         c.investigatorId = crime.investigatorId;
         c.investigatorKnown = true;
         c.knowsWitnesses = true;

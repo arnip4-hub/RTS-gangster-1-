@@ -1,13 +1,11 @@
 import { campaignMinute } from '../sim/calendar';
-import { caseEvidenceStrength, caseHasWarrant } from '../sim/caseEvidence';
+import { caseEvidenceStrength, caseHasWarrant, isPoliceFileDisclosedToGang } from '../sim/caseEvidence';
 import { RTS_CHARGE_THRESHOLD, RTS_IDENTITY_THRESHOLD } from '../sim/rtsCourts';
 import type { CrimeRecord, ID, Person, PoliceFile, WorldState } from '../sim/types';
 
 /** File access is learned through the lawyer or the officer actually handling it. */
 export function policeFileDisclosed(w: WorldState, crime: CrimeRecord, viewer: ID): boolean {
-  const officer = crime.investigatorId == null ? undefined : w.people[crime.investigatorId];
-  return !!(crime.police?.disclosureKnown || crime.investigatorKnown ||
-    officer?.employedBy === viewer || officer?.bribedBy === viewer);
+  return isPoliceFileDisclosedToGang(w, crime, viewer);
 }
 
 export function activeWarrants(w: WorldState, personId: ID): CrimeRecord[] {

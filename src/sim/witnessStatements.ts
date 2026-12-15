@@ -17,7 +17,7 @@ const OBSERVER_ROLES = new Set<Person['role']>([
   'mayor', 'policeChief', 'judge', 'da', 'fbiHead', 'snitch',
   'hood', 'lieutenant', 'boss', 'lawyer', 'accountant',
 ]);
-const DISCRETE_COUNTER_CRIMES = new Set(['extort', 'bribe', 'intimidate']);
+const DISCRETE_COUNTER_CRIMES = new Set(['extort', 'bribe', 'intimidate', 'pressureWitness']);
 
 /** A broad-phase block lookup keeps the sight test local even in a large city.
  * The segment is blocked by occupied building footprints, rather than letting
@@ -87,7 +87,7 @@ export function rtsWitnessStatements(w: WorldState, rng: Rng, params: CrimeParam
   // Planned encounters can keep the owner at his interior anchor while the
   // hood stands at the door. The actual victim can remember that encounter;
   // this does not let other residents look through unrelated walls.
-  const directVictim = (p: Person) => p.id === victim?.id && p.status !== 'dead' &&
+  const directVictim = (p: Person) => !params.suppressVictimReport && p.id === victim?.id && p.status !== 'dead' &&
     ['active', 'beaten'].includes(p.status) && !!perp && dist(perp.pos, params.pos) <= 35;
   const victimLotCenter = victim?.buildingId != null && victim.buildingId === params.buildingId
     ? w.lots[w.buildings[victim.buildingId]?.lotId ?? -1]?.center
@@ -104,8 +104,11 @@ export function rtsWitnessStatements(w: WorldState, rng: Rng, params: CrimeParam
     if (!discreteCounterCrime || (p.role !== 'police' && p.role !== 'fbi') ||
         p.status !== 'active' || p.bribedBy != null || onGangPayroll(p, params.gangId)) return false;
     if (p.role === 'police' ? !policeOnDuty(w, p) : isWeekend(w)) return false;
-    return p.buildingId === params.buildingId ||
-      p.buildingId == null && counterDoor != null && dist(p.pos, counterDoor) <= 7;
+    if (params.buildingId != null) {
+      return p.buildingId === params.buildingId ||
+        (p.buildingId == null && counterDoor != null && dist(p.pos, counterDoor) <= 7);
+    }
+    return p.buildingId == null && dist(p.pos, params.pos) <= 7;
   };
   const loud = params.type === 'shootout' || params.type === 'bomb' || params.type === 'torch';
   const soundRange = loud ? 70 : severity >= 5 ? 26 : 12;

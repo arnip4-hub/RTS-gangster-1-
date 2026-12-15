@@ -1,6 +1,13 @@
 import { releaseAssignedBuildingGuard } from './buildingGuards';
 import { campaignMinute, FULL_DAY_MINUTES } from './calendar';
-import { caseEvidenceStrength, ensurePoliceFile, addCaseEvidence, refreshCaseIdentity, refreshPoliceWanted } from './caseEvidence';
+import {
+  addCaseEvidence,
+  caseEvidenceStrength,
+  ensurePoliceFile,
+  isPoliceFileDisclosedToGang,
+  refreshCaseIdentity,
+  refreshPoliceWanted,
+} from './caseEvidence';
 import { availableOfficial, ensureCourtOfficials } from './courtOfficials';
 import { addMessage, addNews } from './events';
 import { clearInmatePrisonState, placeInPrison } from './prison';
@@ -239,6 +246,9 @@ function reviewCustody(w: WorldState, rng: Rng): void {
     const trialAt = scheduleDaytimeTrialAt(now, leadDays, rng);
     const jurors = chooseJurors(w, rng);
     const clerkLeaked = !!gang.courtClerkPayroll && jurors.length > 0;
+    const witnessesDisclosed =
+      isPoliceFileDisclosedToGang(w, crime, gang.id) ||
+      companions.some((c) => isPoliceFileDisclosedToGang(w, c, gang.id));
     const court: CourtCase = {
       id: w.sequences.court++, defendantId: person.id, gangId: gang.id,
       crime: companions.length ? `${describeCrime(crime.kind)} (${companions.length + 1} counts)` : describeCrime(crime.kind),
@@ -247,7 +257,7 @@ function reviewCustody(w: WorldState, rng: Rng): void {
       investigatorId: crime.investigatorId, investigatorKnown: crime.investigatorKnown,
       judgeId: rng.pick(judges), daId: prosecutor.id, witnessIds, jurorIds: jurors,
       weeksToTrial: Math.max(1, Math.round((trialAt - now) / (7 * FULL_DAY_MINUTES))),
-      status: 'awaiting', knowsWitnesses: false, knowsJurors: clerkLeaked,
+      status: 'awaiting', knowsWitnesses: witnessesDisclosed, knowsJurors: clerkLeaked,
       ...(clerkLeaked ? { leakedByClerk: true } : {}),
       judgeBribed: false, strength: Math.min(100, strength + companionStrength), openedAt: now, trialAt,
       reviewAt: now + RTS_COURT_REVIEW_MINUTES,
@@ -331,6 +341,15 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     if (court.status === 'appealing') {
       const defendant = w.people[court.defendantId], gang = w.gangs[court.gangId];
       const source = court.sourceCrimeId == null ? undefined : w.crimes.find(c => c.id === court.sourceCrimeId);
+    if (!court.knowsWitnesses) {
+      const companionDisclosed = (court.companionCrimeIds ?? []).some((cid) => {
+        const comp = w.crimes.find((c) => c.id === cid);
+        return !!comp && isPoliceFileDisclosedToGang(w, comp, court.gangId);
+      });
+      if ((source && isPoliceFileDisclosedToGang(w, source, court.gangId)) || companionDisclosed) {
+        court.knowsWitnesses = true;
+      }
+    }
       if (!defendant || !gang || defendant.status === 'dead') closeCourtCase(w, court, 'dismissed');
       else if (now >= (court.appealDueAt ?? now)) reviewAppeal(w, rng, court, defendant, gang, source);
       continue;
@@ -339,6 +358,15 @@ function progressRtsCases(w: WorldState, rng: Rng): void {
     const defendant = w.people[court.defendantId], gang = w.gangs[court.gangId];
     if (!defendant || !gang || defendant.status === 'dead') { closeCourtCase(w, court, 'dismissed'); continue; }
     const source = court.sourceCrimeId == null ? undefined : w.crimes.find(c => c.id === court.sourceCrimeId);
+    if (!court.knowsWitnesses) {
+      const companionDisclosed = (court.companionCrimeIds ?? []).some((cid) => {
+        const comp = w.crimes.find((c) => c.id === cid);
+        return !!comp && isPoliceFileDisclosedToGang(w, comp, court.gangId);
+      });
+      if ((source && isPoliceFileDisclosedToGang(w, source, court.gangId)) || companionDisclosed) {
+        court.knowsWitnesses = true;
+      }
+    }
     let reassigned = false;
     if (!availableOfficial(w, court.judgeId, 'judge')) {
       let available = w.judgeIds.filter(id => availableOfficial(w, id, 'judge'));

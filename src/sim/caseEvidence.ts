@@ -24,6 +24,86 @@ export function ensurePoliceFile(w: WorldState, crime: CrimeRecord, pos?: Police
   };
 }
 
+export function isPoliceFileDisclosedToGang(w: WorldState, crime: CrimeRecord, gangId: ID): boolean {
+  const officer = crime.investigatorId == null ? undefined : w.people[crime.investigatorId];
+  return !!(
+    crime.police?.disclosureKnown ||
+    crime.investigatorKnown ||
+    officer?.employedBy === gangId ||
+    officer?.bribedBy === gangId
+  );
+}
+
+function isCrimeAgainstGang(w: WorldState, crime: CrimeRecord, gangId: ID): boolean {
+  if (crime.gangId === gangId) return true;
+  const suspectId = crime.police?.suspectId;
+  return suspectId != null && w.people[suspectId]?.gangId === gangId;
+}
+
+/**
+ * True when `personId` is an active non-officer witness lawfully disclosed to `gangId`
+ * in either an open `CourtCase` (`awaiting | onTrial`) or an open reported `PoliceFile`.
+ */
+export function isDisclosedActionableWitness(w: WorldState, gangId: ID, personId: ID): boolean {
+  const p = w.people[personId];
+  if (!p || ['dead', 'jailed', 'kidnapped'].includes(p.status) || p.role === 'police' || p.role === 'fbi') {
+    return false;
+  }
+
+  for (const c of Object.values(w.cases)) {
+    if (c.gangId !== gangId || (c.status !== 'awaiting' && c.status !== 'onTrial')) continue;
+    if (!c.witnessIds.includes(personId)) continue;
+    if (c.bribedWitnessIds?.includes(personId) || c.silencedWitnessIds?.includes(personId)) continue;
+    const sourceCrime = c.sourceCrimeId != null ? w.crimes.find((cr) => cr.id === c.sourceCrimeId) : undefined;
+    const companionDisclosed = (c.companionCrimeIds ?? []).some((cid) => {
+      const comp = w.crimes.find((cr) => cr.id === cid);
+      return !!comp && isPoliceFileDisclosedToGang(w, comp, gangId);
+    });
+    if (
+      c.knowsWitnesses ||
+      (sourceCrime != null && isPoliceFileDisclosedToGang(w, sourceCrime, gangId)) ||
+      companionDisclosed
+    ) {
+      return true;
+    }
+  }
+
+  const now = campaignMinute(w);
+  for (const crime of w.crimes) {
+    if (!isCrimeAgainstGang(w, crime, gangId)) continue;
+    if (!crime.reported || (crime.reportedAt != null && crime.reportedAt > now)) continue;
+    if (!crime.police || crime.police.stage === 'closed' || crime.police.stage === 'charged') continue;
+    if (!isPoliceFileDisclosedToGang(w, crime, gangId)) continue;
+    if (activeCaseStatements(w, crime).some((s) => s.witnessId === personId)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** True when `personId` is a witness on an open file/case against `gangId` that has NOT yet been disclosed. */
+export function hasUndisclosedWitnessLinkAgainstGang(w: WorldState, gangId: ID, personId: ID): boolean {
+  const p = w.people[personId];
+  if (!p || ['dead', 'jailed', 'kidnapped'].includes(p.status) || p.role === 'police' || p.role === 'fbi') {
+    return false;
+  }
+  for (const c of Object.values(w.cases)) {
+    if (c.gangId !== gangId || (c.status !== 'awaiting' && c.status !== 'onTrial')) continue;
+    if (c.witnessIds.includes(personId) && !c.knowsWitnesses) return true;
+  }
+  const now = campaignMinute(w);
+  for (const crime of w.crimes) {
+    if (!isCrimeAgainstGang(w, crime, gangId)) continue;
+    if (!crime.reported || (crime.reportedAt != null && crime.reportedAt > now)) continue;
+    if (!crime.police || crime.police.stage === 'closed' || crime.police.stage === 'charged') continue;
+    if (!isPoliceFileDisclosedToGang(w, crime, gangId) && activeCaseStatements(w, crime).some((s) => s.witnessId === personId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** A statement is usable only after it reaches police, while its witness can
  * give evidence. Court interference is specific to the corresponding file. */
 export function activeCaseStatements(w: WorldState, crime: CrimeRecord, court?: CourtCase): WitnessStatement[] {
