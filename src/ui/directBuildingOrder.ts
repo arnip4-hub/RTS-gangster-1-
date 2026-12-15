@@ -326,11 +326,11 @@ export function getProtectionCollectionSummary(
     ) {
       continue;
     }
-    if (!selectableOrderSite(w, gangId, collectDraft, b)) continue;
     if (activeCollectionTeamForBuilding(w, gangId, b) != null) {
       inFlightCount++;
       continue;
     }
+    if (!selectableOrderSite(w, gangId, collectDraft, b)) continue;
     uncoveredUnpaidIds.push(b.id);
     uncoveredTotalDue += prot.weekly;
     if (selectedBlock != null && canonicalBlockId(w, b.blockId) === selectedBlock) {

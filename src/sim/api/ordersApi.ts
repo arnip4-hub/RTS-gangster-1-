@@ -60,7 +60,7 @@ export interface IssueOrderInput {
 /** Orders that cannot be active twice at the same site. A new attempt is
  * allowed once the first order has finished, failed or been cancelled. */
 const ONE_PER_SITE: ReadonlySet<OrderType> = new Set<OrderType>([
-  'extort', 'raid', 'smashUp', 'driveBy', 'torch', 'bomb', 'buyPremises', 'setUpBusiness', 'runBusiness',
+  'extort', 'collectProtection', 'raid', 'smashUp', 'driveBy', 'torch', 'bomb', 'buyPremises', 'setUpBusiness', 'runBusiness',
 ]);
 
 /** This gang already has an order of this kind on the books for the site. */
@@ -69,6 +69,10 @@ export function siteAlreadyOrdered(w: WorldState, gangId: ID, type: OrderType, b
   for (const o of Object.values(w.orders)) {
     if (o.gangId !== gangId || o.type !== type || o.id === ignoreOrderId || o.isStreetOrder) continue;
     if (o.state !== 'queued' && o.state !== 'travelling' && o.state !== 'executing' && o.state !== 'waiting') continue;
+    if (type === 'collectProtection') {
+      if (o.targetBuildingIds.slice(Math.max(0, o.cursor)).includes(buildingId)) return true;
+      continue;
+    }
     if (o.targetBuildingIds.includes(buildingId)) return true;
   }
   return false;
@@ -114,8 +118,23 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
   const isPersonDriveBy = input.type === 'driveBy' && input.personId != null;
   const buildingIds = isPersonDriveBy ? [] : [...new Set(input.buildingIds ?? [])];
   const targetBuildingIds = expandTargets(w, gangId, input.type, blockIds, buildingIds, opts)
-    .filter(id => input.type !== 'extort' || buildingIds.includes(id) ||
-      !siteAlreadyOrdered(w, gangId, input.type, id, input.replacingOrderId));
+    .filter(id => {
+      if (buildingIds.includes(id)) return true;
+      if (input.type === 'extort') {
+        return !siteAlreadyOrdered(w, gangId, input.type, id, input.replacingOrderId);
+      }
+      if (input.type === 'collectProtection') {
+        const site = w.buildings[id];
+        return (
+          !!site &&
+          !siteAlreadyOrdered(w, gangId, 'collectProtection', id, input.replacingOrderId) &&
+          site.protection?.collectedWeek !== w.week &&
+          !site.protection?.refusing &&
+          site.fbiClosedWeek == null
+        );
+      }
+      return true;
+    });
   const charity = w.buildings[targetBuildingIds[0]];
   if (input.type === 'donate' && opts.amount == null && charity && donationTarget(charity)) opts.amount = donationAmount(w, charity);
   const order: Order = {
@@ -220,10 +239,17 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
   const order = previewOrder(w, gangId, { ...input, buildingIds, blockIds, opts })!;
   const targetBuildingIds = order.targetBuildingIds;
 
-  if (def.target === 'area' && !targetBuildingIds.length)
-    return fail(input.type === 'extort' && blockIds.some(id => buildingsOfBlock(w, w.blocks[id]).some(b =>
-      isValidAreaTarget(w, gangId, 'extort', b) && siteAlreadyOrdered(w, gangId, 'extort', b.id, input.replacingOrderId)))
-      ? 'Every available business there already has an Extort order.' : 'Nothing there for that order.');
+  if (def.target === 'area' && !targetBuildingIds.length) {
+    if (input.type === 'extort' && blockIds.some(id => buildingsOfBlock(w, w.blocks[id]).some(b =>
+      isValidAreaTarget(w, gangId, 'extort', b) && siteAlreadyOrdered(w, gangId, 'extort', b.id, input.replacingOrderId)))) {
+      return fail('Every available business there already has an Extort order.');
+    }
+    if (input.type === 'collectProtection' && blockIds.some(id => buildingsOfBlock(w, w.blocks[id]).some(b =>
+      isValidAreaTarget(w, gangId, 'collectProtection', b)))) {
+      return fail('Every protected business on that block has already paid, is refusing, or already has a crew assigned.');
+    }
+    return fail('Nothing there for that order.');
+  }
   if (input.type === 'buyPremises') {
     const site = w.buildings[targetBuildingIds[0]];
     if (site && !nearTerritory(w, gangId, site.blockId, BUY_REACH_BLOCKS)) {

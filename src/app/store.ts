@@ -1014,10 +1014,26 @@ export const useGame = create<GameState>((set, get) => ({
     const jc = get().jobCard;
     if (!jc) return undefined;
     const res = act((s) => {
+      let buildingIds = jc.buildingIds;
+      if (jc.type === 'collectProtection') {
+        buildingIds = jc.buildingIds.filter((id) => {
+          const b = s.world.buildings[id];
+          return !!b && selectableOrderSite(s.world, s.playerGang.id, jc, b);
+        });
+        const hasBlockTargets = jc.blockIds.some(
+          (id) => blockOrderSites(s.world, s.playerGang.id, jc, id).length > 0,
+        );
+        if (!buildingIds.length && !hasBlockTargets) {
+          return {
+            ok: false as const,
+            error: 'Every selected business has already paid or already has a Collect Protection order.',
+          };
+        }
+      }
       const input = {
         teamId: jc.teamId,
         type: jc.type,
-        buildingIds: jc.buildingIds,
+        buildingIds,
         blockIds: jc.blockIds,
         personId: jc.personId,
         pos: jc.pos,
@@ -1078,6 +1094,21 @@ export const useGame = create<GameState>((set, get) => ({
       get().notify({ ok: false, error: 'An Extort order already targets that business. Wait for it to finish or cancel it first.' });
       return;
     }
+    if (jc.type === 'collectProtection') {
+      const b = sim.world.buildings[id];
+      if (siteAlreadyOrdered(sim.world, sim.playerGang.id, 'collectProtection', id, jc.editingOrderId)) {
+        get().notify({ ok: false, error: 'A Collect Protection order already targets that business.' });
+        return;
+      }
+      if (b?.protection?.gangId === sim.playerGang.id && b.protection.collectedWeek === sim.world.week) {
+        get().notify({ ok: false, error: 'That business has already paid protection this week.' });
+        return;
+      }
+      if (b?.protection?.gangId === sim.playerGang.id && b.protection.refusing) {
+        get().notify({ ok: false, error: 'That proprietor is refusing payment — send Intimidate first.' });
+        return;
+      }
+    }
     const asked = { ...jc, ...jc.requested };
     set({ jobCard: fitJobCard(sim, { ...jc, ...toggleOrderSite(sim.world, sim.playerGang.id, asked, id) }) });
   },
@@ -1094,6 +1125,16 @@ export const useGame = create<GameState>((set, get) => ({
           siteAlreadyOrdered(sim.world, sim.playerGang.id, 'extort', site.id, jc.editingOrderId);
       })) {
         get().notify({ ok: false, error: 'Every available business there already has an Extort order.' });
+        return;
+      }
+    }
+    if (jc.type === 'collectProtection' && !blockOrderSites(sim.world, sim.playerGang.id, asked, id).length) {
+      const block = sim.world.blocks[sim.world.blocks[id]?.layout?.mergedInto ?? id];
+      if (block?.lotIds.some(lotId => {
+        const site = sim.world.buildings[sim.world.lots[lotId].buildingId];
+        return site && site.protection?.gangId === sim.playerGang.id && site.state !== 'destroyed';
+      })) {
+        get().notify({ ok: false, error: 'Every protected business on that block has already paid, is refusing, or already has a crew assigned.' });
         return;
       }
     }

@@ -12,6 +12,16 @@ export function selectableOrderSite(w: WorldState, gangId: ID, card: Pick<JobCar
   if (!buildingMapIntel(b, gangId).siteKnown || b.state === 'destroyed') return false;
   // Another active order already targets this site (the order being edited aside).
   if (siteAlreadyOrdered(w, gangId, card.type, b.id, card.editingOrderId)) return false;
+  if (card.type === 'collectProtection') {
+    if (
+      b.protection?.gangId !== gangId ||
+      b.fbiClosedWeek != null ||
+      b.protection.refusing === true ||
+      b.protection.collectedWeek === w.week
+    ) {
+      return false;
+    }
+  }
   if (ORDERS[card.type].target === 'area') return isValidAreaTarget(w, gangId, card.type, b, card.opts);
   if (ORDERS[card.type].target !== 'building') return false;
   // Choose the premises first, then configure its business and front on the card.

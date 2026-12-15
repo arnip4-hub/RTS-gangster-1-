@@ -2,7 +2,7 @@ import { MapAccess } from './MapAccess';
 import { useEffect, useRef, useState } from 'react';
 import { act, useGame } from '../app/store';
 import { defaultOptions, issueOrder, previewOrder, replaceOrder, validBuildingTarget } from '../sim/api';
-import { selectableOrderPerson, selectableOrderSite } from '../app/orderSelection';
+import { blockOrderSites, selectableOrderPerson, selectableOrderSite } from '../app/orderSelection';
 import { ORDERS, ORDER_GROUPS } from '../sim/constants';
 import { BUILDING_BY_ID, ILLEGAL_TYPES, ESTABLISHABLE_TYPES, coverQuality } from '../sim/data/buildings';
 import { slumRacketMultiplier } from '../sim/systems/economy';
@@ -51,7 +51,14 @@ export function JobCardPanel() {
   const staffing = team ? orderStaffing(w, team, jc, true) : null;
   const crewIndex = team ? gang.teamIds.indexOf(team.id) + 1 : 0;
 
-  const expanded = expandTargets(w, gang.id, jc.type, jc.blockIds, jc.buildingIds, jc.opts);
+  const rawExpanded = expandTargets(w, gang.id, jc.type, jc.blockIds, jc.buildingIds, jc.opts);
+  const expanded =
+    jc.type === 'collectProtection' || jc.type === 'extort'
+      ? rawExpanded.filter((id) => {
+          const site = w.buildings[id];
+          return !!site && selectableOrderSite(w, gang.id, jc, site);
+        })
+      : rawExpanded;
   const targetCount = def.target === 'area' ? expanded.length : jc.buildingIds.length;
   const person = jc.personId != null ? w.people[jc.personId] : null;
 
@@ -144,10 +151,26 @@ export function JobCardPanel() {
 
   const send = (buildingIds: number[], blockIds: number[]) => {
     const res = act((s) => {
+      let nextBuildingIds = buildingIds;
+      if (jc.type === 'collectProtection') {
+        nextBuildingIds = buildingIds.filter((id) => {
+          const b = s.world.buildings[id];
+          return !!b && selectableOrderSite(s.world, s.playerGang.id, jc, b);
+        });
+        const hasBlockTargets = blockIds.some(
+          (id) => blockOrderSites(s.world, s.playerGang.id, jc, id).length > 0,
+        );
+        if (!nextBuildingIds.length && !hasBlockTargets) {
+          return {
+            ok: false as const,
+            error: 'Every selected business has already paid or already has a Collect Protection order.',
+          };
+        }
+      }
       const input = {
         teamId: jc.teamId,
         type: jc.type,
-        buildingIds,
+        buildingIds: nextBuildingIds,
         blockIds,
         personId: jc.personId,
         pos: jc.pos,
