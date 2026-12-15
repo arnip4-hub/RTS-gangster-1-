@@ -523,10 +523,28 @@ export function crossingsInUse(w: WorldState): OccupiedCrossing[] {
  */
 function scanStreets(w: WorldState, index = 0, count = 1): { crossings: OccupiedCrossing[]; drivers: Driver[] } {
   const crossings: OccupiedCrossing[] = [], drivers: Driver[] = [];
+  let policePassengers: Set<number> | null = null;
+  if (w.policeFleet) {
+    for (const car of Object.values(w.policeFleet)) {
+      if (car.partnerId != null && car.partnerId !== car.driverId) {
+        (policePassengers ??= new Set<number>()).add(car.partnerId);
+      }
+    }
+  }
   for (const p of count > 1 ? peopleSlice(w, index, count) : peopleList(w)) {
     if (!p.dest || p.status !== 'active') continue;
     if (p.inVehicle) {
-      if (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id) drivers.push(p);
+      const emergencyCoRider =
+        p.emergencyResponse?.leadResponderId != null &&
+        p.emergencyResponse.leadResponderId !== p.id;
+      const squadPassenger = policePassengers != null && policePassengers.has(p.id);
+      if (
+        !emergencyCoRider &&
+        !squadPassenger &&
+        (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)
+      ) {
+        drivers.push(p);
+      }
       continue;
     }
     const next = p.path[0];

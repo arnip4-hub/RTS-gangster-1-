@@ -20,11 +20,14 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
   if (w.phase !== 'week') return [];
   const markers: CityPlanActivityMarker[] = [];
   for (const car of activeCarsAt(w, w.minute + subMinute)) markers.push({ kind: 'car', pos: { x: car.x, y: car.y }, axisX: car.axisX });
+  const policeFleetRiders = new Set<ID>();
   for (const car of Object.values(w.policeFleet ?? {})) {
     const driver = car.driverId == null ? undefined : w.people[car.driverId];
     const moving = driver != null && driver.status === 'active' && driver.inVehicle;
     const pos = moving ? previewStreetPosition(driver, w, subMinute, { x: 0, y: 0 }) : { ...car.pos };
     markers.push({ kind: 'policeCar', pos });
+    if (car.driverId != null && w.people[car.driverId]?.inVehicle) policeFleetRiders.add(car.driverId);
+    if (car.partnerId != null && w.people[car.partnerId]?.inVehicle) policeFleetRiders.add(car.partnerId);
   }
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
@@ -56,7 +59,7 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
     // One coloured occupant represents a carload; ordinary passengers are
     // represented by the car instead of a stack of dots at one location.
     if (p.inVehicle) {
-      if (p.emergencyResponse?.squadCarKey || p.policeTask?.squadCarKey) continue;
+      if (p.emergencyResponse?.squadCarKey || p.policeTask?.squadCarKey || policeFleetRiders.has(p.id)) continue;
       if (kind === 'civilian') continue;
       if (p.vehicleKey && markedVehicles.has(p.vehicleKey)) continue;
       if (p.vehicleKey) markedVehicles.add(p.vehicleKey);

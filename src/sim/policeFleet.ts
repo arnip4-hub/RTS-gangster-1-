@@ -252,7 +252,7 @@ function startStationDeparture(w: WorldState, car: PoliceSquadCar, crew: [Person
   }
 }
 
-function patrolDestination(w: WorldState, car: PoliceSquadCar): Vec2 | undefined {
+function patrolDestination(w: WorldState, car: PoliceSquadCar, stepBias = 0): Vec2 | undefined {
   const station = w.buildings[car.homeStationId];
   if (!station) return undefined;
   const origin = w.lots[station.lotId].center;
@@ -260,10 +260,41 @@ function patrolDestination(w: WorldState, car: PoliceSquadCar): Vec2 | undefined
     .filter((block) => Math.abs(block.center.x - origin.x) + Math.abs(block.center.y - origin.y) <= BLOCK_SIZE * 9)
     .sort((a, b) => a.id - b.id);
   if (!blocks.length) return undefined;
-  const hot = blocks.filter((block) => block.crimeHeat > 20);
-  const candidates = hot.length ? hot : blocks;
-  const index = (car.slot * 17 + Math.floor(w.minute / 37) + car.homeStationId) % candidates.length;
-  return parkingSpot(w, candidates[index].center, parkedSpots(w, car.key));
+  const minSep = BLOCK_SIZE * 1.25;
+  const maxStep = BLOCK_SIZE * 3.0;
+  const farFromCar = (pt: Vec2) => dist(pt, car.pos) > minSep;
+  const beatStepFromCar = (pt: Vec2) => {
+    const d = dist(pt, car.pos);
+    return d > minSep && d <= maxStep;
+  };
+  const hotStep = blocks.filter((block) => block.crimeHeat > 20 && beatStepFromCar(block.center));
+  const hotFar = blocks.filter((block) => block.crimeHeat > 20 && farFromCar(block.center));
+  const anyStep = blocks.filter((block) => beatStepFromCar(block.center));
+  const anyFar = blocks.filter((block) => farFromCar(block.center));
+  const candidates =
+    hotStep.length > 0
+      ? hotStep
+      : hotFar.length > 0
+        ? hotFar
+        : anyStep.length > 0
+          ? anyStep
+          : anyFar.length > 0
+            ? anyFar
+            : blocks;
+  const taken = parkedSpots(w, car.key);
+  const posSalt =
+    Math.imul(Math.round(car.pos.x / 12), 31) + Math.imul(Math.round(car.pos.y / 12), 17);
+  const baseIndex =
+    (((car.slot * 17 + w.minute * 3 + car.homeStationId + posSalt + stepBias * 7) %
+      candidates.length) +
+      candidates.length) %
+    candidates.length;
+  for (let offset = 0; offset < candidates.length; offset++) {
+    const block = candidates[(baseIndex + offset) % candidates.length];
+    const spot = parkingSpot(w, block.center, taken);
+    if (dist(spot, car.pos) > minSep || anyFar.length === 0) return spot;
+  }
+  return parkingSpot(w, candidates[baseIndex].center, taken);
 }
 
 function tickStationBoarding(w: WorldState, car: PoliceSquadCar, minutes: number, traffic: ReturnType<typeof trafficContext>): void {
@@ -320,7 +351,7 @@ function tickPatrolling(w: WorldState, car: PoliceSquadCar, minutes: number, tra
     return;
   }
   if (!driver.dest) {
-    const target = patrolDestination(w, car);
+    const target = patrolDestination(w, car, 0);
     if (target) {
       car.destination = target;
       setDestination(w, driver, target);
@@ -328,6 +359,13 @@ function tickPatrolling(w: WorldState, car: PoliceSquadCar, minutes: number, tra
   }
   if (driver.dest) stepPerson(driver, minutes, traffic);
   car.pos = { ...driver.pos };
+  if (!driver.dest) {
+    const nextTarget = patrolDestination(w, car, 1);
+    if (nextTarget) {
+      car.destination = nextTarget;
+      setDestination(w, driver, nextTarget);
+    }
+  }
   syncPassenger(driver, partner);
 }
 

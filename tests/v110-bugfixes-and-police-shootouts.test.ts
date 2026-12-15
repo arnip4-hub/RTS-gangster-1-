@@ -111,6 +111,8 @@ describe('v1.1.0 bugfixes and armed police/FBI shootouts', () => {
     // Cold-warrant suspect (crime 60 minutes ago, NOT actively shooting) is ARRESTED, never shot!
     coldSuspect.status = 'active';
     coldSuspect.pos = { ...streetPos };
+    officer.status = 'active';
+    officer.hp = 100;
     officer.pos = { x: streetPos.x + 1, y: streetPos.y };
     fbiAgent.pos = { x: -9000, y: -9000 };
 

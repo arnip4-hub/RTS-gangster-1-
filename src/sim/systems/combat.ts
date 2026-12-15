@@ -136,7 +136,6 @@ export function isActiveArmedThreatToLaw(
   if (!hasWitnessLineOfSight(w, officer.pos, suspect.pos)) return false;
   return (
     hasRecentGunfireCrime(w, suspect, loadout) ||
-    officerUnderFire ||
     isTargetingLawOrOfficial(w, suspect)
   );
 }
@@ -290,9 +289,10 @@ function recentGunfight(w: WorldState, shooterId: ID, pos: { x: number; y: numbe
     const last = c.lastShotAt ?? c.police?.openedAt ?? c.reportedAt;
     if (last == null || now - last > GUNFIGHT_MERGE_MINUTES) continue;
     const scene = c.police?.pos;
-    if (!scene) continue;
-    const dx = scene.x - pos.x, dy = scene.y - pos.y;
-    if (dx * dx + dy * dy > GUNFIGHT_MERGE_M * GUNFIGHT_MERGE_M) continue;
+    if (scene) {
+      const dx = scene.x - pos.x, dy = scene.y - pos.y;
+      if (dx * dx + dy * dy > GUNFIGHT_MERGE_M * GUNFIGHT_MERGE_M) continue;
+    }
     return c;
   }
   return undefined;

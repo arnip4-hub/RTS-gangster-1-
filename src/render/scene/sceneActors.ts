@@ -8,7 +8,7 @@ import { previewGoodsDelivery } from '../../sim/goodsDelivery';
 import { driveFrom, previewVehicle } from '../../sim/movement';
 import { specialistParticipants } from '../../sim/specialistJobs';
 import { atOffice, officeDoors, vehicleDriver, vehicleOf } from '../../sim/transport';
-import type { ID, Person, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
+import type { ID, Person, PoliceSquadCar, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
 import { kerbside, roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
 import { projectPoint, projectVehiclePose, projectX, projectY } from '../avenueProjection';
@@ -279,6 +279,15 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
 
   const meeting = specialistParticipants(w);
   const doorsOf = (gangId: ID) => getCachedOfficeDoors(w, gangId);
+  const policeFleetOccupants = new Map<ID, PoliceSquadCar>();
+  for (const car of Object.values(w.policeFleet ?? {})) {
+    if (car.driverId != null && w.people[car.driverId]?.inVehicle) {
+      policeFleetOccupants.set(car.driverId, car);
+    }
+    if (car.partnerId != null && w.people[car.partnerId]?.inVehicle) {
+      policeFleetOccupants.set(car.partnerId, car);
+    }
+  }
   const people = findPeopleNear(host, areas, watchedIds).filter(p =>
     near(p) &&
     (p.status !== 'arrested' || streetPersonVisible(p, null)) &&
@@ -455,6 +464,10 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   for (const p of people) {
     if (i >= MAX_AGENTS) break;
     if (!near(p)) continue;
+    const fleetCar = p.inVehicle ? policeFleetOccupants.get(p.id) : undefined;
+    if (fleetCar && fleetCar.partnerId === p.id && fleetCar.driverId !== p.id && !loadingShuttle(w, p, host.simClock)) {
+      continue;
+    }
     const preview = previewActorMotion(p, host.subMinute, host.actorPreview, w);
     if (p.emergencyResponse && w.minute + host.subMinute < p.emergencyResponse.startMinute) {
       preview.x = p.pos.x; preview.y = p.pos.y; preview.moving = false;
@@ -480,10 +493,12 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       activePullKey =
         p.emergencyResponse?.vehicleKind === 'fireEngine'
           ? `fireEngine:${p.emergencyResponse.leadResponderId ?? p.id}`
-          : w.vipFleet?.[`vip:${p.id}`]
-            ? `vip:${p.id}`
-            : p.vehicleKey ?? `p${p.id}`;
-      if (!w.vipFleet?.[`vip:${p.id}`]) {
+          : fleetCar
+            ? fleetCar.key
+            : w.vipFleet?.[`vip:${p.id}`]
+              ? `vip:${p.id}`
+              : p.vehicleKey ?? `p${p.id}`;
+      if (!w.vipFleet?.[`vip:${p.id}`] && !fleetCar) {
         host.pullIn(activePullKey, rawPos, !activeDriver.dest, activeDriver === p);
       }
     }
@@ -750,7 +765,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           });
         }
       }
-    } else if (driving && !p.emergencyResponse?.squadCarKey && !p.policeTask?.squadCarKey &&
+    } else if (driving && !fleetCar && !p.emergencyResponse?.squadCarKey && !p.policeTask?.squadCarKey &&
       !w.vipFleet?.[`vip:${p.id}`] &&
       (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
       const carKey = p.vehicleKey ?? `p${p.id}`;
@@ -828,7 +843,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (moving) {
       const preview = previewActorMotion(driver, host.subMinute, host.actorPreview, w);
       const rawPos = { ...previewStreetPosition(driver, w, host.subMinute, host.taggedPreview) };
-      host.pullIn(car.key, rawPos, !driver.dest, true);
+      const standing = car.state !== 'patrolling' && !driver.dest;
+      host.pullIn(car.key, rawPos, standing, true);
       const pulled = host.pulledIn.get(car.key) ?? 0;
       const facing = resolveDrivingFacing(w, driver, rawPos, preview, host.lastVehicleYaw?.get(car.key));
       host.drivers.push({
