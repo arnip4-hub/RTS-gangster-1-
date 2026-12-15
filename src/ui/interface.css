@@ -629,10 +629,13 @@
 .rts-roster-title-row,.rts-roster-sub-row { display:flex; align-items:center; justify-content:space-between; gap:4px; min-width:0; }
 .rts-roster-title { font:700 12px/1.1 var(--font-heading); color:#f6d99c; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rts-roster-sub-row { font:600 10px/1 var(--font-body); color:#d8c19a; }
-.rts-roster-bulk { display:flex; gap:3px; }
+.rts-roster-bulk { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:3px; }
 .rts-roster-bulk button,.rts-pin-watch-btn {
-  padding:2px 6px; border:1px solid #9a7848; border-radius:2px; cursor:pointer;
+  padding:2px 5px; border:1px solid #9a7848; border-radius:2px; cursor:pointer;
   background:linear-gradient(#e7d7b4,#b9a176); color:#2f2013; font:700 10px/1.1 var(--font-body);
+}
+.rts-roster-bulk button.rts-recruits-ready-btn {
+  background:linear-gradient(#c6933d,#7d5421); color:#fff6df; border-color:#f2cb7c;
 }
 .rts-pin-watch-btn.is-pinned { background:linear-gradient(#c6933d,#7d5421); color:#fff6df; border-color:#f2cb7c; }
 .rts-roster-bulk button:disabled,.rts-pin-watch-btn:disabled { opacity:0.42; cursor:not-allowed; }

@@ -1,17 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
+import { selectableOrderSite } from '../app/orderSelection';
 import { act, useGame } from '../app/store';
+import { VIEW_ZOOM } from '../render/viewModes';
 import {
   assignedGuardsOfBuilding,
   assignGuardToBuilding,
+  defaultOptions,
   hireRecruit,
   hireRecruitToGuardRoster,
+  issueOrder,
   MAX_BUILDING_GUARDS,
 } from '../sim/api';
+import { streetLocation } from '../sim/cityLayout';
+import { MAX_TEAM_SIZE } from '../sim/constants';
+import { buildingList } from '../sim/entityLists';
+import { isValidAreaTarget } from '../sim/execution';
+import { buildingMapIntel } from '../sim/mapIntel';
 import { specialistAskingWage } from '../sim/originalWages';
 import { siteBuilding } from '../sim/premises';
-import { SKILLS, SKILL_LABELS, type Building, type ID, type Person, type Skill } from '../sim/types';
-import { buildingName, money, ownedBuildings, skillAvg, teamsOf } from '../sim/world';
+import {
+  SKILLS,
+  SKILL_LABELS,
+  type Building,
+  type ID,
+  type Person,
+  type Skill,
+  type WorldState,
+} from '../sim/types';
+import { buildingDoor, buildingName, dist, money, ownedBuildings, skillAvg, teamsOf } from '../sim/world';
 import { Empty, SkillList, Stars } from './common';
+import { resolveDirectDispatchTeamId } from './directBuildingOrder';
 import {
   filterRecruits,
   isStaffRole,
@@ -35,6 +53,142 @@ export function resetRecruitRosterMemory(): void {
   lastRecruitTab = 'hood';
   lastSortPreset = 'default';
   lastSkillSort = '';
+}
+
+export function setRecruitRosterActiveTab(tabId: RecruitTabId): void {
+  lastRecruitTab = tabId;
+}
+
+export interface RecruitmentHauntEntry {
+  building: Building;
+  center: { x: number; y: number };
+  distance: number;
+}
+
+export function resolveRecruitDispatchTeamId(
+  w: WorldState,
+  gangId: ID,
+  preferredTeamId?: ID | null,
+): ID | null {
+  const gang = w.gangs[gangId];
+  if (!gang) return null;
+  if (preferredTeamId != null && gang.teamIds.includes(preferredTeamId) && w.teams[preferredTeamId]) {
+    return preferredTeamId;
+  }
+  const hq =
+    ownedBuildings(w, gangId).find((b) => b.isHQ && b.state !== 'destroyed') ??
+    ownedBuildings(w, gangId)[0] ??
+    buildingList(w)[0] ??
+    null;
+  const st = useGame.getState();
+  const effectiveSelectedIds = st.selectedPersonIds.length
+    ? st.selectedPersonIds
+    : st.selectedPersonId != null
+      ? [st.selectedPersonId]
+      : [];
+  if (hq) {
+    return resolveDirectDispatchTeamId(
+      w,
+      gangId,
+      hq.id,
+      st.selectedTeamId,
+      effectiveSelectedIds,
+      st.selectedTeamId,
+    );
+  }
+  return teamsOf(w, gang)[0]?.id ?? null;
+}
+
+/** Fog-of-war safe known recruitment venues for `recruitKind`, sorted nearest-first. */
+export function knownRecruitmentHaunts(
+  w: WorldState,
+  gangId: ID,
+  recruitKind: RecruitTabId,
+  preferredTeamId?: ID | null,
+): { valid: RecruitmentHauntEntry[]; totalKnownForRole: number; teamId: ID | null } {
+  const gang = w.gangs[gangId];
+  if (!gang) return { valid: [], totalKnownForRole: 0, teamId: null };
+  const teamId = resolveRecruitDispatchTeamId(w, gangId, preferredTeamId);
+  const team = teamId != null ? w.teams[teamId] ?? null : null;
+  const hq =
+    ownedBuildings(w, gangId).find((b) => b.isHQ && b.state !== 'destroyed') ??
+    ownedBuildings(w, gangId)[0] ??
+    null;
+  const lt = team ? w.people[team.lieutenantId] : null;
+  const anchorPos =
+    lt && lt.status === 'active'
+      ? lt.pos
+      : hq
+        ? buildingDoor(w, hq)
+        : { x: 0, y: 0 };
+
+  const recruitOpts = defaultOptions({ recruitKind, manpower: 1 });
+  const recruitCard = { type: 'recruit' as const, opts: recruitOpts };
+  const totalKnownForRole = buildingList(w).filter(
+    (b) =>
+      buildingMapIntel(b, gangId).siteKnown &&
+      b.state !== 'destroyed' &&
+      isValidAreaTarget(w, gangId, 'recruit', b, recruitOpts),
+  ).length;
+
+  const valid = buildingList(w)
+    .filter((b) => selectableOrderSite(w, gangId, recruitCard, b))
+    .map((b) => {
+      const center = w.lots[b.lotId]?.center ?? buildingDoor(w, b);
+      return {
+        building: b,
+        center,
+        distance: Math.round(dist(anchorPos, center)),
+      };
+    })
+    .sort((a, b) => a.distance - b.distance || a.building.id - b.building.id);
+
+  return { valid, totalKnownForRole, teamId };
+}
+
+/** 1-click 3D dispatch of a single-site `recruit` order without opening the 2D Organizer Book. */
+export function dispatchRecruitHauntOrder(
+  venueId: ID,
+  recruitKind: RecruitTabId,
+  preferredTeamId?: ID | null,
+): boolean {
+  const state = useGame.getState();
+  const sim = state.sim;
+  if (!sim) return false;
+  const w = sim.world;
+  const gang = sim.playerGang;
+  const venue = w.buildings[venueId];
+  if (!venue) return false;
+
+  const teamId = resolveRecruitDispatchTeamId(w, gang.id, preferredTeamId);
+  const team = teamId != null ? w.teams[teamId] ?? null : null;
+  if (!team) {
+    state.notify('Promote a lieutenant in Crews & Hoods before sending a Recruit order.');
+    return false;
+  }
+  const rolePlural =
+    recruitKind === 'accountant'
+      ? 'Accountants'
+      : recruitKind === 'lawyer'
+        ? 'Lawyers'
+        : 'Hoods';
+
+  const res = act((s) =>
+    issueOrder(s.world, s.playerGang.id, {
+      teamId: team.id,
+      type: 'recruit',
+      buildingIds: [venue.id],
+      blockIds: [],
+      opts: defaultOptions({ recruitKind, manpower: 1 }),
+    }),
+  );
+  if (!res) return false;
+  if (res.ok) {
+    state.notify(`${team.name}: Recruiting ${rolePlural} -> ${buildingName(w, venue.id)}`);
+    return true;
+  }
+  state.notify(res);
+  return false;
 }
 
 export function sortRecruitsList(
@@ -191,6 +345,44 @@ export function RecruitRosterPanel({
     hireTargetTeam !== 'pool' && w.teams[Number(hireTargetTeam)]
       ? Number(hireTargetTeam)
       : null;
+
+  const roleLabels =
+    tab === 'accountant'
+      ? { singular: 'Accountant', plural: 'Accountants' }
+      : tab === 'lawyer'
+        ? { singular: 'Lawyer', plural: 'Lawyers' }
+        : { singular: 'Hood', plural: 'Hoods' };
+
+  const activeRecruitOrders = Object.values(w.orders).filter(
+    (o) =>
+      o.gangId === gang.id &&
+      !o.isStreetOrder &&
+      o.type === 'recruit' &&
+      ['queued', 'travelling', 'executing', 'waiting'].includes(o.state),
+  );
+
+  const {
+    valid: validHaunts,
+    totalKnownForRole: allKnownRoleHauntsCount,
+    teamId: dispatchTeamId,
+  } = knownRecruitmentHaunts(w, gang.id, tab, resolvedTeamId ?? defaultTeamId);
+  const dispatchTeam = dispatchTeamId != null ? w.teams[dispatchTeamId] ?? null : null;
+  const nearestHaunt = validHaunts[0] ?? null;
+  const topHaunts = validHaunts.slice(0, 6);
+
+  const dispatchRecruitToVenue = (venue: Building) => {
+    dispatchRecruitHauntOrder(venue.id, tab, resolvedTeamId ?? defaultTeamId);
+  };
+
+  const viewVenueOnStreet = (venue: Building, center: { x: number; y: number }) => {
+    const st = useGame.getState();
+    st.selectBuilding(venue.id);
+    st.requestCamera({ x: center.x, y: center.y, zoom: VIEW_ZOOM.street });
+    if (armoryRosterOpen && !organizerOpen) {
+      st.closeArmoryRoster();
+    }
+    onLocated?.();
+  };
 
   const listContent =
     shown.length === 0 ? (
@@ -436,6 +628,131 @@ export function RecruitRosterPanel({
         ))}
       </div>
 
+      {/* Live Active Recruitment Banner */}
+      {activeRecruitOrders.length > 0 && (
+        <div
+          className="recruit-active-orders"
+          role="status"
+          style={{
+            marginTop: 8,
+            padding: '6px 9px',
+            border: '1px solid var(--brass-line)',
+            background: 'rgba(61, 122, 69, 0.14)',
+            display: 'grid',
+            gap: 3,
+          }}
+        >
+          {activeRecruitOrders.map((ord) => {
+            const tmName = w.teams[ord.teamId]?.name ?? 'Crew';
+            const kind = ord.opts.recruitKind ?? 'hood';
+            const kindLabel =
+              kind === 'accountant' ? 'Accountants' : kind === 'lawyer' ? 'Lawyers' : 'Hoods';
+            const stops = ord.targetBuildingIds
+              .slice(0, 3)
+              .map((bid) => buildingName(w, bid))
+              .join(', ');
+            return (
+              <div key={ord.id} className="tiny">
+                <b>Active search:</b> {tmName} → Recruiting {kindLabel}
+                {stops ? ` at ${stops}` : ''} <span className="muted">({ord.state})</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 1-Click 3D Recruitment Haunt Dispatch */}
+      <section
+        className="recruit-haunt-dispatch"
+        aria-label={`Known ${roleLabels.singular} recruitment haunts`}
+        style={{
+          marginTop: 8,
+          padding: '7px 9px',
+          border: '1px solid var(--rule)',
+          background: 'rgba(255, 248, 232, 0.45)',
+          display: 'grid',
+          gap: 6,
+        }}
+      >
+        <div className="row between wrap" style={{ gap: 6, alignItems: 'center' }}>
+          <span className="tiny">
+            <b>Send Crew to Scout {roleLabels.plural}:</b>{' '}
+            {dispatchTeam ? (
+              <span className="muted">
+                Dispatching <b>{dispatchTeam.name}</b>
+              </span>
+            ) : (
+              <span className="muted">No active crew — promote a Lieutenant in Crews &amp; Hoods</span>
+            )}
+          </span>
+          {nearestHaunt && dispatchTeam && (
+            <button
+              type="button"
+              className="btn sm brass"
+              onClick={() => dispatchRecruitToVenue(nearestHaunt.building)}
+            >
+              Send {dispatchTeam.name} to Nearest {roleLabels.singular} Haunt (
+              {buildingName(w, nearestHaunt.building.id)})
+            </button>
+          )}
+        </div>
+
+        {topHaunts.length > 0 ? (
+          <div style={{ display: 'grid', gap: 4, maxHeight: 145, overflowY: 'auto' }}>
+            {topHaunts.map((entry) => {
+              const blk = w.blocks[entry.building.blockId];
+              const place =
+                streetLocation(w, entry.center) ||
+                (blk ? `Block ${blk.gx},${blk.gy}` : 'City street');
+              return (
+                <div
+                  key={entry.building.id}
+                  className="row between wrap"
+                  style={{
+                    gap: 6,
+                    padding: '3px 4px',
+                    borderBottom: '1px dotted var(--dots)',
+                    alignItems: 'center',
+                  }}
+                >
+                  <span className="tiny" style={{ minWidth: 0, flex: '1 1 180px' }}>
+                    <b>{buildingName(w, entry.building.id)}</b>{' '}
+                    <span className="muted">
+                      · {place} · {entry.distance}m
+                    </span>
+                  </span>
+                  <span className="row" style={{ gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn sm brass"
+                      disabled={!dispatchTeam}
+                      onClick={() => dispatchRecruitToVenue(entry.building)}
+                    >
+                      Recruit Here
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm quiet"
+                      onClick={() => viewVenueOnStreet(entry.building, entry.center)}
+                    >
+                      View
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="tiny muted">
+            {!dispatchTeam
+              ? 'Promote a hood to Lieutenant in Crews & Hoods to dispatch recruitment searches.'
+              : allKnownRoleHauntsCount > 0
+                ? `All ${allKnownRoleHauntsCount} known ${roleLabels.singular.toLowerCase()} haunt${allKnownRoleHauntsCount === 1 ? '' : 's'} already have an active Recruit order en route.`
+                : `No ${roleLabels.singular.toLowerCase()} recruitment haunts discovered yet — send a crew to Explore commercial and civic blocks.`}
+          </div>
+        )}
+      </section>
+
       <div className="row between wrap" style={{ gap: 6, margin: '8px 0 6px', alignItems: 'center' }}>
         <div className="row wrap" style={{ gap: 4, alignItems: 'center' }}>
           <span className="tiny muted">Sort:</span>
@@ -482,25 +799,23 @@ export function RecruitRosterPanel({
           )}
         </div>
 
-        {tab === 'hood' && (
-          <label className="row tiny" style={{ gap: 5, alignItems: 'center' }}>
-            <span className="muted">Crew target:</span>
-            <select
-              aria-label="Crew hire destination"
-              className="text-input"
-              style={{ padding: '2px 6px', height: 24, fontSize: 11.5 }}
-              value={hireTargetTeam}
-              onChange={(e) => setHireTargetTeam(e.target.value)}
-            >
-              <option value="pool">HQ Reserve Pool</option>
-              {teams.map((tm) => (
-                <option key={tm.id} value={String(tm.id)}>
-                  {tm.name} ({tm.memberIds.length + 1}/9)
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <label className="row tiny" style={{ gap: 5, alignItems: 'center' }}>
+          <span className="muted">Crew target:</span>
+          <select
+            aria-label="Crew hire destination"
+            className="text-input"
+            style={{ padding: '2px 6px', height: 24, fontSize: 11.5 }}
+            value={hireTargetTeam}
+            onChange={(e) => setHireTargetTeam(e.target.value)}
+          >
+            <option value="pool">HQ Reserve Pool</option>
+            {teams.map((tm) => (
+              <option key={tm.id} value={String(tm.id)}>
+                {tm.name} ({tm.memberIds.length + 1}/{MAX_TEAM_SIZE})
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {maxListHeight != null ? (

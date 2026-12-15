@@ -14,6 +14,7 @@ import type { Building, ID, Person, WeaponId, WorldState } from '../sim/types';
 import { allocateGangWeapons, type Firearm, type Loadout } from '../sim/weapons';
 import { buildingDoor, buildingName, money, ownedBuildings, teamsOf } from '../sim/world';
 import { VehiclesGaragePanel, WeaponsArmoryPanel } from './ArmoryPanels';
+import { CrewsHoodsRosterPanel } from './CrewsHoodsRosterPanel';
 import { Empty, Hint, Kicker, Modal, Pill, Stars } from './common';
 import { RecruitRosterPanel } from './RecruitRosterPanel';
 
@@ -163,7 +164,13 @@ export function ArmoryRosterModal() {
   const contextHasGuardRoom =
     contextBuilding != null && contextGuardCount < MAX_BUILDING_GUARDS;
 
+  const crewAndPoolCount =
+    teams.reduce((sum, tm) => sum + 1 + tm.memberIds.length, 0) +
+    gang.poolIds.filter((id) => w.people[id]?.gangId === gang.id && w.people[id]?.status !== 'dead')
+      .length;
+
   const TABS: { id: ArmoryRosterTab; label: string; countPill?: number }[] = [
+    { id: 'roster', label: `Crews & Hoods (${crewAndPoolCount})` },
     { id: 'recruits', label: `Recruits (${recruits.length})`, countPill: recruits.length || undefined },
     { id: 'guards', label: `Guards & Weapons (${guardRoster.length})` },
     { id: 'armory', label: 'HQ Armory' },
@@ -175,7 +182,7 @@ export function ArmoryRosterModal() {
       title="HQ Armory, Garage & Roster"
       kicker={`${gang.name} · Safe ${money(gang.cash)}`}
       onClose={closeArmoryRoster}
-      width={780}
+      width={860}
       footer={
         <button type="button" className="btn lg" onClick={closeArmoryRoster}>
           Close [Esc]
@@ -260,6 +267,14 @@ export function ArmoryRosterModal() {
             </button>
           </span>
         </div>
+      )}
+
+      {tab === 'roster' && (
+        <CrewsHoodsRosterPanel
+          defaultTeamId={armoryContextTeamId}
+          loadout={loadout}
+          maxHeight={485}
+        />
       )}
 
       {tab === 'recruits' && (

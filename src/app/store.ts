@@ -96,7 +96,7 @@ const HEAT_OVERLAYS: readonly OverlayKind[] = ['landValue', 'crime', 'security',
 
 export type Screen = 'menu' | 'newGame' | 'game' | 'gameOver' | 'halloFame';
 
-export type ArmoryRosterTab = 'recruits' | 'guards' | 'armory' | 'garage';
+export type ArmoryRosterTab = 'roster' | 'recruits' | 'guards' | 'armory' | 'garage';
 
 export interface ArmoryRosterOpenOptions {
   buildingId?: ID | null;

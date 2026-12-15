@@ -547,15 +547,29 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             </button>
             <button
               type="button"
-              title="Open Recruits in HQ Armory & Roster directly over the 3D city"
+              title="Manage crew members, HQ pool hoods, and promotions"
               onClick={() =>
-                game().openArmoryRoster('recruits', {
+                game().openArmoryRoster('roster', {
                   teamId: activeTeam?.id ?? null,
                 })
               }
             >
-              Recruits{gang.recruitIds.length > 0 ? ` (${gang.recruitIds.length})` : ''}
+              Crew / Hoods
             </button>
+            {gang.recruitIds.length > 0 && (
+              <button
+                type="button"
+                className="rts-recruits-ready-btn"
+                title="Review and hire discovered recruits directly over the 3D city"
+                onClick={() =>
+                  game().openArmoryRoster('recruits', {
+                    teamId: activeTeam?.id ?? null,
+                  })
+                }
+              >
+                Recruits ({gang.recruitIds.length})
+              </button>
+            )}
           </div>
         </div>
       </div>

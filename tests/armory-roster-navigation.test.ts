@@ -3,14 +3,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { useGame } from '../src/app/store';
-import { transferToGuardRoster } from '../src/sim/api';
+import { moveToTeam, promote, transferToGuardRoster } from '../src/sim/api';
 import { allBuildings, buildingName, ownedBuildings } from '../src/sim/world';
 import { ArmoryRosterModal } from '../src/ui/ArmoryRosterModal';
 import { BuildingPanel } from '../src/ui/BuildingPanel';
 import { HoodsCommandBar } from '../src/ui/HoodsCommandBar';
 import { LieutenantsTab } from '../src/ui/organizer/LieutenantsTab';
 import { RightSheet } from '../src/ui/organizer/RightSheet';
-import { resetRecruitRosterMemory } from '../src/ui/RecruitRosterPanel';
+import {
+  dispatchRecruitHauntOrder,
+  knownRecruitmentHaunts,
+  RecruitRosterPanel,
+  resetRecruitRosterMemory,
+  setRecruitRosterActiveTab,
+} from '../src/ui/RecruitRosterPanel';
 
 const initialStore = { ...useGame.getState() };
 
@@ -78,25 +84,33 @@ describe('openArmoryRoster tab memory & "Many Doors, One Room" unified managemen
     expect(garageHtml).toContain('Recruits (2)');
   });
 
-  it('opens ArmoryRosterModal directly on recruits over the 3D city (organizerOpen === false) from HoodsCommandBar with crew context', () => {
+  it('renders Crew / Hoods in HoodsCommandBar when recruitIds is empty and adds Recruits (1) badge when discovered', () => {
     const { w, gang } = startLiveCity(942);
     const teamId = gang.teamIds[0];
+    gang.recruitIds = [];
+
+    // With 0 pending recruits, HoodsCommandBar shows `Crew / Hoods` and NO static `Recruits` button
+    const emptyBarHtml = renderMarkup(createElement(HoodsCommandBar));
+    expect(emptyBarHtml).toContain('Crew / Hoods');
+    expect(emptyBarHtml).not.toContain('Recruits (');
+
+    // Clicking `Crew / Hoods` opens ArmoryRosterModal on `'roster'` with team context over 3D street
+    useGame.getState().openArmoryRoster('roster', { teamId });
+    expect(useGame.getState().armoryRosterOpen).toBe(true);
+    expect(useGame.getState().armoryRosterTab).toBe('roster');
+    expect(useGame.getState().armoryContextTeamId).toBe(teamId);
+    expect(useGame.getState().organizerOpen).toBe(false);
+    useGame.getState().closeArmoryRoster();
+
+    // Once 1 recruit is discovered, `Recruits (1)` appears alongside `Crew / Hoods`
     const freeHood = Object.values(w.people).find(
       (p) => p.gangId == null && p.role === 'hood' && p.status === 'active',
     )!;
     gang.recruitIds = [freeHood.id];
+    const barWithRecruitHtml = renderMarkup(createElement(HoodsCommandBar));
+    expect(barWithRecruitHtml).toContain('Crew / Hoods');
+    expect(barWithRecruitHtml).toContain('Recruits (1)');
 
-    // Switch away to 'armory' first and close
-    useGame.getState().openArmoryRoster('armory');
-    useGame.getState().closeArmoryRoster();
-    expect(useGame.getState().organizerOpen).toBe(false);
-
-    // HoodsCommandBar renders direct Recruit shortcut over live 3D play
-    const barHtml = renderMarkup(createElement(HoodsCommandBar));
-    expect(barHtml).toContain('Recruit');
-    expect(barHtml).toContain('Recruits (1)');
-
-    // Clicking Recruit in HoodsCommandBar calls openArmoryRoster('recruits', { teamId })
     useGame.getState().openArmoryRoster('recruits', { teamId });
     const s = useGame.getState();
     expect(s.armoryRosterOpen).toBe(true);
@@ -107,6 +121,88 @@ describe('openArmoryRoster tab memory & "Many Doors, One Room" unified managemen
     const modalHtml = renderMarkup(createElement(ArmoryRosterModal));
     expect(modalHtml).toContain(`Hire to ${w.teams[teamId].name}`);
     expect(modalHtml).toContain('Hire to HQ Pool');
+  });
+
+  it('manages crew members and HQ pool hoods in Crews & Hoods (roster tab), supporting moveToTeam and promote', () => {
+    const { w, gang } = startLiveCity(945);
+    const team1Id = gang.teamIds[0];
+    const team1 = w.teams[team1Id];
+    expect(gang.poolIds.length).toBeGreaterThanOrEqual(2);
+
+    useGame.getState().openArmoryRoster('roster', { teamId: team1Id });
+    const rosterHtml = renderMarkup(createElement(ArmoryRosterModal));
+    expect(rosterHtml).toContain('Crews & Hoods');
+    expect(rosterHtml).toContain(`+ Add to ${team1.name}`);
+    expect(rosterHtml).toContain('Promote to New Crew (Lt.)');
+    expect(rosterHtml).toContain('$100 Bonus');
+    expect(rosterHtml).toContain('Disband Crew');
+
+    const [poolA, poolB] = gang.poolIds.slice(0, 2);
+    const beforeMembers = team1.memberIds.length;
+    const beforeTeams = gang.teamIds.length;
+
+    // 1-click Add to Selected Crew moves poolA into team1
+    expect(moveToTeam(w, gang.id, poolA, team1Id).ok).toBe(true);
+    expect(team1.memberIds).toHaveLength(beforeMembers + 1);
+    expect(team1.memberIds).toContain(poolA);
+
+    // 1-click Promote to New Crew (Lt.) creates a new crew with poolB as Lieutenant
+    expect(promote(w, gang.id, poolB).ok).toBe(true);
+    expect(gang.teamIds).toHaveLength(beforeTeams + 1);
+    expect(w.people[poolB].role).toBe('lieutenant');
+    expect(useGame.getState().organizerOpen).toBe(false);
+  });
+
+  it('renders actionable 3D recruitment venues when recruitIds is empty and 1-click dispatches recruit orders per sub-tab without opening Organizer', () => {
+    const { w, gang } = startLiveCity(946);
+    gang.recruitIds = [];
+    const teamId = gang.teamIds[0];
+    const team = w.teams[teamId];
+
+    // Ensure at least one known haunt for each role (`gym`/`poolHall`, `accountancyFirm`/`bank`, `lawOffice`/`courthouse`)
+    for (const b of allBuildings(w)) {
+      if (
+        ['gym', 'poolHall', 'labourExchange', 'docks', 'accountancyFirm', 'bank', 'bankSmall', 'bankLarge', 'lawOffice', 'courthouse'].includes(
+          b.typeId,
+        )
+      ) {
+        b.knowledge[gang.id] = Math.max(b.knowledge[gang.id] ?? 0, 2);
+      }
+    }
+
+    for (const kind of ['hood', 'accountant', 'lawyer'] as const) {
+      setRecruitRosterActiveTab(kind);
+      const { valid } = knownRecruitmentHaunts(w, gang.id, kind, teamId);
+      expect(valid.length).toBeGreaterThan(0);
+
+      const panelHtml = renderMarkup(
+        createElement(RecruitRosterPanel, { defaultTeamId: teamId }),
+      );
+      expect(panelHtml).toContain('Recruit Here');
+      expect(panelHtml).toContain(buildingName(w, valid[0].building.id));
+
+      const beforeCount = Object.values(w.orders).filter((o) => o.type === 'recruit').length;
+      expect(dispatchRecruitHauntOrder(valid[0].building.id, kind, teamId)).toBe(true);
+      expect(useGame.getState().organizerOpen).toBe(false);
+
+      const created = Object.values(w.orders).find(
+        (o) =>
+          o.teamId === team.id &&
+          o.type === 'recruit' &&
+          o.targetBuildingIds.includes(valid[0].building.id) &&
+          o.opts.recruitKind === kind,
+      );
+      expect(created).toBeDefined();
+      expect(Object.values(w.orders).filter((o) => o.type === 'recruit')).toHaveLength(
+        beforeCount + 1,
+      );
+
+      // Re-rendering shows live Active search banner
+      const afterHtml = renderMarkup(
+        createElement(RecruitRosterPanel, { defaultTeamId: teamId }),
+      );
+      expect(afterHtml).toContain('Active search:');
+    }
   });
 
   it('passes { buildingId } into openArmoryRoster from BuildingPanel and pre-selects guardContextBuildingId in Guards', () => {
