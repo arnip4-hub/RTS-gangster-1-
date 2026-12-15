@@ -1,5 +1,6 @@
+import { personHasActiveWarrant } from './caseEvidence';
 import { ORDERS, VEHICLES } from './constants';
-import type { Order, Person, Team, Vec2, WorldState } from './types';
+import type { ID, Order, Person, Team, Vec2, WorldState } from './types';
 import { allBuildings, buildingDoor, dist, skillAvg } from './world';
 import { orderSkill } from './orderSkills';
 import { allocateWeapons, type Loadout } from './weapons';
@@ -31,6 +32,20 @@ export function crewPeople(w: WorldState, team: Team): Person[] {
   return [...new Set([team.lieutenantId, ...team.memberIds])].map(id => w.people[id])
     .filter((p): p is Person => !!p && p.gangId === team.gangId && p.teamId === team.id &&
       (p.id === team.lieutenantId ? p.role === 'lieutenant' : p.role === 'hood'));
+}
+
+/**
+ * Active crew members eligible for group selection (`selectTeam`, `1–8` hotkeys, `All` button):
+ * excludes members with active arrest warrants whenever at least one clean crewmate is active,
+ * falling back to all active crew members only when the entire crew is wanted.
+ */
+export function selectableCrewMemberIds(w: WorldState, gangId: ID, team: Team): ID[] {
+  const activeIds = [team.lieutenantId, ...team.memberIds].filter((id) => {
+    const p = w.people[id];
+    return !!p && p.gangId === gangId && p.status === 'active';
+  });
+  const cleanIds = activeIds.filter((id) => !personHasActiveWarrant(w, id));
+  return cleanIds.length > 0 ? cleanIds : activeIds;
 }
 
 /** Current jobs and return journeys can finish before a queued job begins.
@@ -87,21 +102,34 @@ export function orderStaffing(
   planning = false,
 ) {
   const members = crewPeople(w, team).filter(p => p.status !== 'dead');
-  const available = members.filter(p => readyForPlanning(w, p) && (planning || freeForDispatch(w, p)));
+  const preferredId = order.opts.preferredHoodId ?? null;
+  const preferred = preferredId == null ? null : members.find(p => p.id === preferredId);
+  const eligibleMembers = members.filter(
+    p => p.id === preferredId || !personHasActiveWarrant(w, p.id),
+  );
+  const warrantedCount = members.length - eligibleMembers.length;
+  const available = eligibleMembers.filter(
+    p => readyForPlanning(w, p) && (planning || freeForDispatch(w, p)),
+  );
   const want = Math.max(1, order.opts.manpower);
-  const preferred = order.opts.preferredHoodId == null ? null : members.find(p => p.id === order.opts.preferredHoodId);
   let reason: string | null = null, impossible = false;
-  if (order.opts.preferredHoodId != null && !preferred) {
+  if (preferredId != null && !preferred) {
     reason = 'The preferred person is no longer available in this crew.'; impossible = true;
   } else if (members.length < want) {
     reason = `This order needs ${want} people, but only ${members.length} remain in the crew.`; impossible = true;
+  } else if (eligibleMembers.length < want) {
+    impossible = true;
+    reason =
+      eligibleMembers.length === 0
+        ? 'Everyone in this crew has an active arrest warrant and is laying low.'
+        : `This order needs ${want} people, but ${warrantedCount} in the crew ${warrantedCount === 1 ? 'has an arrest warrant and is' : 'have arrest warrants and are'} laying low (${eligibleMembers.length} clean available).`;
   } else if (preferred && !available.includes(preferred)) {
     reason = `${preferred.name} is ${planning ? 'unavailable' : 'not free yet'}; this order needs that person.`;
   } else if (available.length < want) {
     reason = `This order needs ${want} people; ${available.length} ${available.length === 1 ? 'is' : 'are'} ${planning ? 'available' : 'free'}.`;
     // Say what is keeping the others, so a queued order is not a mystery.
     if (!planning) {
-      const busy = members.filter(p => !available.includes(p));
+      const busy = eligibleMembers.filter(p => !available.includes(p));
       const working = busy.filter(p => p.status === 'active' && (p.orderId != null || p.resumeOrderId != null || p.streetOrder)).length;
       const away = busy.filter(p => p.status !== 'active' || p.buildingId != null).length;
       const parts = [working ? `${working} still on an earlier order` : '', away ? `${away} out of action or running a business` : ''].filter(Boolean);

@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import { fitAreaToWeek, issueOrder, replaceOrder, setRunMode, siteAlreadyOrdered, type ApiResult } from '../sim/api';
 import { ORDERS } from '../sim/constants';
 import { isValidAreaTarget, weekCharge } from '../sim/execution';
+import { selectableCrewMemberIds } from '../sim/orderStaffing';
 import { Sim } from '../sim/sim';
 import { planGang } from '../sim/ai';
 import type { GameOptions, ID, MessageCategory, OrderOptions, OrderType, SimMessage, SpecialistJob, Vec2, WorldState } from '../sim/types';
@@ -828,9 +829,32 @@ export const useGame = create<GameState>((set, get) => ({
   },
   selectTeam: (selectedTeamId) => {
     const { sim, pickMode } = get();
-    if (pickMode?.kind !== 'lieutenantArea') { set({ selectedTeamId }); return; }
-    const valid = selectedTeamId != null && sim?.playerGang.teamIds.includes(selectedTeamId) && sim.world.teams[selectedTeamId];
-    set({ selectedTeamId, pickMode: valid ? { kind: 'lieutenantArea', teamId: selectedTeamId! } : null });
+    const validTeam =
+      selectedTeamId != null &&
+      sim?.playerGang.teamIds.includes(selectedTeamId) &&
+      sim.world.teams[selectedTeamId]
+        ? sim.world.teams[selectedTeamId]
+        : null;
+    const crewPatch =
+      validTeam && sim
+        ? (() => {
+            const ids = selectableCrewMemberIds(sim.world, sim.playerGang.id, validTeam);
+            return {
+              hudCrewTab: `team:${validTeam.id}`,
+              selectedPersonIds: ids,
+              selectedPersonId: ids[ids.length - 1] ?? null,
+            };
+          })()
+        : {};
+    if (pickMode?.kind !== 'lieutenantArea') {
+      set({ selectedTeamId, ...crewPatch });
+      return;
+    }
+    set({
+      selectedTeamId,
+      ...crewPatch,
+      pickMode: validTeam ? { kind: 'lieutenantArea', teamId: selectedTeamId! } : null,
+    });
   },
   selectBuilding: (selectedBuildingId) => set({ selectedBuildingId, selectedPersonId: null }),
   selectPerson: (selectedPersonId) => {

@@ -666,6 +666,13 @@
   font:800 9px/1 var(--font-body); flex:0 0 auto;
 }
 .rts-member-name { font:700 11px/1.15 var(--font-body); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rts-warrant-row { display:flex; align-items:center; min-width:0; }
+.rts-warrant-badge {
+  display:inline-block; padding:1px 4px; border-radius:2px;
+  background:#991b1b; color:#fff7ed; border:1px solid #fecaca;
+  font:800 8.5px/1.1 var(--font-body); letter-spacing:0.04em;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;
+}
 .rts-member-duty-row { display:flex; align-items:center; gap:4px; min-width:0; font:600 10px/1.1 var(--font-body); color:#5a4128; }
 .rts-member-duty { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 1 0; }
 .rts-member-hp { height:4px; border-radius:2px; background:rgba(45,28,15,0.28); overflow:hidden; }

@@ -1,4 +1,5 @@
 import { FULL_WEEK_MINUTES, weekDuration } from '../calendar';
+import { personHasActiveWarrant } from '../caseEvidence';
 import { ORDERS, VEHICLES } from '../constants';
 import { nearestExportTerminal } from '../exportGoods';
 import { crewOrderSkill } from '../orderSkills';
@@ -42,7 +43,7 @@ const HUNT_MINUTES_PER_STOP = 60;
 export function estimateMinutes(w: WorldState, team: Team, order: Order): number {
   const def = ORDERS[order.type];
   if (def.wholeWeek) {
-    const bodies = crewPeople(w, team).filter(p => readyForPlanning(w, p)).length;
+    const bodies = crewPeople(w, team).filter(p => readyForPlanning(w, p) && !personHasActiveWarrant(w, p.id)).length;
     return Math.round((weekDuration(w) * Math.max(1, order.opts.manpower)) / Math.max(1, bodies));
   }
 
@@ -103,7 +104,7 @@ export function estimateMinutes(w: WorldState, team: Team, order: Order): number
 
 export function weekCharge(w: WorldState, team: Team, order: Pick<Order, 'type' | 'opts' | 'estimatedMinutes'>): number {
   if (ORDERS[order.type].wholeWeek || !w.gangs[team.gangId]?.isPlayer) return order.estimatedMinutes;
-  const bodies = Math.max(1, crewPeople(w, team).filter(p => readyForPlanning(w, p)).length);
+  const bodies = Math.max(1, crewPeople(w, team).filter(p => readyForPlanning(w, p) && !personHasActiveWarrant(w, p.id)).length);
   return Math.round(order.estimatedMinutes * Math.min(bodies, Math.max(1, order.opts.manpower)) / bodies);
 }
 

@@ -214,6 +214,18 @@ export function caseHasWarrant(w: WorldState, crime: CrimeRecord, personId?: ID)
     !['closed', 'charged', 'arrested'].includes(f.stage));
 }
 
+export function personHasActiveWarrant(w: WorldState, personId: ID): boolean {
+  const p = w.people[personId];
+  if (!p || p.status === 'dead' || p.status === 'jailed' || p.status === 'arrested' || p.status === 'onTrial') {
+    return false;
+  }
+  if (p.fbiWarrant === true) return true;
+  for (let i = 0; i < w.crimes.length; i++) {
+    if (caseHasWarrant(w, w.crimes[i], personId)) return true;
+  }
+  return false;
+}
+
 const wantedSigCache = new WeakMap<WorldState, { sig: string; nextId: number }>();
 
 /** The UI's wanted score is now a projection of issued, identified warrants.

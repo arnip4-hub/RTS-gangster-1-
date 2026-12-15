@@ -1,6 +1,7 @@
 import { selectableOrderSite } from '../app/orderSelection';
 import { act, useGame } from '../app/store';
 import { defaultOptions, issueOrder } from '../sim/api';
+import { personHasActiveWarrant } from '../sim/caseEvidence';
 import { ORDERS } from '../sim/constants';
 import {
   crewDriveBySeatCapacity,
@@ -60,12 +61,26 @@ function teamAnchorDistance(w: WorldState, team: Team, buildingId: ID): number {
   return dist(lt.pos, buildingDoor(w, b));
 }
 
+function teamHasCleanDispatchableMember(w: WorldState, team: Team): boolean {
+  return [team.lieutenantId, ...team.memberIds].some((id) => {
+    const p = w.people[id];
+    return !!p && readyForPlanning(w, p) && freeForDispatch(w, p) && !personHasActiveWarrant(w, id);
+  });
+}
+
+function teamHasAnyCleanMember(w: WorldState, team: Team): boolean {
+  return [team.lieutenantId, ...team.memberIds].some((id) => {
+    const p = w.people[id];
+    return !!p && readyForPlanning(w, p) && !personHasActiveWarrant(w, id);
+  });
+}
+
 /**
  * Resolve the player Crew (`Team`) for a 1-click building order:
  * 1. Explicit `preferredTeamId` if valid for the player's gang
- * 2. Store `selectedTeamId` if valid
+ * 2. Store `selectedTeamId` if valid (and has at least 1 clean member, unless no crew does)
  * 3. Team owning any currently selected gang member (`selectedPersonIds`)
- * 4. Nearest idle player `Team` (falling back to the nearest valid player `Team`)
+ * 4. Nearest idle player `Team` with a clean member (falling back to nearest valid player `Team`)
  */
 export function resolveDirectDispatchTeamId(
   w: WorldState,
@@ -87,21 +102,42 @@ export function resolveDirectDispatchTeamId(
     })();
 
   if (validTeam(preferredTeamId)) return preferredTeamId;
-  if (validTeam(storeSelectedTeamId)) return storeSelectedTeamId;
+
+  const candidates = gang.teamIds.filter((tid): tid is ID => validTeam(tid));
+  const anyCrewHasClean = candidates.some((tid) => teamHasAnyCleanMember(w, w.teams[tid]));
+
+  if (
+    validTeam(storeSelectedTeamId) &&
+    (!anyCrewHasClean || teamHasAnyCleanMember(w, w.teams[storeSelectedTeamId]))
+  ) {
+    return storeSelectedTeamId;
+  }
 
   for (const pid of selectedPersonIds) {
     const p = w.people[pid];
     if (!p || p.gangId !== gangId) continue;
-    if (validTeam(p.teamId)) return p.teamId;
+    if (
+      validTeam(p.teamId) &&
+      (!anyCrewHasClean || teamHasAnyCleanMember(w, w.teams[p.teamId]))
+    ) {
+      return p.teamId;
+    }
     const ledTeamId = gang.teamIds.find((tid) => w.teams[tid]?.lieutenantId === pid);
-    if (validTeam(ledTeamId)) return ledTeamId;
+    if (
+      validTeam(ledTeamId) &&
+      (!anyCrewHasClean || teamHasAnyCleanMember(w, w.teams[ledTeamId]))
+    ) {
+      return ledTeamId;
+    }
   }
 
-  const candidates = gang.teamIds.filter((tid): tid is ID => validTeam(tid));
   if (!candidates.length) return gang.teamIds[0] ?? null;
 
-  const idle = candidates.filter((tid) => isTeamIdle(w, w.teams[tid]));
-  const pool = idle.length ? idle : candidates;
+  const cleanFree = candidates.filter((tid) => teamHasCleanDispatchableMember(w, w.teams[tid]));
+  const cleanAny = candidates.filter((tid) => teamHasAnyCleanMember(w, w.teams[tid]));
+  const cleanPool = cleanFree.length ? cleanFree : cleanAny.length ? cleanAny : candidates;
+  const idle = cleanPool.filter((tid) => isTeamIdle(w, w.teams[tid]));
+  const pool = idle.length ? idle : cleanPool;
   pool.sort(
     (a, b) =>
       teamAnchorDistance(w, w.teams[a], buildingId) - teamAnchorDistance(w, w.teams[b], buildingId) || a - b,
@@ -142,7 +178,13 @@ function chooseDirectManpower(
   const crewIds = [team.lieutenantId, ...team.memberIds];
   const isDispatchable = (id: ID): boolean => {
     const p = w.people[id];
-    return !!p && crewIds.includes(id) && readyForPlanning(w, p) && freeForDispatch(w, p);
+    return (
+      !!p &&
+      crewIds.includes(id) &&
+      readyForPlanning(w, p) &&
+      freeForDispatch(w, p) &&
+      !personHasActiveWarrant(w, id)
+    );
   };
   const selectedInTeam = selectedPersonIds.filter(isDispatchable);
   const totalActive = crewIds.filter(isDispatchable).length;

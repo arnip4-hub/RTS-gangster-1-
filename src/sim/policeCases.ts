@@ -10,7 +10,7 @@ import { addMessage, officialRoleTitle } from './events';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import type { Rng } from './rng';
 import { trafficContext } from './traffic';
-import { alight } from './transport';
+import { alight, sendHome } from './transport';
 import type { CrimeRecord, ID, OrderType, Person, PoliceTask, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { canObservePerson } from './witnessStatements';
@@ -855,8 +855,29 @@ export function tickPoliceCases(w: WorldState, rng: Rng, minutes = 1): void {
         (f.prosecutorDecision !== 'investigate' && f.prosecutorDecision !== 'decline' || f.chargingReviewedAt == null || f.lastLeadAt > f.chargingReviewedAt)) {
       if (f.warrantAt == null) {
         f.warrantAt = now; f.warrantExpiresAt = now + 14 * FULL_DAY_MINUTES;
-        if (f.suspectId != null && w.people[f.suspectId]?.gangId != null && w.gangs[w.people[f.suspectId].gangId!]?.isPlayer)
-          addMessage(w, 'police', `Police issued an arrest warrant for ${w.people[f.suspectId].name}.`, f.lastKnownPos ?? f.pos, f.suspectId);
+        if (f.suspectId != null) {
+          const suspect = w.people[f.suspectId];
+          if (suspect?.gangId != null && w.gangs[suspect.gangId]?.isPlayer) {
+            addMessage(w, 'police', `Police issued an arrest warrant for ${suspect.name}.`, f.lastKnownPos ?? f.pos, f.suspectId);
+          }
+          if (
+            suspect &&
+            suspect.gangId != null &&
+            (suspect.role === 'hood' || suspect.role === 'lieutenant') &&
+            suspect.status === 'active' &&
+            suspect.buildingId == null &&
+            suspect.orderId == null &&
+            suspect.resumeOrderId == null &&
+            !suspect.streetOrder &&
+            !suspect.dest &&
+            !suspect.layingLow &&
+            suspect.escortOfId == null &&
+            suspect.assignedGuardBuildingId == null &&
+            ((suspect.underFireUntil ?? 0) <= 0 || suspect.underFireUntil! < now)
+          ) {
+            sendHome(w, suspect);
+          }
+        }
       }
       f.stage = 'wanted';
     } else if (!detained && !caseHasWarrant(w, c)) {

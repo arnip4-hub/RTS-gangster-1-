@@ -10,8 +10,10 @@ import {
   stepBossOutside,
 } from '../sim/api';
 import { campaignMinute } from '../sim/calendar';
+import { personHasActiveWarrant } from '../sim/caseEvidence';
 import { ORDERS, VEHICLES, WEAPONS } from '../sim/constants';
 import { buildingList } from '../sim/entityLists';
+import { selectableCrewMemberIds } from '../sim/orderStaffing';
 import { atOffice } from '../sim/transport';
 import type { Gang, ID, OrderType, Person, Team, Vec2, WorldState } from '../sim/types';
 import { allocateGangWeapons } from '../sim/weapons';
@@ -199,10 +201,12 @@ export function selectCrewTab(
   }
 
   if (tab === 'pool') {
-    const ids = gang.poolIds.filter((id) => {
+    const activeIds = gang.poolIds.filter((id) => {
       const p = w.people[id];
       return !!p && p.gangId === gang.id && p.status === 'active';
     });
+    const cleanIds = activeIds.filter((id) => !personHasActiveWarrant(w, id));
+    const ids = cleanIds.length > 0 ? cleanIds : activeIds;
     applyRosterSelection(ids);
     useGame.setState({ hudCrewTab: 'pool' });
     if (opts.centerCamera) {
@@ -231,13 +235,13 @@ export function selectCrewTab(
   const teamId = Number(tab.slice(5));
   const team = gang.teamIds.includes(teamId) ? w.teams[teamId] : null;
   if (!team) return [];
-  const ids = activeCrewMemberIds(w, gang.id, team);
+  const ids = selectableCrewMemberIds(w, gang.id, team);
   state.selectTeam(team.id);
   applyRosterSelection(ids);
   useGame.setState({ hudCrewTab: `team:${team.id}` });
   if (opts.centerCamera) {
     const lead =
-      (w.people[team.lieutenantId]?.status === 'active'
+      (ids.includes(team.lieutenantId) && w.people[team.lieutenantId]?.status === 'active'
         ? w.people[team.lieutenantId]
         : ids.length
           ? w.people[ids[0]]
@@ -530,11 +534,13 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
             <button
               type="button"
               disabled={!memberList.length}
-              onClick={() =>
-                applyRosterSelection(
-                  memberList.filter((p) => p.status === 'active').map((p) => p.id),
-                )
-              }
+              onClick={() => {
+                const activeIds = memberList
+                  .filter((p) => p.status === 'active')
+                  .map((p) => p.id);
+                const cleanIds = activeIds.filter((id) => !personHasActiveWarrant(w, id));
+                applyRosterSelection(cleanIds.length > 0 ? cleanIds : activeIds);
+              }}
             >
               All
             </button>
@@ -593,10 +599,17 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
           memberList.map((p) => {
             const isSelected = selectedIds.includes(p.id);
             const equipped = loadout.get(p.id);
+            const hasWarrant = personHasActiveWarrant(w, p.id);
+            const idleOrAtHq =
+              p.status === 'active' &&
+              p.orderId == null &&
+              !p.streetOrder &&
+              !p.dest &&
+              (p.buildingId != null || atOffice(w, p));
             const duty = personDuty(w, p);
             const hpPct = Math.max(0, Math.min(100, Math.round(p.hp)));
             const dutyCode =
-              p.wanted > 0
+              hasWarrant || p.wanted > 0
                 ? 'police'
                 : p.layingLow
                   ? 'hideOut'
@@ -620,8 +633,8 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
                 role="listitem"
                 tabIndex={0}
                 aria-selected={isSelected}
-                className={`rts-member-card${isSelected ? ' is-selected' : ''}${p.status !== 'active' ? ' is-incapacitated' : ''}`}
-                title={`${p.name} · ${duty} · ${hpPct} HP · Click to isolate, Shift-click to toggle, Double-click to center camera`}
+                className={`rts-member-card${isSelected ? ' is-selected' : ''}${p.status !== 'active' ? ' is-incapacitated' : ''}${hasWarrant ? ' has-warrant' : ''}`}
+                title={`${p.name}${hasWarrant ? ' · ACTIVE ARREST WARRANT (Laying low unless explicitly selected)' : ''} · ${duty} · ${hpPct} HP · Click to isolate, Shift-click to toggle, Double-click to center camera`}
                 onClick={(e) => clickMemberCard(p, e)}
                 onDoubleClick={() => game().requestCamera(personCameraPoint(w, gang, p))}
                 onKeyDown={(e) => {
@@ -638,6 +651,16 @@ export function HoodsCommandBar({ sidebarFooter }: { sidebarFooter?: ReactNode }
                       {rankTag && <span className="rts-member-rank">{rankTag}</span>}
                       <b className="rts-member-name">{p.name}</b>
                     </div>
+                    {hasWarrant && (
+                      <div className="rts-warrant-row">
+                        <span
+                          className="rts-warrant-badge"
+                          title="Active arrest warrant — lieutenant leaves this member laying low unless explicitly selected"
+                        >
+                          {idleOrAtHq ? 'WARRANT · LAYING LOW' : 'WARRANT'}
+                        </span>
+                      </div>
+                    )}
                     <div className="rts-member-duty-row">
                       <i className="rts-activity-dot" data-duty={dutyCode} />
                       <span className="rts-member-duty">{duty}</span>
