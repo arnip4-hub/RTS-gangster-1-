@@ -14,9 +14,20 @@ import { activeHearseDrivers } from './bodyRecovery';
 import { campaignMinute, hourOfDay } from './calendar';
 import { h2, r01, rint } from './hash';
 import { C as OC } from './originalCityGen';
-import type { Vec2, WorldState } from './types';
+import type { Person, Vec2, WorldState } from './types';
 import { peopleList } from './entityLists';
 import { peopleSlice } from './peopleSlices';
+import {
+  cityTramLines,
+  savedTramState,
+  tramCount,
+  TRAMS_PER_DIRECTION,
+  TRAM_LENGTH,
+  TRAM_SPEED,
+  tramsAt,
+  type Tram,
+} from './trams';
+import { projectPoint } from '../render/avenueProjection';
 
 export const MAX_CARS = 320;
 /** Stable paint slots; the renderer chooses the enamel associated with each. */
@@ -38,8 +49,6 @@ const BRAKING_DISTANCE = 12;
 export const FOLLOW_GAP = 7;
 /** Two cars whose centres are this close side to side share a lane. */
 const SAME_LANE = 1.8;
-/** A walker this close to a driver's line is in the car's way. */
-const IN_THE_WAY = 2;
 /** A sim vehicle this close to an ambient car's lane line is in its way: a
  *  car across the junction reaches about half its length into the lane. */
 const BODY_IN_LANE = 3.1;
@@ -516,43 +525,217 @@ export function crossingsInUse(w: WorldState): OccupiedCrossing[] {
   return scanStreets(w).crossings;
 }
 
+export function isWheelDriver(w: WorldState, p: Person): boolean {
+  if (!p.inVehicle) return false;
+  if (p.vehicleKey) return w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id;
+  if (p.emergencyResponse?.leadResponderId != null && p.emergencyResponse.leadResponderId !== p.id) {
+    return false;
+  }
+  if (w.policeFleet) {
+    const squadKey = p.emergencyResponse?.squadCarKey ?? p.policeTask?.squadCarKey;
+    if (squadKey) {
+      const car = w.policeFleet[squadKey];
+      if (car && car.driverId != null && car.driverId !== p.id) return false;
+    }
+    for (const car of Object.values(w.policeFleet)) {
+      if (car.partnerId === p.id && car.driverId !== p.id) return false;
+      if (car.driverId != null && car.driverId !== p.id && car.crewIds.includes(p.id)) return false;
+    }
+  }
+  return true;
+}
+
+const STALLED_DRIVER_MINUTES = 4;
+
+interface DriverStallSnapshot {
+  minute: number;
+  prevMinute: number;
+  prevEntries: Map<number, { x: number; y: number; stood: number }>;
+  entries: Map<number, { x: number; y: number; stood: number }>;
+}
+
+const driverStalls = new WeakMap<WorldState, DriverStallSnapshot>();
+
+function driverKey(d: Driver): number | null {
+  if (d.id != null) return d.id;
+  if (d.sourceId != null) return -1_000_000 - d.sourceId;
+  return null;
+}
+
+function isInJunctionBox(pos: Vec2): boolean {
+  const jx = Math.round(pos.x / CELL) * CELL;
+  const jy = Math.round(pos.y / CELL) * CELL;
+  return Math.abs(pos.x - jx) < JUNCTION_BOX && Math.abs(pos.y - jy) < JUNCTION_BOX;
+}
+
+function recordDriverStalls(w: WorldState, drivers: readonly Driver[]): void {
+  let snap = driverStalls.get(w);
+  if (!snap || snap.minute !== w.minute) {
+    snap = {
+      minute: w.minute,
+      prevMinute: snap ? snap.minute : -999,
+      prevEntries: snap ? snap.entries : new Map(),
+      entries: new Map(),
+    };
+    driverStalls.set(w, snap);
+  }
+  const consecutive = w.minute > snap.prevMinute && w.minute - snap.prevMinute <= 5;
+  const dt = consecutive ? w.minute - snap.prevMinute : 0;
+  for (const d of drivers) {
+    if ('inVehicle' in d && (d as { inVehicle?: boolean }).inVehicle === false) continue;
+    if (!d.path.length) continue;
+    const key = driverKey(d);
+    if (key == null || snap.entries.has(key)) continue;
+    const old = consecutive ? snap.prevEntries.get(key) : undefined;
+    const sameSpot = old != null && Math.hypot(d.pos.x - old.x, d.pos.y - old.y) < 0.25;
+    const stood = sameSpot ? old!.stood + dt : 0;
+    snap.entries.set(key, { x: d.pos.x, y: d.pos.y, stood });
+  }
+}
+
+function isStalledMidBlockDriver(w: WorldState | undefined, d: Driver): boolean {
+  if (!w || isInJunctionBox(d.pos)) return false;
+  const key = driverKey(d);
+  if (key == null) return false;
+  const stood = driverStalls.get(w)?.entries.get(key)?.stood ?? 0;
+  return stood >= STALLED_DRIVER_MINUTES;
+}
+
+interface TramPedestrian {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+}
+
+const CARRIAGEWAY_HALF = 3.6;
+const TRAM_TRACKBED_HALF = 4.6;
+const JUNCTION_EXIT_BRAKE_M = 6.8;
+const CROSSING_LATERAL_HALF_M = 3.2;
+const MAX_TRAM_CROSSING_WAIT = 20;
+const tramWaited = new WeakMap<WorldState, number[]>();
+
+function nearAvenueTrackbed(
+  avenues: NonNullable<NonNullable<WorldState['cityLayout']>['original']>['avenues'] | undefined,
+  pos: Vec2,
+): boolean {
+  if (!avenues) return false;
+  const colFloor = Math.floor(pos.x / CELL);
+  if (avenues.cols.includes(colFloor) && Math.abs(pos.x - (colFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) {
+    return true;
+  }
+  const rowFloor = Math.floor(pos.y / CELL);
+  if (avenues.rows.includes(rowFloor) && Math.abs(pos.y - (rowFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * One pass over the city's people for the minute's traffic: the crossings
  * with a walker on them, and the people at the wheel. (Two passes over
  * 8,000 people a minute were a visible share of the tick.)
  */
-function scanStreets(w: WorldState, index = 0, count = 1): { crossings: OccupiedCrossing[]; drivers: Driver[] } {
-  const crossings: OccupiedCrossing[] = [], drivers: Driver[] = [];
-  let policePassengers: Set<number> | null = null;
-  if (w.policeFleet) {
-    for (const car of Object.values(w.policeFleet)) {
-      if (car.partnerId != null && car.partnerId !== car.driverId) {
-        (policePassengers ??= new Set<number>()).add(car.partnerId);
-      }
-    }
-  }
+function scanStreets(
+  w: WorldState,
+  index = 0,
+  count = 1,
+): {
+  crossings: OccupiedCrossing[];
+  drivers: Driver[];
+  tramPedestrians: TramPedestrian[];
+  hasLegacyTramRider: boolean;
+} {
+  const crossings: OccupiedCrossing[] = [];
+  const drivers: Driver[] = [];
+  const tramPedestrians: TramPedestrian[] = [];
+  let hasLegacyTramRider = false;
+  const avenues = w.cityLayout?.original?.avenues;
+
   for (const p of count > 1 ? peopleSlice(w, index, count) : peopleList(w)) {
-    if (!p.dest || p.status !== 'active') continue;
+    if (p.tram != null) hasLegacyTramRider = true;
+    if (p.status === 'dead' || p.status === 'jailed' || p.status === 'kidnapped') continue;
     if (p.inVehicle) {
-      const emergencyCoRider =
-        p.emergencyResponse?.leadResponderId != null &&
-        p.emergencyResponse.leadResponderId !== p.id;
-      const squadPassenger = policePassengers != null && policePassengers.has(p.id);
-      if (
-        !emergencyCoRider &&
-        !squadPassenger &&
-        (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)
-      ) {
+      if (p.dest && p.status === 'active' && isWheelDriver(w, p)) {
         drivers.push(p);
       }
       continue;
     }
-    const next = p.path[0];
-    if (!next?.cross) continue;
-    const d = Math.hypot(next.x - p.pos.x, next.y - p.pos.y);
-    if (d < next.cross - 0.75) crossings.push(crossingOf(p.pos, next));
+    if (p.buildingId != null || p.tramTrip?.phase === 'riding' || p.tram?.phase === 'riding') {
+      continue;
+    }
+    const next = p.dest && p.status === 'active' ? p.path[0] : undefined;
+    if (next?.cross) {
+      const dx = next.x - p.pos.x;
+      const dy = next.y - p.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 1e-4 && d < next.cross - 0.75) {
+        if (nearAvenueTrackbed(avenues, p.pos)) {
+          tramPedestrians.push({ x: p.pos.x, y: p.pos.y, ux: dx / d, uy: dy / d });
+        }
+        if (next.cross > CELL) {
+          const alongX = Math.abs(dx) >= Math.abs(dy);
+          if (alongX) {
+            const startX = next.x - (dx / d) * next.cross;
+            const c0 = Math.floor(((startX + next.x) * 0.5) / CELL);
+            crossings.push({ axisX: false, line: c0, s: p.pos.y, mx: c0 * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+            crossings.push({ axisX: false, line: c0 + 1, s: p.pos.y, mx: (c0 + 1) * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+          } else {
+            const startY = next.y - (dy / d) * next.cross;
+            const r0 = Math.floor(((startY + next.y) * 0.5) / CELL);
+            crossings.push({ axisX: true, line: r0, s: p.pos.x, mx: p.pos.x, my: r0 * CELL, wx: p.pos.x, wy: p.pos.y });
+            crossings.push({ axisX: true, line: r0 + 1, s: p.pos.x, mx: p.pos.x, my: (r0 + 1) * CELL, wx: p.pos.x, wy: p.pos.y });
+          }
+        } else {
+          crossings.push(crossingOf(p.pos, next));
+        }
+        continue;
+      }
+    }
+
+    // Outdoor on-foot person physically standing/walking inside an active roadway or avenue trackbed
+    // (skip commuters waiting at a tram platform so their approaching tram can reach and board them).
+    if (p.tramTrip != null) continue;
+    const row = Math.round(p.pos.y / CELL);
+    const col = Math.round(p.pos.x / CELL);
+    let onCarriageway = false;
+    if (Math.abs(p.pos.y - row * CELL) < CARRIAGEWAY_HALF) {
+      crossings.push({ axisX: true, line: row, s: p.pos.x, mx: p.pos.x, my: row * CELL, wx: p.pos.x, wy: p.pos.y });
+      onCarriageway = true;
+    }
+    if (Math.abs(p.pos.x - col * CELL) < CARRIAGEWAY_HALF) {
+      crossings.push({ axisX: false, line: col, s: p.pos.y, mx: col * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+      onCarriageway = true;
+    }
+    if (avenues) {
+      const colFloor = Math.floor(p.pos.x / CELL);
+      if (
+        avenues.cols.includes(colFloor) &&
+        p.pos.x > colFloor * CELL - CARRIAGEWAY_HALF &&
+        p.pos.x < (colFloor + 1) * CELL + CARRIAGEWAY_HALF
+      ) {
+        if (!onCarriageway) {
+          crossings.push({ axisX: false, line: colFloor, s: p.pos.y, mx: colFloor * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+          crossings.push({ axisX: false, line: colFloor + 1, s: p.pos.y, mx: (colFloor + 1) * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+        }
+      }
+      const rowFloor = Math.floor(p.pos.y / CELL);
+      if (
+        avenues.rows.includes(rowFloor) &&
+        p.pos.y > rowFloor * CELL - CARRIAGEWAY_HALF &&
+        p.pos.y < (rowFloor + 1) * CELL + CARRIAGEWAY_HALF
+      ) {
+        if (!onCarriageway) {
+          crossings.push({ axisX: true, line: rowFloor, s: p.pos.x, mx: p.pos.x, my: rowFloor * CELL, wx: p.pos.x, wy: p.pos.y });
+          crossings.push({ axisX: true, line: rowFloor + 1, s: p.pos.x, mx: p.pos.x, my: (rowFloor + 1) * CELL, wx: p.pos.x, wy: p.pos.y });
+        }
+      }
+      if (nearAvenueTrackbed(avenues, p.pos)) {
+        tramPedestrians.push({ x: p.pos.x, y: p.pos.y, ux: 0, uy: 0 });
+      }
+    }
   }
-  return { crossings, drivers };
+  return { crossings, drivers, tramPedestrians, hasLegacyTramRider };
 }
 
 /**
@@ -572,14 +755,19 @@ export function scanStreetSlice(w: WorldState, index: number, count: number): vo
 
 function scannedSlices(w: WorldState): ReturnType<typeof scanStreets> | null {
   if (!slices || slices.world !== w || slices.minute !== w.minute) return null;
-  const crossings: OccupiedCrossing[] = [], drivers: Driver[] = [];
+  const crossings: OccupiedCrossing[] = [];
+  const drivers: Driver[] = [];
+  const tramPedestrians: TramPedestrian[] = [];
+  let hasLegacyTramRider = false;
   for (let i = 0; i < slices.count; i++) {
     const part = slices.parts[i];
     if (!part) return null;
     for (const c of part.crossings) crossings.push(c);
     for (const d of part.drivers) drivers.push(d);
+    for (const tp of part.tramPedestrians) tramPedestrians.push(tp);
+    if (part.hasLegacyTramRider) hasLegacyTramRider = true;
   }
-  return { crossings, drivers };
+  return { crossings, drivers, tramPedestrians, hasLegacyTramRider };
 }
 
 let scanWorld: WorldState | null = null;
@@ -615,17 +803,28 @@ export function tickTraffic(w: WorldState): void {
   usedCache = used;
   if (used.length) {
     const usedBy = byStreet(used);
+    const hasAvenues = !!w.cityLayout?.original?.avenues;
     for (let k = 0; k < cars.length; k++) {
       const c = cars[k];
       const list = usedBy.get(streetKey(c.axisX, c.line));
       if (!list) continue;
-      // A car already in a junction clears it, stopping only for somebody
-      // right in front: one stopped in the middle for a walker beyond held the
-      // cross traffic for the best part of two hours.
+      // A car already in a junction clears it unless a pedestrian is in its lane's
+      // exit crosswalk ahead (leaving 6.8m for ~3m truck front nose overhang + safety buffer).
       const inJunction = Math.abs(c.s - Math.round(c.s / CELL) * CELL) < GIVE_WAY_INSIDE;
+      const carAcross = c.axisX ? c.y : c.x;
+      const vCar = hasAvenues ? projectPoint(w, c) : c;
+      const vCarAcross = c.axisX ? vCar.y : vCar.x;
+      const stopLimit = inJunction ? JUNCTION_EXIT_BRAKE_M : Math.max(BRAKING_DISTANCE, c.speed + JUNCTION_EXIT_BRAKE_M);
       for (const x of list) {
+        const walkerAcross = c.axisX ? x.wy : x.wx;
+        let lateral = Math.abs(walkerAcross - carAcross);
+        if (hasAvenues && lateral >= CROSSING_LATERAL_HALF_M) {
+          const vWalker = projectPoint(w, { x: x.wx, y: x.wy });
+          lateral = Math.min(lateral, Math.abs((c.axisX ? vWalker.y : vWalker.x) - vCarAcross));
+        }
+        if (lateral >= CROSSING_LATERAL_HALF_M) continue;
         const gap = (x.s - c.s) * c.dir;
-        if (gap > -2 && gap < (inJunction ? 3 : BRAKING_DISTANCE)) {
+        if (gap > -2 && gap < stopLimit) {
           st.halted[k] = true;
           break;
         }
@@ -634,8 +833,11 @@ export function tickTraffic(w: WorldState): void {
   }
   // The sim's own cars and the delivery trucks are in the road too: a car
   // closing on one in its lane waits behind it rather than driving through it.
+  recordDriverStalls(w, scan.drivers);
   const ahead: Vec2[] = [];
-  for (const d of scan.drivers) ahead.push(d.pos);
+  for (const d of scan.drivers) {
+    if (!isStalledMidBlockDriver(w, d)) ahead.push(d.pos);
+  }
   for (const d of Object.values(w.goodsDeliveries ?? {})) if (d.path.length) ahead.push(d.pos);
   for (const h of activeHearseDrivers(w)) if (h.path.length) ahead.push(h.pos);
   if (ahead.length) {
@@ -707,6 +909,103 @@ export function tickTraffic(w: WorldState): void {
       }
     }
   }
+  // Streetcar braking for pedestrians and vehicles on the rails ahead (active on Original City avenues
+  // when legacy `tickTramRiding` is inactive, preserving `w.trams === undefined` until a tram first brakes).
+  if (!scan.hasLegacyTramRider && w.cityLayout?.original && cityTramLines(w).length > 0) {
+    const nTrams = tramCount(w);
+    if (nTrams > 0) {
+      const existingTrams = savedTramState(w);
+      let waited = tramWaited.get(w);
+      if (!waited || waited.length !== nTrams) {
+        waited = new Array<number>(nTrams).fill(0);
+        tramWaited.set(w, waited);
+      }
+      if (existingTrams) {
+        for (let k = 0; k < nTrams; k++) {
+          if (existingTrams.halted[k]) {
+            existingTrams.delay[k] += 1;
+            waited[k] += 1;
+          } else {
+            waited[k] = 0;
+          }
+          existingTrams.halted[k] = false;
+        }
+      }
+
+      const avenues = w.cityLayout?.original?.avenues;
+      const tramObstacles: { x: number; y: number; ux: number; uy: number }[] = [];
+      for (const tp of scan.tramPedestrians) {
+        tramObstacles.push({ x: tp.x, y: tp.y, ux: tp.ux, uy: tp.uy });
+      }
+      for (const vehPos of ahead) {
+        if (nearAvenueTrackbed(avenues, vehPos)) {
+          tramObstacles.push({ x: vehPos.x, y: vehPos.y, ux: 0, uy: 0 });
+        }
+      }
+
+      const tramStep = TRAM_SPEED * movementScale();
+      const trams = tramsAt(w, w.minute);
+      const nextHalted = new Array<boolean>(nTrams).fill(false);
+      let anyHalt = false;
+
+      if (tramObstacles.length > 0) {
+        for (let k = 0; k < trams.length; k++) {
+          const tr = trams[k];
+          if (!tr.visible || tr.dwelling || waited[k] >= MAX_TRAM_CROSSING_WAIT) continue;
+          for (const obs of tramObstacles) {
+            const dx = obs.x - tr.x;
+            const dy = obs.y - tr.y;
+            const signedLat = -dx * tr.dy + dy * tr.dx;
+            const simLat = Math.abs(signedLat);
+            if (simLat > 2.6) continue;
+            // Once a crossing walker has stepped past the rail centreline and is walking away from it, clear immediately.
+            const latVel = -obs.ux * tr.dy + obs.uy * tr.dx;
+            if (simLat > 1.35 && signedLat * latVel > 0.2) continue;
+            const along = dx * tr.dx + dy * tr.dy;
+            if (along < -TRAM_LENGTH * 0.45 || along > TRAM_LENGTH * 0.5 + 9) continue;
+            nextHalted[k] = true;
+            anyHalt = true;
+            break;
+          }
+        }
+      }
+
+      if (anyHalt) {
+        for (let pass = 0; pass < TRAMS_PER_DIRECTION; pass++) {
+          let changed = false;
+          for (let k = 0; k < trams.length; k++) {
+            if (nextHalted[k] || !trams[k].visible || waited[k] >= MAX_TRAM_CROSSING_WAIT) continue;
+            const tr = trams[k];
+            for (let m = 0; m < trams.length; m++) {
+              if (m === k || trams[m].line !== tr.line || trams[m].outbound !== tr.outbound) continue;
+              if (!nextHalted[m] && !trams[m].dwelling) continue;
+              const dx = trams[m].x - tr.x;
+              const dy = trams[m].y - tr.y;
+              const along = dx * tr.dx + dy * tr.dy;
+              const lateral = Math.abs(-dx * tr.dy + dy * tr.dx);
+              if (lateral < 2.2 && along > 0 && along < TRAM_LENGTH + 4 + tramStep) {
+                nextHalted[k] = true;
+                changed = true;
+                break;
+              }
+            }
+          }
+          if (!changed) break;
+        }
+      }
+
+      if (anyHalt || existingTrams) {
+        const stTram =
+          existingTrams ??
+          (w.trams = {
+            delay: new Array<number>(nTrams).fill(0),
+            halted: new Array<boolean>(nTrams).fill(false),
+          });
+        for (let k = 0; k < nTrams; k++) stTram.halted[k] = nextHalted[k];
+      }
+    }
+  }
+
   // Positions for the rest of the minute now know who is stopped, and the
   // minute's context is rebuilt from them (an ambient slice run ahead of the
   // tick may already have built one for this minute).
@@ -733,6 +1032,8 @@ export interface TrafficContext {
   drivers: Driver[];
   /** Crossings with somebody on them when the minute began. */
   crossings: OccupiedCrossing[];
+  /** Active streetcars at the current minute (populated when tram lines exist). */
+  trams?: Tram[];
 }
 
 let ctxWorld: WorldState | null = null;
@@ -746,8 +1047,10 @@ export function trafficContext(w: WorldState): TrafficContext {
   const drivers = w === scanWorld && w.minute === scanMinute ? [...scanDrivers] : scanStreets(w).drivers;
   for (const delivery of Object.values(w.goodsDeliveries ?? {})) if (delivery.path.length) drivers.push(delivery);
   for (const hearse of activeHearseDrivers(w)) if (hearse.path.length) drivers.push(hearse);
+  recordDriverStalls(w, drivers);
   const cars = activeCarsAt(w, w.minute);
-  ctx = { world:w, cars, carsByStreet: byStreet(cars), drivers, crossings: crossingsInUse(w) };
+  const trams = cityTramLines(w).length > 0 ? tramsAt(w, w.minute) : undefined;
+  ctx = { world: w, cars, carsByStreet: byStreet(cars), drivers, crossings: crossingsInUse(w), trams };
   ctxWorld = w;
   ctxMinute = w.minute;
   return ctx;
@@ -776,7 +1079,31 @@ export function crossingBlocked(t: TrafficContext, streetAxisX: boolean, line: n
     const head = n ? (streetAxisX ? n.x - d.pos.x : n.y - d.pos.y) : 0;
     if (Math.abs(off) < 3 || (head !== 0 && Math.sign(head) === Math.sign(off))) return true;
   }
-  void mx; void my;
+  const origAvenues = t.world?.cityLayout?.original?.avenues;
+  const nearTramCorridor = origAvenues
+    ? streetAxisX
+      ? origAvenues.rows.includes(Math.floor(my / CELL))
+      : origAvenues.cols.includes(Math.floor(mx / CELL))
+    : true;
+  const activeTrams = nearTramCorridor
+    ? t.trams ?? (t.world && cityTramLines(t.world).length > 0 ? tramsAt(t.world, t.world.minute) : undefined)
+    : undefined;
+  if (activeTrams && activeTrams.length > 0) {
+    const tramSpeed = TRAM_SPEED * movementScale();
+    const tramLead = tramSpeed * (WALKER_LEAD_MINUTES * 0.75) + TRAM_LENGTH * 0.6;
+    for (const tr of activeTrams) {
+      if (!tr.visible || tr.halted || tr.dwelling) continue;
+      if (streetAxisX) {
+        if (Math.abs(tr.dx) < 0.5 || Math.abs(tr.y - my) > 4.8) continue;
+        const gap = (s0 - tr.x) * Math.sign(tr.dx);
+        if (gap > -TRAM_LENGTH * 0.6 && gap < tramLead) return true;
+      } else {
+        if (Math.abs(tr.dy) < 0.5 || Math.abs(tr.x - mx) > 4.8) continue;
+        const gap = (s0 - tr.y) * Math.sign(tr.dy);
+        if (gap > -TRAM_LENGTH * 0.6 && gap < tramLead) return true;
+      }
+    }
+  }
   return false;
 }
 
@@ -798,13 +1125,17 @@ export function roadAheadBlocked(t: TrafficContext, at: Vec2, next: Vec2): boole
   // At a junction the walkers crossing the side street pass beside the car:
   // stopping for them left cars standing in an empty road.
   const drivingAlongX = Math.abs(ux) >= Math.abs(uy);
+  const inJunction = drivingAlongX
+    ? Math.abs(at.x - Math.round(at.x / CELL) * CELL) < GIVE_WAY_INSIDE
+    : Math.abs(at.y - Math.round(at.y / CELL) * CELL) < GIVE_WAY_INSIDE;
+  const forwardLimit = inJunction ? JUNCTION_EXIT_BRAKE_M : BRAKING_DISTANCE;
   for (const x of t.crossings) {
     if (x.axisX !== drivingAlongX) continue;
     const dx = x.wx - at.x;
     const dy = x.wy - at.y;
     const along = dx * ux + dy * uy;
     const across = Math.abs(dx * uy - dy * ux);
-    if (along > -2 && along < BRAKING_DISTANCE && across < IN_THE_WAY) return true;
+    if (along > -2 && along < forwardLimit && across < CROSSING_LATERAL_HALF_M) return true;
   }
   return false;
 }
@@ -841,10 +1172,13 @@ export function roadAheadRoom(t: TrafficContext, at: Vec2, next: Vec2, self?: ob
   const idOf = (x: object | undefined) => (x as Driver | undefined)?.id ?? (x as Driver | undefined)?.sourceId ?? -1;
   for (const d of t.drivers) {
     if (d === self) continue;
+    if ('inVehicle' in d && (d as { inVehicle?: boolean }).inVehicle === false) continue;
+    if ('status' in d && (d as { status?: string }).status !== undefined && (d as { status?: string }).status !== 'active') continue;
     // One that has arrived stands at the kerb: pass it, as the original's
     // cars sidestep a standing one in their lane (a truck stopping just
     // beyond another waited behind it for the rest of the week).
     if (!d.path.length) continue;
+    if (isStalledMidBlockDriver(t.world, d)) continue;
     if (Math.abs(alongX ? d.pos.y - at.y : d.pos.x - at.x) >= SAME_LANE) continue;
     const along = (alongX ? d.pos.x - at.x : d.pos.y - at.y) * dir;
     if (along <= -0.5 || along > Math.min(reach, GIVE_WAY_LOOK + FOLLOW_GAP)) continue;

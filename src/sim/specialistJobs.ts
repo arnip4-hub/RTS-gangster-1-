@@ -62,7 +62,9 @@ function availableLawyerForJob(w: WorldState, gang: Gang, ignoreJobId?: ID): Per
       j.actorId === lawyer.id &&
       specialistJobActive(j) &&
       !j.paused &&
-      (isCourthouseDeskJob(j.type) || j.state === 'travelling' || j.state === 'working'),
+      (ignoreJobId == null
+        ? isCourthouseDeskJob(j.type) || j.state === 'travelling' || j.state === 'working'
+        : j.state === 'travelling' || j.state === 'working' || (j.state === 'queued' && j.id < ignoreJobId)),
   );
   return alreadyWorking ? undefined : lawyer;
 }
@@ -258,7 +260,9 @@ function home(w: WorldState, gang: Gang, actor: Person): void {
 function finish(w: WorldState, j: SpecialistJob, state: 'done' | 'failed' | 'cancelled', message: string): void {
   j.state = state; j.result = message;
   const gang = w.gangs[j.gangId], actor = w.people[j.actorId];
-  const moreStops = j.type === 'audit' && Object.values(w.specialistJobs ?? {}).some(other => other.id !== j.id && other.actorId === j.actorId && other.type === 'audit' && specialistJobActive(other));
+  const moreStops = Object.values(w.specialistJobs ?? {}).some(
+    other => other.id !== j.id && other.actorId === j.actorId && specialistJobActive(other),
+  );
   const auditSubject = j.targetPersonId != null ? w.people[j.targetPersonId] : undefined;
   const skimDetected = j.type === 'audit' && state === 'done' && message.includes('SKIMMING');
   const alertPos = skimDetected && auditSubject ? visitDestination(w, j, auditSubject) : actor?.pos ?? null;
@@ -345,6 +349,7 @@ function visitPosition(w: WorldState, p: Person): Vec2 {
   const b = p.buildingId == null ? null : w.buildings[p.buildingId];
   if (!p.dest && p.orderId == null && p.streetOrder == null) {
     if (b) return buildingDoor(w, b);
+    if (p.inVehicle && onRoad(w, p.pos)) return pavementBeside(w, p.pos);
     // Undeployed crew can retain their HQ position without a buildingId.
     const office = p.gangId == null ? null : allBuildings(w).find(site => site.isHQ && site.ownerGangId === p.gangId && dist(w.lots[site.lotId].center, p.pos) < 2);
     if (office) return buildingDoor(w, office);
@@ -500,7 +505,11 @@ export function tickSpecialistJobs(w: WorldState, minutes: number): void {
     activeActors.add(actor.id);
     if (j.state === 'queued') {
       j.state = 'travelling'; actor.buildingId = null; clearDestination(actor);
-      if (j.type === 'audit' && actor.vehicleKey) dismount(w, actor);
+      if (actor.vehicleKey) {
+        const wasSeated = actor.inVehicle;
+        dismount(w, actor);
+        if (wasSeated && onRoad(w, actor.pos)) actor.pos = pavementBeside(w, actor.pos);
+      }
       const office = allBuildings(w).find(b => b.ownerGangId === gang.id && b.isHQ && dist(w.lots[b.lotId].center, actor.pos) < 2);
       if (office) actor.pos = buildingDoor(w, office);
       actor.inVehicle=false;

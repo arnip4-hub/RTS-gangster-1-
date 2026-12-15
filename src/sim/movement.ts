@@ -8,6 +8,7 @@ import { blockRect, cityBlockAt, cityStreetInset, hasFootway, streetRouteNodes }
 import { onRoad, vehiclePathOnRoad, vehicleRoute } from './vehicleNavigation';
 import { peopleList } from './entityLists';
 import { cancelTramTrip, planTramTrip } from './tramCommute';
+import { projectPoint } from '../render/avenueProjection';
 
 /** The middle of the footway, from the street's centre line. */
 const K = PAVEMENT_OFFSET;
@@ -330,15 +331,44 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
   };
   corner(nodes[0], sx, sy, false);
 
+  const avenues = w?.cityLayout?.original?.avenues;
+  const pushUnique = (pt: PathPoint): void => {
+    if (
+      !path.length ||
+      Math.hypot(path[path.length - 1].x - pt.x, path[path.length - 1].y - pt.y) > 0.05
+    ) {
+      path.push(pt);
+    }
+  };
+
   for (let n = 0; n + 1 < nodes.length; n++) {
     const a = nodes[n];
     const b = nodes[n + 1];
     const dx = Math.sign(b.x - a.x);
     const dy = Math.sign(b.y - a.y);
+    const ax = Math.round(a.x / CELL);
+    const ay = Math.round(a.y / CELL);
+    const bx = Math.round(b.x / CELL);
+    const by = Math.round(b.y / CELL);
     // Finish even the initial approach before turning. A staggered arrival
     // followed by the next leg would shave through the corner building.
-    if (w?.cityLayout) path.push({ x: a.x + sx * kx, y: a.y + sy * ky });
+    if (w?.cityLayout) pushUnique({ x: a.x + sx * kx, y: a.y + sy * ky });
     if (dx !== 0) {
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const spansAvenueCol =
+        !!avenues?.cols?.includes(Math.min(ax, bx)) &&
+        !(from.x > minX - 0.5 && from.x < maxX + 0.5) &&
+        !(to.x > minX - 0.5 && to.x < maxX + 0.5);
+      if (spansAvenueCol) {
+        if (!cornerHasFootway(w, a, -dx, sy) && cornerHasFootway(w, a, -dx, -sy)) {
+          sy = -sy;
+          corner(a, sx, sy, true);
+        }
+        sx = dx;
+        corner(b, sx, sy, true);
+        continue;
+      }
       // Keep longitudinal walking strictly on the building sidewalk when the opposite side is an avenue or river.
       if (!sideHasFootway(w, a, b, sy) && sideHasFootway(w, a, b, -sy)) {
         sy = -sy;
@@ -353,6 +383,21 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
       sx = -dx;
       corner(b, sx, sy, false);
     } else if (dy !== 0) {
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      const spansAvenueRow =
+        !!avenues?.rows?.includes(Math.min(ay, by)) &&
+        !(from.y > minY - 0.5 && from.y < maxY + 0.5) &&
+        !(to.y > minY - 0.5 && to.y < maxY + 0.5);
+      if (spansAvenueRow) {
+        if (!cornerHasFootway(w, a, sx, -dy) && cornerHasFootway(w, a, -sx, -dy)) {
+          sx = -sx;
+          corner(a, sx, sy, true);
+        }
+        sy = dy;
+        corner(b, sx, sy, true);
+        continue;
+      }
       if (!sideHasFootway(w, a, b, sx) && sideHasFootway(w, a, b, -sx)) {
         sx = -sx;
         corner(a, sx, sy, true);
@@ -368,7 +413,7 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
 
   // The last few metres: get onto the destination's side of its street.
   const end = nodes[nodes.length - 1];
-  if (w?.cityLayout) path.push({ x: end.x + sx * kx, y: end.y + sy * ky });
+  if (w?.cityLayout) pushUnique({ x: end.x + sx * kx, y: end.y + sy * ky });
   const tx = Math.sign(to.x - end.x) || sx;
   const ty = Math.sign(to.y - end.y) || sy;
   const toBlk = w?.cityLayout ? cityBlockAt(w, Math.floor(to.x / CELL), Math.floor(to.y / CELL)) : undefined;
@@ -409,9 +454,49 @@ function footwayRoute(from: Vec2, to: Vec2, id: number, w?: WorldState): PathPoi
 function crossingHasTraffic(t: TrafficContext, at: Vec2, next: Vec2): boolean {
   // crossingOf, without making an object for every walker at every kerb.
   const mx = (at.x + next.x) / 2, my = (at.y + next.y) / 2;
-  return Math.abs(next.x - at.x) >= Math.abs(next.y - at.y)
-    ? crossingBlocked(t, false, Math.round(mx / CELL), my, mx, my)
-    : crossingBlocked(t, true, Math.round(my / CELL), mx, mx, my);
+  const spanX = Math.abs(next.x - at.x);
+  const spanY = Math.abs(next.y - at.y);
+  if (spanX >= spanY) {
+    if (spanX > CELL) {
+      const c0 = Math.floor(mx / CELL);
+      return (
+        crossingBlocked(t, false, c0, my, mx, my) ||
+        crossingBlocked(t, false, c0 + 1, my, mx, my)
+      );
+    }
+    return crossingBlocked(t, false, Math.round(mx / CELL), my, mx, my);
+  }
+  if (spanY > CELL) {
+    const r0 = Math.floor(my / CELL);
+    return (
+      crossingBlocked(t, true, r0, mx, mx, my) ||
+      crossingBlocked(t, true, r0 + 1, mx, mx, my)
+    );
+  }
+  return crossingBlocked(t, true, Math.round(my / CELL), mx, mx, my);
+}
+
+function avenueCrossingSpeedScale(
+  world: WorldState | undefined,
+  from: Vec2,
+  next: PathPoint,
+): number {
+  if (!world?.cityLayout?.original?.avenues || next.cross == null || next.cross <= CELL) {
+    return 1;
+  }
+  const dx = next.x - from.x;
+  const dy = next.y - from.y;
+  const d = Math.hypot(dx, dy);
+  if (d < 1e-4) return 1;
+  const start = {
+    x: next.x - (dx / d) * next.cross,
+    y: next.y - (dy / d) * next.cross,
+  };
+  const vStart = projectPoint(world, start);
+  const vNext = projectPoint(world, next);
+  const visualLen = Math.hypot(vNext.x - vStart.x, vNext.y - vStart.y);
+  const ratio = next.cross / Math.max(8, visualLen);
+  return Math.max(1, Math.min(2.52, ratio));
 }
 
 /**
@@ -466,11 +551,13 @@ function stepRoute(p: Person, minutes: number, traffic?: TrafficContext, world?:
       budget = Math.min(budget, roadAheadRoom(traffic, p.pos, next, vehicleDriver(world ?? traffic.world!, p), p.path[1]));
       if (budget <= 0) return false;
     }
-    if (d <= budget) {
+    const segScale = p.inVehicle ? 1 : avenueCrossingSpeedScale(world, p.pos, next);
+    const stepCap = budget * segScale;
+    if (d <= stepCap) {
       p.pos.x = next.x;
       p.pos.y = next.y;
       p.path.shift();
-      budget -= d;
+      budget -= d / segScale;
       if (p.inVehicle) { noteDrive(p, p.pos, true); if (car) noteDrive(car, p.pos, true); }
       if (!p.path.length) {
         delete p.sprintLeg;
@@ -478,8 +565,8 @@ function stepRoute(p: Person, minutes: number, traffic?: TrafficContext, world?:
         return true;
       }
     } else {
-      p.pos.x += (dx / d) * budget;
-      p.pos.y += (dy / d) * budget;
+      p.pos.x += (dx / d) * stepCap;
+      p.pos.y += (dy / d) * stepCap;
       budget = 0;
     }
   }
@@ -563,13 +650,15 @@ export function previewPosition(p: Person, minutes: number, out: Vec2, world?: W
     const dx = next.x - out.x;
     const dy = next.y - out.y;
     const d = Math.hypot(dx, dy);
-    if (d <= budget) {
+    const segScale = avenueCrossingSpeedScale(world, out, next);
+    const stepCap = budget * segScale;
+    if (d <= stepCap) {
       out.x = next.x;
       out.y = next.y;
-      budget -= d;
+      budget -= d / segScale;
     } else {
-      out.x += (dx / d) * budget;
-      out.y += (dy / d) * budget;
+      out.x += (dx / d) * stepCap;
+      out.y += (dy / d) * stepCap;
       budget = 0;
     }
   }

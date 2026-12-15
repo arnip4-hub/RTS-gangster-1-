@@ -3,6 +3,7 @@ import { BLOCK_SIZE } from './constants';
 import { activeBlocks, cityStreetInset, hasFootway } from './cityLayout';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import { policeFacilities } from './policeStations';
+import { specialistParticipants, specialistVisitTargets } from './specialistJobs';
 import { trafficContext } from './traffic';
 import { parkedSpots } from './transport';
 import type { Building, Person, PoliceSquadCar, Vec2, WorldState } from './types';
@@ -337,7 +338,14 @@ function tickStationBoarding(w: WorldState, car: PoliceSquadCar, minutes: number
   syncPassenger(driver, partner);
 }
 
-function tickPatrolling(w: WorldState, car: PoliceSquadCar, minutes: number, traffic: ReturnType<typeof trafficContext>): void {
+function tickPatrolling(
+  w: WorldState,
+  car: PoliceSquadCar,
+  minutes: number,
+  traffic: ReturnType<typeof trafficContext>,
+  awaited: ReadonlySet<number>,
+  meeting: ReadonlySet<number>,
+): void {
   const crew = activeCrew(w, car);
   if (!crew) {
     car.state = 'parkedStation';
@@ -348,6 +356,17 @@ function tickPatrolling(w: WorldState, car: PoliceSquadCar, minutes: number, tra
   const [driver, partner] = crew;
   if (!driver.inVehicle) {
     car.state = 'boardingStation';
+    return;
+  }
+  if (
+    awaited.has(driver.id) ||
+    awaited.has(partner.id) ||
+    meeting.has(driver.id) ||
+    meeting.has(partner.id)
+  ) {
+    if (driver.dest) clearDestination(driver);
+    delete car.destination;
+    syncPassenger(driver, partner);
     return;
   }
   if (!driver.dest) {
@@ -448,19 +467,33 @@ export function tickPoliceFleet(w: WorldState, minutes = 1): void {
     if (!added) break;
   }
   const activeKeys = new Set(selected.map((car) => car.key));
+  const awaited = specialistVisitTargets(w);
+  const meeting = specialistParticipants(w);
 
   for (const car of cars) {
     if (car.state === 'responding' || car.state === 'parkedScene' || car.state === 'boardingScene') continue;
     const crew = activeCrew(w, car);
-    if (car.state === 'parkedStation' && activeKeys.has(car.key) && crew?.every((p) =>
-      p.status === 'active' && !p.emergencyResponse && !p.policeTask && !p.streetOrder && p.orderId == null)) {
+    if (
+      car.state === 'parkedStation' &&
+      activeKeys.has(car.key) &&
+      crew?.every(
+        (p) =>
+          p.status === 'active' &&
+          !p.emergencyResponse &&
+          !p.policeTask &&
+          !p.streetOrder &&
+          p.orderId == null &&
+          !awaited.has(p.id) &&
+          !meeting.has(p.id),
+      )
+    ) {
       startStationDeparture(w, car, crew);
     }
     if (car.state === 'boardingStation') tickStationBoarding(w, car, minutes, traffic);
     else if (car.state === 'patrolling') {
       if (!activeKeys.has(car.key)) {
         car.state = 'returning';
-      } else tickPatrolling(w, car, minutes, traffic);
+      } else tickPatrolling(w, car, minutes, traffic, awaited, meeting);
     } else if (car.state === 'returning') {
       const lead = car.driverId == null ? undefined : w.people[car.driverId];
       if (!lead?.emergencyResponse && !lead?.policeTask) tickReturning(w, car, minutes, traffic);

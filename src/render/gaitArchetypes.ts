@@ -108,6 +108,11 @@ export function resolveGaitProfile(
   const idlePhase = ((hashBits(p.id, 17) % 6283) / 1000);
   const handsBusy = !!(opts?.carrying || opts?.weaponDrawn || opts?.firefighting);
 
+  // Handcuffed / escorted detainee — restrained low arm swing & subdued posture
+  if (p.status === 'arrested') {
+    return buildProfile('snitch', 'leftPocket', 0.96, 0.22, idlePhase);
+  }
+
   const nowAbs = w.week != null && w.minute != null ? campaignMinute(w) : 0;
   const underFire = p.underFireUntil != null && p.underFireUntil > nowAbs;
   const shocked = p.shockReaction?.week === w.week;

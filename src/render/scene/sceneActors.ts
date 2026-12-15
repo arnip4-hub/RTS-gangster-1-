@@ -287,6 +287,13 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (car.partnerId != null && w.people[car.partnerId]?.inVehicle) {
       policeFleetOccupants.set(car.partnerId, car);
     }
+    if (car.driverId != null) {
+      for (const cid of car.crewIds) {
+        if (w.people[cid]?.inVehicle && !w.people[cid]?.vehicleKey) {
+          policeFleetOccupants.set(cid, car);
+        }
+      }
+    }
   }
   const people = findPeopleNear(host, areas, watchedIds).filter(p =>
     near(p) &&
@@ -398,7 +405,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
                   : p.vehicleKey ?? `p${p.id}`,
               ),
             )
-          : preview.moving
+          : preview.moving || (p.status === 'arrested' && p.custody != null)
             ? preview.facing
             : r01(p.id, 3) * Math.PI * 2;
       const exempt =
@@ -407,6 +414,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         !!burn ||
         !!shuttle ||
         (shock != null && shockTime >= 0) ||
+        (p.status === 'arrested' && (p.custody?.transport === 'escorted' || p.custody?.transport === 'scene')) ||
         p.emergencyResponse?.stage === 'working' ||
         p.closeCombat != null ||
         boardingBeside(w, p);
@@ -465,7 +473,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (i >= MAX_AGENTS) break;
     if (!near(p)) continue;
     const fleetCar = p.inVehicle ? policeFleetOccupants.get(p.id) : undefined;
-    if (fleetCar && fleetCar.partnerId === p.id && fleetCar.driverId !== p.id && !loadingShuttle(w, p, host.simClock)) {
+    if (fleetCar && fleetCar.driverId !== p.id && !loadingShuttle(w, p, host.simClock)) {
       continue;
     }
     const preview = previewActorMotion(p, host.subMinute, host.actorPreview, w);
@@ -511,7 +519,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       ? shuttle.facing
       : driving
         ? resolveDrivingFacing(w, activeDriver, rawPos, driverPreview, host.lastVehicleYaw?.get(activePullKey))
-        : preview.moving
+        : preview.moving || (p.status === 'arrested' && p.custody != null)
           ? preview.facing
           : r01(p.id, 3) * Math.PI * 2;
     const vRawPos = driving ? projectVehiclePose(w, rawPos.x, rawPos.y, baseRoadFacing) : projectPoint(w, rawPos);
@@ -843,7 +851,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (moving) {
       const preview = previewActorMotion(driver, host.subMinute, host.actorPreview, w);
       const rawPos = { ...previewStreetPosition(driver, w, host.subMinute, host.taggedPreview) };
-      const standing = car.state !== 'patrolling' && !driver.dest;
+      const standing = (car.state !== 'patrolling' || !car.destination) && !driver.dest;
       host.pullIn(car.key, rawPos, standing, true);
       const pulled = host.pulledIn.get(car.key) ?? 0;
       const facing = resolveDrivingFacing(w, driver, rawPos, preview, host.lastVehicleYaw?.get(car.key));

@@ -10,7 +10,7 @@ export type DailyMotionName = DailyGait | DailyGesture;
 
 /** True when a pedestrian's on-foot speed exceeds normal walking pace (runners, pursuers, fleeing citizens). */
 export function isRunningFootMotion(w: WorldState, p: Person): boolean {
-  if (p.inVehicle) return false;
+  if (p.inVehicle || p.status === 'arrested') return false;
   return (
     isPersonRunningOnFoot(p, w) ||
     transportSpeed(p, w) > WALK_SPEED * movementScale() * 1.05 ||

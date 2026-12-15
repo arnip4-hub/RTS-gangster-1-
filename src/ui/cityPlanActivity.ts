@@ -28,6 +28,11 @@ export function cityPlanActivity(w: WorldState, viewerId: ID, subMinute = 0): Ci
     markers.push({ kind: 'policeCar', pos });
     if (car.driverId != null && w.people[car.driverId]?.inVehicle) policeFleetRiders.add(car.driverId);
     if (car.partnerId != null && w.people[car.partnerId]?.inVehicle) policeFleetRiders.add(car.partnerId);
+    if (car.driverId != null) {
+      for (const cid of car.crewIds) {
+        if (w.people[cid]?.inVehicle && !w.people[cid]?.vehicleKey) policeFleetRiders.add(cid);
+      }
+    }
   }
   for (const car of Object.values(w.vehicleFleet ?? {})) {
     if (car.driverId != null || car.destination) markers.push({ kind: 'car', pos: car.pos });
