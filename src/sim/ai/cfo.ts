@@ -1,3 +1,4 @@
+import * as api from '../api';
 import {
   bribePrice,
   CLERK_JURY_BRIBE_COST,
@@ -5,15 +6,13 @@ import {
   dismissCourtClerk,
   dismissPoliceOfficer,
   sackPerson,
-  sellBuilding,
-  sellVehicle,
   sellWeapon,
   shutdownBuilding,
 } from '../api';
 import { premisesAskingPrice } from '../execution';
 import { businessCarryingCost } from '../businessState';
 import { campaignMinute, FULL_DAY_MINUTES } from '../calendar';
-import { ECONOMY_MULT } from '../constants';
+import { ECONOMY_MULT, VEHICLE_ORDER } from '../constants';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { peopleList } from '../entityLists';
 import { currentFinances, skimRate } from '../finances';
@@ -79,12 +78,7 @@ export function isCrewOperational(w: WorldState, team: Team): boolean {
 }
 
 export function crewHasVehicle(team: Team): boolean {
-  return (
-    (team.vehicles.coupe ?? 0) +
-      (team.vehicles.speedster ?? 0) +
-      (team.vehicles.truck ?? 0) >
-    0
-  );
+  return VEHICLE_ORDER.some((vid) => (team.vehicles[vid] ?? 0) > 0);
 }
 
 function splitCommittedCash(w: WorldState, gang: Gang): { capital: number; operating: number } {
@@ -533,8 +527,11 @@ export function rebalanceSolvency(w: WorldState, gang: Gang): void {
     snap.estimatedSundayTaxAccruedSoFar;
   const sundayObligation = sundayObligationOf(fin);
   const weekendShortfall = day >= 5 && fin.availableLiquidCash < sundayObligation;
+  const acutePayrollCrisis =
+    fin.availableLiquidCash === 0 &&
+    fin.weeklyWageBill >= Math.max(4000, fin.realisticWeeklyRevenue * 3 + 1500);
 
-  if (!crewlessRebuildNeeded && !weekendShortfall) return;
+  if (!crewlessRebuildNeeded && !weekendShortfall && !acutePayrollCrisis) return;
 
   const targetLiquid = crewlessRebuildNeeded ? 900 : sundayObligation;
   const liquidNow = () => Math.max(0, gang.cash - committedOrderCash(w, gang));
@@ -617,24 +614,35 @@ export function rebalanceSolvency(w: WorldState, gang: Gang): void {
   }
   if (liquidNow() >= targetLiquid) return;
 
-  // 4. Sell UNASSIGNED spare HQ cache vehicles ONLY while preserving at least 1 car per active crew (or >= 1 total car).
-  const minCarsToKeep = fin.activeCrews > 0 ? Math.max(1, Math.min(fin.activeCrews, 1)) : 0;
-  const vehicleOrder: VehicleId[] = ['speedster', 'coupe', 'truck'];
+  // 4. Sell UNASSIGNED spare HQ cache vehicles ONLY while preserving at least 1 car per active crew
+  //    (unless facing an acute $0-cash payroll default emergency, where crew vehicles are also liquidated).
+  const minCarsToKeep =
+    acutePayrollCrisis ? 0 : fin.activeCrews > 0 ? Math.max(1, Math.min(fin.activeCrews, 1)) : 0;
+  const vehicleOrder: VehicleId[] = acutePayrollCrisis
+    ? VEHICLE_ORDER
+    : ['armoredLimo', 'speedster', 'touringSedan', 'panelVan', 'coupe', 'truck'];
   for (const vid of vehicleOrder) {
     while (
       liquidNow() < targetLiquid &&
       (gang.vehicles[vid] ?? 0) > 0 &&
       countTotalGangVehicles(w, gang) > minCarsToKeep
     ) {
-      if (!sellVehicle(w, gang.id, vid).ok) break;
+      if (!api.sellVehicle(w, gang.id, vid).ok) break;
+    }
+    if (acutePayrollCrisis) {
+      for (const t of teamsOf(w, gang)) {
+        while (liquidNow() < targetLiquid && (t.vehicles[vid] ?? 0) > 0) {
+          if (!api.sellVehicle(w, gang.id, vid, t.id).ok) break;
+        }
+      }
     }
   }
   if (liquidNow() >= targetLiquid) return;
 
-  // 5. Property liquidation ONLY when crewless & broke (`crewlessRebuildNeeded`), or on Sunday (`day >= 6`)
-  //    facing severe payroll default (`liquidNow() < fin.weeklyWageBill * 0.5`).
+  // 5. Property liquidation ONLY when crewless & broke (`crewlessRebuildNeeded`), acute payroll default,
+  //    or on Sunday (`day >= 6`) facing severe payroll default (`liquidNow() < fin.weeklyWageBill * 0.5`).
   const severeSundayDefault = day >= 6 && liquidNow() < fin.weeklyWageBill * 0.5;
-  if (!crewlessRebuildNeeded && !severeSundayDefault) return;
+  if (!crewlessRebuildNeeded && !severeSundayDefault && !acutePayrollCrisis) return;
 
   const protectedVentureIds = new Set<ID>();
   if (!crewlessRebuildNeeded && gang.activeVenture) {
@@ -654,7 +662,7 @@ export function rebalanceSolvency(w: WorldState, gang: Gang): void {
 
   for (const b of sellable) {
     if (liquidNow() >= targetLiquid) return;
-    sellBuilding(w, gang.id, b.id);
+    api.sellBuilding(w, gang.id, b.id);
   }
 
   // If completely crewless and all non-HQ fronts hide a back-lot business, shut down the weakest non-HQ
@@ -667,7 +675,7 @@ export function rebalanceSolvency(w: WorldState, gang: Gang): void {
       if (liquidNow() >= targetLiquid) break;
       const frontId = back.frontId!;
       if (shutdownBuilding(w, gang.id, back.id).ok) {
-        sellBuilding(w, gang.id, frontId);
+        api.sellBuilding(w, gang.id, frontId);
       }
     }
   }

@@ -522,8 +522,11 @@ function waitForDispatch(w: WorldState, order: Order, reason: string): false {
 
 function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = false): boolean {
   if (order.type === 'export') {
-    if (!team.vehicles.truck) { finishOrder(w, order, 'Export needs a truck allocated to this crew.'); return false; }
-    if (!availableVehicle(w, team, 'truck')) return waitForDispatch(w, order, 'Waiting for an available truck.');
+    const hasBulkCarrier = (team.vehicles.truck ?? 0) + (team.vehicles.panelVan ?? 0) > 0;
+    if (!hasBulkCarrier) { finishOrder(w, order, 'Export needs a truck allocated to this crew.'); return false; }
+    if (!availableVehicle(w, team, 'truck') && !availableVehicle(w, team, 'panelVan')) {
+      return waitForDispatch(w, order, 'Waiting for an available truck.');
+    }
   }
   if (order.type === 'driveBy') {
     if (crewDriveBySeatCapacity(team) <= 0) { finishOrder(w, order, 'Drive-By needs a coupe or speedster allocated to this crew.'); return false; }
@@ -537,7 +540,7 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
   if (order.type === 'driveBy') {
     const chosenSet = new Set(chosen.map((p) => p.id));
     let seats = 0;
-    for (const kind of ['speedster', 'coupe'] as const) {
+    for (const kind of ['speedster', 'touringSedan', 'armoredLimo', 'coupe', 'panelVan'] as const) {
       for (let slot = 0; slot < (team.vehicles[kind] ?? 0); slot++) {
         const car = w.vehicleFleet?.[`team:${team.id}:${kind}:${slot}`];
         const carFreeForChosen =

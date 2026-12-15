@@ -8,6 +8,7 @@ import {
   transferVehicle,
   transferWeapon,
 } from '../sim/api';
+import { canCarryBulkCargo } from '../sim/cargo';
 import { VEHICLES, VEHICLE_ORDER, WEAPONS, WEAPON_ORDER } from '../sim/constants';
 import type { ID, VehicleId, WeaponId } from '../sim/types';
 import { allocateGangWeapons, type Loadout } from '../sim/weapons';
@@ -335,9 +336,29 @@ export function VehiclesGaragePanel({
                 <div className="tiny muted" style={{ marginTop: 2 }}>
                   {spec.desc}
                 </div>
-                <div className="tiny" style={{ marginTop: 3 }}>
-                  Seats <b>{spec.capacity}</b> · Trunk cargo <b>{spec.cargo}</b> cases · Speed{' '}
-                  <b>{Math.round(spec.speed * 100)}%</b> · Clean local plates
+                <div className="row wrap" style={{ gap: 5, marginTop: 5, alignItems: 'center' }}>
+                  <span className="pill tiny">Seats: {spec.capacity}</span>
+                  <span className="pill tiny">
+                    Speed: {Math.round(spec.speed * 100)}% (
+                    {spec.speed >= 1.35
+                      ? 'Fast'
+                      : spec.speed >= 1.1
+                        ? 'Brisk'
+                        : spec.speed >= 0.75
+                          ? 'Medium'
+                          : 'Slow'}
+                    )
+                  </span>
+                  <span className="pill tiny">Cargo: {spec.cargo} cases</span>
+                  {canCarryBulkCargo(vid) && (
+                    <span className="pill warn tiny">Bulk Freight (Raid/Export)</span>
+                  )}
+                  {(vid === 'touringSedan' || vid === 'armoredLimo') && (
+                    <span className="pill good tiny">6-Man Squad</span>
+                  )}
+                  {vid === 'armoredLimo' && (
+                    <span className="pill good tiny">Armored (-45% Gunfire)</span>
+                  )}
                 </div>
               </div>
               <div style={{ textAlign: 'right' }}>

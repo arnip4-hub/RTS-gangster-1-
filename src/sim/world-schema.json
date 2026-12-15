@@ -4078,6 +4078,12 @@
               },
               {
                 "literal": "fireEngine"
+              },
+              {
+                "literal": "policeCruiser"
+              },
+              {
+                "literal": "paddyWagon"
               }
             ]
           }
@@ -5591,6 +5597,18 @@
             "type": "number"
           }
         },
+        "panelVan": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "touringSedan": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
         "truck": {
           "optional": false,
           "shape": {
@@ -5598,6 +5616,12 @@
           }
         },
         "speedster": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "armoredLimo": {
           "optional": false,
           "shape": {
             "type": "number"
@@ -5618,10 +5642,19 @@
                 "literal": "coupe"
               },
               {
+                "literal": "panelVan"
+              },
+              {
+                "literal": "touringSedan"
+              },
+              {
                 "literal": "truck"
               },
               {
                 "literal": "speedster"
+              },
+              {
+                "literal": "armoredLimo"
               }
             ]
           }
@@ -5637,10 +5670,19 @@
                 "literal": "coupe"
               },
               {
+                "literal": "panelVan"
+              },
+              {
+                "literal": "touringSedan"
+              },
+              {
                 "literal": "truck"
               },
               {
                 "literal": "speedster"
+              },
+              {
+                "literal": "armoredLimo"
               }
             ]
           }
@@ -8973,10 +9015,19 @@
                 "literal": "coupe"
               },
               {
+                "literal": "panelVan"
+              },
+              {
+                "literal": "touringSedan"
+              },
+              {
                 "literal": "truck"
               },
               {
                 "literal": "speedster"
+              },
+              {
+                "literal": "armoredLimo"
               }
             ]
           }
@@ -9362,7 +9413,13 @@
                 "literal": "coupe"
               },
               {
+                "literal": "touringSedan"
+              },
+              {
                 "literal": "speedster"
+              },
+              {
+                "literal": "armoredLimo"
               }
             ]
           }

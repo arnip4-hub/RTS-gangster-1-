@@ -145,7 +145,7 @@ describe('AI day/night tactical weighting and immediate incident responses', () 
       for (const oid of t.orderIds) delete w.orders[oid];
       t.orderIds = [];
       t.timeUsed = 0;
-      t.vehicles = { truck: 0, coupe: 0, speedster: 0 };
+      t.vehicles = { truck: 0, coupe: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
       for (const pid of [t.lieutenantId, ...t.memberIds]) {
         const p = w.people[pid];
         if (!p) continue;

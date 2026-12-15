@@ -123,7 +123,7 @@ export function JobCardPanel() {
   const canConfirm = (() => {
     if (!team || staffing?.reason || driveByIssue) return false;
     if (shortBy > 0) return false;
-    if(jc.type==='export'&&!team?.vehicles.truck)return false;
+    if(jc.type==='export'&&!team?.vehicles.truck&&!team?.vehicles.panelVan)return false;
     if (jc.type === 'driveBy') {
       if (person != null) return selectableOrderPerson(w, gang.id, 'driveBy', person);
       return !!land && selectableOrderSite(w, gang.id, jc, land);
@@ -144,7 +144,7 @@ export function JobCardPanel() {
   const opts = jc.type === 'donate' && land && previous?.targetBuildingIds[0] !== land.id
     ? { ...jc.opts, amount: donationAmount(w, land) } : jc.opts;
   const draft = previewOrder(w, gang.id, { ...jc, opts });
-  const dispatchIssue = staffing?.reason ?? driveByIssue ?? (jc.type==='export'&&!team?.vehicles.truck ? 'Allocate a truck to this crew to export goods.' : null);
+  const dispatchIssue = staffing?.reason ?? driveByIssue ?? (jc.type==='export'&&!team?.vehicles.truck&&!team?.vehicles.panelVan ? 'Allocate a truck or panel van to this crew to export goods.' : null);
   const estDuration = draft ? formatEstMinutes(draft.estimatedMinutes) : null;
   const committed = Math.max(0, (team?.timeUsed ?? 0) - (team && previous ? weekCharge(w, team, previous) : 0));
   const exceedsBudget = !!team && !!draft && !fitsWeek(w, team, draft, committed);

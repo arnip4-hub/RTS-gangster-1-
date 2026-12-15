@@ -14,7 +14,12 @@ import {loadWeaponMotions} from './weaponMotions';
 import {loadCombatMotions} from './combatMotions';
 import { characterSupports, characterFloor, characterVisualFloor, type GroundSupport } from './characterGrounding';
 import type { VehicleId } from '../sim/types';
-import { createSculptVehicle, SCULPT_VEHICLE_KINDS } from './sculptVehicles';
+import {
+  createSculptVehicle,
+  isSculptAssetVehicleId,
+  SCULPT_VEHICLE_KINDS,
+  type SculptAssetVehicleId,
+} from './sculptVehicles';
 import { CharacterMorphologyCache } from './characterMorphology';
 import { CHARACTER_FACE_PRESETS } from './characterWardrobe';
 
@@ -54,7 +59,7 @@ interface CharacterEntry {
 export class SculptReviewLayer {
   ready = false;
   error: string | null = null;
-  private vehicles = new Map<VehicleId, { parts: THREE.InstancedMesh[]; count: number }>();
+  private vehicles = new Map<SculptAssetVehicleId, { parts: THREE.InstancedMesh[]; count: number }>();
   private vehicleMaterials: THREE.Material[] = [];
   private templates = new Map<DetailedCharacterStyle, CharacterTemplate>();
   private characters = new Map<number, CharacterEntry>();
@@ -409,6 +414,7 @@ export class SculptReviewLayer {
 
   resetVehicles(): void { for (const vehicle of this.vehicles.values()) vehicle.count = 0; }
   pushVehicle(kind: VehicleId, matrix: THREE.Matrix4, paint = 0x25282b, livery = 0, canvas = 0): boolean {
+    if (!isSculptAssetVehicleId(kind)) return false;
     const vehicle = this.vehicles.get(kind);
     if (!this.ready || !this.visible || !vehicle || vehicle.count >= this.carCapacity) return false;
     this.vehiclePaint.setHex(paint);

@@ -216,7 +216,7 @@ describe('RTS tram commuting', () => {
       m.path = [];
     }
     // Park the team's 2-seat speedster right beside the crew so 2 drive and 2 walk.
-    team.vehicles = { coupe: 0, truck: 0, speedster: 1 };
+    team.vehicles = { coupe: 0, truck: 0, speedster: 1 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
     w.vehicleFleet = {
       [`team:${team.id}:speedster:0`]: {
         kind: 'speedster',

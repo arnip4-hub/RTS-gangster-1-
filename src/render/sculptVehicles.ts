@@ -1,14 +1,21 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { VehicleId } from '../sim/types';
 import { prepareSculptCoupeRoof } from './sculptCoupeRoof';
 import { FIRE_ENGINE_CHARCOAL_PAINT, FIRE_ENGINE_TRIM_PAINT } from './vehicleLivery';
 import { paintedVehicleMaterial, prepareVehicleBodyPaint, vehiclePaintPixels } from './vehiclePaint';
 import { VEHICLE_PROFILE } from './vehicles';
 
-export const SCULPT_VEHICLE_KINDS: VehicleId[] = ['coupe', 'truck', 'speedster'];
-export const SCULPT_VEHICLE_PROFILE: typeof VEHICLE_PROFILE = {
-  ...VEHICLE_PROFILE,
+export type SculptAssetVehicleId = 'coupe' | 'truck' | 'speedster';
+export const SCULPT_VEHICLE_KINDS: SculptAssetVehicleId[] = ['coupe', 'truck', 'speedster'];
+export function isSculptAssetVehicleId(kind: string): kind is SculptAssetVehicleId {
+  return kind === 'coupe' || kind === 'truck' || kind === 'speedster';
+}
+export const SCULPT_VEHICLE_PROFILE: Record<
+  SculptAssetVehicleId,
+  (typeof VEHICLE_PROFILE)[SculptAssetVehicleId]
+> = {
+  coupe: VEHICLE_PROFILE.coupe,
+  truck: VEHICLE_PROFILE.truck,
   // The supplied sporting car has its fabric roof raised. Picking and markers
   // must include it instead of using the procedural open car's low windscreen.
   speedster: { ...VEHICLE_PROFILE.speedster, height: 1.72 },
@@ -338,7 +345,7 @@ export function createFireEngineMaterial(): THREE.MeshStandardMaterial {
 }
 
 /** Preserve every GLB primitive and its material, normalized together to +X and ground zero. */
-export function createSculptVehicle(root: THREE.Object3D, kind: VehicleId, capacity: number,
+export function createSculptVehicle(root: THREE.Object3D, kind: SculptAssetVehicleId, capacity: number,
   options: { painted?: boolean; coachworkPaint?: boolean; finish?: 'enamel' | 'illustrated' } = {}): {
   parts: THREE.InstancedMesh[]; ownedMaterials: THREE.Material[];
 } {

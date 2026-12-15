@@ -12,7 +12,7 @@ function setupCarBombJob(seed = 808) {
   const w = sim.world;
   const gang = sim.playerGang;
   const team = w.teams[gang.teamIds[0]];
-  team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+  team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
   team.weapons.explosives = 2;
 
   while (team.memberIds.length > 1) {

@@ -149,8 +149,16 @@ export class Sim {
     sim.accumulator = 0;
     for (const gang of Object.values(state.gangs)) {
       gang.guardPoolIds ??= [];
+      gang.vehicles.panelVan ??= 0;
+      gang.vehicles.touringSedan ??= 0;
+      gang.vehicles.armoredLimo ??= 0;
       if (!gang.finances) openFinances(state, gang, true);
       currentFinances(state, gang);
+    }
+    for (const team of Object.values(state.teams)) {
+      team.vehicles.panelVan ??= 0;
+      team.vehicles.touringSedan ??= 0;
+      team.vehicles.armoredLimo ??= 0;
     }
     ensureGangDoctrines(state);
     const maximum = (ids: number[]) => ids.reduce((m, id) => Math.max(m, id), 0) + 1;

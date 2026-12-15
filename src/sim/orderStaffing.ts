@@ -10,12 +10,15 @@ export function crewHasFirearm(team: Team | null | undefined): boolean {
   return !!team && Object.entries(team.weapons).some(([weapon, count]) => weapon !== 'explosives' && count > 0);
 }
 
-/** Passenger car seats (`coupe` + `speedster`) available on a crew's roster for a Drive-By. */
+/** Passenger car seats (`coupe`, `speedster`, `touringSedan`, `armoredLimo`, `panelVan`) available on a crew's roster for a Drive-By. */
 export function crewDriveBySeatCapacity(team: Team | null | undefined): number {
   if (!team) return 0;
   return (
     (team.vehicles.coupe ?? 0) * VEHICLES.coupe.capacity +
-    (team.vehicles.speedster ?? 0) * VEHICLES.speedster.capacity
+    (team.vehicles.speedster ?? 0) * VEHICLES.speedster.capacity +
+    (team.vehicles.touringSedan ?? 0) * VEHICLES.touringSedan.capacity +
+    (team.vehicles.armoredLimo ?? 0) * VEHICLES.armoredLimo.capacity +
+    (team.vehicles.panelVan ?? 0) * VEHICLES.panelVan.capacity
   );
 }
 

@@ -7,20 +7,37 @@ import { projectVehiclePoint, projectVehiclePose } from '../avenueProjection';
 import type { MovingVehicleAudioSource } from '../cityAudio';
 import type { GraphicsQuality } from '../graphicsQuality';
 import { InstancePool } from '../pool';
+import {
+  PERIOD_FLEET_PROFILES,
+  PERIOD_SCULPT_VEHICLE_KINDS,
+  sculptPeriodVehicleGeometry,
+  type PeriodSculptVehicleKind,
+} from '../sculptPeriodFleet';
 import { SculptReviewLayer } from '../sculptReviewLayer';
-import { createFireEngineMaterial, FIRE_ENGINE_PROFILE, sculptFireEngineGeometry } from '../sculptVehicles';
+import {
+  createFireEngineMaterial,
+  FIRE_ENGINE_PROFILE,
+  isSculptAssetVehicleId,
+  sculptFireEngineGeometry,
+} from '../sculptVehicles';
 import { visualStreetSurfaceHeight } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import {
   isTrafficTaxi,
   nextVehicleRoll,
+  periodTrafficPaint,
   retainVehicleYaw,
   TAXI_VEHICLE_PAINT,
-  trafficPaint,
+  trafficBodyForSlot,
   truckCanvasPaint,
 } from '../vehicleLivery';
 import { createVehicleMaterial, vehicleGeometry, vehicleLightGeometry } from '../vehicles';
 import { MAX_AGENTS, VEHICLE_GROUND_CLEARANCE, type DriverEntry } from './sceneTypes';
+
+export type PeriodFleetPools = Record<
+  PeriodSculptVehicleKind,
+  { high: InstancePool; lod: InstancePool }
+>;
 
 export function buildSceneTraffic(
   scene: THREE.Scene,
@@ -35,6 +52,7 @@ export function buildSceneTraffic(
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   speedsters: InstancePool;
+  periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
   taxiSigns: InstancePool;
@@ -68,11 +86,28 @@ export function buildSceneTraffic(
     castShadow: true,
     dynamic: true,
   });
-  const speedsters = new InstancePool(vehicleGeometry('speedster'), carMat, MAX_AGENTS, {
+  const speedsters = new InstancePool(vehicleGeometry('speedster'), carMat, capacity, {
     color: true,
     castShadow: true,
     dynamic: true,
   });
+  const periodFleet = {} as PeriodFleetPools;
+  for (const kind of PERIOD_SCULPT_VEHICLE_KINDS) {
+    const cap = kind === 'policeCruiser' || kind === 'paddyWagon' ? MAX_AGENTS : capacity;
+    const high = new InstancePool(sculptPeriodVehicleGeometry(kind, 'high'), fireMat, cap, {
+      color: true,
+      castShadow: true,
+      dynamic: true,
+    });
+    const lod = new InstancePool(sculptPeriodVehicleGeometry(kind, 'lod'), fireMat, cap, {
+      color: true,
+      castShadow: true,
+      dynamic: true,
+    });
+    high.mesh.name = `vehicle-${kind}`;
+    lod.mesh.name = `vehicle-${kind}-lod`;
+    periodFleet[kind] = { high, lod };
+  }
   sedans.mesh.name = 'vehicle-coupe';
   trucks.mesh.name = 'vehicle-truck';
   hearses.mesh.name = 'vehicle-police-coroner';
@@ -81,12 +116,28 @@ export function buildSceneTraffic(
   speedsters.mesh.name = 'vehicle-speedster';
   const headlamps = new InstancePool(vehicleLightGeometry(), headlampMat, capacity, { dynamic: true });
   const taillights = new InstancePool(vehicleLightGeometry(), taillightMat, capacity, { dynamic: true });
-  const taxiSigns = new InstancePool(new THREE.BoxGeometry(0.42, 0.16, 0.28), taxiSignMat, capacity, { dynamic: true });
+  const taxiSigns = new InstancePool(new THREE.BoxGeometry(0.26, 0.12, 0.48), taxiSignMat, capacity, { dynamic: true });
   const policeBeacons = new InstancePool(new THREE.SphereGeometry(0.09, 8, 6), beaconMat, capacity, { dynamic: true, color: true });
   for (const p of [sedans, trucks, hearses, fireEnginesHigh, fireEnginesLod, speedsters, headlamps, taillights, taxiSigns, policeBeacons]) {
     scene.add(p.mesh);
   }
-  return { sedans, trucks, hearses, fireEnginesHigh, fireEnginesLod, speedsters, headlamps, taillights, taxiSigns, policeBeacons };
+  for (const pair of Object.values(periodFleet)) {
+    scene.add(pair.high.mesh);
+    scene.add(pair.lod.mesh);
+  }
+  return {
+    sedans,
+    trucks,
+    hearses,
+    fireEnginesHigh,
+    fireEnginesLod,
+    speedsters,
+    periodFleet,
+    headlamps,
+    taillights,
+    taxiSigns,
+    policeBeacons,
+  };
 }
 
 export interface SceneVehiclesHost {
@@ -114,6 +165,7 @@ export interface SceneVehiclesHost {
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   speedsters: InstancePool;
+  periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
   taxiSigns: InstancePool;
@@ -302,23 +354,55 @@ function placeVehicleLights(
 }
 
 function placeTaxiSign(host: SceneVehiclesHost, x: number, z: number, yaw: number, baseY = VEHICLE_GROUND_CLEARANCE): void {
-  const roof = host.vehicleProfile('coupe').height + 0.12;
+  const roof = PERIOD_FLEET_PROFILES.checkerCab.height - 0.04;
   host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x, baseY + roof, z);
+  host.dummy.position.set(x + Math.cos(yaw) * 0.28, baseY + roof, z - Math.sin(yaw) * 0.28);
   host.dummy.rotation.set(0, yaw, 0);
   host.dummy.updateMatrix();
   host.taxiSigns.push(host.dummy.matrix);
 }
 
-function placePoliceBeacon(host: SceneVehiclesHost, x: number, z: number, emergency: boolean, baseY = VEHICLE_GROUND_CLEARANCE): void {
-  const blink = emergency ? 0.35 + 0.65 * Math.abs(Math.sin(host.simClock * 6)) : 0.2;
-  host.colorScratch.setRGB(1, 0.25, 0.15).multiplyScalar(blink);
-  const roof = host.vehicleProfile('coupe').height + 0.05;
+function placePoliceBeacon(
+  host: SceneVehiclesHost,
+  x: number,
+  z: number,
+  yaw: number,
+  kind: VehicleTypeId,
+  emergency: boolean,
+  baseY = VEHICLE_GROUND_CLEARANCE,
+): void {
+  const blink = emergency ? 0.38 + 0.62 * Math.abs(Math.sin(host.simClock * 6.4)) : 0.18;
+  host.colorScratch.setRGB(1, 0.22, 0.14).multiplyScalar(blink);
+  const scale = emergency ? 1.18 : 0.9;
+  if (kind === 'paddyWagon') {
+    const bx = PERIOD_FLEET_PROFILES.paddyWagon.beaconX ?? 0.72;
+    const by = PERIOD_FLEET_PROFILES.paddyWagon.beaconY ?? 2.38;
+    for (const side of [-1, 1]) {
+      const sz = side * 0.56;
+      host.dummy.rotation.set(0, 0, 0);
+      host.dummy.position.set(
+        x + Math.cos(yaw) * bx + Math.sin(yaw) * sz,
+        baseY + by,
+        z - Math.sin(yaw) * bx + Math.cos(yaw) * sz,
+      );
+      host.dummy.scale.setScalar(scale * 0.85);
+      host.dummy.updateMatrix();
+      host.policeBeacons.push(host.dummy.matrix, host.colorScratch);
+    }
+    host.dummy.scale.setScalar(1);
+    return;
+  }
+  const bx = kind === 'policeCruiser' ? (PERIOD_FLEET_PROFILES.policeCruiser.beaconX ?? 0.08) : 0;
+  const roof =
+    kind === 'policeCruiser'
+      ? (PERIOD_FLEET_PROFILES.policeCruiser.beaconY ?? 2.02)
+      : host.vehicleProfile(kind).height + 0.05;
   host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x, baseY + roof, z);
-  host.dummy.scale.setScalar(1);
+  host.dummy.position.set(x + Math.cos(yaw) * bx, baseY + roof, z - Math.sin(yaw) * bx);
+  host.dummy.scale.setScalar(scale);
   host.dummy.updateMatrix();
   host.policeBeacons.push(host.dummy.matrix, host.colorScratch);
+  host.dummy.scale.setScalar(1);
 }
 
 function placeFireBeacon(host: SceneVehiclesHost, x: number, z: number, yaw: number, active: boolean, baseY = VEHICLE_GROUND_CLEARANCE): void {
@@ -345,6 +429,10 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.fireEnginesHigh.reset();
   host.fireEnginesLod.reset();
   host.speedsters.reset();
+  for (const pair of Object.values(host.periodFleet)) {
+    pair.high.reset();
+    pair.lod.reset();
+  }
   host.sculptModels?.resetVehicles();
   host.headlamps.reset();
   host.taillights.reset();
@@ -355,6 +443,10 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   const carReach = host.groundReach() + BLOCK_SIZE, carCx = host.target.x, carCz = host.target.z;
   const audioReach = host.groundReach() * 1.35;
   const mainView = camera === host.camera;
+  const isNear = (x: number, z: number) =>
+    host.graphicsQuality !== 'light' &&
+    (Math.hypot(x - carCx, z - carCz) <= BLOCK_SIZE * 2.6 || host.tagged.contains(x, z));
+
   if (mainView && host.audioVehicles) host.audioVehicles.length = 0;
   for (const { car: c, slot: carIndex } of activeCarSlots(w, w.minute + host.subMinute)) {
     const out = host.standingCars.length ? edgeOutVehicle(host.standingCars, c) : 0;
@@ -364,7 +456,9 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const x = vp.x;
     const z = vp.y;
     if (mainView && (Math.abs(x - carCx) > carReach || Math.abs(z - carCz) > carReach) && !host.tagged.contains(x, z)) continue;
-    const truck = c.truck;
+    const taxi = !c.truck && isTrafficTaxi(c.color);
+    const body = trafficBodyForSlot(carIndex, c.truck, taxi);
+    const audioKind: VehicleTypeId = body === 'checkerCab' ? 'coupe' : body;
     const nominalYaw = c.axisX ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
 
     const trafficKey = `t:${carIndex}`;
@@ -373,7 +467,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       const mps = Math.max(1.5, c.speed * 1.8);
       host.audioVehicles.push({
         key: trafficKey,
-        kind: truck ? 'truck' : 'coupe',
+        kind: audioKind,
         x,
         z,
         vx: c.axisX ? c.dir * mps : 0,
@@ -386,15 +480,32 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
     host.dummy.scale.setScalar(1);
     host.dummy.updateMatrix();
-    const taxi = !truck && isTrafficTaxi(c.color);
-    const paint = taxi ? TAXI_VEHICLE_PAINT : trafficPaint(c.color);
+    const paint = taxi ? TAXI_VEHICLE_PAINT : periodTrafficPaint(c.color, carIndex);
     host.colorScratch.setHex(paint);
-    const canvas = truckCanvasPaint(trafficKey);
-    if (host.sculptModelsActive && host.sculptModels?.pushVehicle(truck ? 'truck' : 'coupe', host.dummy.matrix, paint, truck ? 2 : 0, canvas)) {
-      /* Detailed vehicle */
-    } else (truck ? host.trucks : host.sedans).push(host.dummy.matrix, host.colorScratch);
+    if (
+      body === 'checkerCab' ||
+      body === 'panelVan' ||
+      body === 'touringSedan' ||
+      body === 'armoredLimo'
+    ) {
+      const pool = isNear(x, z) ? host.periodFleet[body].high : host.periodFleet[body].lod;
+      pool.push(host.dummy.matrix, host.colorScratch);
+    } else {
+      const canvas = body === 'truck' ? truckCanvasPaint(trafficKey) : 0;
+      if (
+        host.sculptModelsActive &&
+        host.sculptModels?.pushVehicle(body, host.dummy.matrix, paint, body === 'truck' ? 2 : 0, canvas)
+      ) {
+        /* Detailed GLB vehicle */
+      } else {
+        (body === 'truck' ? host.trucks : body === 'speedster' ? host.speedsters : host.sedans).push(
+          host.dummy.matrix,
+          host.colorScratch,
+        );
+      }
+    }
     if (taxi) placeTaxiSign(host, x, z, yaw);
-    placeVehicleLights(host, x, z, yaw, truck ? 'truck' : 'coupe', dusk, false);
+    placeVehicleLights(host, x, z, yaw, audioKind, dusk, false);
   }
 
   for (const d of host.drivers) {
@@ -419,9 +530,19 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
             ? 8.5
             : d.kind === 'speedster'
               ? 7.5
-              : d.kind === 'truck'
-                ? 5.2
-                : 6.2;
+              : d.kind === 'policeCruiser'
+                ? 7.6
+                : d.kind === 'paddyWagon'
+                  ? 6.6
+                  : d.kind === 'touringSedan'
+                    ? 6.8
+                    : d.kind === 'armoredLimo'
+                      ? 6.0
+                      : d.kind === 'panelVan'
+                        ? 5.8
+                        : d.kind === 'truck'
+                          ? 5.2
+                          : 6.2;
       host.audioVehicles.push({
         key: d.carKey,
         kind: d.coroner ? 'hearse' : d.kind,
@@ -436,9 +557,19 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
               ? 1.35
               : d.kind === 'speedster'
                 ? 1.2
-                : d.kind === 'truck'
-                  ? 0.8
-                  : 1.0,
+                : d.kind === 'policeCruiser'
+                  ? 1.22
+                  : d.kind === 'paddyWagon'
+                    ? 1.05
+                    : d.kind === 'touringSedan'
+                      ? 1.1
+                      : d.kind === 'armoredLimo'
+                        ? 0.96
+                        : d.kind === 'panelVan'
+                          ? 0.9
+                          : d.kind === 'truck'
+                            ? 0.8
+                            : 1.0,
       });
     }
     const { vehY, kerbTilt } = computeVehicleKerbPose(
@@ -455,23 +586,41 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     host.dummy.scale.setScalar(1);
     host.dummy.updateMatrix();
     host.colorScratch.setHex(d.hex);
-    const police = (d.role === 'police' || d.role === 'policeChief') && d.kind === 'coupe';
+    const police =
+      d.kind === 'policeCruiser' ||
+      d.kind === 'paddyWagon' ||
+      ((d.role === 'police' || d.role === 'policeChief') && d.kind === 'coupe');
     const canvas = !d.coroner && d.kind === 'truck' ? truckCanvasPaint(d.carKey) : 0;
+    const nearCamera = isNear(dx, dz);
     if (d.coroner) {
       host.hearses.push(host.dummy.matrix, host.colorScratch);
     } else if (d.kind === 'fireEngine') {
-      const nearCamera =
-        host.graphicsQuality !== 'light' &&
-        (Math.hypot(dx - carCx, dz - carCz) <= BLOCK_SIZE * 2.6 || host.tagged.contains(dx, dz));
       (nearCamera ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
       placeFireBeacon(host, dx, dz, yaw, !!d.emergency, vehY);
-    } else if (host.sculptModelsActive && (d.kind === 'coupe' || d.kind === 'truck' || d.kind === 'speedster') &&
-      host.sculptModels?.pushVehicle(d.kind, host.dummy.matrix, d.hex, police ? 1 : canvas ? 2 : 0, canvas)) {
-      /* Detailed vehicle */
+    } else if (
+      d.kind === 'policeCruiser' ||
+      d.kind === 'paddyWagon' ||
+      d.kind === 'panelVan' ||
+      d.kind === 'touringSedan' ||
+      d.kind === 'armoredLimo'
+    ) {
+      (nearCamera ? host.periodFleet[d.kind].high : host.periodFleet[d.kind].lod).push(
+        host.dummy.matrix,
+        host.colorScratch,
+      );
+    } else if (
+      host.sculptModelsActive &&
+      isSculptAssetVehicleId(d.kind) &&
+      host.sculptModels?.pushVehicle(d.kind, host.dummy.matrix, d.hex, police ? 1 : canvas ? 2 : 0, canvas)
+    ) {
+      /* Detailed GLB vehicle */
     } else {
-      (d.kind === 'truck' ? host.trucks : d.kind === 'speedster' ? host.speedsters : host.sedans).push(host.dummy.matrix, host.colorScratch);
+      (d.kind === 'truck' ? host.trucks : d.kind === 'speedster' ? host.speedsters : host.sedans).push(
+        host.dummy.matrix,
+        host.colorScratch,
+      );
     }
-    if (police) placePoliceBeacon(host, dx, dz, !!d.emergency, vehY);
+    if (police) placePoliceBeacon(host, dx, dz, yaw, d.kind, !!d.emergency, vehY);
     placeVehicleLights(host, dx, dz, yaw, d.kind, dusk, !!d.pullingIn, vehY);
   }
 
@@ -481,6 +630,10 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.fireEnginesHigh.commit();
   host.fireEnginesLod.commit();
   host.speedsters.commit();
+  for (const pair of Object.values(host.periodFleet)) {
+    pair.high.commit();
+    pair.lod.commit();
+  }
   host.sculptModels?.commitVehicles();
   host.headlamps.commit();
   host.taillights.commit();

@@ -136,7 +136,7 @@ describe('vehicle forward motion, corner steering, and avenue projection monoton
     w.orders = {};
     for (const t of Object.values(w.teams)) t.orderIds = [];
     w.vehicleFleet = {};
-    team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+    team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
     const hood = w.people[team.lieutenantId];
     hood.buildingId = null;
     hood.orderId = null;

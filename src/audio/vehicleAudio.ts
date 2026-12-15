@@ -1,4 +1,4 @@
-import type { VehicleId } from '../sim/types';
+import type { VehicleTypeId } from '../sim/types';
 
 /**
  * Procedural 1920s vehicle engines, streetcar rail rumble & double brass bell,
@@ -19,7 +19,7 @@ export interface StreetRigEndpoints {
   noise: AudioBuffer;
 }
 
-export type VehicleAudioKind = VehicleId | 'hearse' | 'fireEngine';
+export type VehicleAudioKind = VehicleTypeId;
 
 export interface VehicleVoiceInput {
   key: string;
@@ -205,6 +205,91 @@ const ENGINE_PROFILES: Record<VehicleAudioKind, EngineProfile> = {
     rattleLevel: 0.02,
     fundLevel: 0.36,
     bodyLevel: 0.38,
+  },
+  // 1930s Commercial Panel Van: brisk 4-cylinder delivery motor (~24-44 Hz) + light sheet-metal rattle
+  panelVan: {
+    baseHz: 24,
+    spanHz: 20,
+    fundWave: 'triangle',
+    bodyWave: 'sawtooth',
+    bodyRatio: 1.85,
+    cutoffBase: 170,
+    cutoffSpan: 255,
+    filterQ: 2.0,
+    puffRatio: 0.5,
+    puffAmount: 0.29,
+    rattleFreq: 760,
+    rattleLevel: 0.06,
+    fundLevel: 0.46,
+    bodyLevel: 0.31,
+  },
+  // 1930s 4-Door Touring Sedan: smooth straight-six gangster saloon (~30-56 Hz)
+  touringSedan: {
+    baseHz: 30,
+    spanHz: 26,
+    fundWave: 'sawtooth',
+    bodyWave: 'triangle',
+    bodyRatio: 1.65,
+    cutoffBase: 215,
+    cutoffSpan: 340,
+    filterQ: 1.55,
+    puffRatio: 0.65,
+    puffAmount: 0.2,
+    rattleFreq: 880,
+    rattleLevel: 0.032,
+    fundLevel: 0.4,
+    bodyLevel: 0.34,
+  },
+  // 1930s Armored Limousine: heavy straight-eight / V12 town car (~28-50 Hz), hushed muffler
+  armoredLimo: {
+    baseHz: 28,
+    spanHz: 22,
+    fundWave: 'triangle',
+    bodyWave: 'triangle',
+    bodyRatio: 1.5,
+    cutoffBase: 185,
+    cutoffSpan: 270,
+    filterQ: 1.4,
+    puffRatio: 0.75,
+    puffAmount: 0.14,
+    rattleFreq: 700,
+    rattleLevel: 0.018,
+    fundLevel: 0.44,
+    bodyLevel: 0.3,
+  },
+  // 1930s Police Interceptor Cruiser: high-compression straight-eight pursuit engine (~32-64 Hz)
+  policeCruiser: {
+    baseHz: 32,
+    spanHz: 32,
+    fundWave: 'sawtooth',
+    bodyWave: 'triangle',
+    bodyRatio: 1.55,
+    cutoffBase: 235,
+    cutoffSpan: 390,
+    filterQ: 1.5,
+    puffRatio: 0.7,
+    puffAmount: 0.18,
+    rattleFreq: 920,
+    rattleLevel: 0.028,
+    fundLevel: 0.38,
+    bodyLevel: 0.36,
+  },
+  // 1930s Black Maria Paddy Wagon: heavy patrol van (~22-40 Hz) + iron cage chassis rattle
+  paddyWagon: {
+    baseHz: 22,
+    spanHz: 18,
+    fundWave: 'triangle',
+    bodyWave: 'sawtooth',
+    bodyRatio: 1.6,
+    cutoffBase: 155,
+    cutoffSpan: 235,
+    filterQ: 2.2,
+    puffRatio: 0.5,
+    puffAmount: 0.31,
+    rattleFreq: 690,
+    rattleLevel: 0.072,
+    fundLevel: 0.49,
+    bodyLevel: 0.33,
   },
 };
 

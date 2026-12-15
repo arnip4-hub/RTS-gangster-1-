@@ -187,7 +187,9 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
     if (input.pos && dist(input.pos, roadPosition(w, input.pos)) > 22)
       return fail('Choose a roadside point where trucks can pass.');
   }
-  if (input.type === 'export' && !team.vehicles.truck) return fail('Allocate a truck to this crew before ordering Export.');
+  if (input.type === 'export' && !team.vehicles.truck && !team.vehicles.panelVan) {
+    return fail('Allocate a truck to this crew before ordering Export.');
+  }
   if (input.type === 'bomb' && !(team.weapons.explosives ?? 0) && !(gang.weapons.explosives ?? 0)) return fail('Buy explosives before ordering a Bomb.');
   const opts = defaultOptions(input.opts);
   if (input.type === 'driveBy') {

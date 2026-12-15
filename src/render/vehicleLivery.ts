@@ -1,20 +1,65 @@
 import type { PersonRole } from '../sim/types';
 
-/** Restrained period enamel paints, shared by traffic and owned vehicles. */
+/** Restrained 12-slot base period enamel paints (`TRAFFIC_PAINT_SLOTS = 12`), shared by fleet & save tests. */
 export const VEHICLE_PAINTS = [
-  { id: 'black', label: 'Black', color: 0x22252a },
-  { id: 'forest', label: 'Forest green', color: 0x394e3d },
+  { id: 'black', label: 'Raven black', color: 0x22252a },
+  { id: 'forest', label: 'Brewster green', color: 0x394e3d },
   { id: 'bottle', label: 'Bottle green', color: 0x345653 },
   { id: 'bordeaux', label: 'Bordeaux', color: 0x713e40 },
-  { id: 'navy', label: 'Navy blue', color: 0x384968 },
+  { id: 'navy', label: 'Midnight navy', color: 0x384968 },
   { id: 'slate', label: 'Slate blue', color: 0x6c7e8c },
   { id: 'cream', label: 'Ivory cream', color: 0xc9bb98 },
   { id: 'sand', label: 'Sand beige', color: 0xa48d6e },
-  { id: 'olive', label: 'Olive', color: 0x777b55 },
-  { id: 'maroon', label: 'Maroon', color: 0x593541 },
-  { id: 'charcoal', label: 'Charcoal', color: 0x50545a },
+  { id: 'olive', label: 'Olive drab', color: 0x777b55 },
+  { id: 'maroon', label: 'Claret maroon', color: 0x593541 },
+  { id: 'charcoal', label: 'Gunmetal charcoal', color: 0x50545a },
   { id: 'steel', label: 'Steel grey', color: 0x8a8e8b },
 ] as const;
+
+/** Expanded 18-color 1928–1933 automotive nitrocellulose enamel palette for varied street traffic. */
+export const PERIOD_TRAFFIC_PAINTS = [
+  ...VEHICLE_PAINTS,
+  { id: 'cordovan', label: 'Cordovan brown', color: 0x5b3b2c },
+  { id: 'ochre', label: 'Sahara tan', color: 0xb79968 },
+  { id: 'prussian', label: 'Prussian blue', color: 0x2b4057 },
+  { id: 'crimson', label: 'Coach crimson', color: 0x87322e },
+  { id: 'sage', label: 'Willow sage', color: 0x62735f },
+  { id: 'espresso', label: 'Walnut espresso', color: 0x3f2e24 },
+] as const;
+
+export type AmbientTrafficBodyKind =
+  | 'truck'
+  | 'panelVan'
+  | 'checkerCab'
+  | 'coupe'
+  | 'touringSedan'
+  | 'speedster'
+  | 'armoredLimo';
+
+/**
+ * Deterministically picks the 1930s street vehicle body for a background traffic timetable slot
+ * without drawing from `sim.rng`:
+ * - Commercial slots (`truck === true`): ~58% heavy canvas `truck`, ~42% enclosed `panelVan`.
+ * - Taxi slots: `checkerCab`.
+ * - Civilian motorcar slots: ~34% `coupe`, ~34% `touringSedan`, ~18% `speedster`, ~14% `armoredLimo`.
+ */
+export function trafficBodyForSlot(
+  slot: number,
+  isTruck: boolean,
+  isTaxi: boolean,
+): AmbientTrafficBodyKind {
+  const roll = (((slot * 2654435761) >>> 0) % 100);
+  if (isTruck) {
+    return roll < 58 ? 'truck' : 'panelVan';
+  }
+  if (isTaxi) {
+    return 'checkerCab';
+  }
+  if (roll < 34) return 'coupe';
+  if (roll < 68) return 'touringSedan';
+  if (roll < 86) return 'speedster';
+  return 'armoredLimo';
+}
 
 export const POLICE_VEHICLE_PAINT = 0x26364b;
 export const FEDERAL_VEHICLE_PAINT = 0x23272c;
@@ -52,6 +97,12 @@ export function vehiclePaintFor(identity: string | number, role?: PersonRole): n
 /** Background traffic already has a stable paint slot in its timetable. */
 export function trafficPaint(index: number): number {
   return VEHICLE_PAINTS[((index % VEHICLE_PAINTS.length) + VEHICLE_PAINTS.length) % VEHICLE_PAINTS.length].color;
+}
+
+/** Deterministic 18-color period enamel paint for street traffic slots. */
+export function periodTrafficPaint(colorIndex: number, slot: number): number {
+  const idx = (((colorIndex + slot * 5) % PERIOD_TRAFFIC_PAINTS.length) + PERIOD_TRAFFIC_PAINTS.length) % PERIOD_TRAFFIC_PAINTS.length;
+  return PERIOD_TRAFFIC_PAINTS[idx].color;
 }
 
 /** Body roll about the car's long axis. A missing last yaw means the first frame. */

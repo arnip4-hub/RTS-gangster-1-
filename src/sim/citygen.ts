@@ -1,7 +1,7 @@
 import { rollOriginalProfile, startingHostility, stanceOfHostility } from './aiStance';
 import { ensureGangDoctrines } from './ai/doctrines';
 import { assignNeighborhoodHomes, homeFor } from './systems/ambient';
-import { BLOCK_SIZE, CITIZENS_PER_BLOCK, MAYOR_INITIAL_TERM_WEEKS, SNITCH_COUNT } from './constants';
+import { BLOCK_SIZE, CITIZENS_PER_BLOCK, emptyVehicles, MAYOR_INITIAL_TERM_WEEKS, SNITCH_COUNT } from './constants';
 import { BUILDING_BY_ID, BUILDING_TYPES, coverQuality } from './data/buildings';
 import {
   FEMALE_FIRST,
@@ -1028,7 +1028,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       // The player's three pistols all start in the cache, to be handed out as he
       // sees fit; a computer gang's first crew starts with one of them.
       weapons: { pistol: isPlayer ? 3 : 2, shotgun: 0, rifle: 0, tommy: 0, twinPistols: 0, explosives: 0 },
-      vehicles: { coupe: 1, truck: 0, speedster: 0 },
+      vehicles: { ...emptyVehicles(), coupe: 1 },
       offered: {},
       known: {},
       evadingTax: false,
@@ -1114,7 +1114,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       name: lt.name.split(' ')[0] + "'s Crew",
       memberIds: [],
       weapons: { pistol: isPlayer ? 0 : 1, shotgun: 0, rifle: 0, tommy: 0, twinPistols: 0, explosives: 0 },
-      vehicles: { coupe: 1, truck: 0, speedster: 0 },
+      vehicles: { ...emptyVehicles(), coupe: 1 },
       allocatedBlockIds: [],
       orderIds: [],
       timeUsed: 0,

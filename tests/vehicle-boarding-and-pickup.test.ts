@@ -37,7 +37,7 @@ function setupThreeManCarMission(seed = 712) {
   w.orders = {};
   for (const t of Object.values(w.teams)) t.orderIds = [];
   w.vehicleFleet = {};
-  team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+  team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
 
   while (team.memberIds.length < 2 && gang.poolIds.length > 0) {
     moveToTeam(w, gang.id, gang.poolIds[0], team.id);

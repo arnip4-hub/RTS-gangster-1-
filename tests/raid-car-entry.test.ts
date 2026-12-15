@@ -26,7 +26,7 @@ describe('Car-borne Raid arrival, sidewalk dismount, indoor entry, HUD notice & 
     const w = sim.world;
     const gang = sim.playerGang;
     const team = w.teams[gang.teamIds[0]];
-    team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+    team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
     team.weapons = { ...team.weapons, pistol: 2 };
 
     while (team.memberIds.length > 1) {
@@ -147,7 +147,7 @@ describe('Car-borne Raid arrival, sidewalk dismount, indoor entry, HUD notice & 
     const w = sim.world;
     const gang = sim.playerGang;
     const team = w.teams[gang.teamIds[0]];
-    team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+    team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
 
     while (team.memberIds.length > 1) {
       const extraId = team.memberIds.pop()!;
@@ -205,7 +205,7 @@ describe('Car-borne Raid arrival, sidewalk dismount, indoor entry, HUD notice & 
     const w = sim.world;
     const gang = sim.playerGang;
     const team = w.teams[gang.teamIds[0]];
-    team.vehicles = { coupe: 0, truck: 1, speedster: 0 };
+    team.vehicles = { coupe: 0, truck: 1, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
     team.weapons = { ...team.weapons, pistol: 2 };
 
     while (team.memberIds.length > 1) {

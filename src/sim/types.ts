@@ -792,8 +792,14 @@ export interface Team {
 }
 
 export type WeaponId = 'pistol' | 'shotgun' | 'rifle' | 'tommy' | 'twinPistols' | 'explosives';
-export type VehicleId = 'coupe' | 'truck' | 'speedster';
-export type MunicipalVehicleId = 'hearse' | 'fireEngine';
+export type VehicleId =
+  | 'coupe'
+  | 'panelVan'
+  | 'touringSedan'
+  | 'truck'
+  | 'speedster'
+  | 'armoredLimo';
+export type MunicipalVehicleId = 'hearse' | 'fireEngine' | 'policeCruiser' | 'paddyWagon';
 export type VehicleTypeId = VehicleId | MunicipalVehicleId;
 
 /** Lazily materialized from the team's inventory; one entry is one car. */
@@ -1216,7 +1222,7 @@ export interface PoliceSquadCar {
 export interface VipMotorcar {
   key: string;
   ownerId: ID;
-  kind: 'coupe' | 'speedster';
+  kind: 'coupe' | 'speedster' | 'touringSedan' | 'armoredLimo';
   paintHex: number;
   workBuildingId: ID;
   homeBuildingId: ID;

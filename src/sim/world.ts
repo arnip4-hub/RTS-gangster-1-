@@ -3,11 +3,13 @@ import {
   CELL,
   DAY_NAMES,
   DAY_START_HOUR,
+  emptyVehicles,
   MINUTES_PER_DAY,
   STREET_WIDTH,
   VEHICLES,
   WEAPONS,
 } from './constants';
+export { emptyVehicles };
 import { BUILDING_BY_ID } from './data/buildings';
 import { blockRect, cityBlockAt, streetName, streetRouteNodes } from './cityLayout';
 import { claimedTerritoryBlocks } from './territory';

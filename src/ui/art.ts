@@ -20,6 +20,9 @@ export const SMALL_ICON_PX = 20;
 
 const ICON_ALIASES: Record<string, string> = {
   'orders/driveBy': 'orders/hijack',
+  'vehicles/panelVan': 'vehicles/truck',
+  'vehicles/touringSedan': 'vehicles/coupe',
+  'vehicles/armoredLimo': 'vehicles/coupe',
 };
 
 /** One of the engraved glyphs in public/art/icons, by "group/name". Thin glyphs

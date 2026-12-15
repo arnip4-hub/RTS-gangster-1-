@@ -27,6 +27,9 @@ const emptyVehicles = (): Record<VehicleId, number> => ({
   truck: 0,
   coupe: 0,
   speedster: 0,
+  panelVan: 0,
+  touringSedan: 0,
+  armoredLimo: 0,
 });
 
 const makeProtection = (gangId: number, weekly: number, collectedWeek: number): Protection => ({

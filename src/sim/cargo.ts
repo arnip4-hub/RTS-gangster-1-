@@ -4,15 +4,20 @@ import { addMessage } from './events';
 import { clearDestination, setDestination } from './movement';
 import { roadPosition } from './vehicleNavigation';
 import { allBuildings, buildingDoor, dist, placeName } from './world';
-import type { Building, FleetVehicle, GoodsKind, ID, Order, Person, Vec2, WorldState } from './types';
+import type { Building, FleetVehicle, GoodsKind, ID, Order, Person, Vec2, VehicleId, WorldState } from './types';
 
 export const GOODS: readonly GoodsKind[] = ['counterfeit', 'stolen', 'liquor'];
 export const emptyGoods = (): Record<GoodsKind, number> => ({ liquor: 0, stolen: 0, counterfeit: 0 });
 export const goodsTotal = (goods: Record<GoodsKind, number>): number => GOODS.reduce((n,k)=>n+goods[k],0);
+export function canCarryBulkCargo(kind: VehicleId): boolean {
+  return kind === 'truck' || kind === 'panelVan';
+}
 export function cargoActivity(w:WorldState,p:Person):string|null {
-  const c=p.vehicleKey?w.vehicleFleet?.[p.vehicleKey]?.cargo:undefined;
+  const v=p.vehicleKey?w.vehicleFleet?.[p.vehicleKey]:undefined;
+  const c=v?.cargo;
   if(!c)return null;
-  if(c.purpose==='return')return !p.inVehicle?'Retrieving loaded truck':c.destinationId==null?'Waiting for storage':'Returning goods';
+  const label=v?.kind==='panelVan'?'van':'truck';
+  if(c.purpose==='return')return !p.inVehicle?`Retrieving loaded ${label}`:c.destinationId==null?'Waiting for storage':'Returning goods';
   return c.purpose==='raid'?'Delivering raid goods':'Export delivery';
 }
 export function cargoRoom(b: Building, kind: GoodsKind): number {
@@ -34,8 +39,8 @@ export function loadCargo(w:WorldState,order:Order,actors:Person[],source:Buildi
   const keys=[...new Set(actors.filter(p=>p.inVehicle||(!!p.vehicleKey&&!!w.vehicleFleet?.[p.vehicleKey]?.boarding&&w.vehicleFleet[p.vehicleKey].occupantIds.includes(p.id))).map(p=>p.vehicleKey).filter((k):k is string=>!!k))];
   const left={...goods},loaded:string[]=[];
   for(const key of keys){
-    const v=w.vehicleFleet?.[key];if(!v||v.kind!=='truck'||v.cargo)continue;
-    const part=emptyGoods();let room=VEHICLES.truck.cargo;
+    const v=w.vehicleFleet?.[key];if(!v||!canCarryBulkCargo(v.kind)||v.cargo)continue;
+    const part=emptyGoods();let room=VEHICLES[v.kind].cargo;
     for(const kind of GOODS){part[kind]=Math.min(left[kind],room);left[kind]-=part[kind];room-=part[kind];}
     if(!goodsTotal(part))continue;
     v.cargo={goods:part,sourceId:source.id,orderId:order.id,purpose,destinationId:null};loaded.push(key);
@@ -93,9 +98,11 @@ export function recoverOrderCargo(w:WorldState,order:Order,lost:boolean):void {
   if(!had)return;
   const raid=order.type==='raid';
   const returning=vehicles.some(v=>v.cargo);
-  const message=!lost&&order.cargoLeft?(raid?'The crew left the truck; the raided goods were lost.':'The crew left the truck; its load was lost.')
+  const allVan=vehicles.length>0&&vehicles.every(v=>v.kind==='panelVan');
+  const carrier=allVan?'van':'truck';
+  const message=!lost&&order.cargoLeft?(raid?`The crew left the ${carrier}; the raided goods were lost.`:`The crew left the ${carrier}; its load was lost.`)
     :lost||!returning?(raid?'The raided goods were lost.':'Cargo was lost; no goods were sold.')
-    :raid?'The raided goods are on their way to the warehouse by truck.':'Unsold goods are returning by truck; stock will be credited on delivery.';
+    :raid?`The raided goods are on their way to the warehouse by ${carrier}.`:`Unsold goods are returning by ${carrier}; stock will be credited on delivery.`;
   order.results.push(message);
   if(w.gangs[order.gangId]?.isPlayer)addMessage(w,'failed',message,vehicles[0]?.pos??null);
 }

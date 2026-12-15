@@ -116,13 +116,22 @@ export function isEliteVipOwner(w: WorldState, p: Person): boolean {
   return cached.ids.has(p.id);
 }
 
-function coachworkFor(p: Person, workplace: Building): { kind: 'coupe' | 'speedster'; paintHex: number } {
+function coachworkFor(
+  p: Person,
+  workplace: Building,
+): { kind: VipMotorcar['kind']; paintHex: number } {
   const isBankOrOfficial = isVipOfficialRole(p.role) || eliteTypePriority(workplace.typeId) === 0;
   if (isBankOrOfficial) {
     const paintHex = OFFICIAL_LUXURY_ENAMELS[hash32(p.id * 2654435761) % OFFICIAL_LUXURY_ENAMELS.length];
-    return { kind: 'coupe', paintHex };
+    const kind: VipMotorcar['kind'] =
+      p.role === 'mayor' || hash32(p.id * 1597334677) % 100 < 52
+        ? 'armoredLimo'
+        : 'touringSedan';
+    return { kind, paintHex };
   }
-  const kind = hash32(p.id * 1597334677) % 100 < 35 ? 'speedster' : 'coupe';
+  const roll = hash32(p.id * 1597334677) % 100;
+  const kind: VipMotorcar['kind'] =
+    roll < 30 ? 'speedster' : roll < 52 ? 'armoredLimo' : roll < 88 ? 'touringSedan' : 'coupe';
   const paintHex = MAGNATE_TOURING_ENAMELS[hash32(p.id * 2246822519) % MAGNATE_TOURING_ENAMELS.length];
   return { kind, paintHex };
 }

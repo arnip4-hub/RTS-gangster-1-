@@ -16,7 +16,7 @@ describe('Torch crew vehicle exit, shared return-home & mid-return re-dispatch',
     const w = sim.world;
     const gang = sim.playerGang;
     const team = w.teams[gang.teamIds[0]];
-    team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+    team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
 
     // Keep exactly 2 members on this crew so both ride together.
     while (team.memberIds.length > 1) {
@@ -108,7 +108,7 @@ describe('Torch crew vehicle exit, shared return-home & mid-return re-dispatch',
     const w = sim.world;
     const gang = sim.playerGang;
     const team = w.teams[gang.teamIds[0]];
-    team.vehicles = { coupe: 1, truck: 0, speedster: 0 };
+    team.vehicles = { coupe: 1, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
 
     while (team.memberIds.length > 1) {
       const extraId = team.memberIds.pop()!;

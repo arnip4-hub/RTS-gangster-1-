@@ -5,7 +5,7 @@ import { campaignMinute, stampedMinute } from '../calendar';
 import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
 import { caseEvidenceStrength, refreshCaseIdentity } from '../caseEvidence';
 import { hoodPayDemand, newId } from '../citygen';
-import { ORDERS, WEAPON_ORDER } from '../constants';
+import { emptyVehicles, ORDERS, VEHICLE_ORDER, WEAPON_ORDER } from '../constants';
 import { buildingList, peopleList } from '../entityLists';
 import { addMessage } from '../events';
 import { recoverExportGoods } from '../exportGoods';
@@ -245,7 +245,7 @@ export function disbandTeam(w: WorldState, gang: Gang, teamId: ID, keepLieutenan
     } else for (const id of [...v.occupantIds]) { const p = w.people[id]; if (p) dismount(w, p); }
     delete w.vehicleFleet![key];
   }
-  for (const kind of ['coupe', 'truck', 'speedster'] as const) gang.vehicles[kind] = (gang.vehicles[kind] ?? 0) + (team.vehicles[kind] ?? 0);
+  for (const kind of VEHICLE_ORDER) gang.vehicles[kind] = (gang.vehicles[kind] ?? 0) + (team.vehicles[kind] ?? 0);
   for (const kind of WEAPON_ORDER) gang.weapons[kind] = (gang.weapons[kind] ?? 0) + (team.weapons[kind] ?? 0);
   for (const oid of team.orderIds) {
     const order = w.orders[oid];
@@ -331,7 +331,7 @@ export function promoteToLieutenant(w: WorldState, gang: Gang, hood: Person): Te
     name: `${hood.name.split(' ')[0]}'s Crew`,
     memberIds: [],
     weapons: { pistol: 0, shotgun: 0, rifle: 0, tommy: 0, twinPistols: 0, explosives: 0 },
-    vehicles: { coupe: 0, truck: 0, speedster: 0 },
+    vehicles: emptyVehicles(),
     allocatedBlockIds: [],
     orderIds: [],
     timeUsed: 0,

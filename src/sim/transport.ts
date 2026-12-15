@@ -4,7 +4,7 @@ import { municipalResponderSpeedMultiplier } from './data/vehicles';
 import { campaignMinute, stampedMinute } from './calendar';
 import { peopleList } from './entityLists';
 import { hash32 } from './hash';
-import { cargoWarehouse, routeCargoReturn, unloadCargo } from './cargo';
+import { canCarryBulkCargo, cargoWarehouse, routeCargoReturn, unloadCargo } from './cargo';
 import { clearDestination, setDestination } from './movement';
 import { onRoad, parkingSpot, pavementBeside } from './vehicleNavigation';
 import { allBuildings, buildingDoor, dist } from './world';
@@ -12,7 +12,14 @@ import type { FleetVehicle, Gang, ID, OrderType, Person, Team, Vec2, VehicleId, 
 
 // Seat counts, cargo units and speed multipliers are remake tuning. The manual
 // establishes relative performance, not these numerical limits.
-const kinds: VehicleId[] = ['speedster', 'coupe', 'truck'];
+const kinds: VehicleId[] = [
+  'speedster',
+  'touringSedan',
+  'armoredLimo',
+  'coupe',
+  'panelVan',
+  'truck',
+];
 export const FOOT_CARGO = 8;
 const busy = (v: FleetVehicle | undefined): boolean => !!v && (!!v.cargo || v.orderId != null || v.occupantIds.length > 0);
 export function vehicleOf(w: WorldState | undefined, p: Person): FleetVehicle | undefined {
@@ -60,7 +67,7 @@ export function transportSpeed(p: Person, w?: WorldState): number {
   // Someone sent after a person on foot or placed in Run Mode hurries, so an
   // ambling target cannot hold a lead at walking pace.
   if (!p.inVehicle) return (isPersonRunningOnFoot(p, w) ? WALK_SPEED * SPRINT_PACE : WALK_SPEED) * pace;
-  const municipalMult = municipalResponderSpeedMultiplier(p);
+  const municipalMult = municipalResponderSpeedMultiplier(p, w);
   if (municipalMult != null) {
     return DRIVE_SPEED * municipalMult * (0.85 + p.skills.driving * 0.1) * pace;
   }
@@ -260,9 +267,32 @@ function reserve(w:WorldState,key:string,v:FleetVehicle,people:Person[],to:Vec2,
 export function transportPlan(w:WorldState,team:Team,people:Person[],type:OrderType) {
   const remaining=[...people];
   const cars:{key:string;kind:VehicleId;slot:number;riders:Person[]}[]=[];
-  const preference=type==='driveBy'?(['speedster','coupe'] as VehicleId[]):type==='export'||type==='raid'?['truck','coupe','speedster'] as VehicleId[]:kinds;
+  const preference: VehicleId[] =
+    type === 'driveBy'
+      ? people.length > 4
+        ? ['touringSedan', 'armoredLimo', 'speedster', 'coupe', 'panelVan']
+        : ['speedster', 'touringSedan', 'armoredLimo', 'coupe', 'panelVan']
+      : type === 'export' || type === 'raid'
+        ? ['truck', 'panelVan', 'armoredLimo', 'touringSedan', 'coupe', 'speedster']
+        : people.length >= 5
+          ? ['touringSedan', 'armoredLimo', 'coupe', 'panelVan', 'speedster', 'truck']
+          : kinds;
+  let freeBulkCarriers =
+    type === 'export'
+      ? (['truck', 'panelVan'] as const).reduce(
+          (sum, k) =>
+            sum +
+            Math.max(
+              0,
+              (team.vehicles[k] ?? 0) -
+                Object.values(w.vehicleFleet ?? {}).filter(
+                  (v) => v.teamId === team.id && v.kind === k && busy(v),
+                ).length,
+            ),
+          0,
+        )
+      : 0;
   for(const kind of preference){
-    let free=(team.vehicles[kind]??0)-Object.values(w.vehicleFleet??{}).filter(v=>v.teamId===team.id&&v.kind===kind&&busy(v)).length;
     for(let slot=0;slot<(team.vehicles[kind]??0)&&remaining.length;slot++){
       const key=`team:${team.id}:${kind}:${slot}`;
       if(busy(w.vehicleFleet?.[key]))continue;
@@ -270,10 +300,14 @@ export function transportPlan(w:WorldState,team:Team,people:Person[],type:OrderT
       const parked=w.vehicleFleet?.[key];
       const eligible=parked?remaining.filter(p=>dist(parked.pos,p.pos)<=DRIVE_MIN_DISTANCE):remaining;
       if(!eligible.length)continue;
-      const seats=type==='export'&&kind==='truck'?Math.min(VEHICLES.truck.capacity,Math.ceil(eligible.length/Math.max(1,free))):VEHICLES[kind].capacity;
+      const isExportCarrier = type === 'export' && canCarryBulkCargo(kind);
+      const seats = isExportCarrier
+        ? Math.min(VEHICLES[kind].capacity, Math.ceil(eligible.length / Math.max(1, freeBulkCarriers)))
+        : VEHICLES[kind].capacity;
       const riders=eligible.slice(0,seats);
       for(const r of riders){const idx=remaining.indexOf(r);if(idx>=0)remaining.splice(idx,1);}
-      cars.push({key,kind,slot,riders});free--;
+      cars.push({key,kind,slot,riders});
+      if (isExportCarrier) freeBulkCarriers--;
     }
   }
   return {cars,walkers:remaining};
@@ -366,7 +400,11 @@ export function allocateStreetOrderTransport(
   for (const [teamId, members] of byTeam) {
     const team = w.teams[teamId]!;
     const remaining = [...members];
-    for (const kind of kinds) {
+    const teamOrder: VehicleId[] =
+      members.length >= 5
+        ? ['touringSedan', 'armoredLimo', 'coupe', 'panelVan', 'speedster', 'truck']
+        : kinds;
+    for (const kind of teamOrder) {
       for (let slot = 0; slot < (team.vehicles[kind] ?? 0) && remaining.length > 0; slot++) {
         const key = `team:${team.id}:${kind}:${slot}`;
         if (busy(w.vehicleFleet?.[key])) continue;
@@ -386,11 +424,13 @@ export function allocateStreetOrderTransport(
   }
 
   // 2. Boss, bodyguards, pool hoods, and overflow crew hoods take free HQ `cache:` cars.
-  // When 3+ riders travel together with the Boss, prefer a 4-seat Coupe over a 2-seat Speedster so the whole escort rides in one car.
+  // Boss parties prefer the Armored Limousine first, then Touring Sedan, Coupe, Speedster, Panel Van, and Truck.
   const cacheCandidates = [...unassigned, ...overflowForCache];
-  const cacheOrder: VehicleId[] = hasBossParty && cacheCandidates.length > VEHICLES.speedster.capacity
-    ? ['coupe', 'speedster', 'truck']
-    : kinds;
+  const cacheOrder: VehicleId[] = hasBossParty
+    ? ['armoredLimo', 'touringSedan', 'coupe', 'speedster', 'panelVan', 'truck']
+    : cacheCandidates.length >= 5
+      ? ['touringSedan', 'armoredLimo', 'coupe', 'panelVan', 'speedster', 'truck']
+      : kinds;
   for (const kind of cacheOrder) {
     for (let slot = 0; slot < (gang.vehicles[kind] ?? 0) && cacheCandidates.length > 0; slot++) {
       const key = `cache:${gangId}:${kind}:${slot}`;
@@ -913,7 +953,7 @@ export function restoreLegacyTransport(w:WorldState):void {
     if(shared){p.vehicleKey=shared[0];shared[1].occupantIds.push(p.id);syncVehicle(w,shared[1]);continue;}
     let key:string|undefined,kind:VehicleId|undefined,slot=0;
     if(staff){key=`staff:${p.id}`;kind=staff;}
-    else for(const k of (p.orderId!=null&&['export','raid'].includes(w.orders[p.orderId]?.type)?['truck','coupe','speedster']:['coupe','truck','speedster']) as VehicleId[]){
+    else for(const k of (p.orderId!=null&&['export','raid'].includes(w.orders[p.orderId]?.type)?['truck','panelVan','armoredLimo','touringSedan','coupe','speedster']:['coupe','touringSedan','armoredLimo','panelVan','truck','speedster']) as VehicleId[]){
       for(let i=0;i<(team!.vehicles[k]??0);i++)if(!w.vehicleFleet?.[`team:${team!.id}:${k}:${i}`]){key=`team:${team!.id}:${k}:${i}`;kind=k;slot=i;break;}
       if(key)break;
     }

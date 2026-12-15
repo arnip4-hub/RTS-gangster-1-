@@ -9,6 +9,7 @@ import { driveFrom, previewVehicle } from '../../sim/movement';
 import { specialistParticipants } from '../../sim/specialistJobs';
 import { atOffice, officeDoors, vehicleDriver, vehicleOf } from '../../sim/transport';
 import type { ID, Person, PoliceSquadCar, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
+import { policeSquadVehicleKind } from '../../sim/data/vehicles';
 import { kerbside, roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
 import { projectPoint, projectVehiclePose, projectX, projectY } from '../avenueProjection';
@@ -440,18 +441,27 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     for (const car of Object.values(w.policeFleet ?? {})) {
       const drv = car.driverId == null ? undefined : w.people[car.driverId];
       const moving = drv != null && drv.status === 'active' && drv.inVehicle;
-      pushCarBox(moving ? drv.pos : car.pos, !moving, car.state === 'parkedStation' ? car.stationSlotFacing : roadHeading(w, car.pos));
+      const pKind = policeSquadVehicleKind(w, car);
+      const prof = host.vehicleProfile(pKind);
+      pushCarBox(
+        moving ? drv.pos : car.pos,
+        !moving,
+        car.state === 'parkedStation' ? car.stationSlotFacing : roadHeading(w, car.pos),
+        prof.length * 0.52,
+        prof.width * 0.52,
+      );
     }
     for (const car of Object.values(w.vipFleet ?? {})) {
       const owner = w.people[car.ownerId];
       const moving = car.state === 'driving' && owner != null && owner.status === 'active' && owner.inVehicle;
-      pushCarBox(moving ? owner.pos : car.pos, !moving, car.facing);
+      const prof = host.vehicleProfile(car.kind);
+      pushCarBox(moving ? owner.pos : car.pos, !moving, car.facing, prof.length * 0.52, prof.width * 0.52);
     }
     for (const car of Object.values(w.vehicleFleet ?? {})) {
       const drv = car.driverId == null ? undefined : w.people[car.driverId];
       const moving = drv != null && drv.status === 'active' && drv.inVehicle;
-      const isTruck = car.kind === 'truck';
-      pushCarBox(moving ? drv.pos : car.pos, !moving, roadHeading(w, car.pos), isTruck ? 2.95 : 2.45, isTruck ? 1.05 : 0.96);
+      const prof = host.vehicleProfile(car.kind);
+      pushCarBox(moving ? drv.pos : car.pos, !moving, roadHeading(w, car.pos), prof.length * 0.52, prof.width * 0.52);
     }
     const flowBodyTime = campaignMinute(w, w.minute + host.subMinute);
     for (const p of people) {
@@ -862,6 +872,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     i++;
   }
   for (const car of Object.values(w.policeFleet ?? {})) {
+    const pKind = policeSquadVehicleKind(w, car);
     const driver = car.driverId == null ? undefined : w.people[car.driverId];
     const moving = driver != null && driver.status === 'active' && driver.inVehicle;
     if (moving) {
@@ -876,7 +887,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         z: rawPos.y,
         facing,
         hex: vehiclePaintFor(car.key, 'police'),
-        kind: 'coupe',
+        kind: pKind,
         role: 'police',
         moving: pulled === 0 && (preview.moving || (!!driver.dest && !driver.halted)),
         carKey: car.key,
@@ -899,7 +910,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         z: at.y,
         facing,
         hex: vehiclePaintFor(car.key, 'police'),
-        kind: 'coupe',
+        kind: pKind,
         role: 'police',
         moving: false,
         carKey: car.key,

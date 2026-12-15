@@ -5,6 +5,7 @@ import { blockRect } from './cityLayout';
 import { cityTramLines, tramCount, tramLineValid, tramRoute } from './trams';
 import { BLOCK_MODULE_BY_ID, moduleFacing, moduleRect, moduleSetback } from './blockModules';
 import { BUILDING_BY_ID } from './data/buildings';
+import { canCarryBulkCargo } from './cargo';
 import { MAX_TEAM_SIZE, VEHICLES } from './constants';
 import { campaignMinute, weekDuration } from './calendar';
 import { onRoad, vehiclePathOnRoad } from './vehicleNavigation';
@@ -97,10 +98,34 @@ function* checkBatches(value: unknown, shape: Shape, depth = 0, levels = 0): Gen
   return null;
 }
 
+function normalizeLegacyVehicleCounts(record: unknown): void {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+  const v = record as Record<string, unknown>;
+  if (
+    typeof v.coupe === 'number' &&
+    typeof v.truck === 'number' &&
+    typeof v.speedster === 'number'
+  ) {
+    if (v.panelVan === undefined) v.panelVan = 0;
+    if (v.touringSedan === undefined) v.touringSedan = 0;
+    if (v.armoredLimo === undefined) v.armoredLimo = 0;
+  }
+}
+
 function validationInput(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Save does not contain a world.');
   const w = value as WorldState;
   if (w.schemaVersion != null && w.schemaVersion !== 1 && w.schemaVersion !== SAVE_SCHEMA_VERSION) throw Error('This save needs a different version of the game.');
+  if (w.gangs && typeof w.gangs === 'object' && !Array.isArray(w.gangs)) {
+    for (const gang of Object.values(w.gangs)) {
+      if (gang && typeof gang === 'object') normalizeLegacyVehicleCounts((gang as { vehicles?: unknown }).vehicles);
+    }
+  }
+  if (w.teams && typeof w.teams === 'object' && !Array.isArray(w.teams)) {
+    for (const team of Object.values(w.teams)) {
+      if (team && typeof team === 'object') normalizeLegacyVehicleCounts((team as { vehicles?: unknown }).vehicles);
+    }
+  }
   const legacy = w.schemaVersion == null || w.schemaVersion === 1;
   const candidate = { ...w, sequences: legacy ? w.sequences ?? { message: 1, crime: 1, court: 1 } : w.sequences };
   return { w, candidate };
@@ -170,7 +195,7 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
           car.taskTarget != null && (!Number.isFinite(car.taskTarget.x) || !Number.isFinite(car.taskTarget.y)))
         throw Error('Save has an invalid police squad car.');
     }
-    if(v.cargo&&(v.kind!=='truck'||!w.buildings[v.cargo.sourceId]||
+    if(v.cargo&&(!canCarryBulkCargo(v.kind)||!w.buildings[v.cargo.sourceId]||
       v.cargo.destinationId!=null&&!w.buildings[v.cargo.destinationId]||
       v.cargo.orderId!=null&&!w.orders[v.cargo.orderId]||Object.values(v.cargo.goods).some(n=>n<0)||
       v.cargo.purpose==='return'&&v.cargo.orderId!=null||

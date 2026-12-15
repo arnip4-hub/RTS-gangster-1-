@@ -93,11 +93,17 @@ import {
   type QueuedRooms,
   type TerritoryOutline,
 } from './scene/sceneTypes';
-import { buildSceneTraffic, pullInVehicle, refreshSceneTraffic, type SceneVehiclesHost } from './scene/sceneVehicles';
+import {
+  buildSceneTraffic,
+  pullInVehicle,
+  refreshSceneTraffic,
+  type PeriodFleetPools,
+  type SceneVehiclesHost,
+} from './scene/sceneVehicles';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SculptRubble } from './sculptRubble';
 import { SculptTrees } from './sculptTrees';
-import { SCULPT_VEHICLE_PROFILE } from './sculptVehicles';
+import { isSculptAssetVehicleId, SCULPT_VEHICLE_PROFILE } from './sculptVehicles';
 import { releaseAttachedShaders, ShadowMaterialOwner } from './shadowMaterialOwnership';
 import { streetSurfaceHeight, visualStreetSurfaceHeight } from './streetSurface';
 import { TaggedView, TaggedViews, type TaggedViewRect } from './taggedView';
@@ -279,6 +285,7 @@ export class CityRenderer implements
   fireEnginesHigh!: InstancePool;
   fireEnginesLod!: InstancePool;
   speedsters!: InstancePool;
+  periodFleet!: PeriodFleetPools;
   headlamps!: InstancePool;
   taillights!: InstancePool;
   taxiSigns!: InstancePool;
@@ -634,6 +641,7 @@ export class CityRenderer implements
     this.fireEnginesHigh = built.fireEnginesHigh;
     this.fireEnginesLod = built.fireEnginesLod;
     this.speedsters = built.speedsters;
+    this.periodFleet = built.periodFleet;
     this.headlamps = built.headlamps;
     this.taillights = built.taillights;
     this.taxiSigns = built.taxiSigns;
@@ -669,6 +677,12 @@ export class CityRenderer implements
     this.hearses.mesh.visible = this.streetsOpen;
     if (this.fireEnginesHigh) this.fireEnginesHigh.mesh.visible = this.streetsOpen;
     if (this.fireEnginesLod) this.fireEnginesLod.mesh.visible = this.streetsOpen;
+    if (this.periodFleet) {
+      for (const pair of Object.values(this.periodFleet)) {
+        pair.high.mesh.visible = this.streetsOpen;
+        pair.lod.mesh.visible = this.streetsOpen;
+      }
+    }
     this.speedsters.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     const fittings = this.streetsOpen;
     if (this.taxiSigns) this.taxiSigns.mesh.visible = fittings;
@@ -760,7 +774,7 @@ export class CityRenderer implements
   }
 
   vehicleProfile(kind: VehicleTypeId) {
-    if (this.sculptModelsActive && (kind === 'coupe' || kind === 'truck' || kind === 'speedster')) {
+    if (this.sculptModelsActive && isSculptAssetVehicleId(kind)) {
       return SCULPT_VEHICLE_PROFILE[kind];
     }
     return VEHICLE_PROFILE_BY_TYPE[kind];
@@ -1376,6 +1390,7 @@ export class CityRenderer implements
       this.hearses,
       this.fireEnginesHigh,
       this.fireEnginesLod,
+      ...Object.values(this.periodFleet ?? {}).flatMap(pair => [pair.high, pair.lod]),
       this.speedsters,
       this.headlamps,
       this.taillights,

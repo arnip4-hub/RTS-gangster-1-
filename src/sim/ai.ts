@@ -1847,13 +1847,33 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
     (gang.staffVehicles?.lawyer ? 1 : 0) + (gang.staffVehicles?.accountant ? 1 : 0);
   const cars =
     total(gang.vehicles) + teams.reduce((s, t) => s + total(t.vehicles), 0) + staffCars;
-  const hasCrewTruck = (gang.vehicles.truck ?? 0) + teams.reduce((s, t) => s + (t.vehicles.truck ?? 0), 0) > 0;
-  const carKind =
-    doctrine === 'bootlegger' && !hasCrewTruck
-      ? rng.chance(0.65) ? 'truck' : 'coupe'
-      : doctrine === 'enforcer' && finCar.discretionaryCash >= 5500
-        ? rng.chance(0.45) ? 'speedster' : 'coupe'
-        : rng.chance(0.75) ? 'coupe' : 'truck';
+  const hasCrewBulkCarrier =
+    (gang.vehicles.truck ?? 0) +
+      (gang.vehicles.panelVan ?? 0) +
+      teams.reduce((s, t) => s + (t.vehicles.truck ?? 0) + (t.vehicles.panelVan ?? 0), 0) >
+    0;
+  const hasLargeSquad = teams.some((t) => t.memberIds.length + 1 >= 5);
+  const hasHqArmoredLimo = (gang.vehicles.armoredLimo ?? 0) > 0;
+  const carKind: keyof Gang['vehicles'] =
+    doctrine === 'syndicate' && !hasHqArmoredLimo && finCar.discretionaryCash >= 15000
+      ? 'armoredLimo'
+      : doctrine === 'bootlegger' && !hasCrewBulkCarrier
+        ? rng.chance(0.42)
+          ? 'panelVan'
+          : rng.chance(0.65)
+            ? 'truck'
+            : 'coupe'
+        : (doctrine === 'enforcer' || hasLargeSquad) && finCar.discretionaryCash >= 6000
+          ? hasLargeSquad && rng.chance(0.55)
+            ? 'touringSedan'
+            : rng.chance(0.45)
+              ? 'speedster'
+              : 'touringSedan'
+          : rng.chance(0.68)
+            ? 'coupe'
+            : rng.chance(0.5)
+              ? 'panelVan'
+              : 'truck';
   const carCost = VEHICLES[carKind].cost;
   const illicitVenueCount = ownedBuildings(w, gang.id).filter(
     (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
@@ -1864,7 +1884,7 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
     doctrine === 'enforcer' &&
     (hasIllicit || gang.cash >= 14000) &&
     finCar.freeCashAboveReserve >= carCost + 400;
-  const maxDesiredCrewCars = illicitVenueCount < 2 ? 1 : teams.length;
+  const maxDesiredCrewCars = illicitVenueCount < 2 ? 1 : teams.length + (doctrine === 'syndicate' ? 1 : 0);
   const hasSpecialistNeedingCar =
     (gang.lawyerId != null && !gang.staffVehicles?.lawyer) ||
     (gang.accountantId != null && !gang.staffVehicles?.accountant);
@@ -1875,7 +1895,7 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
     buyVehicle(w, gang.id, carKind);
   }
 
-  // Push the cache out to the crews.
+  // Push the cache out to the crews (keeping 1 HQ armoredLimo for the Boss when all crews already have wheels).
   for (const [wid, count] of Object.entries(gang.weapons)) {
     for (let i = 0; i < count; i++) {
       const team = teams[i % teams.length];
@@ -1888,13 +1908,14 @@ function manageEquipment(w: WorldState, rng: Rng, gang: Gang): void {
   for (const [vid, count] of Object.entries(gang.vehicles)) {
     const kind = vid as keyof Gang['vehicles'];
     for (let i = 0; i < count; i++) {
-      const allCrewsHaveWheels = teams.every(
-        (t) => (t.vehicles.speedster ?? 0) + (t.vehicles.coupe ?? 0) + (t.vehicles.truck ?? 0) >= 1,
-      );
+      const allCrewsHaveWheels = teams.every((t) => total(t.vehicles) >= 1);
+      if (kind === 'armoredLimo' && allCrewsHaveWheels && (gang.vehicles.armoredLimo ?? 0) <= 1) {
+        break;
+      }
       if (
         specialistWantsCar &&
         allCrewsHaveWheels &&
-        (kind === 'coupe' || kind === 'speedster') &&
+        (kind === 'coupe' || kind === 'speedster' || kind === 'touringSedan') &&
         (gang.vehicles[kind] ?? 0) <= 1
       ) {
         break;

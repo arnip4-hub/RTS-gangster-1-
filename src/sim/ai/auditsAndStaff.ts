@@ -10,6 +10,7 @@ import {
   transferVehicle,
 } from '../api';
 import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES, stampedMinute } from '../calendar';
+import { VEHICLE_ORDER } from '../constants';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { availableSpecialist } from '../specialists';
 import { reservedAudit, specialistJobActive, specialistTargetEligible } from '../specialistJobs';
@@ -181,19 +182,18 @@ export function actOnAuditFindings(w: WorldState, gang: Gang): void {
 }
 
 function crewVehicleTotal(team: Team): number {
-  return (team.vehicles.speedster ?? 0) + (team.vehicles.coupe ?? 0) + (team.vehicles.truck ?? 0);
+  return VEHICLE_ORDER.reduce((sum, vid) => sum + (team.vehicles[vid] ?? 0), 0);
 }
 
 /**
- * Assign spare fleet cars (`coupe` / `speedster`) to an active Lawyer or
+ * Assign spare fleet cars (`coupe` / `speedster` / `touringSedan`) to an active Lawyer or
  * Accountant once crew vehicle needs are satisfied, and reclaim an idle staff
  * car when a combat crew urgently needs wheels.
  */
 export function manageStaffVehicles(w: WorldState, gang: Gang): void {
   if (gang.eliminated) return;
   const activeTeams = teamsOf(w, gang).filter((t) => w.people[t.lieutenantId]?.status === 'active');
-  const cacheTotal =
-    (gang.vehicles.speedster ?? 0) + (gang.vehicles.coupe ?? 0) + (gang.vehicles.truck ?? 0);
+  const cacheTotal = VEHICLE_ORDER.reduce((sum, vid) => sum + (gang.vehicles[vid] ?? 0), 0);
 
   const atWar = Object.values(w.gangs).some(
     (other) =>
@@ -241,16 +241,12 @@ export function manageStaffVehicles(w: WorldState, gang: Gang): void {
     !!availableSpecialist(w, gang, 'accountant');
   if (!needsLawyerCar && !needsAccountantCar) return;
 
-  // Pull back 1 surplus coupe/speedster from an idle crew holding >= 2 vehicles if HQ cache is empty.
-  if ((gang.vehicles.coupe ?? 0) + (gang.vehicles.speedster ?? 0) === 0) {
+  // Pull back 1 surplus passenger car from an idle crew holding >= 2 vehicles if HQ cache has none.
+  const staffEligibleKinds: readonly VehicleId[] = ['coupe', 'speedster', 'touringSedan'];
+  if (!staffEligibleKinds.some((k) => (gang.vehicles[k] ?? 0) > 0)) {
     for (const team of activeTeams) {
       if (!idleCrewSafe(w, team) || crewVehicleTotal(team) < 2) continue;
-      const donorKind: VehicleId | null =
-        (team.vehicles.coupe ?? 0) > 0
-          ? 'coupe'
-          : (team.vehicles.speedster ?? 0) > 0
-            ? 'speedster'
-            : null;
+      const donorKind = staffEligibleKinds.find((k) => (team.vehicles[k] ?? 0) > 0) ?? null;
       if (donorKind && transferVehicle(w, gang.id, donorKind, team.id, false).ok) break;
     }
   }
@@ -258,12 +254,7 @@ export function manageStaffVehicles(w: WorldState, gang: Gang): void {
   for (const who of ['lawyer', 'accountant'] as const) {
     const wants = who === 'lawyer' ? needsLawyerCar : needsAccountantCar;
     if (!wants) continue;
-    const carKind: VehicleId | null =
-      (gang.vehicles.coupe ?? 0) > 0
-        ? 'coupe'
-        : (gang.vehicles.speedster ?? 0) > 0
-          ? 'speedster'
-          : null;
+    const carKind = staffEligibleKinds.find((k) => (gang.vehicles[k] ?? 0) > 0) ?? null;
     if (!carKind) break;
     assignStaffVehicle(w, gang.id, who, carKind);
   }

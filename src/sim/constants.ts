@@ -134,6 +134,22 @@ export const VEHICLES: Record<
     cargo: 60,
     desc: 'The most common car on the road. Average in every respect.',
   },
+  panelVan: {
+    name: 'Panel Van',
+    cost: 3600,
+    speed: 0.78,
+    capacity: 4,
+    cargo: 200,
+    desc: 'Enclosed commercial delivery van. Twice as quick as a heavy truck and hauls up to 200 cases of raided or exported contraband.',
+  },
+  touringSedan: {
+    name: 'Touring Sedan',
+    cost: 4500,
+    speed: 1.15,
+    capacity: 6,
+    cargo: 80,
+    desc: 'Long-wheelbase four-door six-window saloon. Carries a full six-man hit or drive-by crew at brisk speed in a single car.',
+  },
   truck: {
     name: 'Truck',
     cost: 3000,
@@ -150,9 +166,35 @@ export const VEHICLES: Record<
     cargo: 20,
     desc: 'Fast and manoeuvrable. Ideal for jobs that must be finished in a hurry.',
   },
+  armoredLimo: {
+    name: 'Armored Limousine',
+    cost: 8500,
+    speed: 0.94,
+    capacity: 6,
+    cargo: 90,
+    desc: 'Reinforced steel plating and thick bullet-resistant glass for six riders. Deflects nearly half of incoming street gunfire while aboard.',
+  },
 };
 
-export const VEHICLE_ORDER: VehicleId[] = ['coupe', 'truck', 'speedster'];
+export const VEHICLE_ORDER: VehicleId[] = [
+  'coupe',
+  'panelVan',
+  'touringSedan',
+  'truck',
+  'speedster',
+  'armoredLimo',
+];
+
+export function emptyVehicles(): Record<VehicleId, number> {
+  return {
+    coupe: 0,
+    panelVan: 0,
+    touringSedan: 0,
+    truck: 0,
+    speedster: 0,
+    armoredLimo: 0,
+  };
+}
 
 export interface OrderDef {
   type: OrderType;
@@ -425,7 +467,7 @@ export const ORDERS: Record<OrderType, OrderDef> = {
   },
   driveBy: {
     type: 'driveBy',
-    maxManpower: 4,
+    maxManpower: 6,
     group: 'violent',
     name: 'Drive-By Shooting',
     desc: 'Sweep past a rival storefront OR an outdoor target in a car without stepping onto the pavement — raking a venue to terrify customers for five days (-42% revenue) or cutting down a street target and nearby crewmates, then speeding away.',
