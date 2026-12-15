@@ -27,11 +27,15 @@ export function resolveHitApproach(w: WorldState, requested: HitApproach | undef
 export function isCoastClearForHit(w: WorldState, pos: Vec2, attackerIds: readonly ID[] = []): { clear: boolean; reason?: 'fortifiedZone' | 'policeNearby' } {
   for (const b of buildingList(w)) {
     if (!isFortifiedLawBuilding(b) || b.state === 'destroyed') continue;
-    if (dist(pos, buildingDoor(w, b)) <= FORTIFIED_ZONE_M || dist(pos, w.lots[b.lotId].center) <= FORTIFIED_ZONE_M) return { clear: false, reason: 'fortifiedZone' };
+    const lotCenter = w.lots?.[b.lotId]?.center;
+    const doorPos = lotCenter ? buildingDoor(w, b) : null;
+    if ((doorPos && dist(pos, doorPos) <= FORTIFIED_ZONE_M) || (lotCenter && dist(pos, lotCenter) <= FORTIFIED_ZONE_M)) {
+      return { clear: false, reason: 'fortifiedZone' };
+    }
   }
   for (const p of peopleList(w)) {
     if ((p.role !== 'police' && p.role !== 'fbi' && p.role !== 'policeChief') || p.status !== 'active' || p.buildingId != null) continue;
-    if (attackerIds.includes(p.id)) continue;
+    if (attackerIds.includes(p.id) || !p.pos) continue;
     if (dist(pos, p.pos) <= POLICE_NEARBY_M) return { clear: false, reason: 'policeNearby' };
   }
   return { clear: true };
@@ -40,13 +44,13 @@ export function isCoastClearForHit(w: WorldState, pos: Vec2, attackerIds: readon
 /** An outdoor officer within `range` of `pos` (used by the drive-by hold-fire rule). */
 export function policeWithin(w: WorldState, pos: Vec2, range: number, attackerIds: readonly ID[] = []): boolean {
   return peopleList(w).some((p) => (p.role === 'police' || p.role === 'fbi') && p.status === 'active' && p.buildingId == null &&
-    !attackerIds.includes(p.id) && dist(pos, p.pos) <= range);
+    !attackerIds.includes(p.id) && !!p.pos && dist(pos, p.pos) <= range);
 }
 
 /** Where the target is right now, for the hit planner and live status. */
 export function hitLocation(w: WorldState, target: Person): { kind: 'street' | 'indoors' | 'fortified'; building?: Building; policeNearby: boolean } {
-  const building = target.buildingId != null ? w.buildings[target.buildingId] : undefined;
-  const policeNearby = !isCoastClearForHit(w, target.pos).clear;
+  const building = target.buildingId != null ? w.buildings?.[target.buildingId] : undefined;
+  const policeNearby = target.pos ? !isCoastClearForHit(w, target.pos).clear : false;
   if (building) return { kind: isFortifiedLawBuilding(building) ? 'fortified' : 'indoors', building, policeNearby };
   return { kind: 'street', policeNearby };
 }

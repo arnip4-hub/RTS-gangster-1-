@@ -247,12 +247,12 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
       <div className="muted tiny" style={{ marginBottom: 6 }}>{bribeEffect}</div>
       <div className="row wrap tiny" style={{ gap: 6 }}>
         <b style={{ flex: 1 }}>{chosen.name}{official ? ` · ${money(bribePrice(w, chosen, viewer))}` : ''}</b>
-        {official ? <button className="btn sm" disabled={!canInquire} onClick={() => onBribeOfficer(chosen.id)}>Bribe</button>
+        {official ? <button className="btn sm" disabled={!canInquire} onClick={() => { onClose(); onBribeOfficer(chosen.id); }}>Bribe</button>
           : <>
-              <button className="btn sm" disabled={!canHit || !onBribeCitizen} onClick={() => onBribeCitizen?.(chosen.id)}>Bribe</button>
-              {onPressureCitizen && <button className="btn sm" disabled={!canHit} onClick={() => onPressureCitizen(chosen.id)}>Pressure</button>}
+              <button className="btn sm" disabled={!canHit || !onBribeCitizen} onClick={() => { onClose(); onBribeCitizen?.(chosen.id); }}>Bribe</button>
+              {onPressureCitizen && <button className="btn sm" disabled={!canHit} onClick={() => { onClose(); onPressureCitizen(chosen.id); }}>Pressure</button>}
             </>}
-        <button className="btn sm danger" disabled={!canHit} onClick={() => onPlanHit(chosen.id)}>Plan hit</button>
+        <button className="btn sm danger" disabled={!canHit} onClick={() => { onClose(); onPlanHit(chosen.id); }}>Plan hit</button>
       </div>
     </div>}
   </Modal>;

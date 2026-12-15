@@ -973,7 +973,7 @@ input[type='range']::-moz-range-thumb {
   margin-top: 10px;
 }
 .modal-back.street-loading {
-  z-index: 2000;
+  z-index: 12500;
   display: grid;
   place-items: center;
   background: radial-gradient(ellipse at center, #302719, #10100e 80%);
@@ -3569,7 +3569,7 @@ img.facade {
 .journal-tabs { overflow-x: auto; scrollbar-width: thin; padding-bottom: 5px; }
 .jtab { flex-shrink: 0; }
 .mobile-crew { display: none; }
-.modal-back { position: fixed; inset: 0; overflow: auto; z-index: 1000; padding: 12px; }
+.modal-back { position: fixed; inset: 0; overflow: auto; z-index: 12000; padding: 12px; pointer-events: auto; }
 .modal { max-height: calc(100dvh - 24px); min-width: 0; }
 .modal .sheet { display: flex; flex-direction: column; max-height: calc(100dvh - 36px); }
 .modal .body { min-height: 0; overflow: auto; }

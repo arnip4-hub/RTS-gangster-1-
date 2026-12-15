@@ -825,22 +825,24 @@ export function LawyerTab() {
         )}
       </Panel>
       {hitTarget != null && (
-        <HitPlanModal world={w} gangId={gang.id} targetId={hitTarget} onClose={() => setHitTarget(null)}
+        <HitPlanModal key={hitTarget} world={w} gangId={gang.id} targetId={hitTarget} onClose={() => setHitTarget(null)}
           onChoose={(method, executor) => {
             const id = hitTarget;
             setHitTarget(null);
             if (executor?.kind === 'selected') {
               if (method === 'driveBy') {
                 const team = Object.values(w.teams).find((candidate) => candidate.gangId === gang.id &&
-                  executor.personIds.every((personId) => candidate.memberIds.includes(personId)));
+                  executor.personIds.every((personId) => candidate.memberIds.includes(personId) || candidate.lieutenantId === personId));
                 if (team) {
-                  act((s) => issueOrder(s.world, gang.id, {
+                  notify(act((s) => issueOrder(s.world, gang.id, {
                     teamId: team.id, type: 'driveBy', personId: id, opts: { manpower: executor.personIds.length },
-                  }));
+                  })));
+                } else {
+                  planAgainst('driveBy', id);
                 }
               } else {
-                act((s) => issueStreetOrder(s.world, gang.id, executor.personIds, method === 'breach' ? 'kill' : 'kill',
-                  id, null, { hitApproach: method }));
+                notify(act((s) => issueStreetOrder(s.world, gang.id, executor.personIds, 'kill',
+                  id, null, { hitApproach: method })));
               }
               return;
             }

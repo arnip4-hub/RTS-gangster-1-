@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { CourtCase, CrimeRecord, Person, PoliceFile, WorldState } from '../src/sim/types';
+import { registerDialogHost, unregisterDialogHost } from '../src/ui/DialogFrame';
+import { HitPlanModal } from '../src/ui/HitPlanModal';
 import { PoliceCaseFiles } from '../src/ui/PoliceCasePanel';
 import { activeWarrants, lawDeadline, personWantedLabel, policeCaseView, policeFileDisclosed } from '../src/ui/policeCaseView';
 
@@ -180,5 +182,55 @@ describe('RTS police file presentation', () => {
     file.disclosureKnown = true;
     expect(renderRich()).toContain('Hidden witness');
     expect(renderRich()).toContain('Pressure');
+  });
+
+  it('never leaves #root inert when CaseDesk and HitPlanModal unmount in tree order, and renders HitPlanModal safely on witnesses', () => {
+    const root = { inert: false } as unknown as HTMLElement;
+    const caseDeskHost = { inert: false } as unknown as HTMLElement;
+    const hitPlanHost = { inert: false } as unknown as HTMLElement;
+
+    // 1. Open CaseDesk modal -> #root becomes inert.
+    registerDialogHost(caseDeskHost, [root, caseDeskHost]);
+    expect(root.inert).toBe(true);
+    expect(caseDeskHost.inert).toBe(false);
+
+    // 2. Open HitPlanModal over CaseDesk -> CaseDesk becomes inert, HitPlanModal is active.
+    registerDialogHost(hitPlanHost, [root, caseDeskHost, hitPlanHost]);
+    expect(root.inert).toBe(true);
+    expect(caseDeskHost.inert).toBe(true);
+    expect(hitPlanHost.inert).toBe(false);
+
+    // 3. Switching Lawyer -> Lieutenants unmounts CaseDesk FIRST and HitPlanModal SECOND in JSX tree order.
+    unregisterDialogHost(caseDeskHost, [root, hitPlanHost]);
+    expect(root.inert).toBe(true);
+    expect(hitPlanHost.inert).toBe(false);
+
+    unregisterDialogHost(hitPlanHost, [root]);
+    expect(root.inert).toBe(false);
+
+    // 4. HitPlanModal renders cleanly for a witness even on partial world state.
+    const { w } = fixture();
+    (w as unknown as { gangs: Record<number, unknown>; teams: Record<number, unknown>; orders: Record<number, unknown>; buildings: Record<number, unknown> }).gangs = {
+      1: { id: 1, teamIds: [10] },
+    };
+    (w as unknown as { teams: Record<number, unknown> }).teams = {
+      10: { id: 10, gangId: 1, name: 'Crew 1', lieutenantId: 1, memberIds: [2], vehicles: {}, weapons: { pistol: 1 } },
+    };
+    (w as unknown as { orders: Record<number, unknown> }).orders = {};
+    (w as unknown as { buildings: Record<number, unknown> }).buildings = {
+      99: { id: 99, typeId: 'policeHQ', state: 'trading', lotId: 500 },
+    };
+    const modalHtml = renderToStaticMarkup(
+      createElement(HitPlanModal, {
+        world: w,
+        gangId: 1,
+        targetId: 4,
+        onClose() {},
+        onChoose() {},
+      }),
+    );
+    expect(modalHtml).toContain('Hit Plan');
+    expect(modalHtml).toContain('Hidden witness');
+    expect(modalHtml).toContain('Dispatch Hit');
   });
 });
