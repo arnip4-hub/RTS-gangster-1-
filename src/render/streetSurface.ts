@@ -148,9 +148,28 @@ export function streetSurfaceHeight(w: WorldState, x: number, z: number): number
   return KERB_H * smoothstep(-.16, .16, inside);
 }
 
+const visualBankCache = new WeakMap<WorldState, Map<ID, Rect[]>>();
+
 /** Pavement height queried directly at 3D visual coordinates `(vx, vz)`. */
 export function visualStreetSurfaceHeight(w: WorldState, vx: number, vz: number): number {
   if (!hasAvenueCompression(w)) return streetSurfaceHeight(w, vx, vz);
-  return streetSurfaceHeight(w, unprojectX(w, vx), unprojectY(w, vz));
+  const ux = unprojectX(w, vx);
+  const uz = unprojectY(w, vz);
+  const b = cityBlockAt(w, Math.floor(ux / CELL), Math.floor(uz / CELL));
+  if (b && (b.layout?.use === 'water' || riverCrossing(b))) {
+    let banks = visualBankCache.get(w);
+    if (!banks) visualBankCache.set(w, banks = new Map());
+    let rects = banks.get(b.id);
+    if (!rects) banks.set(b.id, rects = visualRiverBanks(w, b));
+    for (const r of rects) {
+      const inside = Math.min(vx - r.x, r.x + r.w - vx, vz - r.y, r.y + r.h - vz);
+      if (inside > -.16) return KERB_H * smoothstep(-.16, .16, inside);
+    }
+    return 0;
+  }
+  if (!b || b.layout?.use === 'avenue') return 0;
+  const sb = visualBlockSidewalkBounds(w, b);
+  const inside = Math.min(vx - sb.x, sb.x + sb.w - vx, vz - sb.y, sb.y + sb.h - vz);
+  return KERB_H * smoothstep(-.16, .16, inside);
 }
 

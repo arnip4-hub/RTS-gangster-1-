@@ -1,5 +1,5 @@
-import { CELL, LANE_OFFSET, PAVEMENT_OFFSET } from './constants';
-import { cityStreetInset, streetEdgeOpen, streetGraph, streetRouteNodes } from './cityLayout';
+import { CELL, LANE_OFFSET, PAVEMENT_OFFSET, STREET_WIDTH } from './constants';
+import { cityBlockAt, cityStreetInset, streetEdgeOpen, streetGraph, streetRouteNodes } from './cityLayout';
 import type { Vec2, WorldState } from './types';
 
 type RoadAnchor = { a: Vec2; b: Vec2; centre: Vec2; pos: Vec2 };
@@ -81,10 +81,47 @@ export function parkingSpot(w: WorldState, near: Vec2, taken: Vec2[]): Vec2 {
   return bestFallback ?? at(base);
 }
 
-/** A standing car's centre from the street's centre line: in against the
- *  kerb (the carriageway runs 3.8 m either side of the line; a car is about
- *  1.9 m wide). Passing traffic edges out round it. */
+/** Fallback standing offset when no outer building sidewalk exists (e.g. inner avenue tram flank). */
 export const PARKED_OFFSET = 2.8;
+
+const DEFAULT_SIDEWALK_WIDTH = 3.2;
+const ORIGINAL_SIDEWALK_WIDTH = 6.2;
+const KERB_MOUNT_INSET = 0.38;
+
+/**
+ * Lateral distance from the street centreline for a parked/standing vehicle:
+ * - On an inner avenue median or water flank (`use === 'avenue' | 'water'`), stays at `PARKED_OFFSET` (2.8m)
+ *   clear of streetcar tracks and river edges.
+ * - On any sidewalk-fronted block edge, pulls up `kerbEdge - 0.38m` (`3.42m` classic, `4.12m` original,
+ *   `6.42m` varied) so the kerb-side wheels mount ~0.50–0.58m onto the sidewalk slab and clear the driving lane.
+ */
+export function kerbParkedOffset(
+  w: WorldState,
+  centre: Vec2,
+  horizontal: boolean,
+  sideSign: 1 | -1,
+): number {
+  let adj;
+  let opp;
+  if (horizontal) {
+    const row = Math.round(centre.y / CELL);
+    const gx = Math.max(0, Math.min(w.gridW - 1, Math.floor(centre.x / CELL)));
+    adj = cityBlockAt(w, gx, sideSign < 0 ? row - 1 : row);
+    opp = cityBlockAt(w, gx, sideSign < 0 ? row : row - 1);
+  } else {
+    const col = Math.round(centre.x / CELL);
+    const gy = Math.max(0, Math.min(w.gridH - 1, Math.floor(centre.y / CELL)));
+    adj = cityBlockAt(w, sideSign < 0 ? col - 1 : col, gy);
+    opp = cityBlockAt(w, sideSign < 0 ? col : col - 1, gy);
+  }
+  if (!adj || adj.layout?.use === 'avenue' || adj.layout?.use === 'water') {
+    return PARKED_OFFSET;
+  }
+  const pave = w.cityLayout?.original ? ORIGINAL_SIDEWALK_WIDTH : DEFAULT_SIDEWALK_WIDTH;
+  const kerbEdge = STREET_WIDTH / 2 + cityStreetInset(w) - pave;
+  const avenueOuterExtra = w.cityLayout?.original && opp?.layout?.use === 'avenue' ? 0.16 : 0;
+  return kerbEdge - KERB_MOUNT_INSET + avenueOuterExtra;
+}
 
 /** The footway beside the road at `p` (where a man taken out of a car stands). */
 export function pavementBeside(w: WorldState, p: Vec2): Vec2 {
@@ -93,11 +130,14 @@ export function pavementBeside(w: WorldState, p: Vec2): Vec2 {
     : { x: centre.x + (Math.sign(p.x - centre.x) || 1) * off, y: p.y };
 }
 
-/** Where a car standing at `p` is drawn: at the kerb on its own side of the street. */
+/** Where a car standing at `p` is drawn: partially mounted onto the kerb on its own side of the street. */
 export function kerbside(w: WorldState, p: Vec2, out: Vec2): Vec2 {
   const { a, b, centre } = anchor(w, p);
-  if (a.y === b.y) { out.x = p.x; out.y = centre.y + (Math.sign(p.y - centre.y) || 1) * PARKED_OFFSET; }
-  else { out.x = centre.x + (Math.sign(p.x - centre.x) || 1) * PARKED_OFFSET; out.y = p.y; }
+  const horizontal = a.y === b.y;
+  const sideSign: 1 | -1 = (horizontal ? Math.sign(p.y - centre.y) : Math.sign(p.x - centre.x)) < 0 ? -1 : 1;
+  const off = kerbParkedOffset(w, centre, horizontal, sideSign);
+  if (horizontal) { out.x = p.x; out.y = centre.y + sideSign * off; }
+  else { out.x = centre.x + sideSign * off; out.y = p.y; }
   return out;
 }
 

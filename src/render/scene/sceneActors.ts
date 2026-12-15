@@ -508,6 +508,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
               : p.vehicleKey ?? `p${p.id}`;
       if (!w.vipFleet?.[`vip:${p.id}`] && !fleetCar) {
         host.pullIn(activePullKey, rawPos, !activeDriver.dest, activeDriver === p);
+      } else {
+        host.pullIn(activePullKey, rawPos, !activeDriver.dest, false);
       }
     }
     const driving = p.inVehicle && !shuttle;
@@ -602,7 +604,21 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       facing = host.corpseFacings.get(p.id) ?? facing;
       host.corpseFacings.set(p.id, facing);
     }
-    const surface = driving ? VEHICLE_GROUND_CLEARANCE : visualStreetSurfaceHeight(w, pos.x, pos.y) + 0.008;
+    let surface = VEHICLE_GROUND_CLEARANCE;
+    if (!driving) {
+      surface = visualStreetSurfaceHeight(w, pos.x, pos.y) + 0.008;
+    } else {
+      const pulled = host.pulledIn.get(activePullKey) ?? 0;
+      if (pulled > 0.01) {
+        const halfTrack = Math.min(0.88, host.vehicleProfile(vehicle).width * 0.44);
+        const yaw = facing - Math.PI / 2;
+        const rx = Math.sin(yaw) * halfTrack;
+        const rz = Math.cos(yaw) * halfTrack;
+        const hR = visualStreetSurfaceHeight(w, pos.x + rx, pos.y + rz);
+        const hL = visualStreetSurfaceHeight(w, pos.x - rx, pos.y - rz);
+        surface = VEHICLE_GROUND_CLEARANCE + 0.5 * (hL + hR) * Math.min(1, pulled * 1.15);
+      }
+    }
     host.dummy.position.set(pos.x, surface, pos.y);
     host.dummy.rotation.set(0, facing, 0);
     if (driving) {

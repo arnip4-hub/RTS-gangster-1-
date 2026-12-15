@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCK_SIZE, CELL } from '../../sim/constants';
+import { BLOCK_SIZE, CELL, LANE_OFFSET } from '../../sim/constants';
 import { activeCarSlots, MAX_CARS } from '../../sim/traffic';
 import type { VehicleTypeId, WorldState } from '../../sim/types';
 import { kerbside } from '../../sim/vehicleNavigation';
@@ -9,6 +9,7 @@ import type { GraphicsQuality } from '../graphicsQuality';
 import { InstancePool } from '../pool';
 import { SculptReviewLayer } from '../sculptReviewLayer';
 import { createFireEngineMaterial, FIRE_ENGINE_PROFILE, sculptFireEngineGeometry } from '../sculptVehicles';
+import { visualStreetSurfaceHeight } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import {
   isTrafficTaxi,
@@ -146,14 +147,46 @@ export function edgeOutVehicle(
   standingCars: readonly { x: number; y: number }[],
   c: { axisX: boolean; line: number; x: number; y: number },
 ): number {
-  const centre = c.line * CELL, side = Math.sign((c.axisX ? c.y : c.x) - centre);
+  const centre = c.line * CELL;
+  const side = Math.sign((c.axisX ? c.y : c.x) - centre);
+  const minSafeCenterGap = 2.18;
   let out = 0;
   for (const s of standingCars) {
-    const across = (c.axisX ? s.y : s.x) - centre, along = Math.abs(c.axisX ? s.x - c.x : s.y - c.y);
-    if (Math.sign(across) !== side || Math.abs(across) > 4.4 || along > 9.5) continue;
-    out = Math.max(out, 1.42 * Math.min(1, (9.5 - along) / 4.2));
+    const across = (c.axisX ? s.y : s.x) - centre;
+    const along = Math.abs(c.axisX ? s.x - c.x : s.y - c.y);
+    const needed = LANE_OFFSET + minSafeCenterGap - Math.abs(across);
+    if (Math.sign(across) !== side || needed <= 0.02 || along > 9.5) continue;
+    const maxOut = Math.min(1.42, needed);
+    out = Math.max(out, maxOut * Math.min(1, (9.5 - along) / 4.2));
   }
   return out * side;
+}
+
+/**
+ * Sample left/right wheel-track surface heights in visual 3D space so a kerb-straddling
+ * parked vehicle elevates and tilts naturally onto the raised sidewalk slab (`KERB_H = 0.34m`)
+ * without clipping its kerb-side wheels into the concrete.
+ */
+export function computeVehicleKerbPose(
+  w: WorldState,
+  dx: number,
+  dz: number,
+  yaw: number,
+  vehicleWidth: number,
+  pulled: number,
+): { vehY: number; kerbTilt: number; hLeft: number; hRight: number; halfTrack: number } {
+  const halfTrack = Math.min(0.88, vehicleWidth * 0.44);
+  if (pulled <= 0.01) {
+    return { vehY: VEHICLE_GROUND_CLEARANCE, kerbTilt: 0, hLeft: 0, hRight: 0, halfTrack };
+  }
+  const rightX = Math.sin(yaw);
+  const rightZ = Math.cos(yaw);
+  const hRight = visualStreetSurfaceHeight(w, dx + rightX * halfTrack, dz + rightZ * halfTrack);
+  const hLeft = visualStreetSurfaceHeight(w, dx - rightX * halfTrack, dz - rightZ * halfTrack);
+  const lift = Math.min(1, pulled * 1.15);
+  const vehY = VEHICLE_GROUND_CLEARANCE + 0.5 * (hLeft + hRight) * lift;
+  const kerbTilt = -Math.atan2(hRight - hLeft, halfTrack * 2) * lift;
+  return { vehY, kerbTilt, hLeft, hRight, halfTrack };
 }
 
 function wrapAngle(a: number): number {
@@ -252,48 +285,49 @@ function placeVehicleLights(
   kind: VehicleTypeId,
   dusk: number,
   pullingIn: boolean,
+  baseY = VEHICLE_GROUND_CLEARANCE,
 ): void {
   if (dusk <= 0.02) return;
   const { nose, lampY } = host.vehicleProfile(kind);
   host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x + Math.cos(yaw) * nose, lampY + VEHICLE_GROUND_CLEARANCE, z - Math.sin(yaw) * nose);
+  host.dummy.position.set(x + Math.cos(yaw) * nose, lampY + baseY, z - Math.sin(yaw) * nose);
   host.dummy.scale.setScalar(1);
   host.dummy.updateMatrix();
   host.headlamps.push(host.dummy.matrix);
-  host.dummy.position.set(x - Math.cos(yaw) * nose * 0.92, lampY * 0.72 + VEHICLE_GROUND_CLEARANCE, z + Math.sin(yaw) * nose * 0.92);
+  host.dummy.position.set(x - Math.cos(yaw) * nose * 0.92, lampY * 0.72 + baseY, z + Math.sin(yaw) * nose * 0.92);
   host.dummy.scale.setScalar(pullingIn ? 1.15 : 1);
   host.dummy.updateMatrix();
   host.taillights.push(host.dummy.matrix);
   host.dummy.scale.setScalar(1);
 }
 
-function placeTaxiSign(host: SceneVehiclesHost, x: number, z: number, yaw: number): void {
+function placeTaxiSign(host: SceneVehiclesHost, x: number, z: number, yaw: number, baseY = VEHICLE_GROUND_CLEARANCE): void {
   const roof = host.vehicleProfile('coupe').height + 0.12;
   host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x, VEHICLE_GROUND_CLEARANCE + roof, z);
+  host.dummy.position.set(x, baseY + roof, z);
   host.dummy.rotation.set(0, yaw, 0);
   host.dummy.updateMatrix();
   host.taxiSigns.push(host.dummy.matrix);
 }
 
-function placePoliceBeacon(host: SceneVehiclesHost, x: number, z: number, emergency: boolean): void {
+function placePoliceBeacon(host: SceneVehiclesHost, x: number, z: number, emergency: boolean, baseY = VEHICLE_GROUND_CLEARANCE): void {
   const blink = emergency ? 0.35 + 0.65 * Math.abs(Math.sin(host.simClock * 6)) : 0.2;
   host.colorScratch.setRGB(1, 0.25, 0.15).multiplyScalar(blink);
   const roof = host.vehicleProfile('coupe').height + 0.05;
   host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x, VEHICLE_GROUND_CLEARANCE + roof, z);
+  host.dummy.position.set(x, baseY + roof, z);
   host.dummy.scale.setScalar(1);
   host.dummy.updateMatrix();
   host.policeBeacons.push(host.dummy.matrix, host.colorScratch);
 }
 
-function placeFireBeacon(host: SceneVehiclesHost, x: number, z: number, yaw: number, active: boolean): void {
+function placeFireBeacon(host: SceneVehiclesHost, x: number, z: number, yaw: number, active: boolean, baseY = VEHICLE_GROUND_CLEARANCE): void {
   const pulse = active ? 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(host.simClock * 7.2)) : 0.16;
   host.colorScratch.setRGB(1, 0.14, 0.10).multiplyScalar(pulse);
   host.dummy.rotation.set(0, 0, 0);
   host.dummy.position.set(
     x + Math.cos(yaw) * FIRE_ENGINE_PROFILE.beaconX,
-    VEHICLE_GROUND_CLEARANCE + FIRE_ENGINE_PROFILE.beaconY,
+    baseY + FIRE_ENGINE_PROFILE.beaconY,
     z - Math.sin(yaw) * FIRE_ENGINE_PROFILE.beaconX,
   );
   host.dummy.scale.setScalar(active ? 1.25 : 0.92);
@@ -407,8 +441,16 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
                   : 1.0,
       });
     }
-    const roll = nextSceneVehicleRoll(host, d.carKey, yaw, !!d.moving);
-    host.dummy.position.set(dx, VEHICLE_GROUND_CLEARANCE, dz);
+    const { vehY, kerbTilt } = computeVehicleKerbPose(
+      w,
+      dx,
+      dz,
+      yaw,
+      host.vehicleProfile(d.kind).width,
+      pulled,
+    );
+    const roll = nextSceneVehicleRoll(host, d.carKey, yaw, !!d.moving) + kerbTilt;
+    host.dummy.position.set(dx, vehY, dz);
     host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
     host.dummy.scale.setScalar(1);
     host.dummy.updateMatrix();
@@ -422,15 +464,15 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
         host.graphicsQuality !== 'light' &&
         (Math.hypot(dx - carCx, dz - carCz) <= BLOCK_SIZE * 2.6 || host.tagged.contains(dx, dz));
       (nearCamera ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
-      placeFireBeacon(host, dx, dz, yaw, !!d.emergency);
+      placeFireBeacon(host, dx, dz, yaw, !!d.emergency, vehY);
     } else if (host.sculptModelsActive && (d.kind === 'coupe' || d.kind === 'truck' || d.kind === 'speedster') &&
       host.sculptModels?.pushVehicle(d.kind, host.dummy.matrix, d.hex, police ? 1 : canvas ? 2 : 0, canvas)) {
       /* Detailed vehicle */
     } else {
       (d.kind === 'truck' ? host.trucks : d.kind === 'speedster' ? host.speedsters : host.sedans).push(host.dummy.matrix, host.colorScratch);
     }
-    if (police) placePoliceBeacon(host, dx, dz, !!d.emergency);
-    placeVehicleLights(host, dx, dz, yaw, d.kind, dusk, !!d.pullingIn);
+    if (police) placePoliceBeacon(host, dx, dz, !!d.emergency, vehY);
+    placeVehicleLights(host, dx, dz, yaw, d.kind, dusk, !!d.pullingIn, vehY);
   }
 
   host.sedans.commit();
