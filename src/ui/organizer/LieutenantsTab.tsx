@@ -18,20 +18,142 @@ import {
 import { describeDiplomacyBlock } from '../../sim/ai/diplomacyWarfare';
 import { safeHouseKnownToGang } from '../../sim/ai/hostageWarfare';
 import { ORDERS, ORDER_GROUPS } from '../../sim/constants';
-import { campaignMinute, weekDuration } from '../../sim/calendar';
+import { campaignMinute } from '../../sim/calendar';
 import { demandRansom, pressureOfficial, pressureOwner, ransomQuote, refusedOwnerSites } from '../../sim/captivity';
 import { peopleList } from '../../sim/entityLists';
-import type { ID, Order, Team, WorldState } from '../../sim/types';
+import { freeForDispatch, readyForPlanning } from '../../sim/orderStaffing';
+import { atOffice } from '../../sim/transport';
+import type { ID, Order, Person, Team, WorldState } from '../../sim/types';
 import { buildingName, money, placeName } from '../../sim/world';
 import { buildingMapIntel } from '../../sim/mapIntel';
 import { allocateGangWeapons } from '../../sim/weapons';
 import { HoodWeaponSelector } from '../ArmoryRosterModal';
-import { ConfirmDialog, Dial, Empty, Hint, Icon, Kicker, Pill, SkillList, Stamp } from '../common';
+import { ConfirmDialog, Empty, Hint, Icon, Kicker, Pill, SkillList, Stamp } from '../common';
 import { Portrait } from '../Portrait';
 import { resourceDragProps, useResourceDrop } from '../resourceDrag';
 import { Advisor } from './Advisor';
 import { ABSENT, PayRoll, hours } from './RightSheet';
 import { personWantedLabel } from '../policeCaseView';
+
+export function formatEstMinutes(minutes: number): string {
+  const m = Math.max(1, Math.round(minutes));
+  if (m < 60) return `~${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem === 0 ? `~${h}h` : `~${h}h ${rem}m`;
+}
+
+export interface CrewReadinessSummary {
+  headcount: number;
+  readyCount: number;
+  tabState: 'combat' | 'active' | 'idle' | 'incapacitated';
+  locationLabel: string;
+  locationTone: 'good' | 'warn' | 'bad';
+  taskSummary: string;
+}
+
+export function summarizeCrewReadiness(w: WorldState, team: Team): CrewReadinessSummary {
+  const lt = w.people[team.lieutenantId];
+  const crew = [lt, ...team.memberIds.map((id) => w.people[id])].filter(
+    (p): p is Person => !!p && p.status !== 'dead',
+  );
+  const headcount = crew.length;
+  const readyMembers = crew.filter((p) => readyForPlanning(w, p) && freeForDispatch(w, p));
+  const readyCount = readyMembers.length;
+  const now = campaignMinute(w);
+  const activeMembers = crew.filter((p) => p.status === 'active');
+  const inCombat = activeMembers.some((p) => (p.underFireUntil ?? 0) > now);
+  const inCar = activeMembers.some((p) => p.inVehicle);
+  const onStreet = activeMembers.some((p) => !p.inVehicle && !atOffice(w, p));
+  const ltIncapacitated = !lt || lt.status !== 'active';
+
+  const liveOrders = team.orderIds
+    .map((id) => w.orders[id])
+    .filter(
+      (o): o is Order =>
+        !!o &&
+        (o.state === 'queued' ||
+          o.state === 'travelling' ||
+          o.state === 'executing' ||
+          o.state === 'waiting'),
+    );
+  const activeOrder =
+    liveOrders.find(
+      (o) => o.state === 'executing' || o.state === 'travelling' || o.state === 'waiting',
+    ) ?? null;
+  const queuedOrders = liveOrders.filter((o) => o.state === 'queued');
+  const streetOrderMembers = activeMembers.filter((p) => p.streetOrder != null);
+
+  const tabState: CrewReadinessSummary['tabState'] = inCombat
+    ? 'combat'
+    : ltIncapacitated
+      ? 'incapacitated'
+      : activeOrder != null || queuedOrders.length > 0 || streetOrderMembers.length > 0
+        ? 'active'
+        : 'idle';
+
+  const locationLabel = inCombat
+    ? 'COMBAT'
+    : !activeMembers.length
+      ? (ABSENT[lt?.status ?? ''] ?? 'UNAVAILABLE').toUpperCase()
+      : inCar
+        ? 'IN CAR'
+        : onStreet
+          ? 'ON STREET'
+          : 'AT HQ';
+  const locationTone: CrewReadinessSummary['locationTone'] = inCombat || !activeMembers.length
+    ? 'bad'
+    : inCar || onStreet
+      ? 'warn'
+      : 'good';
+
+  let taskSummary: string;
+  if (activeOrder) {
+    const totalStops = activeOrder.targetBuildingIds.length;
+    const remainingStops = Math.max(0, totalStops - activeOrder.cursor);
+    const progress =
+      totalStops > 1
+        ? `${remainingStops}/${totalStops} stops`
+        : activeOrder.state === 'travelling'
+          ? 'en route'
+          : activeOrder.state === 'waiting'
+            ? 'waiting'
+            : 'executing';
+    const queuedSuffix = queuedOrders.length > 0 ? ` · +${queuedOrders.length} queued` : '';
+    taskSummary = `Active: ${ORDERS[activeOrder.type].name} (${progress})${queuedSuffix}`;
+  } else if (queuedOrders.length > 0) {
+    const extra = queuedOrders.length - 1;
+    taskSummary = `Active: ${ORDERS[queuedOrders[0]!.type].name} (queued)${extra > 0 ? ` · +${extra} queued` : ''}`;
+  } else if (streetOrderMembers.length > 0) {
+    const stLabel = streetOrderMembers[0]!.streetOrder!.type;
+    taskSummary = `Active: Street ${stLabel} (${streetOrderMembers.length} active)`;
+  } else {
+    const absentCount = crew.length - activeMembers.length;
+    const busyCount = activeMembers.length - readyCount;
+    if (readyCount > 0) {
+      const note =
+        absentCount > 0
+          ? ` · ${absentCount} unavailable`
+          : busyCount > 0
+            ? ` · ${busyCount} in transit`
+            : '';
+      taskSummary = `Idle · ${readyCount} ready for orders${note}`;
+    } else if (absentCount > 0) {
+      taskSummary = `Unavailable · ${absentCount} wounded/arrested`;
+    } else {
+      taskSummary = 'In transit · 0 ready for orders';
+    }
+  }
+
+  return {
+    headcount,
+    readyCount,
+    tabState,
+    locationLabel,
+    locationTone,
+    taskSummary,
+  };
+}
 
 type Mode = 'orders' | 'reports';
 
@@ -184,7 +306,7 @@ export function LieutenantsTab() {
   }
 
   const lt = w.people[team.lieutenantId];
-  const timePct = (team.timeUsed / weekDuration(w)) * 100;
+  const readiness = summarizeCrewReadiness(w, team);
   const members = team.memberIds.map((id) => w.people[id]).filter(Boolean);
   const guns = Object.entries(team.weapons).reduce((s, [id, n]) => s + (id === 'explosives' ? 0 : n), 0);
   const cars = Object.values(team.vehicles).reduce((s, n) => s + n, 0);
@@ -237,9 +359,24 @@ export function LieutenantsTab() {
               <Portrait person={lt} gang={gang} size={64} />
             </div>
             <div style={{ minWidth: 0 }}>
-              <div className="row" style={{ gap: 12, alignItems: 'center' }}>
+              <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
                 <h3 className={lt.pay < lt.payDemand ? 'unhappy' : ''}>{lt.name}</h3>
-                <Dial pct={timePct} size={36} />
+                <span className="crew-readiness-badges">
+                  <Pill
+                    kind={
+                      readiness.readyCount === readiness.headcount && readiness.headcount > 0
+                        ? 'good'
+                        : readiness.readyCount > 0
+                          ? 'warn'
+                          : 'bad'
+                    }
+                  >
+                    {readiness.readyCount}/{readiness.headcount} READY
+                  </Pill>
+                  <span className={`tag ${readiness.locationTone}`}>
+                    {readiness.locationLabel}
+                  </span>
+                </span>
               </div>
               <div className="counters">
                 <span title="The lieutenant leads this crew; the hoods serve under them">
@@ -373,7 +510,7 @@ export function LieutenantsTab() {
                   : ''}
             </button>
           </div>
-          <span className="planning-time">{Math.round(timePct)}% of this crew’s week assigned</span>
+          <span className="planning-time">{readiness.taskSummary}</span>
         </div>
         <div className="lb-body">
           {mode === 'orders' ? (
@@ -393,7 +530,7 @@ export function LieutenantsTab() {
               {orders.length > 0 && (
                 <div className="queued-orders" tabIndex={0} role="region" aria-label="This week's orders">
                   <Kicker style={{ marginBottom: 4 }}>
-                    This week's orders · {orders.length} · {Math.round(timePct)}% time assigned
+                    Active &amp; queued orders · {orders.length} · {readiness.readyCount}/{readiness.headcount} ready
                   </Kicker>
                   {orders.map((o) => (
                     <div key={o.id} className="row between report-item">
@@ -409,7 +546,7 @@ export function LieutenantsTab() {
                           {o.opts.repeat && ' · repeats'}
                           {o.opts.priority && ' · priority'}
                           {o.opts.wait && ' · waits'}
-                          <span className="muted"> · {hours(o.estimatedMinutes)} · {Math.round(100 * o.estimatedMinutes / Math.max(1, weekDuration(w)))}%</span>
+                          <span className="muted"> · {formatEstMinutes(o.estimatedMinutes)}</span>
                         </div>
                         {liveOrderProgress(o, w) && <div className="muted tiny" style={{ marginTop: 3 }}>{liveOrderProgress(o, w)}</div>}
                         {o.type === 'recruit' && o.results.length > 0 &&
@@ -505,17 +642,18 @@ function LieutenantTab({ team: t, index, selected, onSelect }: { team: Team; ind
   const [dropProps, dropOver] = useResourceDrop({ kind: 'team', teamId: t.id });
   const w = sim.world, gang = sim.playerGang;
   const lt = w.people[t.lieutenantId];
-  const pct = Math.round((t.timeUsed / weekDuration(w)) * 100);
+  const readiness = summarizeCrewReadiness(w, t);
   return (
     <button
-      aria-pressed={selected} className={`lt-tab${selected ? ' on' : ''}${lt && lt.status !== 'active' ? ' absent' : ''}${dropOver ? ' drop-over' : ''}`}
-      title={`${lt?.name ?? 'Vacant'} — ${t.name}${pct ? ` · ${pct}% of the week allocated` : ''}`}
+      aria-pressed={selected}
+      className={`lt-tab${selected ? ' on' : ''}${lt && lt.status !== 'active' ? ' absent' : ''}${dropOver ? ' drop-over' : ''}`}
+      title={`${lt?.name ?? 'Vacant'} — ${t.name} · ${readiness.readyCount}/${readiness.headcount} ready · ${readiness.taskSummary}`}
       onClick={onSelect}
       {...dropProps}
     >
       {lt && <Portrait person={lt} gang={gang} size={58} />}
       <span className="num">{index + 1}</span>
-      {pct > 0 && <i className="mini-dial" style={{ ['--pct' as string]: pct }} />}
+      <i className={`lt-status-dot is-${readiness.tabState}`} aria-hidden="true" />
     </button>
   );
 }

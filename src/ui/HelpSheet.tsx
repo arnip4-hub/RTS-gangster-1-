@@ -17,8 +17,7 @@ export function HelpSheet({ onClose, onStartLesson }: { onClose: () => void; onS
           <h4>The Gang Organizer</h4>
           <p>
             Open the Organizer whenever you need it. Organise crews, buy weapons and premises, bribe officials,
-            and give each lieutenant orders. Each planned order consumes part of that lieutenant's weekly
-            budget — watch the dial beside their name.
+            and dispatch each lieutenant on live orders — check the readiness badge beside their name to see who is available.
           </p>
         </div>
         <div>

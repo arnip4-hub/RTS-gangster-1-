@@ -4,7 +4,6 @@ import { act, useGame } from '../app/store';
 import { defaultOptions, issueOrder, previewOrder, replaceOrder, validBuildingTarget } from '../sim/api';
 import { selectableOrderPerson, selectableOrderSite } from '../app/orderSelection';
 import { ORDERS, ORDER_GROUPS } from '../sim/constants';
-import { weekDuration } from '../sim/calendar';
 import { BUILDING_BY_ID, ILLEGAL_TYPES, ESTABLISHABLE_TYPES, coverQuality } from '../sim/data/buildings';
 import { slumRacketMultiplier } from '../sim/systems/economy';
 import { premisesAskingPrice, expandTargets, fitsWeek, weekCharge } from '../sim/execution';
@@ -15,6 +14,7 @@ import { orderSkill, orderSkillText } from '../sim/orderSkills';
 import { buildingName, buildingsOfBlock, money, placeName } from '../sim/world';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
 import { peopleList } from '../sim/entityLists';
+import { formatEstMinutes } from './organizer/LieutenantsTab';
 import { Icon, Kicker, Rivets, Stars } from './common';
 
 /** Who a Recruit order can look for, and where each kind is found. */
@@ -138,10 +138,8 @@ export function JobCardPanel() {
     ? { ...jc.opts, amount: donationAmount(w, land) } : jc.opts;
   const draft = previewOrder(w, gang.id, { ...jc, opts });
   const dispatchIssue = staffing?.reason ?? driveByIssue ?? (jc.type==='export'&&!team?.vehicles.truck ? 'Allocate a truck to this crew to export goods.' : null);
-  const estimate = draft ? (draft.estimatedMinutes / 60).toFixed(1) + 'h estimated crew time' : 'Choose a crew';
-  // The crew's week is its people's time: a job for one man of five takes a fifth of what it would with all five on it.
+  const estDuration = draft ? formatEstMinutes(draft.estimatedMinutes) : null;
   const committed = Math.max(0, (team?.timeUsed ?? 0) - (team && previous ? weekCharge(w, team, previous) : 0));
-  const charge = team && draft ? weekCharge(w, team, draft) : 0;
   const exceedsBudget = !!team && !!draft && !fitsWeek(w, team, draft, committed);
 
   const send = (buildingIds: number[], blockIds: number[]) => {
@@ -479,10 +477,15 @@ export function JobCardPanel() {
 
           {team && (
             <div className="row between tiny muted" style={{ borderTop: '1px dotted var(--dots)', paddingTop: 8 }}>
-              <span>Crew of {people.length} · {staffing?.available ?? 0} available</span>
               <span>
-                {Math.round((committed / weekDuration(w)) * 100)}% of the week already committed
-                {!dispatchIssue && <> · this job {estimate}{draft ? ` (${Math.max(1, Math.round((charge / weekDuration(w)) * 100))}% of the crew's week)` : ''}{exceedsBudget ? ' · exceeds remaining week' : ''}</>}
+                Available now: <b>{staffing?.available ?? 0} / {people.length} crew</b>
+              </span>
+              <span>
+                {!dispatchIssue && estDuration
+                  ? `Est. time: ${estDuration}${exceedsBudget ? ' · large multi-day sweep' : ''}`
+                  : estDuration
+                    ? `Est. time: ${estDuration}`
+                    : 'Choose targets for time estimate'}
               </span>
             </div>
           )}

@@ -4,7 +4,7 @@ import { JobCardPanel } from '../JobCardPanel';
 import { specialistOwnerTab, useGame, type OrganizerTab } from '../../app/store';
 import type { OverlayKind } from '../../render/scene';
 import { ORDERS } from '../../sim/constants';
-import { weekDuration } from '../../sim/calendar';
+import { freeForDispatch, readyForPlanning } from '../../sim/orderStaffing';
 import { gangAssets, territoryCount, gangManpower, money, dayIndex } from '../../sim/world';
 import { WEEK_DAYS } from '../WeekClock';
 import { closeLiveBook, openWeekSection } from '../weekQuickNavigation';
@@ -183,14 +183,31 @@ export function Organizer() {
   }
 
   const boss = w.people[gang.bossId];
-  const totalCommitted = gang.teamIds
+  const allCrewPeople = gang.teamIds
     .map((id) => w.teams[id])
     .filter(Boolean)
-    .reduce((s, t) => s + t.timeUsed, 0);
-  const capacity = Math.max(1, gang.teamIds.length) * weekDuration(w);
-  const pct = Math.round((totalCommitted / capacity) * 100);
-  const ordersQueued = Object.values(w.orders).filter((o) => o.gangId === gang.id && o.state === 'queued').length +
-    Object.values(w.specialistJobs ?? {}).filter(j => j.gangId === gang.id && j.week === w.week && j.state === 'queued').length;
+    .flatMap((t) => [w.people[t.lieutenantId], ...t.memberIds.map((mid) => w.people[mid])])
+    .filter((p) => !!p && p.status !== 'dead');
+  const totalCrewCount = allCrewPeople.length;
+  const freeCrewCount = allCrewPeople.filter(
+    (p) => readyForPlanning(w, p) && freeForDispatch(w, p),
+  ).length;
+  const readinessPct =
+    totalCrewCount > 0 ? Math.round((freeCrewCount / totalCrewCount) * 100) : 0;
+  const activeOrdersCount =
+    Object.values(w.orders).filter(
+      (o) =>
+        o.gangId === gang.id &&
+        (o.state === 'queued' ||
+          o.state === 'travelling' ||
+          o.state === 'executing' ||
+          o.state === 'waiting'),
+    ).length +
+    Object.values(w.specialistJobs ?? {}).filter(
+      (j) =>
+        j.gangId === gang.id &&
+        (j.state === 'queued' || j.state === 'travelling' || j.state === 'working'),
+    ).length;
   const wages = Object.values(w.people)
     .filter((p) => p.gangId === gang.id && p.role !== 'boss' && p.status !== 'dead')
     .reduce((s, p) => s + p.pay, 0);
@@ -318,11 +335,23 @@ export function Organizer() {
 
               <div className="page-foot">
                 <div className="progress">
-                  <div className="bar">
-                    <i style={{ width: `${Math.min(100, pct)}%` }} />
+                  <div className="bar readiness-bar">
+                    <i style={{ width: `${Math.min(100, readinessPct)}%` }} />
                   </div>
                   <span>
-                    <b>{ordersQueued} order{ordersQueued === 1 ? '' : 's'}</b> · {pct}% of crew time assigned
+                    {activeOrdersCount === 0 ? (
+                      <>
+                        <b>No active orders</b> · {freeCrewCount}/{totalCrewCount} crew available
+                      </>
+                    ) : (
+                      <>
+                        <b>
+                          {activeOrdersCount} active/queued{' '}
+                          {activeOrdersCount === 1 ? 'order' : 'orders'}
+                        </b>{' '}
+                        · {freeCrewCount}/{totalCrewCount} crew free
+                      </>
+                    )}
                   </span>
                 </div>
                 <div className="brass flat">

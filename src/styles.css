@@ -1252,6 +1252,9 @@ input[type='range']::-moz-range-thumb {
   height: 100%;
   background: linear-gradient(90deg, var(--brass), #a8341f);
 }
+.page-foot .bar.readiness-bar > i {
+  background: linear-gradient(90deg, #4b8451, var(--brass-hi));
+}
 .page-foot b {
   color: var(--ink);
   font-weight: 500;
@@ -2658,16 +2661,34 @@ body:has(.working-interface) .toast button {
   color: var(--gold-text);
   text-shadow: 0 1px 0 #000;
 }
-.lt-tab .mini-dial {
-  --pct: 0;
+.lt-tab .lt-status-dot {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 18px;
-  height: 18px;
+  right: 4px;
+  bottom: 4px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  border: 1px solid var(--brass-line);
-  background: conic-gradient(#c9412e calc(var(--pct) * 1%), var(--cream) 0);
+  border: 1.5px solid #160c07;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+.lt-tab .lt-status-dot.is-idle {
+  background: #61a86b;
+}
+.lt-tab .lt-status-dot.is-active {
+  background: #e1a63b;
+}
+.lt-tab .lt-status-dot.is-combat {
+  background: #d94136;
+  box-shadow: 0 0 6px rgba(217, 65, 54, 0.85);
+}
+.lt-tab .lt-status-dot.is-incapacitated {
+  background: #7e776c;
+}
+.crew-readiness-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .lt-tab.absent .portrait {
   filter: grayscale(1) contrast(0.8);
