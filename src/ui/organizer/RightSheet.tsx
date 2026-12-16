@@ -246,7 +246,7 @@ function PoolSheet({ teamId }: { teamId?: ID }) {
         <Empty>Nobody is sitting idle.</Empty>
       ) : (
         pool.map((p) => (
-          <div key={p.id} className="person-row" {...resourceDragProps({ kind: 'hood', id: p.id })} title="Drag onto a lieutenant to give him this hood">
+          <div key={p.id} className="person-row pool-person-row" {...resourceDragProps({ kind: 'hood', id: p.id })} title="Drag onto a lieutenant to give him this hood">
             <div className="avatar">
               <Portrait person={p} gang={gang} size={34} />
             </div>

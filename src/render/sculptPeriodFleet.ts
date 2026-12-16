@@ -37,8 +37,8 @@ export const PERIOD_FLEET_PROFILES: Record<
     height: 2.34,
     nose: 2.48,
     lampY: 1.00,
-    beaconX: 0.72,
-    beaconY: 2.38,
+    beaconX: 0.18,
+    beaconY: 2.40,
   },
   panelVan: {
     length: 4.92,
@@ -436,12 +436,12 @@ function buildPaddyWagon(high: boolean): THREE.BufferGeometry {
     parts.push(pBox(0.66, 0.44, 0.026, 0.72, 1.54, side * 0.80, GLASS, false, 0.008));
   }
 
-  // Brass cowl bell on driver cowl + twin ruby roof warning lamps
-  parts.push(pCylinder(0.045, 0.095, 0.13, 1.10, 1.44, -0.52, BRASS_GOLD, 'y', seg));
+  // Brass cowl bell on exterior driver cowl + twin ruby roof warning lamps flush on front brow of rear box
+  parts.push(pCylinder(0.045, 0.095, 0.13, 1.22, 1.44, -0.83, BRASS_GOLD, 'y', seg));
   for (const side of [-1, 1]) {
-    parts.push(pCylinder(0.055, 0.068, 0.08, 0.72, 2.28, side * 0.56, BRASS_GOLD, 'y', 8));
+    parts.push(pCylinder(0.055, 0.068, 0.08, 0.18, 2.33, side * 0.56, BRASS_GOLD, 'y', 8));
     const lamp = new THREE.SphereGeometry(0.072, high ? 10 : 6, high ? 8 : 6);
-    lamp.translate(0.72, 2.36, side * 0.56);
+    lamp.translate(0.18, 2.40, side * 0.56);
     parts.push({ geometry: lamp, color: RUBY_LENS });
   }
 

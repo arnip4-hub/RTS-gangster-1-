@@ -620,9 +620,20 @@ export function assignPoliceCarForTask(w: WorldState, officer: Person): PoliceSq
     car.crewIds.includes(officer.id) && ['parkedStation', 'patrolling', 'parkedScene'].includes(car.state));
   if (current) return current;
   if (Object.values(fleet).some((car) => car.crewIds.includes(officer.id))) return undefined;
+  const preferWagon = officer.policeTask?.kind === 'arrest';
   const reserve = Object.values(fleet).filter((car) => car.state === 'parkedStation' &&
     car.driverId == null && car.partnerId == null)
-    .sort((a, b) => dist(a.pos, officer.pos) - dist(b.pos, officer.pos) || a.key.localeCompare(b.key))
+    .sort((a, b) => {
+      if (
+        preferWagon &&
+        a.homeStationId === b.homeStationId &&
+        w.buildings[a.homeStationId]?.typeId === 'policeHQ'
+      ) {
+        const wagonDiff = Number(b.slot % 3 === 2) - Number(a.slot % 3 === 2);
+        if (wagonDiff !== 0) return wagonDiff;
+      }
+      return dist(a.pos, officer.pos) - dist(b.pos, officer.pos) || a.key.localeCompare(b.key);
+    })
     .find((car) => {
       const crew = activeCrew(w, car);
       return !!crew && crew.every((member) => !member.emergencyResponse && !member.policeTask &&

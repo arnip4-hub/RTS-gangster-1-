@@ -1700,7 +1700,7 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
       const side = hIdx === 0 ? baseHydrantSide : (baseHydrantSide ^ 1);
       const spanAlong = side < 2 ? rect.w : rect.h;
       const wallHalf = side < 2 ? rect.h / 2 : rect.w / 2;
-      const kerbHydrant = wallHalf + pave + padForSide(side) - 0.52;
+      const kerbHydrant = wallHalf + pave + padForSide(side) - 0.96;
       let alongSign = r01(blk.id, 22 + hIdx * 3) < 0.5 ? -1 : 1;
       if (side === midLampSide && alongSign === midLampSign) alongSign = -alongSign;
       if (padForSide(side) > 0) alongSign = hIdx === 0 ? 1 : -1;
@@ -1725,7 +1725,7 @@ export function refreshSceneStreet(host: SceneBuildingsHost): void {
           ? 2 + rint(blk.id, 66 + cIdx, 2)
           : 2;
         const kerbPickup = cIdx === 2 || (cIdx === 1 && r01(blk.id, 71) < 0.35);
-        const crossBase = kerbPickup ? pave - 0.60 : 0.62;
+        const crossBase = kerbPickup ? pave - 1.02 : 0.62;
         const seamSign = r01(blk.id, 72 + cIdx) < 0.5 ? -1 : 1;
         const baseAlong = seamSign * (spanAlong / 6) + (r01(blk.id, 76 + cIdx) - 0.5) * 0.45;
         const maxCanAlong = Math.max(1.2, spanAlong * 0.5 - 1.0);

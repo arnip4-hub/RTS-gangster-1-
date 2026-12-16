@@ -555,12 +555,12 @@
   box-shadow:0 3px 12px #0009; padding:0 8px 0 0; pointer-events:auto;
 }
 .classic-hud .rts-time-pod {
-  position:relative; width:224px; flex:0 0 224px; min-width:0; box-sizing:border-box; padding:4px 6px;
+  position:relative; min-width:252px; width:auto; max-width:300px; flex:0 0 auto; box-sizing:border-box; padding:4px 7px;
   border-right:1px solid var(--rts-brass); display:grid; grid-template-rows:22px 21px; gap:2px;
 }
-.rts-time-readout { display:flex; align-items:baseline; justify-content:space-between; gap:4px; white-space:nowrap; font:600 10px var(--font-body); color:#e6ca93; min-width:0; }
+.rts-time-readout { display:flex; align-items:baseline; justify-content:space-between; gap:5px; white-space:nowrap; font:600 10px var(--font-body); color:#e6ca93; min-width:0; }
 .rts-time-readout strong { font:700 15px/1 var(--font-body); color:#fff0cf; font-variant-numeric:tabular-nums; }
-.rts-cash-roll { font:700 11px var(--font-body); color:#fff0cf; overflow:hidden; text-overflow:ellipsis; margin-left:auto; }
+.rts-cash-roll { font:700 11px var(--font-body); color:#fff0cf; flex-shrink:0; margin-left:auto; font-variant-numeric:tabular-nums; }
 .rts-cash-delta { font:700 10px/1 var(--font-body); font-variant-numeric:tabular-nums; padding:1px 4px; border-radius:2px; background:rgba(15,12,10,0.42); }
 .rts-cash-delta.is-pos { color:#86efac; }
 .rts-cash-delta.is-neg { color:#fca5a5; }
@@ -806,6 +806,7 @@
 .rts-compass-label { font:800 10px/1 var(--font-heading); color:#f7cf7d; letter-spacing:0.04em; }
 .classic-hud .rts-camera-pill.sheet-open { right:calc(min(440px,35vw) + 24px); }
 .classic-hud .rts-roof-overlays { top:102px; right:12px; display:flex; gap:2px; z-index:7; }
+.working-interface:not(.live-organizer-interface):has(.info-panel) .classic-hud .rts-roof-overlays { right:372px; }
 .classic-hud:has(.rts-camera-pill.sheet-open) .rts-roof-overlays { right:calc(min(440px,35vw) + 24px); }
 .classic-hud :is(.rts-camera-pill,.rts-roof-overlays,.rts-message-ticker) .interface-button { flex-direction:row; width:auto; min-width:0; min-height:24px; gap:3px; padding:2px 5px; }
 .classic-hud :is(.rts-camera-pill,.rts-roof-overlays,.rts-message-ticker) .interface-button .icon { width:13px!important; height:13px!important; }
@@ -866,14 +867,17 @@
   padding:1px 5px; font:700 11px/1.2 var(--font-body); cursor:pointer;
 }
 .rts-bottom-command-bar {
-  pointer-events:auto; display:flex; flex-wrap:nowrap; align-items:center; justify-content:flex-start;
-  gap:5px; max-width:100%; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; padding:4px 7px;
+  pointer-events:auto; display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+  gap:4px 6px; max-width:100%; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; padding:4px 7px;
   background:linear-gradient(180deg,#491f25,#271216); color:var(--rts-cream);
   border:1.5px solid #b58a50; border-radius:5px;
   box-shadow:0 6px 18px rgba(0,0,0,0.72), inset 0 1px 0 rgba(248,223,168,0.28);
 }
-.rts-cmd-group { display:flex; flex-wrap:nowrap; align-items:center; gap:3px; flex-shrink:0; }
+.rts-cmd-group { display:flex; flex-wrap:wrap; align-items:center; gap:3px; flex-shrink:0; }
 .rts-cmd-building { padding-left:7px; border-left:1px solid rgba(197,155,87,0.55); }
+.rts-bottom-command-bar.has-site-actions .rts-cmd-building {
+  order:-1; padding-left:0; border-left:0; padding-right:7px; border-right:1px solid rgba(197,155,87,0.55);
+}
 .rts-cmd-tag {
   padding:3px 5px; border-radius:2px; background:rgba(16,9,10,0.55); border:1px solid rgba(197,155,87,0.45);
   color:#f2ce83; font:800 10px/1 var(--font-heading); letter-spacing:0.06em; text-transform:uppercase; flex-shrink:0;
@@ -921,24 +925,36 @@
   background:linear-gradient(180deg,#5e1d1d,#3a1010); color:#ffd0cb; border-color:#c65850;
 }
 
-/* Right-Docked ~348px BuildingPanel & Companion Windows in Live 3D View */
-.working-interface:not(.live-organizer-interface) .info-panel {
-  left:auto; right:12px; top:98px; bottom:auto; width:min(348px,calc(100vw - 212px)); z-index:8;
+/* Right-Docked ~348px BuildingPanel & Companion Windows in Live 3D & Book View */
+.working-interface .info-panel {
+  left:auto; right:12px; top:98px; bottom:auto; width:min(348px,calc(100vw - 212px));
+  max-height:calc(100dvh - 114px); z-index:12;
+  display:flex; flex-direction:column; overflow:hidden;
 }
-.working-interface:not(.live-organizer-interface) .info-panel .body {
-  max-height:calc(100dvh - 220px);
+.working-interface .info-panel > .paper {
+  display:flex; flex-direction:column; min-height:0; max-height:100%; overflow:hidden;
+}
+.working-interface .info-panel .head,
+.working-interface .info-panel .building-dispatch-launch {
+  flex:0 0 auto;
+}
+.working-interface .info-panel .body {
+  flex:1 1 auto; min-height:0; max-height:none; overflow-y:auto;
 }
 .working-interface .building-dispatch {
-  left:auto; right:368px; top:98px; bottom:auto; max-height:calc(100dvh - 150px);
+  left:auto; right:368px; top:98px; bottom:auto; max-height:calc(100dvh - 150px); z-index:12;
 }
 .classic-hud .message-window { left:198px; bottom:102px; max-width:calc(100% - 218px); z-index:9; }
 .classic-hud .week-windows { top:92px; left:198px; max-height:calc(100% - 196px); }
+.week-plan-interface:not(.live-organizer-interface) .classic-hud .week-windows { display:none; }
 .classic-hud .right-sheet { top:62px; right:12px; bottom:98px; left:auto; width:min(420px,35vw); }
 .classic-hud .rts-map-orders { top:98px; left:200px; width:188px; z-index:8; }
 .rts-map-orders summary { padding:5px; }
 .rts-map-orders > div { max-height:calc(100dvh - 210px); overflow:auto; padding:4px; display:grid; gap:4px; }
-.week-plan-interface .classic-hud .week-windows { left:206px; }
-.working-interface .hint-pill { left:198px; bottom:102px; transform:none; max-width:calc(100% - 220px); }
+.working-interface .hint-pill {
+  top:64px; bottom:auto; left:50%; transform:translateX(-50%);
+  max-width:min(560px,calc(100vw - 420px)); z-index:11; pointer-events:none;
+}
 @media (max-width:1100px) {
   .classic-hud .rts-right-pod { grid-template-columns:repeat(5,minmax(56px,auto)); }
   .classic-hud .rts-right-pod .week-quick-button { padding:1px 4px; }

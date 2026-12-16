@@ -272,6 +272,8 @@ export class CityRenderer implements
   actionsEnabled = new URLSearchParams(window.location.search).get('characterActions') === '1';
   actorPreview: PreviewActorMotion = { x: 0, y: 0, facing: 0, moving: false };
   pulledIn = new Map<string, number>();
+  pullDir = new Map<string, 1 | -1>();
+  escortHeadings = new Map<ID, number>();
   standingCars: { x: number; y: number }[] = [];
   kerbScratch = { x: 0, y: 0 };
   agentMesh!: THREE.InstancedMesh;
@@ -801,6 +803,8 @@ export class CityRenderer implements
       this.actorMotion?.clear();
       this.pedestrianFlow?.clear();
       this.corpseFacings?.clear();
+      this.escortHeadings?.clear();
+      this.pullDir?.clear();
       this.lastVehicleYaw?.clear();
       this.lastVehiclePose?.clear();
     }

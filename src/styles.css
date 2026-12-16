@@ -17,6 +17,7 @@
   --paper-lo: #dccb9f;
   --ink: #2a1f14;
   --ink-2: #6e5b3f;
+  --ink-faint: #6f5d46;
   --rule: #cdbf9b;
   --dots: #bdb094;
 
@@ -32,6 +33,7 @@
 
   --red: #8f2a1c;
   --red-hi: #c9412e;
+  --blood: #9e2420;
   --green: #3d7a45;
   --police: #2f5f8f;
 
@@ -568,9 +570,36 @@ h5 {
 }
 .person-row .name,
 .list-row .name {
-  flex: 1;
+  flex: 1 1 140px;
+  min-width: 120px;
+  overflow-wrap: normal;
+  word-break: normal;
   font-weight: 500;
   font-size: 13px;
+}
+.person-row.pool-person-row {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+button.name,
+button.name.tiny {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--brass-line);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+button.name.tiny {
+  font-size: 11.5px;
+}
+button.name:hover {
+  color: var(--brass-edge);
+  text-decoration-color: var(--brass);
 }
 .person-row .name.unhappy {
   color: var(--red);
@@ -2413,6 +2442,12 @@ input[type='range']::-moz-range-thumb {
 
 /* ============================================================ toast */
 
+.toast-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 13000;
+  pointer-events: none;
+}
 .toast {
   position: absolute;
   bottom: 24px;
@@ -2422,7 +2457,8 @@ input[type='range']::-moz-range-thumb {
   border: 1px solid var(--brass-line);
   border-left: 4px solid var(--brass);
   font-size: 13.5px;
-  z-index: 90;
+  z-index: 13000;
+  pointer-events: auto;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
   max-width: 62vw;
   animation: rise 0.18s ease-out;
@@ -2432,6 +2468,7 @@ body:has(.working-interface) .toast {
   bottom: auto;
   pointer-events: none;
 }
+body:has(.working-interface) .toast.bad,
 body:has(.working-interface) .toast button {
   pointer-events: auto;
 }
@@ -3304,6 +3341,10 @@ button:disabled {
   opacity: 0.9;
   pointer-events: none;
   z-index: 2;
+}
+.info-panel .stamp {
+  right: 52px;
+  top: 8px;
 }
 
 /* Crests. */
@@ -4855,8 +4896,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .compact-live-book .planning-groups .gb-name { font-size: 14px; }
   .compact-live-book .planning-groups .gb-description { font-size: 11px; }
   .organizer-frame.compact-live-book > .right-sheet {
-    grid-column: 1; grid-row: 1; margin: 40px 8px 8px 58px;
+    grid-column: 1; grid-row: 1; margin: 76px 8px 8px 58px;
     z-index: 8; align-self: stretch;
+  }
+}
+@media (min-width: 901px) and (max-width: 1500px) {
+  .organizer-frame.compact-live-book > .right-sheet {
+    margin-top: 104px;
   }
   .live-organizer-interface:has(.compact-live-book) .map-buttons {
     top: 96px; transform: none; right: 8px;

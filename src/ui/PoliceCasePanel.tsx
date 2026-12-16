@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { campaignMinute } from '../sim/calendar';
 import { isDisclosedActionableWitness } from '../sim/caseEvidence';
@@ -312,7 +312,7 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
           const wStatus = witnessTestimonyStatus(w, viewer, s.witnessId, { crime, court, statement: s });
           return <Slot key={`${s.witnessId}-${i}`} person={person} picked={picked} onPick={onPick}
             deceased={wStatus.kind === 'deceased'}
-            tag={wStatus.label} />;
+            badge={<WitnessStatusBadge status={wStatus} />} />;
         })}</div>}
 
     <h4 className="tiny" style={{ margin: '12px 0 4px' }}>Jury</h4>
@@ -361,14 +361,14 @@ function CaseDesk({ world: w, viewer, crime, canInquire, canHit, picked, onPick,
   </Modal>;
 }
 
-function Slot({ person, empty, picked, onPick, tag, deceased }: {
-  person?: Person; empty?: string; picked?: ID | null; onPick?: (id: ID) => void; tag?: string; deceased?: boolean;
+function Slot({ person, empty, picked, onPick, tag, badge, deceased }: {
+  person?: Person; empty?: string; picked?: ID | null; onPick?: (id: ID) => void; tag?: string; badge?: ReactNode; deceased?: boolean;
 }) {
   if (!person) return <div className="case-slot empty">{empty ?? '—'}</div>;
   return <button type="button" className={`case-slot${picked === person.id ? ' selected' : ''}`}
     aria-pressed={picked === person.id} onClick={() => onPick?.(person.id)}>
     <span className={deceased ? 'witness-name-deceased' : undefined}>{person.name}</span>
-    {tag && <span className="muted">{tag}</span>}
+    {badge ?? (tag && <span className="muted">{tag}</span>)}
   </button>;
 }
 

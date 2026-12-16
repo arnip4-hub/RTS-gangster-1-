@@ -155,6 +155,7 @@ export interface SceneVehiclesHost {
   audioVehicles?: MovingVehicleAudioSource[];
   standingCars: { x: number; y: number }[];
   pulledIn: Map<string, number>;
+  pullDir?: Map<string, 1 | -1>;
   kerbScratch: { x: number; y: number };
   lastVehicleYaw: Map<string, number>;
   lastVehiclePose?: Map<string, { x: number; z: number; yaw: number; pulling?: boolean }>;
@@ -178,7 +179,7 @@ export interface SceneVehiclesHost {
 }
 
 export function pullInVehicle(
-  host: Pick<SceneVehiclesHost, 'world' | 'pulledIn' | 'actionDelta' | 'kerbScratch' | 'standingCars'>,
+  host: Pick<SceneVehiclesHost, 'world' | 'pulledIn' | 'pullDir' | 'actionDelta' | 'kerbScratch' | 'standingCars'>,
   key: string,
   pos: { x: number; y: number },
   standing: boolean,
@@ -187,6 +188,22 @@ export function pullInVehicle(
   const was = host.pulledIn.get(key) ?? (standing ? 1 : 0);
   const step = advance ? host.actionDelta * 1.2 : 0;
   const now = standing ? Math.min(1, was + step) : Math.max(0, was - step);
+  if (host.pullDir) {
+    const prevDir = host.pullDir.get(key) ?? (standing ? 1 : -1);
+    const nextDir: 1 | -1 =
+      now > was + 1e-4
+        ? 1
+        : now < was - 1e-4
+          ? -1
+          : standing
+            ? now < 0.999
+              ? 1
+              : prevDir
+            : now > 0.001
+              ? -1
+              : prevDir;
+    host.pullDir.set(key, nextDir);
+  }
   if (now <= 0) { host.pulledIn.set(key, 0); return; }
   host.pulledIn.set(key, now);
   const k = now * now * (3 - 2 * now), kerb = kerbside(host.world, pos, host.kerbScratch);
@@ -253,13 +270,14 @@ function wrapAngle(a: number): number {
  * never snaps 90° sideways or flips 180° backwards.
  */
 export function resolveVisualVehicleYaw(
-  host: Pick<SceneVehiclesHost, 'actionDelta' | 'lastVehiclePose'>,
+  host: Pick<SceneVehiclesHost, 'actionDelta' | 'lastVehiclePose' | 'pullDir'>,
   key: string,
   x: number,
   z: number,
   nominalYaw: number,
   moving: boolean,
   pulledProgress = 0,
+  pullDirOverride?: 1 | -1,
 ): number {
   const map = host.lastVehiclePose;
   if (!map) return nominalYaw;
@@ -284,8 +302,10 @@ export function resolveVisualVehicleYaw(
   let targetYaw = nominalYaw;
 
   if (pulling) {
-    // Nose gently (~9°) into the right-hand kerb when pulling in, or left out into the lane when pulling out
-    const sign = moving ? 1 : -1;
+    // `pullDir > 0` (pulling in toward right-hand kerb) => `sign = -1` (nose toward kerb);
+    // `pullDir < 0` (pulling out into road lane) => `sign = +1` (nose outward toward travel lane).
+    const dir = pullDirOverride ?? host.pullDir?.get(key) ?? (moving ? -1 : 1);
+    const sign = dir < 0 ? 1 : -1;
     targetYaw = nominalYaw + sign * 0.16 * Math.sin(Math.PI * pulledProgress);
   } else if (moving && !wasPulling && dist > 0.003) {
     const velYaw = Math.atan2(-dz, dx);
@@ -329,35 +349,89 @@ export function nextSceneVehicleRoll(
   return roll;
 }
 
-function placeVehicleLights(
+export function localOffsetToVehicleWorld(
+  dx: number,
+  vehY: number,
+  dz: number,
+  yaw: number,
+  roll: number,
+  lx: number,
+  ly: number,
+  lz: number,
+): { x: number; y: number; z: number } {
+  const cr = Math.cos(roll);
+  const sr = Math.sin(roll);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const y1 = ly * cr - lz * sr;
+  const z1 = ly * sr + lz * cr;
+  return {
+    x: dx + lx * cy + z1 * sy,
+    y: vehY + y1,
+    z: dz - lx * sy + z1 * cy,
+  };
+}
+
+export function computeVehicleLampAnchors(
+  profile: { length: number; lampY: number },
+  kind: VehicleTypeId | 'checkerCab',
+): { frontX: number; frontY: number; rearX: number; rearY: number } {
+  const halfL = profile.length * 0.5;
+  const boxyRear =
+    kind === 'paddyWagon' ||
+    kind === 'panelVan' ||
+    kind === 'truck' ||
+    kind === 'hearse' ||
+    kind === 'fireEngine';
+  return {
+    frontX: halfL - 0.06,
+    frontY: profile.lampY,
+    rearX: boxyRear ? -halfL - 0.03 : -halfL + 0.04,
+    rearY: profile.lampY * 0.72,
+  };
+}
+
+export function placeVehicleLights(
   host: SceneVehiclesHost,
   x: number,
   z: number,
   yaw: number,
-  kind: VehicleTypeId,
+  roll: number,
+  kind: VehicleTypeId | 'checkerCab',
   dusk: number,
   pullingIn: boolean,
   baseY = VEHICLE_GROUND_CLEARANCE,
 ): void {
   if (dusk <= 0.02) return;
-  const { nose, lampY } = host.vehicleProfile(kind);
-  host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x + Math.cos(yaw) * nose, lampY + baseY, z - Math.sin(yaw) * nose);
+  const profile = kind === 'checkerCab' ? PERIOD_FLEET_PROFILES.checkerCab : host.vehicleProfile(kind);
+  const { frontX, frontY, rearX, rearY } = computeVehicleLampAnchors(profile, kind);
+  const frontPos = localOffsetToVehicleWorld(x, baseY, z, yaw, roll, frontX, frontY, 0);
+  host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
+  host.dummy.position.set(frontPos.x, frontPos.y, frontPos.z);
   host.dummy.scale.setScalar(1);
   host.dummy.updateMatrix();
   host.headlamps.push(host.dummy.matrix);
-  host.dummy.position.set(x - Math.cos(yaw) * nose * 0.92, lampY * 0.72 + baseY, z + Math.sin(yaw) * nose * 0.92);
+
+  const rearPos = localOffsetToVehicleWorld(x, baseY, z, yaw, roll, rearX, rearY, 0);
+  host.dummy.position.set(rearPos.x, rearPos.y, rearPos.z);
   host.dummy.scale.setScalar(pullingIn ? 1.15 : 1);
   host.dummy.updateMatrix();
   host.taillights.push(host.dummy.matrix);
   host.dummy.scale.setScalar(1);
 }
 
-function placeTaxiSign(host: SceneVehiclesHost, x: number, z: number, yaw: number, baseY = VEHICLE_GROUND_CLEARANCE): void {
+function placeTaxiSign(
+  host: SceneVehiclesHost,
+  x: number,
+  z: number,
+  yaw: number,
+  roll: number,
+  baseY = VEHICLE_GROUND_CLEARANCE,
+): void {
   const roof = PERIOD_FLEET_PROFILES.checkerCab.height - 0.04;
-  host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x + Math.cos(yaw) * 0.28, baseY + roof, z - Math.sin(yaw) * 0.28);
-  host.dummy.rotation.set(0, yaw, 0);
+  const pos = localOffsetToVehicleWorld(x, baseY, z, yaw, roll, 0.28, roof, 0);
+  host.dummy.position.set(pos.x, pos.y, pos.z);
+  host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
   host.dummy.updateMatrix();
   host.taxiSigns.push(host.dummy.matrix);
 }
@@ -367,6 +441,7 @@ function placePoliceBeacon(
   x: number,
   z: number,
   yaw: number,
+  roll: number,
   kind: VehicleTypeId,
   emergency: boolean,
   baseY = VEHICLE_GROUND_CLEARANCE,
@@ -375,16 +450,13 @@ function placePoliceBeacon(
   host.colorScratch.setRGB(1, 0.22, 0.14).multiplyScalar(blink);
   const scale = emergency ? 1.18 : 0.9;
   if (kind === 'paddyWagon') {
-    const bx = PERIOD_FLEET_PROFILES.paddyWagon.beaconX ?? 0.72;
-    const by = PERIOD_FLEET_PROFILES.paddyWagon.beaconY ?? 2.38;
+    const bx = PERIOD_FLEET_PROFILES.paddyWagon.beaconX ?? 0.18;
+    const by = PERIOD_FLEET_PROFILES.paddyWagon.beaconY ?? 2.40;
     for (const side of [-1, 1]) {
       const sz = side * 0.56;
-      host.dummy.rotation.set(0, 0, 0);
-      host.dummy.position.set(
-        x + Math.cos(yaw) * bx + Math.sin(yaw) * sz,
-        baseY + by,
-        z - Math.sin(yaw) * bx + Math.cos(yaw) * sz,
-      );
+      const pos = localOffsetToVehicleWorld(x, baseY, z, yaw, roll, bx, by, sz);
+      host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
+      host.dummy.position.set(pos.x, pos.y, pos.z);
       host.dummy.scale.setScalar(scale * 0.85);
       host.dummy.updateMatrix();
       host.policeBeacons.push(host.dummy.matrix, host.colorScratch);
@@ -397,23 +469,38 @@ function placePoliceBeacon(
     kind === 'policeCruiser'
       ? (PERIOD_FLEET_PROFILES.policeCruiser.beaconY ?? 2.02)
       : host.vehicleProfile(kind).height + 0.05;
-  host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(x + Math.cos(yaw) * bx, baseY + roof, z - Math.sin(yaw) * bx);
+  const pos = localOffsetToVehicleWorld(x, baseY, z, yaw, roll, bx, roof, 0);
+  host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
+  host.dummy.position.set(pos.x, pos.y, pos.z);
   host.dummy.scale.setScalar(scale);
   host.dummy.updateMatrix();
   host.policeBeacons.push(host.dummy.matrix, host.colorScratch);
   host.dummy.scale.setScalar(1);
 }
 
-function placeFireBeacon(host: SceneVehiclesHost, x: number, z: number, yaw: number, active: boolean, baseY = VEHICLE_GROUND_CLEARANCE): void {
+function placeFireBeacon(
+  host: SceneVehiclesHost,
+  x: number,
+  z: number,
+  yaw: number,
+  roll: number,
+  active: boolean,
+  baseY = VEHICLE_GROUND_CLEARANCE,
+): void {
   const pulse = active ? 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(host.simClock * 7.2)) : 0.16;
   host.colorScratch.setRGB(1, 0.14, 0.10).multiplyScalar(pulse);
-  host.dummy.rotation.set(0, 0, 0);
-  host.dummy.position.set(
-    x + Math.cos(yaw) * FIRE_ENGINE_PROFILE.beaconX,
-    baseY + FIRE_ENGINE_PROFILE.beaconY,
-    z - Math.sin(yaw) * FIRE_ENGINE_PROFILE.beaconX,
+  const pos = localOffsetToVehicleWorld(
+    x,
+    baseY,
+    z,
+    yaw,
+    roll,
+    FIRE_ENGINE_PROFILE.beaconX,
+    FIRE_ENGINE_PROFILE.beaconY,
+    0,
   );
+  host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
+  host.dummy.position.set(pos.x, pos.y, pos.z);
   host.dummy.scale.setScalar(active ? 1.25 : 0.92);
   host.dummy.updateMatrix();
   host.policeBeacons.push(host.dummy.matrix, host.colorScratch);
@@ -504,8 +591,8 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
         );
       }
     }
-    if (taxi) placeTaxiSign(host, x, z, yaw);
-    placeVehicleLights(host, x, z, yaw, audioKind, dusk, false);
+    if (taxi && body !== 'checkerCab') placeTaxiSign(host, x, z, yaw, roll);
+    placeVehicleLights(host, x, z, yaw, roll, body === 'checkerCab' ? 'checkerCab' : audioKind, dusk, false);
   }
 
   for (const d of host.drivers) {
@@ -596,7 +683,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       host.hearses.push(host.dummy.matrix, host.colorScratch);
     } else if (d.kind === 'fireEngine') {
       (nearCamera ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
-      placeFireBeacon(host, dx, dz, yaw, !!d.emergency, vehY);
+      placeFireBeacon(host, dx, dz, yaw, roll, !!d.emergency, vehY);
     } else if (
       d.kind === 'policeCruiser' ||
       d.kind === 'paddyWagon' ||
@@ -620,8 +707,8 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
         host.colorScratch,
       );
     }
-    if (police) placePoliceBeacon(host, dx, dz, yaw, d.kind, !!d.emergency, vehY);
-    placeVehicleLights(host, dx, dz, yaw, d.kind, dusk, !!d.pullingIn, vehY);
+    if (police) placePoliceBeacon(host, dx, dz, yaw, roll, d.kind, !!d.emergency, vehY);
+    placeVehicleLights(host, dx, dz, yaw, roll, d.coroner ? 'hearse' : d.kind, dusk, !!d.pullingIn, vehY);
   }
 
   host.sedans.commit();

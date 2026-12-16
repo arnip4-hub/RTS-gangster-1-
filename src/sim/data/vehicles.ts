@@ -60,45 +60,15 @@ export function isMunicipalVehicleId(id: string): id is MunicipalVehicleId {
 }
 
 /**
- * Deterministically assigns `'paddyWagon'` vs `'policeCruiser'` to a `PoliceSquadCar`
- * without drawing from `sim.rng`:
- * - Transporting an arrested prisoner (`custody.transport === 'vehicle'`),
- * - Heavy `policeHQ` patrol-wagon slot (`car.slot % 3 === 2`), or
- * - Multi-officer (> 2) raid / arrest squad assigned to `car.key`.
+ * Permanent, zero-allocation `O(1)` chassis assignment for a `PoliceSquadCar`
+ * derived solely from its deterministic slot (`car.slot % 3 === 2 ? 'paddyWagon' : 'policeCruiser'`),
+ * preventing per-frame `w.people` allocations and mid-street vehicle shapeshifting during arrests.
  */
 export function policeSquadVehicleKind(
-  w: WorldState | undefined,
-  car: PoliceSquadCar,
+  _w: WorldState | undefined,
+  car: Pick<PoliceSquadCar, 'slot' | 'key'>,
 ): 'policeCruiser' | 'paddyWagon' {
-  if (w) {
-    const station = w.buildings?.[car.homeStationId];
-    if (station?.typeId === 'policeHQ' && car.slot % 3 === 2) {
-      return 'paddyWagon';
-    }
-    let assignedOfficers = 0;
-    for (const p of Object.values(w.people ?? {})) {
-      if (
-        p.status === 'arrested' &&
-        p.inVehicle &&
-        p.custody?.transport === 'vehicle' &&
-        (p.custody.officerId === car.driverId ||
-          p.custody.officerId === car.partnerId ||
-          car.crewIds.includes(p.custody.officerId))
-      ) {
-        return 'paddyWagon';
-      }
-      if (
-        p.role === 'police' &&
-        (p.emergencyResponse?.squadCarKey === car.key || p.policeTask?.squadCarKey === car.key)
-      ) {
-        assignedOfficers++;
-        if (assignedOfficers > 2) return 'paddyWagon';
-      }
-    }
-  } else if (car.slot % 3 === 2) {
-    return 'paddyWagon';
-  }
-  return 'policeCruiser';
+  return car.slot % 3 === 2 ? 'paddyWagon' : 'policeCruiser';
 }
 
 export function municipalResponderSpeedMultiplier(p: Person, w?: WorldState): number | null {

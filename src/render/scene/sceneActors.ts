@@ -119,6 +119,7 @@ export interface SceneActorsHost {
   arrestMarks: InstancePool;
   tagged: TaggedViews;
   corpseFacings: Map<ID, number>;
+  escortHeadings?: Map<ID, number>;
   shuttleSeen: Map<number, { x: number; y: number }>;
   lastDetailedIds: ReadonlySet<number>;
   characterDetailStats: { bodyPixels: number; inView: number; eligible: number; detailed: number; simplified: number };
@@ -139,6 +140,52 @@ export interface SceneActorsHost {
 
 function snapCardinalFacing(facing: number): number {
   return Math.round(facing / (Math.PI / 2)) * (Math.PI / 2);
+}
+
+/**
+ * Rate-damped escort trailing pose anchored to the arresting officer's rendered position.
+ * Swings smoothly along a natural arc (< 0.15m/frame) around 90° corners and holds steady
+ * during crosswalk pauses so `ActorMotion.sample` never triggers a > 0.9m gait reset.
+ */
+export function stepDampedEscortPose(
+  prevHeading: number | undefined,
+  targetHeading: number,
+  officerMoving: boolean,
+  officerX: number,
+  officerZ: number,
+  transport: 'escorted' | 'scene',
+  dt: number,
+): { x: number; z: number; facing: number; heading: number } {
+  let heading: number;
+  if (prevHeading == null) {
+    heading = targetHeading;
+  } else if (!officerMoving) {
+    heading = prevHeading;
+  } else {
+    let diff = targetHeading - prevHeading;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const maxStep = Math.min(0.18, Math.max(0.015, (dt > 0 ? dt : 1 / 60) * 3.2));
+    const step = Math.max(-maxStep, Math.min(maxStep, diff));
+    heading = prevHeading + step;
+  }
+  if (transport === 'scene') {
+    let faceOfficer = heading + Math.PI;
+    while (faceOfficer > Math.PI) faceOfficer -= Math.PI * 2;
+    while (faceOfficer < -Math.PI) faceOfficer += Math.PI * 2;
+    return {
+      x: officerX + Math.sin(heading) * 0.62,
+      z: officerZ + Math.cos(heading) * 0.62,
+      facing: faceOfficer,
+      heading,
+    };
+  }
+  return {
+    x: officerX - Math.sin(heading) * 0.68 + Math.cos(heading) * 0.30,
+    z: officerZ - Math.cos(heading) * 0.68 - Math.sin(heading) * 0.30,
+    facing: heading,
+    heading,
+  };
 }
 
 /**
@@ -539,7 +586,38 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     if (!inTaggedView && (Math.abs(vRawPos.x - cx) > reach || Math.abs(vRawPos.y - cz) > reach)) continue;
 
     const flowed = !driving ? flowPositions?.get(p.id) : undefined;
-    const pos = flowed ? { x: flowed.x, y: flowed.z } : vRawPos;
+    let pos = flowed ? { x: flowed.x, y: flowed.z } : vRawPos;
+    let dampedCustodyFacing: number | undefined;
+    if (
+      !driving &&
+      p.status === 'arrested' &&
+      p.custody != null &&
+      (p.custody.transport === 'escorted' || p.custody.transport === 'scene')
+    ) {
+      const officer = w.people[p.custody.officerId];
+      if (officer && officer.status === 'active' && !officer.inVehicle) {
+        const offPreview = previewActorMotion(officer, host.subMinute, { x: 0, y: 0, facing: 0, moving: false }, w);
+        const offFlow = flowPositions?.get(officer.id);
+        const offVis = offFlow
+          ? { x: offFlow.x, y: offFlow.z }
+          : projectPoint(w, previewStreetPosition(officer, w, host.subMinute, { x: 0, y: 0 }));
+        const targetHeading = offPreview.moving ? offPreview.facing : preview.facing;
+        const escortPose = stepDampedEscortPose(
+          host.escortHeadings?.get(p.id),
+          targetHeading,
+          offPreview.moving,
+          offVis.x,
+          offVis.y,
+          p.custody.transport,
+          host.actionDelta,
+        );
+        host.escortHeadings?.set(p.id, escortPose.heading);
+        pos = { x: escortPose.x, y: escortPose.z };
+        dampedCustodyFacing = escortPose.facing;
+      }
+    } else {
+      host.escortHeadings?.delete(p.id);
+    }
     const vehicle = w.vipFleet?.[`vip:${p.id}`]?.kind ?? vehicleForPerson(w, p);
     const ownCorpse = p.status === 'dead' && streetCorpseStage(p, w, host.subMinute) === 'body';
     const walking = !ownCorpse && (shuttle ? shuttle.walking : burn ? burn.fleeing : shock ? false : preview.moving && !p.inVehicle);
@@ -584,7 +662,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         })
       : undefined;
 
-    let facing = baseRoadFacing;
+    let facing = dampedCustodyFacing ?? baseRoadFacing;
     const smoothTurnDt = !driving && !shuttle && !burn && !ownCorpse ? host.actionDelta : 0;
     const motion = host.actorMotion.sample(
       p.id,
@@ -731,9 +809,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       const side = isLead ? -0.34 : 0.34;
       const fwd = 0.22;
       host.dummy.position.set(
-        pos.x + Math.sin(facing) * fwd + Math.cos(facing) * side,
+        pos.x + Math.sin(facing) * fwd - Math.cos(facing) * side,
         surface + 0.14,
-        pos.y + Math.cos(facing) * fwd - Math.sin(facing) * side,
+        pos.y + Math.cos(facing) * fwd + Math.sin(facing) * side,
       );
       host.dummy.scale.setScalar(0.95);
       host.dummy.updateMatrix();

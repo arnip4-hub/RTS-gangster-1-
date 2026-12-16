@@ -139,21 +139,31 @@ const OVERLAYS: { id: OverlayKind; label: string; caption: string }[] = [
   { id: 'events', label: 'Recent events', caption: 'Events' },
 ];
 
+const SPECIALIST_HUD_JOB_LABELS: Record<
+  NonNullable<WorldState['specialistJobs']>[number]['type'],
+  string
+> = {
+  audit: 'Audit',
+  bribeOfficials: 'Bribe Officials',
+  investigateCrime: 'Investigate Case',
+  employPolice: 'Employ Police',
+  bribeClerkJury: 'Bribe Court Clerk',
+  employCourtClerk: 'Employ Court Clerk',
+};
+
+export function specialistHudJobLabel(
+  type: NonNullable<WorldState['specialistJobs']>[number]['type'],
+): string {
+  return SPECIALIST_HUD_JOB_LABELS[type];
+}
+
 function currentOrder(p: Person, w: WorldState) {
   const staff = Object.values(w.specialistJobs ?? {}).find(
     (j) =>
       j.actorId === p.id && j.week === w.week && ['travelling', 'working'].includes(j.state),
   );
   if (staff) {
-    return staff.paused
-      ? 'Waiting'
-      : staff.type === 'audit'
-        ? 'Audit'
-        : staff.type === 'bribeOfficials'
-          ? 'Bribe Officials'
-          : staff.type === 'investigateCrime'
-            ? 'Investigate case'
-            : 'Employ Police';
+    return staff.paused ? 'Waiting' : specialistHudJobLabel(staff.type);
   }
   if (p.tramTrip?.phase === 'riding') return 'Riding tram';
   if (p.tramTrip?.phase === 'waiting') return 'Waiting for tram';

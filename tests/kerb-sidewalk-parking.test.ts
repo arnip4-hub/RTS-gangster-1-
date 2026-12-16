@@ -54,9 +54,9 @@ describe('kerbside sidewalk parking, 3D wheel elevation, and proportional lane c
   const sedanHalfWidth = sedanWidth * 0.5;
 
   it.each([
-    ['classic', 3.42],
-    ['original', 3.42],
-    ['varied', 6.42],
+    ['classic', 3.56],
+    ['original', 3.56],
+    ['varied', 6.56],
   ] as const)(
     'straddles the sidewalk kerb in %s cities while clearing the driving lane',
     (kind, expectedOffset) => {
@@ -76,11 +76,11 @@ describe('kerbside sidewalk parking, 3D wheel elevation, and proportional lane c
       const outerFlank = (parked.y - centreY) + sedanHalfWidth;
       const innerFlank = (parked.y - centreY) - sedanHalfWidth;
 
-      // Outer wheels mount ~0.45m-0.65m past the kerb onto the raised sidewalk slab
+      // Outer wheels mount ~0.45m-0.75m past the kerb onto the raised sidewalk slab
       expect(outerFlank - kerbEdge).toBeGreaterThan(0.45);
-      expect(outerFlank - kerbEdge).toBeLessThan(0.68);
-      // Plenty of clear pedestrian walkway remains on the sidewalk
-      expect(paveWidth(w) - (outerFlank - kerbEdge)).toBeGreaterThan(2.5);
+      expect(outerFlank - kerbEdge).toBeLessThan(0.78);
+      // Plenty of clear pedestrian walkway remains on the sidewalk (and clear of >=0.96m hydrants/bins)
+      expect(paveWidth(w) - (outerFlank - kerbEdge)).toBeGreaterThan(2.4);
       // Road-side flank stays outside the travel lane centreline
       expect(innerFlank).toBeGreaterThan(LANE_OFFSET + 0.45);
     },
@@ -118,7 +118,7 @@ describe('kerbside sidewalk parking, 3D wheel elevation, and proportional lane c
 
     // Outer building-side flank (-1 into building block) mounts the compressed visual sidewalk
     const outerOffset = kerbParkedOffset(w, { x: seamX, y: midY }, false, -1);
-    expect(outerOffset).toBeCloseTo(3.58, 4);
+    expect(outerOffset).toBeCloseTo(3.72, 4);
 
     const lanePos = { x: seamX - LANE_OFFSET, y: midY };
     const parkedSim = kerbside(w, lanePos, { x: 0, y: 0 });
@@ -127,7 +127,7 @@ describe('kerbside sidewalk parking, 3D wheel elevation, and proportional lane c
     const eastKerbVis = slab.x + slab.w;
     const mountDepth = eastKerbVis - (parkedVis.x - sedanHalfWidth);
     expect(mountDepth).toBeGreaterThan(0.4);
-    expect(mountDepth).toBeLessThan(0.65);
+    expect(mountDepth).toBeLessThan(0.78);
 
     const aveYaw = roadHeading(w, lanePos) - Math.PI / 2;
     const avePose = computeVehicleKerbPose(w, parkedVis.x, parkedVis.y, aveYaw, sedanWidth, 1);

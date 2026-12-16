@@ -86,7 +86,7 @@ export const PARKED_OFFSET = 2.8;
 
 const DEFAULT_SIDEWALK_WIDTH = 3.2;
 const ORIGINAL_SIDEWALK_WIDTH = 6.2;
-const KERB_MOUNT_INSET = 0.38;
+const KERB_MOUNT_INSET = 0.24;
 
 /**
  * Lateral distance from the street centreline for a parked/standing vehicle:

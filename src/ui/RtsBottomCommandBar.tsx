@@ -240,7 +240,10 @@ export function RtsBottomCommandBar() {
   };
 
   return (
-    <section className="rts-bottom-command-bar" aria-label="RTS Command Bar">
+    <section
+      className={`rts-bottom-command-bar${selectedBuildingId != null && w.buildings[selectedBuildingId] ? ' has-site-actions' : ''}`}
+      aria-label="RTS Command Bar"
+    >
       <div className="rts-cmd-group rts-cmd-quick" role="group" aria-label="Quick street commands">
         <span className="rts-cmd-tag">
           {ownSelected.length > 0 ? `${ownSelected.length} SEL` : 'STREET'}
