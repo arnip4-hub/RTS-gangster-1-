@@ -112,7 +112,7 @@ export function JobCardPanel() {
   const driveBySeats = team ? crewDriveBySeatCapacity(team) : 0;
   const driveByIssue = jc.type === 'driveBy'
     ? driveBySeats <= 0
-      ? 'Allocate a coupe or speedster to this crew before ordering a Drive-By.'
+      ? 'Allocate a Coupe, Speedster, Touring Sedan, or Armored Limousine to this crew before ordering a Drive-By.'
       : !armedCrew
         ? 'Arm this crew with firearms before ordering a Drive-By.'
         : (jc.opts.manpower ?? 1) > driveBySeats
@@ -144,7 +144,7 @@ export function JobCardPanel() {
   const opts = jc.type === 'donate' && land && previous?.targetBuildingIds[0] !== land.id
     ? { ...jc.opts, amount: donationAmount(w, land) } : jc.opts;
   const draft = previewOrder(w, gang.id, { ...jc, opts });
-  const dispatchIssue = staffing?.reason ?? driveByIssue ?? (jc.type==='export'&&!team?.vehicles.truck&&!team?.vehicles.panelVan ? 'Allocate a truck or panel van to this crew to export goods.' : null);
+  const dispatchIssue = staffing?.reason ?? driveByIssue ?? (jc.type==='export'&&!team?.vehicles.truck&&!team?.vehicles.panelVan ? 'Allocate a Truck or Panel Van to this crew to export goods.' : null);
   const estDuration = draft ? formatEstMinutes(draft.estimatedMinutes) : null;
   const committed = Math.max(0, (team?.timeUsed ?? 0) - (team && previous ? weekCharge(w, team, previous) : 0));
   const exceedsBudget = !!team && !!draft && !fitsWeek(w, team, draft, committed);

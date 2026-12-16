@@ -259,7 +259,7 @@ export class Sim {
    * next tick will put them.
    */
   get subMinute(): number {
-    return Math.min(1, this.accumulator);
+    return Math.min(0.9999, Math.max(0, this.accumulator));
   }
 
   /**

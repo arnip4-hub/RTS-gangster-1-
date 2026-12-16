@@ -140,10 +140,26 @@ function MapChooser({ onClose }: { onClose: () => void }) {
       ? { ...jc.opts, amount: donationAmount(w, land) }
       : jc.opts;
     const res = act((s) => {
+      let nextBuildingIds = jc.buildingIds;
+      if (jc.type === 'collectProtection') {
+        nextBuildingIds = jc.buildingIds.filter((id) => {
+          const b = s.world.buildings[id];
+          return !!b && selectableOrderSite(s.world, s.playerGang.id, jc, b);
+        });
+        const hasBlockTargets = jc.blockIds.some(
+          (id) => blockOrderSites(s.world, s.playerGang.id, jc, id).length > 0,
+        );
+        if (!nextBuildingIds.length && !hasBlockTargets) {
+          return {
+            ok: false as const,
+            error: 'Every selected business has already paid or already has a Collect Protection order.',
+          };
+        }
+      }
       const input = {
         teamId: jc.teamId,
         type: jc.type,
-        buildingIds: jc.buildingIds,
+        buildingIds: nextBuildingIds,
         blockIds: jc.blockIds,
         personId: jc.personId,
         pos: jc.pos,

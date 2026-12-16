@@ -98,36 +98,58 @@ function* checkBatches(value: unknown, shape: Shape, depth = 0, levels = 0): Gen
   return null;
 }
 
-function normalizeLegacyVehicleCounts(record: unknown): void {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+function withLegacyVehicleCounts<T extends { vehicles?: unknown }>(entity: T): T {
+  const record = entity.vehicles;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return entity;
   const v = record as Record<string, unknown>;
   if (
-    typeof v.coupe === 'number' &&
-    typeof v.truck === 'number' &&
-    typeof v.speedster === 'number'
+    typeof v.coupe !== 'number' ||
+    typeof v.truck !== 'number' ||
+    typeof v.speedster !== 'number' ||
+    (v.panelVan !== undefined && v.touringSedan !== undefined && v.armoredLimo !== undefined)
   ) {
-    if (v.panelVan === undefined) v.panelVan = 0;
-    if (v.touringSedan === undefined) v.touringSedan = 0;
-    if (v.armoredLimo === undefined) v.armoredLimo = 0;
+    return entity;
   }
+  return {
+    ...entity,
+    vehicles: {
+      ...v,
+      panelVan: v.panelVan ?? 0,
+      touringSedan: v.touringSedan ?? 0,
+      armoredLimo: v.armoredLimo ?? 0,
+    },
+  };
+}
+
+function cloneRecordIfVehiclesBackfilled<T extends { vehicles?: unknown }>(
+  map: Record<string, T> | undefined,
+): Record<string, T> | undefined {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return map;
+  let cloned: Record<string, T> | null = null;
+  for (const [k, item] of Object.entries(map)) {
+    if (!item || typeof item !== 'object') continue;
+    const updated = withLegacyVehicleCounts(item);
+    if (updated !== item) {
+      if (!cloned) cloned = { ...map };
+      cloned[k] = updated;
+    }
+  }
+  return cloned ?? map;
 }
 
 function validationInput(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Save does not contain a world.');
   const w = value as WorldState;
   if (w.schemaVersion != null && w.schemaVersion !== 1 && w.schemaVersion !== SAVE_SCHEMA_VERSION) throw Error('This save needs a different version of the game.');
-  if (w.gangs && typeof w.gangs === 'object' && !Array.isArray(w.gangs)) {
-    for (const gang of Object.values(w.gangs)) {
-      if (gang && typeof gang === 'object') normalizeLegacyVehicleCounts((gang as { vehicles?: unknown }).vehicles);
-    }
-  }
-  if (w.teams && typeof w.teams === 'object' && !Array.isArray(w.teams)) {
-    for (const team of Object.values(w.teams)) {
-      if (team && typeof team === 'object') normalizeLegacyVehicleCounts((team as { vehicles?: unknown }).vehicles);
-    }
-  }
+  const gangs = cloneRecordIfVehiclesBackfilled(w.gangs as unknown as Record<string, { vehicles?: unknown }>) as WorldState['gangs'] | undefined;
+  const teams = cloneRecordIfVehiclesBackfilled(w.teams as unknown as Record<string, { vehicles?: unknown }>) as WorldState['teams'] | undefined;
   const legacy = w.schemaVersion == null || w.schemaVersion === 1;
-  const candidate = { ...w, sequences: legacy ? w.sequences ?? { message: 1, crime: 1, court: 1 } : w.sequences };
+  const candidate: WorldState = {
+    ...w,
+    ...(gangs !== w.gangs ? { gangs: gangs! } : {}),
+    ...(teams !== w.teams ? { teams: teams! } : {}),
+    sequences: legacy ? w.sequences ?? { message: 1, crime: 1, court: 1 } : w.sequences,
+  };
   return { w, candidate };
 }
 
@@ -183,23 +205,23 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       if(seats.has(id)||!w.people[id]||w.people[id].vehicleKey!==key)throw Error('Save has duplicate or missing vehicle passengers.');
       seats.add(id);
     }
-    for (const [key, car] of Object.entries(w.policeFleet ?? {})) {
-      const station = w.buildings[car.homeStationId];
-      if (key !== car.key || !station || !['policeHQ', 'policeStation'].includes(station.typeId) ||
-          car.crewIds.length !== 2 || car.crewIds[0] === car.crewIds[1] ||
-          car.crewIds.some((id) => !w.people[id] || w.people[id].role !== 'police') ||
-          car.driverId != null && (!w.people[car.driverId] || w.people[car.driverId].role !== 'police') ||
-          car.partnerId != null && (!w.people[car.partnerId] || w.people[car.partnerId].role !== 'police') ||
-          !onRoad(w, car.pos) || !onRoad(w, car.stationSlotPos) ||
-          car.destination != null && (!Number.isFinite(car.destination.x) || !Number.isFinite(car.destination.y)) ||
-          car.taskTarget != null && (!Number.isFinite(car.taskTarget.x) || !Number.isFinite(car.taskTarget.y)))
-        throw Error('Save has an invalid police squad car.');
-    }
     if(v.cargo&&(!canCarryBulkCargo(v.kind)||!w.buildings[v.cargo.sourceId]||
       v.cargo.destinationId!=null&&!w.buildings[v.cargo.destinationId]||
       v.cargo.orderId!=null&&!w.orders[v.cargo.orderId]||Object.values(v.cargo.goods).some(n=>n<0)||
       v.cargo.purpose==='return'&&v.cargo.orderId!=null||
       v.cargo.purpose!=='return'&&(v.cargo.orderId==null||w.orders[v.cargo.orderId]?.type!==v.cargo.purpose||w.orders[v.cargo.orderId]?.gangId!==v.gangId)))throw Error('Save has invalid vehicle cargo.');
+  }
+  for (const [policeKey, car] of Object.entries(w.policeFleet ?? {})) {
+    const station = w.buildings[car.homeStationId];
+    if (policeKey !== car.key || !station || !['policeHQ', 'policeStation'].includes(station.typeId) ||
+        car.crewIds.length !== 2 || car.crewIds[0] === car.crewIds[1] ||
+        car.crewIds.some((id) => !w.people[id] || w.people[id].role !== 'police') ||
+        car.driverId != null && (!w.people[car.driverId] || w.people[car.driverId].role !== 'police') ||
+        car.partnerId != null && (!w.people[car.partnerId] || w.people[car.partnerId].role !== 'police') ||
+        !onRoad(w, car.pos) || !onRoad(w, car.stationSlotPos) ||
+        car.destination != null && (!Number.isFinite(car.destination.x) || !Number.isFinite(car.destination.y)) ||
+        car.taskTarget != null && (!Number.isFinite(car.taskTarget.x) || !Number.isFinite(car.taskTarget.y)))
+      throw Error('Save has an invalid police squad car.');
   }
   for (const [key, car] of Object.entries(w.vipFleet ?? {})) {
     const owner = w.people[car.ownerId];

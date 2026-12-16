@@ -10,7 +10,7 @@ import { addMessage, officialRoleTitle } from './events';
 import { clearDestination, setDestination, stepPerson } from './movement';
 import type { Rng } from './rng';
 import { trafficContext } from './traffic';
-import { alight, sendHome } from './transport';
+import { alight, atOffice, sendHome } from './transport';
 import type { CrimeRecord, ID, OrderType, Person, PoliceTask, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { canObservePerson } from './witnessStatements';
@@ -113,7 +113,8 @@ function directObservation(w: WorldState, crime: CrimeRecord, officer: Person, s
 export function tryCaseArrest(w: WorldState, rng: Rng, officer: Person, suspect: Person, crimeId?: ID): boolean {
   if (officer.status !== 'active' || !['police', 'fbi'].includes(officer.role) ||
       officer.role === 'police' && !policeOnDuty(w, officer) || suspect.status !== 'active' ||
-      suspect.id === officer.id || dist(officer.pos, suspect.pos) > ARREST_DISTANCE ||
+      suspect.id === officer.id || (officer.buildingId == null && atOffice(w, suspect)) ||
+      dist(officer.pos, suspect.pos) > ARREST_DISTANCE ||
       !canObservePerson(w, officer, suspect, ARREST_DISTANCE)) return false;
   const candidates = crimeId == null ? w.crimes : w.crimes.filter(c => c.id === crimeId);
   const crime = candidates.find(c => !c.charge && c.reported && c.police && !terminal(w, c) &&
@@ -356,6 +357,14 @@ function advanceTaskBoarding(w: WorldState, p: Person, task: PoliceTask, minutes
   } else {
     delete task.parkedCarPos;
     delete task.parkedCarFacing;
+    if (task.phase === 'delivering' && task.suspectId != null) {
+      const suspect = w.people[task.suspectId];
+      if (suspect?.status === 'arrested' && suspect.custody) {
+        suspect.inVehicle = true;
+        suspect.custody.transport = 'vehicle';
+        suspect.pos = { ...p.pos };
+      }
+    }
     setDestination(w, p, task.target);
   }
   return true;

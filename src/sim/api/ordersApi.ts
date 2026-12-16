@@ -18,6 +18,7 @@ import {
   whereaboutsUnknown,
 } from '../execution';
 import { orderAreaStops } from '../orderTargets';
+import { addMessage } from '../events';
 import { recoverExportGoods } from '../exportGoods';
 import { isStorageSite } from '../goodsStorage';
 import { clearDestination } from '../movement';
@@ -188,13 +189,13 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
       return fail('Choose a roadside point where trucks can pass.');
   }
   if (input.type === 'export' && !team.vehicles.truck && !team.vehicles.panelVan) {
-    return fail('Allocate a truck to this crew before ordering Export.');
+    return fail('Allocate a Truck or Panel Van to this crew before ordering Export.');
   }
   if (input.type === 'bomb' && !(team.weapons.explosives ?? 0) && !(gang.weapons.explosives ?? 0)) return fail('Buy explosives before ordering a Bomb.');
   const opts = defaultOptions(input.opts);
   if (input.type === 'driveBy') {
     const seats = crewDriveBySeatCapacity(team);
-    if (seats <= 0) return fail('Allocate a coupe or speedster to this crew before ordering a Drive-By.');
+    if (seats <= 0) return fail('Allocate a Coupe, Speedster, Touring Sedan, or Armored Limousine to this crew before ordering a Drive-By.');
     if (!crewHasFirearm(team)) return fail('Arm this crew with firearms before ordering a Drive-By.');
     if (opts.manpower > seats) return fail(`This crew's cars only seat ${seats} shooter${seats === 1 ? '' : 's'} for a Drive-By.`);
   }
@@ -392,10 +393,86 @@ export function cancelOrder(w: WorldState, orderId: ID): ApiResult {
 }
 
 /** Archive finished orders while keeping active crews on their live jobs. */
+function refreshRolloverCollectTargets(
+  w: WorldState,
+  order: Order,
+  claimed: Set<ID>,
+): { status: 'synthetic' | 'retired' | 'skipped' | 'active'; targets: ID[] } {
+  if (
+    order.targetBlockIds.length === 0 &&
+    order.targetBuildingIds.length > 0 &&
+    order.targetBuildingIds.every((id) => w.buildings[id]?.cls === 'charity')
+  ) {
+    return { status: 'synthetic', targets: order.targetBuildingIds };
+  }
+  const blocks = new Set(order.targetBlockIds.map((id) => w.blocks[id]?.layout?.mergedInto ?? id));
+  const rosterSet = new Set<ID>();
+  for (const blockId of blocks) {
+    const blk = w.blocks[blockId];
+    if (!blk) continue;
+    for (const b of buildingsOfBlock(w, blk)) {
+      if (b.state !== 'destroyed' && b.ownerGangId == null && b.protection?.gangId === order.gangId) {
+        rosterSet.add(b.id);
+      }
+    }
+  }
+  for (const id of order.targetBuildingIds) {
+    const b = w.buildings[id];
+    if (!b || blocks.has(b.blockId)) continue;
+    if (b.state !== 'destroyed' && b.ownerGangId == null && b.protection?.gangId === order.gangId) {
+      rosterSet.add(id);
+    }
+  }
+  const rosterIds = [...rosterSet];
+  if (rosterIds.length === 0) {
+    return { status: 'retired', targets: [] };
+  }
+  const eligibleIds = rosterIds.filter((id) => {
+    const b = w.buildings[id];
+    return (
+      !!b &&
+      b.state === 'trading' &&
+      !b.protection?.refusing &&
+      b.fbiClosedWeek == null &&
+      b.protection?.collectedWeek !== w.week &&
+      !claimed.has(id)
+    );
+  });
+  if (eligibleIds.length === 0) {
+    return { status: 'skipped', targets: order.targetBlockIds.length > 0 ? [] : rosterIds };
+  }
+  for (const id of eligibleIds) claimed.add(id);
+  return { status: 'active', targets: eligibleIds };
+}
+
+function releaseOrderActorsOnRollover(w: WorldState, order: Order): void {
+  for (const id of order.assignedIds) {
+    const p = w.people[id];
+    if (!p) continue;
+    if (p.orderId === order.id) p.orderId = null;
+    if (p.resumeOrderId === order.id) delete p.resumeOrderId;
+    clearDestination(p);
+    if (p.status === 'active' && !p.streetOrder) sendHome(w, p);
+  }
+  order.assignedIds = [];
+  releaseTransportOrder(w, order.id);
+  delete order.businessHold;
+}
+
 export function rolloverOrders(w: WorldState): void {
   w.lastWeekOrders = Object.values(w.orders)
     .filter((o) => o.state === 'done' || o.state === 'failed')
     .map((o) => JSON.parse(JSON.stringify(o)) as Order);
+
+  const claimedCollectByGang = new Map<ID, Set<ID>>();
+  const claimSetFor = (gangId: ID): Set<ID> => {
+    let set = claimedCollectByGang.get(gangId);
+    if (!set) {
+      set = new Set<ID>();
+      claimedCollectByGang.set(gangId, set);
+    }
+    return set;
+  };
 
   for (const team of Object.values(w.teams)) {
     const keep: ID[] = [];
@@ -405,12 +482,48 @@ export function rolloverOrders(w: WorldState): void {
       if (!order) continue;
       const def = ORDERS[order.type];
       if (['queued', 'travelling', 'executing', 'waiting'].includes(order.state)) {
+        order.cursor = 0;
+        if (order.type === 'collectProtection') {
+          const check = refreshRolloverCollectTargets(w, order, claimSetFor(order.gangId));
+          if (check.status === 'retired') {
+            releaseOrderActorsOnRollover(w, order);
+            if (order.opts.repeat && w.gangs[order.gangId]?.isPlayer) {
+              addMessage(
+                w,
+                'waiting',
+                `Retired standing Collect Protection route for ${team.name}: no protected businesses remain in that area.`,
+              );
+            }
+            delete w.orders[oid];
+            continue;
+          }
+          if (check.status === 'skipped') {
+            releaseOrderActorsOnRollover(w, order);
+            if (order.opts.repeat) {
+              order.targetBuildingIds = check.targets;
+              order.completedTargets = 0;
+              order.state = 'done';
+              order.results = [
+                'Skipped this week: protected shops are refusing, closed, or already covered by another crew.',
+              ];
+              keep.push(oid);
+            } else {
+              delete w.orders[oid];
+            }
+            continue;
+          }
+          if (check.status === 'active') {
+            order.targetBuildingIds = check.targets;
+            order.completedTargets = 0;
+            orderAreaStops(w, order);
+            order.estimatedMinutes = estimateMinutes(w, team, order);
+          }
+        }
         team.timeUsed += weekCharge(w, team, order);
         keep.push(oid);
         continue;
       }
       if (order.opts.repeat && def.supportsRepeat && order.state !== 'cancelled') {
-        order.state = 'queued';
         order.cursor = 0;
         order.completedTargets = 0;
         order.results = [];
@@ -422,11 +535,34 @@ export function rolloverOrders(w: WorldState): void {
         delete order.dispatchWaitReason;
         delete order.reportedCrewSize;
         delete order.workedMinutes;
-        if (order.type === 'collectProtection' && order.targetBlockIds.length) {
-          const blocks = new Set(order.targetBlockIds);
-          const picked = order.targetBuildingIds.filter(id => !blocks.has(w.buildings[id]?.blockId));
-          order.targetBuildingIds = expandTargets(w, order.gangId, order.type, order.targetBlockIds, picked, order.opts);
+        delete order.businessHold;
+        if (order.type === 'collectProtection') {
+          const check = refreshRolloverCollectTargets(w, order, claimSetFor(order.gangId));
+          if (check.status === 'retired') {
+            if (w.gangs[order.gangId]?.isPlayer) {
+              addMessage(
+                w,
+                'waiting',
+                `Retired standing Collect Protection route for ${team.name}: no protected businesses remain in that area.`,
+              );
+            }
+            delete w.orders[oid];
+            continue;
+          }
+          if (check.status === 'skipped') {
+            order.targetBuildingIds = check.targets;
+            order.state = 'done';
+            order.results = [
+              'Skipped this week: protected shops are refusing, closed, or already covered by another crew.',
+            ];
+            keep.push(oid);
+            continue;
+          }
+          if (check.status === 'active') {
+            order.targetBuildingIds = check.targets;
+          }
         }
+        order.state = 'queued';
         orderAreaStops(w, order);
         order.estimatedMinutes = estimateMinutes(w, team, order);
         team.timeUsed += weekCharge(w, team, order);

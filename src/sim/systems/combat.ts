@@ -8,7 +8,8 @@ import { clearDestination } from '../movement';
 import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
 import { addMessage, appendGunfightWitnesses, recordCrime } from '../events';
 import { completeAmbush, killPerson } from '../execution';
-import { stepOut, vehicleOf } from '../transport';
+import { isProtectedByArmoredLimo, resolveArmoredLimoHit, stepOut } from '../transport';
+export { isProtectedByArmoredLimo, resolveArmoredLimoHit };
 import { pavementBeside } from '../vehicleNavigation';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { fireRate, originalFireRoll } from '../fireRoll';
@@ -343,26 +344,25 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
   const wasUnderFire = (b.underFireUntil ?? 0) > absoluteMinute(w);
   presentAttack(w, a, b, weapon, hit);
   b.underFireUntil = absoluteMinute(w) + UNDER_FIRE_MINUTES;
-  const inArmoredLimo = weapon != null && b.inVehicle && vehicleOf(w, b)?.kind === 'armoredLimo';
 
   if (lawShooter) {
     const agencyLabel = a.role === 'fbi' ? 'FBI agents' : 'Police';
     const killerLabel = a.role === 'fbi' ? 'Federal agents' : 'the police';
     const playerTarget = b.gangId != null && !!w.gangs[b.gangId]?.isPlayer;
     if (hit) {
-      if (inArmoredLimo && rng.chance(0.45)) {
-        if (playerTarget) {
-          addMessage(w, 'police', `${agencyLabel} gunfire ricochets off ${b.name}'s armored limousine!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+      if (weapon) {
+        const rawDamage = shot ? 64 : spec.damage * rng.range(0.7, 1.25);
+        const limoHit = resolveArmoredLimoHit(w, rng, b, rawDamage, Boolean(shot?.kills));
+        if (limoHit.ricochet) {
+          if (playerTarget) {
+            addMessage(w, 'police', `${agencyLabel} gunfire ricochets off ${b.name}'s armored limousine!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+          }
+          return;
         }
-        return;
-      }
-      if (shot) {
-        if (shot.kills) {
-          if (inArmoredLimo && rng.chance(0.35)) b.hp = Math.max(1, b.hp - 35);
-          else b.hp = 0;
-        }
+        if (limoHit.lethal) b.hp = 0;
+        else if (limoHit.protectedByLimo || !shot) b.hp = Math.max(1, b.hp - limoHit.damage);
       } else {
-        b.hp -= spec.damage * rng.range(0.7, 1.25) * (inArmoredLimo ? 0.55 : 1);
+        b.hp -= spec.damage * rng.range(0.7, 1.25);
       }
       if (b.hp <= 0) {
         killPerson(w, b, `gunned down by ${killerLabel}`, undefined, a.id);
@@ -396,20 +396,20 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
     (a.gangId != null && !!w.gangs[a.gangId]?.isPlayer) ||
     (b.gangId != null && !!w.gangs[b.gangId]?.isPlayer);
   if (hit) {
-    if (inArmoredLimo && rng.chance(0.45)) {
-      if (weapon) fileGunfight(w, rng, a, b.pos, false);
-      if (showCombatMsg) {
-        addMessage(w, 'combat', `Gunfire ricochets off ${b.name}'s armored limousine!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+    if (weapon) {
+      const rawDamage = shot ? 64 : spec.damage * rng.range(0.7, 1.25);
+      const limoHit = resolveArmoredLimoHit(w, rng, b, rawDamage, Boolean(shot?.kills));
+      if (limoHit.ricochet) {
+        fileGunfight(w, rng, a, b.pos, false);
+        if (showCombatMsg) {
+          addMessage(w, 'combat', `Gunfire ricochets off ${b.name}'s armored limousine!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
+        }
+        return;
       }
-      return;
-    }
-    if (shot) {
-      if (shot.kills) {
-        if (inArmoredLimo && rng.chance(0.35)) b.hp = Math.max(1, b.hp - 35);
-        else b.hp = 0;
-      }
+      if (limoHit.lethal) b.hp = 0;
+      else if (limoHit.protectedByLimo || !shot) b.hp = Math.max(1, b.hp - limoHit.damage);
     } else {
-      b.hp -= spec.damage * rng.range(0.7, 1.25) * (inArmoredLimo ? 0.55 : 1);
+      b.hp -= spec.damage * rng.range(0.7, 1.25);
     }
     if (b.hp <= 0) {
       killPerson(w, b, `${weapon ? 'gunned down' : 'killed in close combat'} by ${w.gangs[a.gangId!]?.name ?? 'a rival'}`, a.gangId!, a.id);

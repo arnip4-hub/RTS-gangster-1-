@@ -111,6 +111,20 @@ export function prepareStreetPursuit(w: WorldState, p: Person, target: Person, r
       : range;
   const inHoldReach = d <= holdRange;
   const car = vehicleOf(w, p);
+  const escortedVip = p.escortOfId != null ? w.people[p.escortOfId] : undefined;
+  const ridingWithMovingVip =
+    p.inVehicle &&
+    !!car &&
+    !!escortedVip &&
+    escortedVip.inVehicle &&
+    escortedVip.vehicleKey === p.vehicleKey &&
+    (car.destination != null ||
+      (car.driverId != null && car.driverId !== p.id && w.people[car.driverId]?.dest != null));
+  if (ridingWithMovingVip && car && car.driverId !== p.id) {
+    syncVehicle(w, car);
+    order.pos = { ...target.pos };
+    return range > UNARMED.range && inReach;
+  }
   if (range === UNARMED.range && inReach && (p.inVehicle || p.vehicleKey)) {
     alight(w, p);
     clearDestination(p);

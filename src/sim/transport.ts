@@ -8,6 +8,7 @@ import { canCarryBulkCargo, cargoWarehouse, routeCargoReturn, unloadCargo } from
 import { clearDestination, setDestination } from './movement';
 import { onRoad, parkingSpot, pavementBeside } from './vehicleNavigation';
 import { allBuildings, buildingDoor, dist } from './world';
+import type { Rng } from './rng';
 import type { FleetVehicle, Gang, ID, OrderType, Person, Team, Vec2, VehicleId, WorldState } from './types';
 
 // Seat counts, cargo units and speed multipliers are remake tuning. The manual
@@ -969,4 +970,88 @@ export function plannedTravelSpeed(w:WorldState,team:Team,people:Person[],type:O
   const speeds=plan.cars.map(c=>DRIVE_SPEED*VEHICLES[c.kind].speed*(.75+Math.max(...c.riders.map(p=>p.skills.driving))*.1));
   if(plan.walkers.length||!speeds.length)speeds.push(WALK_SPEED);
   return Math.min(...speeds) * movementScale();
+}
+
+export interface ArmoredLimoHitResolution {
+  protectedByLimo: boolean;
+  ricochet: boolean;
+  damage: number;
+  lethal: boolean;
+  savedFromLethal: boolean;
+}
+
+/**
+ * True when `person` is physically riding aboard an `armoredLimo` in either the
+ * gang's `w.vehicleFleet` or the city's VIP/official `w.vipFleet`.
+ */
+export function isProtectedByArmoredLimo(w: WorldState | undefined, person: Person): boolean {
+  if (!w || !person.inVehicle) return false;
+  if (vehicleOf(w, person)?.kind === 'armoredLimo') return true;
+  const directVip = w.vipFleet?.[`vip:${person.id}`];
+  if (directVip?.kind === 'armoredLimo') return true;
+  if (w.vipFleet) {
+    for (const car of Object.values(w.vipFleet)) {
+      if (car.kind === 'armoredLimo' && car.ownerId === person.id) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves incoming gunfire against a person who may be riding inside an `armoredLimo`.
+ * Consumes ZERO draws from `rng` whenever `isProtectedByArmoredLimo(w, target)` is `false`.
+ */
+export function resolveArmoredLimoHit(
+  w: WorldState,
+  rng: Rng,
+  target: Person,
+  incomingDamage: number,
+  lethalRoll: boolean,
+): ArmoredLimoHitResolution {
+  if (!isProtectedByArmoredLimo(w, target)) {
+    const damage = Math.max(0, incomingDamage);
+    return {
+      protectedByLimo: false,
+      ricochet: false,
+      damage,
+      lethal: lethalRoll || target.hp - damage <= 0,
+      savedFromLethal: false,
+    };
+  }
+  if (rng.chance(0.45)) {
+    return {
+      protectedByLimo: true,
+      ricochet: true,
+      damage: 0,
+      lethal: false,
+      savedFromLethal: false,
+    };
+  }
+  const baseDamage = incomingDamage > 0 ? incomingDamage : 64;
+  const reducedDamage = Math.max(1, Math.round(baseDamage * 0.55));
+  if (target.hp - reducedDamage <= 0) {
+    if (rng.chance(0.35)) {
+      return {
+        protectedByLimo: true,
+        ricochet: false,
+        damage: Math.max(0, target.hp - 1),
+        lethal: false,
+        savedFromLethal: true,
+      };
+    }
+    return {
+      protectedByLimo: true,
+      ricochet: false,
+      damage: Math.max(target.hp, reducedDamage),
+      lethal: true,
+      savedFromLethal: false,
+    };
+  }
+  return {
+    protectedByLimo: true,
+    ricochet: false,
+    damage: reducedDamage,
+    lethal: false,
+    savedFromLethal: lethalRoll,
+  };
 }

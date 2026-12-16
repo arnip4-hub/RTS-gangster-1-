@@ -14,7 +14,7 @@ import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { trafficContext } from '../traffic';
 import { ORDERS, VEHICLES } from '../constants';
 import { prepareStreetPursuit, shoutToHaltTarget, streetOrderRange } from '../streetPursuit';
-import { alight, boardPersonIntoVehicle, boardingReachM, canPersonBoardVehicle, sendHome, syncVehicle, vehicleOf, walkToParkedVehicle, withinBoardingReach } from '../transport';
+import { alight, boardPersonIntoVehicle, boardingReachM, canPersonBoardVehicle, resolveArmoredLimoHit, sendHome, syncVehicle, vehicleOf, walkToParkedVehicle, withinBoardingReach } from '../transport';
 import { onRoad, pavementBeside, roadPosition } from '../vehicleNavigation';
 import { leaveStreetBuilding } from '../streetBuilding';
 import type { Rng } from '../rng';
@@ -190,19 +190,35 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
     }
     if (guard.status !== 'active') continue;
     if (boss.buildingId == null) {
-      const attacker = allPeople.find(
-        (e) =>
-          e.id !== guard.id &&
-          e.gangId !== guard.gangId &&
-          e.status === 'active' &&
-          isOnStreet(e, w) &&
-          dist(e.pos, boss.pos) <= 42 &&
-          ((e.streetOrder?.targetPersonId === boss.id &&
-            (e.streetOrder.type === 'kill' || e.streetOrder.type === 'assault')) ||
-            (e.orderId != null &&
-              w.orders[e.orderId]?.targetPersonId === boss.id &&
-              ['kill', 'assault', 'kidnap', 'driveBy'].includes(w.orders[e.orderId]!.type))),
-      );
+      const guardCar = guard.inVehicle && guard.vehicleKey ? w.vehicleFleet?.[guard.vehicleKey] : undefined;
+      const bossHasActiveTravel =
+        boss.dest != null ||
+        guardCar?.destination != null ||
+        (boss.streetOrder != null &&
+          (boss.streetOrder.type === 'goTo' ||
+            boss.streetOrder.type === 'enterBuilding' ||
+            boss.streetOrder.type === 'hideOut'));
+      const drivingBossToSafety =
+        !!guardCar &&
+        guardCar.driverId === guard.id &&
+        boss.inVehicle &&
+        boss.vehicleKey === guard.vehicleKey &&
+        bossHasActiveTravel;
+      const attacker = drivingBossToSafety
+        ? undefined
+        : allPeople.find(
+            (e) =>
+              e.id !== guard.id &&
+              e.gangId !== guard.gangId &&
+              e.status === 'active' &&
+              isOnStreet(e, w) &&
+              dist(e.pos, boss.pos) <= 42 &&
+              ((e.streetOrder?.targetPersonId === boss.id &&
+                (e.streetOrder.type === 'kill' || e.streetOrder.type === 'assault')) ||
+                (e.orderId != null &&
+                  w.orders[e.orderId]?.targetPersonId === boss.id &&
+                  ['kill', 'assault', 'kidnap', 'driveBy'].includes(w.orders[e.orderId]!.type))),
+          );
       if (attacker && (!guard.streetOrder || (guard.streetOrder.type !== 'kill' && guard.streetOrder.type !== 'assault'))) {
         leaveStreetBuilding(w, guard);
         guard.streetOrder = { type: 'kill', targetPersonId: attacker.id, pos: null };
@@ -344,6 +360,9 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       if (!reachedDoor) continue;
       if (p.inVehicle || p.vehicleKey) {
         const car = p.vehicleKey ? w.vehicleFleet?.[p.vehicleKey] : undefined;
+        if (car && car.driverId != null && car.driverId !== p.id && dist(p.pos, roadPosition(w, door)) > 18) {
+          continue;
+        }
         const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
         // Park together, then finish each person's short kerb-to-door step on foot.
         for (const rider of riders) {
@@ -593,6 +612,9 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       if (reached) {
         if (p.inVehicle || p.vehicleKey) {
           const car = vehicleOf(w, p);
+          if (car && car.driverId != null && car.driverId !== p.id && so.pos && dist(p.pos, roadPosition(w, so.pos)) > 18) {
+            continue;
+          }
           const riders = car ? [...car.occupantIds].map(id => w.people[id]) : [p];
           for (const rider of riders) {
             if (!rider) continue;
@@ -830,8 +852,39 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         }
       }
       if (hit) {
-        if (shot) { if (shot.kills) target.hp = 0; }
-        else target.hp -= spec.damage * rng.range(0.7, 1.25);
+        if (weapon) {
+          const rawDamage = shot ? 64 : spec.damage * rng.range(0.7, 1.25);
+          const limoHit = resolveArmoredLimoHit(w, rng, target, rawDamage, Boolean(shot?.kills));
+          if (limoHit.ricochet) {
+            if (!so.bureauResponseApplied && respondToBureauViolence(w, p.gangId, target)) {
+              so.bureauResponseApplied = true;
+            }
+            recordCrime(w, rng, {
+              gangId: p.gangId,
+              perpetratorId: p.id,
+              type: 'shootout',
+              pos: p.pos,
+              severity: 5,
+            });
+            if (w.gangs[p.gangId]?.isPlayer || (target.gangId != null && w.gangs[target.gangId]?.isPlayer)) {
+              addMessage(
+                w,
+                'combat',
+                `Gunfire from ${p.name} ricochets off ${target.name}'s armored limousine!`,
+                target.pos,
+                target.gangId != null && w.gangs[target.gangId]?.isPlayer ? target.id : p.id,
+                'gunshot',
+                undefined,
+                'gunfight',
+              );
+            }
+            continue;
+          }
+          if (limoHit.lethal) target.hp = 0;
+          else if (limoHit.protectedByLimo || !shot) target.hp = Math.max(1, target.hp - limoHit.damage);
+        } else {
+          target.hp -= spec.damage * rng.range(0.7, 1.25);
+        }
         const lethal = target.hp <= 0;
         if (lethal) {
           killPerson(w, target, weapon ? 'shot down in the street' : 'killed in close combat', p.gangId ?? undefined, p.id);

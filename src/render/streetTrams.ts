@@ -92,8 +92,12 @@ export class StreetTrams {
 
   /** Place every tram at a moment of the working week (minutes, fractional). */
   update(minute: number): void {
-    this.minute = minute;
-    const trams = tramsAt(this.w, minute);
+    const safeMinute =
+      minute >= this.w.minute && minute <= this.w.minute + 1
+        ? Math.min(this.w.minute + 0.9999, minute)
+        : minute;
+    this.minute = safeMinute;
+    const trams = tramsAt(this.w, safeMinute);
     const compressed = hasAvenueCompression(this.w);
     this.audioSources.length = 0;
     for (let k = 0; k < this.count; k++) {

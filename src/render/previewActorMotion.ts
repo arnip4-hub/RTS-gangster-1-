@@ -111,7 +111,7 @@ export function previewStreetPosition(p: Person, world: Pick<WorldState, 'week' 
   } else if (p.emergencyResponse?.week === world.week && now < p.emergencyResponse.startMinute) {
     Object.assign(out, p.pos);
   } else if (p.tramTrip?.phase === 'riding' && p.tramTrip.tram != null && (world as WorldState).cityLayout) {
-    const tram = tramsAt(world as WorldState, now)[p.tramTrip.tram];
+    const tram = tramsAt(world as WorldState, world.minute + Math.min(0.9999, Math.max(0, subMinute)))[p.tramTrip.tram];
     if (tram) {
       out.x = tram.x;
       out.y = tram.y;

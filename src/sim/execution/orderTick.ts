@@ -31,11 +31,22 @@ import {
   addCaseEvidence,
   caseEvidenceStrength,
   ensurePoliceFile,
+  personHasActiveWarrant,
   refreshCaseIdentity,
   refreshPoliceWanted,
 } from '../caseEvidence';
 import { freeCaptive, ransomQuote } from '../captivity';
-import { cargoVehicles, cargoWarehouse, emptyGoods, goodsTotal, loadCargo, refreshExportCargo, unloadCargo } from '../cargo';
+import {
+  canCarryBulkCargo,
+  cargoVehicles,
+  cargoWarehouse,
+  emptyGoods,
+  goodsTotal,
+  loadCargo,
+  refreshExportCargo,
+  routeCargoReturn,
+  unloadCargo,
+} from '../cargo';
 import { donationAmount, donationTarget } from '../charity';
 import { createPerson, hoodPayDemand } from '../citygen';
 import { blockPavement } from '../cityLayout';
@@ -93,10 +104,12 @@ import {
   alight,
   availableVehicle,
   dismount,
+  isProtectedByArmoredLimo,
   orderVehicles,
   reboardOrRouteActors,
   reconcileTransport,
   resetWeekTransport,
+  resolveArmoredLimoHit,
   sendHome,
   stepOut,
   stepOutToDoor,
@@ -458,10 +471,46 @@ function startBusinessHold(w: WorldState, order: Order): void {
   if (!wasHolding) reportToGang(w, order.gangId, 'waiting', `${ORDERS[order.type].name}: ${label.toLowerCase()}.`);
 }
 
+function pullBackWarrantedActorsBeforeNextStop(w: WorldState, order: Order): boolean {
+  const currentActors = orderActors(w, order);
+  if (!currentActors.length) return false;
+  const pullBack = currentActors.filter(
+    (a) => order.opts.preferredHoodId !== a.id && personHasActiveWarrant(w, a.id),
+  );
+  if (!pullBack.length) return false;
+  if (pullBack.length === currentActors.length) {
+    finishOrder(
+      w,
+      order,
+      'Crew pulled back to headquarters to lay low after an arrest warrant was issued.',
+    );
+    return true;
+  }
+  const dropIds = new Set(pullBack.map((a) => a.id));
+  order.assignedIds = order.assignedIds.filter((id) => !dropIds.has(id));
+  order.reportedCrewSize = orderActors(w, order).length;
+  for (const a of pullBack) {
+    a.orderId = null;
+    if (a.vehicleKey && (w.vehicleFleet?.[a.vehicleKey]?.occupantIds.length ?? 0) > 1) {
+      dismount(w, a);
+    }
+    clearDestination(a);
+    sendHome(w, a);
+    const msg = `${ORDERS[order.type].name}: ${a.name} pulled back to headquarters to lay low after an arrest warrant was issued.`;
+    order.results.push(msg);
+    reportToGang(w, order.gangId, 'police', msg, a.pos, a.id);
+  }
+  return false;
+}
+
 /** Crew comes out of base and the order goes back on the road (also used when the player forces Continue). */
-function releaseBusinessHold(w: WorldState, order: Order, actors: Person[]): void {
+function releaseBusinessHold(w: WorldState, order: Order, _actors: Person[]): void {
+  delete order.businessHold;
+  if (!order.waitReleased && pullBackWarrantedActorsBeforeNextStop(w, order)) return;
+  const remainingActors = orderActors(w, order);
+  if (!remainingActors.length) return;
   const team = w.teams[order.teamId];
-  for (const a of actors) {
+  for (const a of remainingActors) {
     if (a.buildingId != null) {
       const inside = w.buildings[a.buildingId];
       if (inside) a.pos = buildingDoor(w, inside);
@@ -469,11 +518,10 @@ function releaseBusinessHold(w: WorldState, order: Order, actors: Person[]): voi
     }
     clearDestination(a);
   }
-  delete order.businessHold;
   order.state = 'travelling';
-  selectOpenStop(w, order, actors[0]?.pos);
+  selectOpenStop(w, order, remainingActors[0]?.pos);
   const tp = targetPos(w, order);
-  if (tp && team) allocateTransport(w, team, actors, tp, order.id, order.type);
+  if (tp && team) allocateTransport(w, team, remainingActors, tp, order.id, order.type);
 }
 
 /**
@@ -523,13 +571,13 @@ function waitForDispatch(w: WorldState, order: Order, reason: string): false {
 function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = false): boolean {
   if (order.type === 'export') {
     const hasBulkCarrier = (team.vehicles.truck ?? 0) + (team.vehicles.panelVan ?? 0) > 0;
-    if (!hasBulkCarrier) { finishOrder(w, order, 'Export needs a truck allocated to this crew.'); return false; }
+    if (!hasBulkCarrier) { finishOrder(w, order, 'Export needs a Truck or Panel Van allocated to this crew.'); return false; }
     if (!availableVehicle(w, team, 'truck') && !availableVehicle(w, team, 'panelVan')) {
-      return waitForDispatch(w, order, 'Waiting for an available truck.');
+      return waitForDispatch(w, order, 'Waiting for an available Truck or Panel Van.');
     }
   }
   if (order.type === 'driveBy') {
-    if (crewDriveBySeatCapacity(team) <= 0) { finishOrder(w, order, 'Drive-By needs a coupe or speedster allocated to this crew.'); return false; }
+    if (crewDriveBySeatCapacity(team) <= 0) { finishOrder(w, order, 'Drive-By needs a Coupe, Speedster, Touring Sedan, or Armored Limousine allocated to this crew.'); return false; }
     if (!crewHasFirearm(team)) { finishOrder(w, order, 'Drive-By requires firearms on the crew.'); return false; }
   }
   const { chosen, reason, impossible } = orderStaffing(w, team, order);
@@ -842,7 +890,109 @@ function tickStandingOrder(
         !hasActiveTruce(w, order.gangId, d.gangId) &&
         !d.returning && d.amount > 0 && dist(d.pos, point) <= 20 && w.gangs[d.gangId] &&
         !w.gangs[d.gangId].eliminated).sort((a, b) => dist(a.pos, point) - dist(b.pos, point))[0];
-      if (!delivery) break;
+      if (!delivery) {
+        const rivalFleetCargo = Object.values(w.vehicleFleet ?? {})
+          .filter(
+            (v) =>
+              v.gangId !== order.gangId &&
+              canCarryBulkCargo(v.kind) &&
+              !!v.cargo &&
+              goodsTotal(v.cargo.goods) > 0 &&
+              !hasActiveTruce(w, order.gangId, v.gangId) &&
+              dist(v.pos, point) <= 20 &&
+              !!w.gangs[v.gangId] &&
+              !w.gangs[v.gangId].eliminated,
+          )
+          .sort((a, b) => dist(a.pos, point) - dist(b.pos, point))[0];
+        if (!rivalFleetCargo?.cargo) break;
+        const primaryKind = (['counterfeit', 'stolen', 'liquor'] as const).find(
+          (k) => rivalFleetCargo.cargo!.goods[k] > 0,
+        );
+        if (!primaryKind) break;
+        const fleetStores = buildingList(w)
+          .filter(
+            (b) =>
+              b.ownerGangId === order.gangId &&
+              b.state === 'trading' &&
+              isStorageSite(b) &&
+              goodsRoom(b, primaryKind) > 0,
+          )
+          .sort((a, b) => dist(buildingDoor(w, a), point) - dist(buildingDoor(w, b), point));
+        if (!fleetStores.length) break;
+        const lead = actors[0];
+        const victimGang = w.gangs[rivalFleetCargo.gangId];
+        const carrierLabel = rivalFleetCargo.kind === 'panelVan' ? 'panel van' : 'truck';
+        recordObservedRivalDelivery(w, order.gangId, victimGang.id);
+        const hijackAttributed = evaluateHonestAttribution(w, victimGang, order.gangId, rivalFleetCargo.pos, lead.id).attributed;
+        const crime = recordCrime(w, rng, {
+          gangId: order.gangId,
+          perpetratorId: lead.id,
+          type: 'hijack',
+          pos: rivalFleetCargo.pos,
+          buildingId: rivalFleetCargo.cargo.sourceId,
+          isPublic: true,
+        });
+        notifyAiIncident(
+          w,
+          {
+            victimGangId: victimGang.id,
+            kind: 'hijack',
+            pos: rivalFleetCargo.pos,
+            buildingId: rivalFleetCargo.cargo.sourceId,
+            attackerGangId: order.gangId,
+            attackerPersonId: lead.id,
+          },
+          rng,
+        );
+        const success = roll(rng, actors, ['firearms', 'driving', 'stealth'], 0.4);
+        if (!success) {
+          if (hijackAttributed) recordObservedRivalDelivery(w, victimGang.id, order.gangId);
+          order.results.push(`The driver of ${victimGang.name}'s ${carrierLabel} escaped the hijack.`);
+          if (!crime.reported) {
+            crime.reported = true;
+            w.gangs[order.gangId].evidence = Math.min(100, w.gangs[order.gangId].evidence + 3);
+          }
+          reportToGang(w, order.gangId, 'failed', `The driver of ${victimGang.name}'s ${carrierLabel} escaped your hijack attempt.`, rivalFleetCargo.pos, lead.id, undefined, rivalFleetCargo.cargo.sourceId, 'hijack');
+          reportToGang(w, victimGang.id, 'combat', `One of your freight ${carrierLabel}s escaped a hijack attempt.`, rivalFleetCargo.pos, null, undefined, rivalFleetCargo.cargo.sourceId, 'hijack');
+          finishOrder(w, order, 'The hijack failed and the driver reported it.');
+          return;
+        }
+        const ownCarrier = orderVehicles(w, actors).find((cv) => canCarryBulkCargo(cv.kind) && !cv.cargo);
+        let maxHaul = ownCarrier ? VEHICLES[ownCarrier.kind].cargo : VEHICLES[rivalFleetCargo.kind].cargo;
+        const seized = emptyGoods();
+        for (const k of ['counterfeit', 'stolen', 'liquor'] as const) {
+          const take = Math.min(rivalFleetCargo.cargo.goods[k], goodsRoom(fleetStores[0], k), maxHaul);
+          if (take <= 0) continue;
+          seized[k] = take;
+          rivalFleetCargo.cargo.goods[k] -= take;
+          maxHaul -= take;
+        }
+        const seizedCount = goodsTotal(seized);
+        if (seizedCount <= 0) break;
+        const sourceId = rivalFleetCargo.cargo.sourceId;
+        if (goodsTotal(rivalFleetCargo.cargo.goods) <= 0) delete rivalFleetCargo.cargo;
+        if (ownCarrier) {
+          ownCarrier.cargo = {
+            goods: seized,
+            sourceId,
+            orderId: null,
+            purpose: 'return',
+            destinationId: fleetStores[0].id,
+          };
+          routeCargoReturn(w, ownCarrier);
+        } else {
+          for (const k of ['counterfeit', 'stolen', 'liquor'] as const) {
+            fleetStores[0].stock[k] += seized[k];
+          }
+        }
+        recordTruckHijacked(w, victimGang.id, hijackAttributed ? order.gangId : null);
+        order.completedTargets++;
+        order.results.push(`Seized ${seizedCount} cases of ${primaryKind} from ${victimGang.name}'s ${carrierLabel} for ${placeName(w, fleetStores[0])}.`);
+        reportToGang(w, order.gangId, 'combat', `Your crew hijacked ${victimGang.name}'s ${carrierLabel} carrying ${seizedCount} cases of ${primaryKind}.`, rivalFleetCargo.pos, lead.id, undefined, fleetStores[0].id, 'hijack');
+        reportToGang(w, victimGang.id, 'failed', `A freight ${carrierLabel} carrying ${seizedCount} cases of ${primaryKind} was hijacked.`, rivalFleetCargo.pos, null, undefined, sourceId, 'hijack');
+        finishOrder(w, order, null);
+        break;
+      }
       const stores = buildingList(w).filter(b => b.ownerGangId === order.gangId && b.state === 'trading' &&
         isStorageSite(b) && goodsRoom(b, delivery.kind) >= delivery.amount &&
         (!delivery.manifestKind || goodsRoom(b, delivery.manifestKind) >= (delivery.manifestCases ?? 0)));
@@ -1232,8 +1382,8 @@ function resolveTarget(
         return finishOrder(w, order, 'You need a warehouse of your own to export from.');
       const terminal = nearestExportTerminal(w, buildingDoor(w, building));
       if (!terminal) return finishOrder(w, order, 'Neither the docks nor the railroad terminal is open.');
-      const trucks = orderVehicles(w, actors).filter(v => v.kind === 'truck');
-      if (!trucks.length) return finishOrder(w, order, 'No truck reached the warehouse. Export was cancelled.');
+      const freight = orderVehicles(w, actors).filter(v => canCarryBulkCargo(v.kind));
+      if (!freight.length) return finishOrder(w, order, 'No truck or panel van reached the warehouse. Export was cancelled.');
       const rate = 1;
       const liquor = building.stock.liquor;
       const stolen = building.stock.stolen;
@@ -1243,7 +1393,7 @@ function resolveTarget(
         if (order.targetPaid) { say('Nothing was left to export.'); delete order.exportPending; break; }
         return finishOrder(w, order, 'The warehouse was empty.');
       }
-      let room = trucks.length * VEHICLES.truck.cargo;
+      let room = freight.reduce((sum, v) => sum + VEHICLES[v.kind].cargo, 0);
       order.exportPending ??= { warehouseId: building.id, goods: { ...building.stock } };
       const goods = { liquor: 0, stolen: 0, counterfeit: 0 };
       for (const kind of ['counterfeit', 'stolen', 'liquor'] as const) {
@@ -1792,12 +1942,13 @@ function resolveTarget(
         order.targetPaid = true;
 
         let loadedGoodsMsg: string | null = null;
-        if (orderVehicles(w, actors).some(v => v.kind === 'truck') && t?.stores?.length) {
+        const freeCarriers = orderVehicles(w, actors).filter(v => canCarryBulkCargo(v.kind) && !v.cargo);
+        if (freeCarriers.length > 0 && t?.stores?.length) {
           const kind = rng.pick(t.stores);
           const desired = rng.int(10, 40);
           const tracked = building.typeId === 'warehouse' || building.cls === 'illegal' || building.stock[kind] > 0;
-          const amount = Math.min(desired, tracked ? building.stock[kind] : desired,
-            orderVehicles(w, actors).filter(v => v.kind === 'truck' && !v.cargo).length * VEHICLES.truck.cargo);
+          const carrierCapacity = freeCarriers.reduce((sum, v) => sum + VEHICLES[v.kind].cargo, 0);
+          const amount = Math.min(desired, tracked ? building.stock[kind] : desired, carrierCapacity);
           const goods = { ...emptyGoods(), [kind]: amount };
           const store = cargoWarehouse(w, gang.id, lead.pos, goods);
           if (store && amount > 0) {
@@ -2089,12 +2240,18 @@ function resolveTarget(
         for (const mate of companions) {
           mate.underFireUntil = nowMin + 30;
           if (rng.chance(hasTommy ? 0.68 : 0.3)) {
+            const rawMateDmg = hasTommy ? rng.int(28, 62) : rng.int(15, 32);
+            const mateHit = resolveArmoredLimoHit(w, rng, mate, rawMateDmg, false);
+            if (mateHit.ricochet) continue;
             collateralHits++;
-            mate.hp -= hasTommy ? rng.int(28, 62) : rng.int(15, 32);
-            if (mate.hp <= 0) {
+            if (mateHit.lethal) {
+              mate.hp = 0;
               killPerson(w, mate, 'cut down in a street drive-by volley', gang.id, lead.id);
-            } else if (rng.chance(hasTommy ? 0.6 : 0.3)) {
-              knockDown(w, mate);
+            } else {
+              mate.hp -= mateHit.damage;
+              if (!mate.inVehicle && rng.chance(hasTommy ? 0.6 : 0.3)) {
+                knockDown(w, mate);
+              }
             }
           }
         }
@@ -2105,82 +2262,102 @@ function resolveTarget(
           const volleyDmg =
             (hasTommy ? rng.int(75, 115) : rng.int(45, 78)) +
             Math.max(0, actors.length - 1) * (hasTommy ? 18 : 10);
-          victim.hp -= volleyDmg;
-          if (victim.hp <= 0) {
-            if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.kill);
-            killPerson(
-              w,
-              victim,
-              `cut down in a ${hasTommy ? 'Tommy-gun ' : ''}street drive-by`,
-              gang.id,
-              lead.id,
-            );
-            if (victimGangId != null && victimGangId !== gang.id) {
-              provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
-            }
-            say(
-              `Gunned down ${victim.name} from the moving car${
-                collateralHits > 0 ? ` and hit ${collateralHits} nearby crewmate${collateralHits === 1 ? '' : 's'}` : ''
-              }.`,
-            );
-            reportToGang(
-              w,
-              gang.id,
-              'combat',
-              `${victim.name} was cut down in your ${hasTommy ? 'Tommy-gun ' : ''}drive-by!`,
-              victim.pos,
-              victim.id,
-              'gunshot',
-              null,
-              'gunfight',
-            );
+          const primaryHit = resolveArmoredLimoHit(w, rng, victim, volleyDmg, false);
+          if (primaryHit.ricochet) {
+            miss(`Bullets ricocheted harmlessly off ${victim.name}'s armored limousine!`);
             if (victimGangId != null && victimGangId !== gang.id) {
               reportToGang(
                 w,
                 victimGangId,
                 'combat',
-                `${victim.name} was gunned down in a ${hasTommy ? 'Tommy-gun ' : ''}street drive-by!`,
+                `A drive-by volley ricocheted off ${victim.name}'s armored limousine!`,
                 victim.pos,
                 victim.id,
                 'gunshot',
                 null,
                 'gunfight',
               );
-            }
-            if (victim.role === 'boss' || victim.role === 'lieutenant' || hasTommy) {
-              addNews(w, {
-                section: 'crime',
-                headline: 'SPEEDING SEDAN MOWS DOWN STREET TARGET',
-                body: `Gunmen roaring past in a motor car cut down ${victim.name} in a hail of ${hasTommy ? 'submachine-gun ' : ''}fire before vanishing down the avenue.`,
-                gangId: null,
-              });
             }
           } else {
-            knockDown(w, victim);
-            if (victimGangId != null && w.gangs[victimGangId]?.bossId === victim.id) {
-              recordBossTrauma(w, victimGangId, 10 * 1440);
-            }
-            say(
-              `Wounded ${victim.name} from the moving car${
-                collateralHits > 0 ? ` and hit ${collateralHits} nearby crewmate${collateralHits === 1 ? '' : 's'}` : ''
-              }, leaving him bleeding on the pavement.`,
-            );
-            if (victimGangId != null && victimGangId !== gang.id) {
+            victim.hp = primaryHit.lethal ? 0 : Math.max(1, victim.hp - primaryHit.damage);
+            if (victim.hp <= 0) {
+              if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.kill);
+              killPerson(
+                w,
+                victim,
+                `cut down in a ${hasTommy ? 'Tommy-gun ' : ''}street drive-by`,
+                gang.id,
+                lead.id,
+              );
+              if (victimGangId != null && victimGangId !== gang.id) {
+                provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
+              }
+              say(
+                `Gunned down ${victim.name} from the moving car${
+                  collateralHits > 0 ? ` and hit ${collateralHits} nearby crewmate${collateralHits === 1 ? '' : 's'}` : ''
+                }.`,
+              );
               reportToGang(
                 w,
-                victimGangId,
+                gang.id,
                 'combat',
-                `${victim.name} was wounded in a ${hasTommy ? 'Tommy-gun ' : ''}street drive-by!`,
+                `${victim.name} was cut down in your ${hasTommy ? 'Tommy-gun ' : ''}drive-by!`,
                 victim.pos,
                 victim.id,
                 'gunshot',
                 null,
                 'gunfight',
               );
+              if (victimGangId != null && victimGangId !== gang.id) {
+                reportToGang(
+                  w,
+                  victimGangId,
+                  'combat',
+                  `${victim.name} was gunned down in a ${hasTommy ? 'Tommy-gun ' : ''}street drive-by!`,
+                  victim.pos,
+                  victim.id,
+                  'gunshot',
+                  null,
+                  'gunfight',
+                );
+              }
+              if (victim.role === 'boss' || victim.role === 'lieutenant' || hasTommy) {
+                addNews(w, {
+                  section: 'crime',
+                  headline: 'SPEEDING SEDAN MOWS DOWN STREET TARGET',
+                  body: `Gunmen roaring past in a motor car cut down ${victim.name} in a hail of ${hasTommy ? 'submachine-gun ' : ''}fire before vanishing down the avenue.`,
+                  gangId: null,
+                });
+              }
+            } else {
+              if (!victim.inVehicle) knockDown(w, victim);
+              if (victimGangId != null && w.gangs[victimGangId]?.bossId === victim.id) {
+                recordBossTrauma(w, victimGangId, 10 * 1440);
+              }
+              say(
+                `Wounded ${victim.name} from the moving car${
+                  collateralHits > 0 ? ` and hit ${collateralHits} nearby crewmate${collateralHits === 1 ? '' : 's'}` : ''
+                }${primaryHit.protectedByLimo ? ', though the armored limousine stopped a fatal hit.' : ', leaving him bleeding on the pavement.'}`,
+              );
+              if (victimGangId != null && victimGangId !== gang.id) {
+                reportToGang(
+                  w,
+                  victimGangId,
+                  'combat',
+                  `${victim.name} was wounded in a ${hasTommy ? 'Tommy-gun ' : ''}street drive-by!`,
+                  victim.pos,
+                  victim.id,
+                  'gunshot',
+                  null,
+                  'gunfight',
+                );
+              }
             }
           }
         } else {
-          victim.hp = Math.max(12, victim.hp - (hasTommy ? 28 : 16));
+          if (!isProtectedByArmoredLimo(w, victim)) {
+            victim.hp = Math.max(12, victim.hp - (hasTommy ? 28 : 16));
+          }
           if (victimGangId != null && w.gangs[victimGangId]?.bossId === victim.id) {
             recordBossTrauma(w, victimGangId, 10 * 1440);
           }
@@ -2596,17 +2773,43 @@ function resolveTarget(
         say(`Without a gun it came down to fists: ${victim.name} took a beating.`);
         blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.assault);
       } else if (success) {
-        if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.kill);
-        killPerson(w, victim, `${armed ? 'shot' : 'killed in close combat'} on the orders of ${gang.name}`, gang.id, shooter.id);
-        provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
-        say(`${victim.name} is dead.`);
-        reportToGang(w, gang.id, 'combat', `${victim.name} has been killed.`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
-        if (victimGangId != null && victimGangId !== gang.id) {
-          reportToGang(w, victimGangId, 'combat', `${victim.name} was gunned down by ${gang.name}!`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
+        const killHit = armed
+          ? resolveArmoredLimoHit(w, rng, victim, 72, true)
+          : { protectedByLimo: false, ricochet: false, damage: victim.hp, lethal: true, savedFromLethal: false };
+        if (killHit.ricochet) {
+          miss(`Bullets ricocheted off ${victim.name}'s armored limousine.`);
+          if (victimGangId != null && victimGangId !== gang.id) {
+            checkPostRansomBetrayal(w, gang.id, victimGangId);
+            reportToGang(w, victimGangId, 'combat', `Gunfire ricocheted off ${victim.name}'s armored limousine!`, victim.pos, victim.id, 'gunshot', undefined, 'gunfight');
+          }
+        } else if (!killHit.lethal) {
+          victim.hp = Math.max(1, victim.hp - killHit.damage);
+          miss(`${victim.name}'s armored limousine absorbed the worst of the gunfire.`);
+          if (victimGangId != null && victimGangId !== gang.id) {
+            checkPostRansomBetrayal(w, gang.id, victimGangId);
+            if (w.gangs[victimGangId]?.bossId === victim.id) {
+              recordBossTrauma(w, victimGangId, 10 * 1440);
+            }
+            reportToGang(w, victimGangId, 'combat', `${victim.name} was wounded inside his armored limousine by ${gang.name}!`, victim.pos, victim.id, 'gunshot', undefined, 'gunfight');
+          }
+        } else {
+          if (w.cityLayout?.original) blastAtVictim(w, gang.id, victim, BLAST_DAMAGE.kill);
+          killPerson(w, victim, `${armed ? 'shot' : 'killed in close combat'} on the orders of ${gang.name}`, gang.id, shooter.id);
+          provoke(w, victimGangId, gang.id, INCIDENT_HOSTILITY.kill - INCIDENT_HOSTILITY.attacked);
+          say(`${victim.name} is dead.`);
+          reportToGang(w, gang.id, 'combat', `${victim.name} has been killed.`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
+          if (victimGangId != null && victimGangId !== gang.id) {
+            reportToGang(w, victimGangId, 'combat', `${victim.name} was gunned down by ${gang.name}!`, victim.pos, victim.id, armed ? 'gunshot' : undefined, null, 'gunfight');
+          }
         }
       } else {
         miss(`${victim.name} survived the attempt.`);
-        victim.hp = Math.max(10, victim.hp - 30);
+        if (armed && isProtectedByArmoredLimo(w, victim)) {
+          const graze = resolveArmoredLimoHit(w, rng, victim, 30, false);
+          if (!graze.ricochet) victim.hp = Math.max(10, victim.hp - graze.damage);
+        } else {
+          victim.hp = Math.max(10, victim.hp - 30);
+        }
         if (victimGangId != null && victimGangId !== gang.id) {
           checkPostRansomBetrayal(w, gang.id, victimGangId);
           if (w.gangs[victimGangId]?.bossId === victim.id) {
@@ -3102,10 +3305,15 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
             order.cursor++;
             const more = def.target === 'area' && order.cursor < order.targetBuildingIds.length;
             if (more && order.state === 'executing') {
-              if (isProprietorOrder(order)) selectOpenStop(w, order, actors[0]?.pos);
+              if (pullBackWarrantedActorsBeforeNextStop(w, order)) {
+                freedSomething = true;
+                continue;
+              }
+              const nextActors = orderActors(w, order);
+              if (isProprietorOrder(order)) selectOpenStop(w, order, nextActors[0]?.pos);
               order.state = 'travelling';
               const tp = targetPos(w, order);
-              if (tp) reboardOrRouteActors(w, orderActors(w, order), tp);
+              if (tp) reboardOrRouteActors(w, nextActors, tp);
               continue;
             }
           }
@@ -3293,14 +3501,19 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           order.cursor++;
           const more = def.target === 'area' && order.cursor < order.targetBuildingIds.length;
           if (more && order.state === 'executing') {
-            if (isProprietorOrder(order)) selectOpenStop(w, order, actors[0]?.pos);
+            if (pullBackWarrantedActorsBeforeNextStop(w, order)) {
+              freedSomething = true;
+              continue;
+            }
+            const nextActors = orderActors(w, order);
+            if (isProprietorOrder(order)) selectOpenStop(w, order, nextActors[0]?.pos);
             order.state = 'travelling';
             const tp = targetPos(w, order);
             if (tp) {
               if (order.type === 'bomb' || order.type === 'torch') {
-                for (const a of orderActors(w, order)) a.sprintLeg = true;
+                for (const a of nextActors) a.sprintLeg = true;
               }
-              reboardOrRouteActors(w, orderActors(w, order), tp);
+              reboardOrRouteActors(w, nextActors, tp);
             }
           } else if (order.state === 'executing') {
             const remainingActors = orderActors(w, order);

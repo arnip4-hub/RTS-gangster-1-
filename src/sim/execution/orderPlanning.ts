@@ -1,4 +1,5 @@
 import { FULL_WEEK_MINUTES, weekDuration } from '../calendar';
+import { canCarryBulkCargo } from '../cargo';
 import { personHasActiveWarrant } from '../caseEvidence';
 import { ORDERS, VEHICLES } from '../constants';
 import { nearestExportTerminal } from '../exportGoods';
@@ -73,7 +74,12 @@ export function estimateMinutes(w: WorldState, team: Team, order: Order): number
   if (order.type === 'export' && cur) {
     const terminal = nearestExportTerminal(w, cur);
     const stock = w.buildings[order.targetBuildingIds[0]]?.stock;
-    const capacity = Math.max(1, transportPlan(w, team, candidates, order.type).cars.filter(c => c.kind === 'truck').length) * VEHICLES.truck.cargo;
+    const cargoCars = transportPlan(w, team, candidates, order.type).cars.filter(c => canCarryBulkCargo(c.kind));
+    const plannedCapacity = cargoCars.reduce((sum, c) => sum + VEHICLES[c.kind].cargo, 0);
+    const teamCapacity =
+      (team.vehicles.truck ?? 0) * VEHICLES.truck.cargo +
+      (team.vehicles.panelVan ?? 0) * VEHICLES.panelVan.cargo;
+    const capacity = Math.max(1, plannedCapacity || teamCapacity || VEHICLES.truck.cargo);
     const trips = Math.max(1, Math.ceil(Object.values(stock ?? {}).reduce((n, v) => n + v, 0) / capacity));
     if (terminal) travel += dist(cur, buildingDoor(w, terminal)) * (trips * 2 - 1);
     work *= trips;
