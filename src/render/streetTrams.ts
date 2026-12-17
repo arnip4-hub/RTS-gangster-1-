@@ -94,7 +94,7 @@ export class StreetTrams {
   update(minute: number): void {
     const safeMinute =
       minute >= this.w.minute && minute <= this.w.minute + 1
-        ? Math.min(this.w.minute + 0.9999, minute)
+        ? this.w.minute + Math.min(0.9999, Math.max(0, minute - this.w.minute))
         : minute;
     this.minute = safeMinute;
     const trams = tramsAt(this.w, safeMinute);

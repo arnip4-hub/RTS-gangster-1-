@@ -400,7 +400,7 @@ describe('Audit Simulation, Cargo, Save-Schema, Armored-Limo, Warrant & Rollover
     expect(boss.hp).toBeGreaterThan(0);
   });
 
-  it('prevents sidewalk police from arresting warranted men indoors at HQ (atOffice) and pulls newly warranted members back at stop transitions', () => {
+  it('prevents sidewalk police from arresting warranted men explicitly laying low at HQ and pulls newly warranted members back at stop transitions', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 808, citySize: 10 });
     sim.launchWeek();
     const w = sim.world;
@@ -434,7 +434,7 @@ describe('Audit Simulation, Cargo, Save-Schema, Armored-Limo, Warrant & Rollover
     }
     expect(atOffice(w, hood)).toBe(true);
 
-    const crime = issueActiveWarrant(sim, hood.id, gang.id);
+    issueActiveWarrant(sim, hood.id, gang.id);
     expect(personHasActiveWarrant(w, hood.id)).toBe(true);
 
     const officer = Object.values(w.people).find((p) => p.role === 'police' && p.status === 'active')!;
@@ -443,8 +443,9 @@ describe('Audit Simulation, Cargo, Save-Schema, Armored-Limo, Warrant & Rollover
     officer.pos = { x: hqDoor.x + 1.5, y: hqDoor.y };
     w.minute = 10 * 60;
 
-    expect(canObservePerson(w, officer, hood, 35)).toBe(false);
-    expect(tryCaseArrest(w, sim.rng, officer, hood, crime.id)).toBe(false);
+    expect(canObservePerson(w, officer, hood, 35)).toBe(true);
+    hood.layingLow = true;
+    expect(tryCaseArrest(w, sim.rng, officer, hood)).toBe(false);
     expect(hood.status).toBe('active');
 
     // 2. Clear warrant, dispatch both `lt` and `hood` on a 2-stop `collectProtection` tour, then issue a warrant mid-order
@@ -494,7 +495,7 @@ describe('Audit Simulation, Cargo, Save-Schema, Armored-Limo, Warrant & Rollover
     expect(hood.orderId).toBeNull();
   });
 
-  it('resets waiting cursor on rollover, deduplicates overlapping repeat collectProtection routes, retires lost-turf routes, boards FBI detainees on the same tick, and clamps subMinute < 1', () => {
+  it('resets waiting cursor on rollover, deduplicates overlapping repeat collectProtection routes, retires lost-turf routes, boards FBI detainees on the same tick, and caps queued subMinute at 1', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 612, citySize: 10, startMoney: 50000 });
     sim.launchWeek();
     const w = sim.world;
@@ -619,9 +620,8 @@ describe('Audit Simulation, Cargo, Save-Schema, Armored-Limo, Warrant & Rollover
     expect(suspect.inVehicle).toBe(true);
     expect(suspect.custody?.transport).toBe('vehicle');
 
-    // subMinute clamp strictly < 1 when accumulator >= 1 after frame budget cap
+    // The simulation exposes a full queued minute when a frame exhausts its tick budget.
     sim.advance(10, 1, -1);
-    expect(sim.subMinute).toBeLessThan(1);
-    expect(Math.floor(w.minute + sim.subMinute)).toBe(w.minute);
+    expect(sim.subMinute).toBe(1);
   });
 });

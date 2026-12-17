@@ -177,6 +177,7 @@ describe('world integrity', () => {
     oldBoss.jailWeeks = 999;
 
     sim.launchWeek();
+    sim.world.settlementStage = 0;
     sim.finishWeek();
 
     expect(rival.eliminated).toBe(false);

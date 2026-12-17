@@ -9,11 +9,11 @@ describe('bounded end-week scheduling', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     sim.launchWeek();
     const startMinute = sim.world.minute;
-    sim.advance(1, 60, 0);
+    sim.advance(1, 8, 0);
     expect(sim.world.minute).toBe(startMinute + 1);
     expect(sim.subMinute).toBe(1);
-    sim.advance(0, 60);
-    expect(sim.world.minute).toBeGreaterThan(startMinute + 1);
+    sim.advance(0, 8);
+    expect(sim.world.minute).toBe(startMinute + 8);
     expect(sim.subMinute).toBeLessThan(1);
   });
 

@@ -15,7 +15,7 @@ import { alight, parkedSpots, withinBoardingReach } from '../transport';
 import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { findNearestFireStation } from './buildingEmergency';
 import { Rng } from '../rng';
-import type { Block, Building, Person, PersonRole, Vec2, WorldState } from '../types';
+import type { Block, Building, ID, Person, PersonRole, Vec2, WorldState } from '../types';
 import { allBuildings, buildingDoor, dist } from '../world';
 import { policeFleetOfficer } from '../policeFleet';
 import { picketAssignmentForCitizen } from '../laborUnions';
@@ -990,24 +990,27 @@ function commuteToCitizenPlace(w: WorldState, p: Person, building: Building, min
   if (stepPerson(p, minutes, traffic)) enterBuilding(w, p, building);
 }
 
+function citizenWalkRng(w: WorldState, id: ID, minute: number): Rng {
+  return new Rng(hash32(w.options.seed ^ Math.imul(id, 0x9e3779b9) ^ Math.imul(minute, 0x85ebca6b)));
+}
+
 function continueCitizenWalk(w: WorldState, p: Person, minutes: number,
   traffic: ReturnType<typeof trafficContext>, radiusBlocks: number, now: number): void {
   if (p.buildingId != null) leaveBuilding(w, p);
   if (p.inVehicle) { alight(w, p); p.inVehicle = false; }
   if (p.tramTrip) return;
-  const rng = new Rng(hash32(w.options.seed ^ Math.imul(p.id, 0x9e3779b9) ^ Math.imul(now, 0x85ebca6b)));
   if (!p.dest) {
-    wanderTo(w, rng, p, radiusBlocks);
+    wanderTo(w, citizenWalkRng(w, p.id, now), p, radiusBlocks);
     return;
   }
-  const previous = { ...p.pos };
+  const previousX = p.pos.x, previousY = p.pos.y;
   if (stepPerson(p, minutes, traffic)) {
     if (p.tramTrip) {
       arriveAtTramPlatformIfClose(w, p);
       return;
     }
     if (p.buildingId == null) {
-      wanderTo(w, rng, p, radiusBlocks, false, { x: p.pos.x - previous.x, y: p.pos.y - previous.y });
+      wanderTo(w, citizenWalkRng(w, p.id, now), p, radiusBlocks, false, { x: p.pos.x - previousX, y: p.pos.y - previousY });
     }
   }
 }
@@ -1127,6 +1130,9 @@ function citizenRoutine(w: WorldState, p: Person, minutes: number,
 
   if (target) {
     if (target.id === home.id) {
+      const center = w.lots[home.lotId].center;
+      if (p.buildingId === home.id && !p.dest && p.path.length === 0 && !p.inVehicle && !p.halted &&
+        p.pos.x === center.x && p.pos.y === center.y) return;
       if (p.buildingId != null && p.buildingId !== home.id) leaveBuilding(w, p);
       if (dist(p.pos, buildingDoor(w, home)) <= 3.5) enterHome(w, p, home);
       else goHome(w, p, home, minutes, traffic);

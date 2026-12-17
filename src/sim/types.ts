@@ -283,6 +283,8 @@ export interface Person {
     targetVehicleKey?: string | null;
     /** First damaging hit already caused the Bureau response; survives save/load. */
     bureauResponseApplied?: boolean;
+    /** Crime file for the first injury in this attack. */
+    bureauInjuryCrimeId?: ID;
     /** First position in a two-point live street patrol. */
     patrolOrigin?: Vec2;
     /** Whether the patrol is returning to its starting point. */
@@ -1213,6 +1215,10 @@ export interface PoliceSquadCar {
   driverId: ID | null;
   partnerId: ID | null;
   crewIds: ID[];
+  /** Absolute campaign minute when the current attempt to board began. */
+  boardingSince?: number;
+  /** Earliest campaign minute when routine patrol can retry after a timeout. */
+  patrolRetryAt?: number;
   /** Station dispatches and police tasks keep their road destination across saves. */
   destination?: Vec2;
   crimeId?: ID;

@@ -16,7 +16,7 @@ import { NewspaperContent } from '../src/ui/organizer/NewspaperTab';
 function fixture() {
   const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10, startHoods: 8 });
   const w = sim.world, g = sim.playerGang;
-  w.orders = {}; w.news = []; g.cash = 500000;
+  w.orders = {}; w.news = []; w.minute = 10 * 60; g.cash = 500000;
   for (const team of Object.values(w.teams)) { team.orderIds = []; team.timeUsed = 0; }
   const papers = publishingNewspapers(w);
   const hq = Object.values(w.buildings).find(b => b.ownerGangId === g.id && b.isHQ)!;
@@ -93,11 +93,8 @@ describe('newspaper delivery and editions', () => {
 describe('business reporting from real transactions', () => {
   it('allows a newspaper in the map picker and buys it through the order system', () => {
     const s = fixture(), paper = s.papers[0];
-    // Extend legitimate purchase reach to the newspaper's block.
-    const block = s.w.blocks[paper.blockId];
-    const anchor = Object.values(s.w.buildings).find(b => b.id !== paper.id && b.cls === 'commercial' &&
-      Math.abs(s.w.blocks[b.blockId].gx - block.gx) <= 1 && Math.abs(s.w.blocks[b.blockId].gy - block.gy) <= 1)!;
-    anchor.protection = { gangId: s.g.id, weekly: 100, base: 100, grievance: 0, refusing: false };
+    // Establish a player claim on the site so the purchase is within reach.
+    paper.protection = { gangId: s.g.id, weekly: 100, base: 100, grievance: 0, refusing: false };
     expect(selectableOrderSite(s.w, s.g.id, { type: 'buyPremises', opts: defaultOptions() }, paper)).toBe(true);
     const cash = s.g.cash;
     execute(s, 'buyPremises', paper.id);

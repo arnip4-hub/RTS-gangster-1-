@@ -14,7 +14,7 @@ import { activeHearseDrivers } from './bodyRecovery';
 import { campaignMinute, hourOfDay } from './calendar';
 import { h2, r01, rint } from './hash';
 import { C as OC } from './originalCityGen';
-import type { Person, Vec2, WorldState } from './types';
+import type { ID, Person, Vec2, WorldState } from './types';
 import { peopleList } from './entityLists';
 import { peopleSlice } from './peopleSlices';
 import {
@@ -526,23 +526,29 @@ export function crossingsInUse(w: WorldState): OccupiedCrossing[] {
 }
 
 export function isWheelDriver(w: WorldState, p: Person): boolean {
-  if (!p.inVehicle) return false;
+  return p.inVehicle && isScannedWheelDriver(w, p);
+}
+
+function policePassengerIds(w: WorldState): Set<ID> {
+  const passengers = new Set<ID>();
+  for (const car of Object.values(w.policeFleet ?? {})) {
+    if (car.partnerId != null && car.partnerId !== car.driverId) passengers.add(car.partnerId);
+    if (car.driverId == null) continue;
+    for (const id of car.crewIds) if (id !== car.driverId) passengers.add(id);
+  }
+  return passengers;
+}
+
+function isScannedWheelDriver(w: WorldState, p: Person, passengers?: ReadonlySet<ID>): boolean {
   if (p.vehicleKey) return w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id;
-  if (p.emergencyResponse?.leadResponderId != null && p.emergencyResponse.leadResponderId !== p.id) {
-    return false;
-  }
-  if (w.policeFleet) {
-    const squadKey = p.emergencyResponse?.squadCarKey ?? p.policeTask?.squadCarKey;
-    if (squadKey) {
-      const car = w.policeFleet[squadKey];
-      if (car && car.driverId != null && car.driverId !== p.id) return false;
-    }
-    for (const car of Object.values(w.policeFleet)) {
-      if (car.partnerId === p.id && car.driverId !== p.id) return false;
-      if (car.driverId != null && car.driverId !== p.id && car.crewIds.includes(p.id)) return false;
-    }
-  }
-  return true;
+  const lead = p.emergencyResponse?.leadResponderId;
+  if (lead != null && lead !== p.id) return false;
+  const squadKey = p.emergencyResponse?.squadCarKey ?? p.policeTask?.squadCarKey;
+  const driver = squadKey == null ? null : w.policeFleet?.[squadKey]?.driverId;
+  if (driver != null && driver !== p.id) return false;
+  return !(passengers?.has(p.id) ?? Object.values(w.policeFleet ?? {}).some(car =>
+    car.driverId !== p.id && (car.partnerId === p.id || car.driverId != null && car.crewIds.includes(p.id)),
+  ));
 }
 
 const STALLED_DRIVER_MINUTES = 4;
@@ -652,16 +658,18 @@ function scanStreets(
   let hasLegacyTramRider = false;
   const avenues = w.cityLayout?.original?.avenues;
 
+  let passengers: Set<ID> | undefined;
   for (const p of count > 1 ? peopleSlice(w, index, count) : peopleList(w)) {
+    if (p.buildingId != null) continue;
     if (p.tram != null) hasLegacyTramRider = true;
     if (p.status === 'dead' || p.status === 'jailed' || p.status === 'kidnapped') continue;
     if (p.inVehicle) {
-      if (p.dest && p.status === 'active' && isWheelDriver(w, p)) {
+      if (p.dest && p.status === 'active' && isScannedWheelDriver(w, p, passengers ??= policePassengerIds(w))) {
         drivers.push(p);
       }
       continue;
     }
-    if (p.buildingId != null || p.tramTrip?.phase === 'riding' || p.tram?.phase === 'riding') {
+    if (p.tramTrip?.phase === 'riding' || p.tram?.phase === 'riding') {
       continue;
     }
     const next = p.dest && p.status === 'active' ? p.path[0] : undefined;
@@ -810,7 +818,7 @@ export function tickTraffic(w: WorldState): void {
       if (!list) continue;
       // A car already in a junction clears it unless a pedestrian is in its lane's
       // exit crosswalk ahead (leaving 6.8m for ~3m truck front nose overhang + safety buffer).
-      const inJunction = Math.abs(c.s - Math.round(c.s / CELL) * CELL) < GIVE_WAY_INSIDE;
+      const inJunction = isInJunctionBox(c);
       const carAcross = c.axisX ? c.y : c.x;
       const vCar = hasAvenues ? projectPoint(w, c) : c;
       const vCarAcross = c.axisX ? vCar.y : vCar.x;
@@ -822,9 +830,9 @@ export function tickTraffic(w: WorldState): void {
           const vWalker = projectPoint(w, { x: x.wx, y: x.wy });
           lateral = Math.min(lateral, Math.abs((c.axisX ? vWalker.y : vWalker.x) - vCarAcross));
         }
-        if (lateral >= CROSSING_LATERAL_HALF_M) continue;
+        if (lateral >= (inJunction ? 2.4 : CROSSING_LATERAL_HALF_M)) continue;
         const gap = (x.s - c.s) * c.dir;
-        if (gap > -2 && gap < stopLimit) {
+        if (gap > (inJunction ? 0 : -2) && gap < stopLimit) {
           st.halted[k] = true;
           break;
         }
@@ -845,10 +853,11 @@ export function tickTraffic(w: WorldState): void {
     for (let k = 0; k < cars.length; k++) {
       if (st.halted[k]) continue;
       const c = cars[k];
+      const clearingJunction = isInJunctionBox(c);
       for (const o of inRoad.get(streetKey(c.axisX, c.line)) ?? []) {
-        if (Math.abs(o.across - (c.axisX ? c.y : c.x)) >= BODY_IN_LANE) continue;
+        if (Math.abs(o.across - (c.axisX ? c.y : c.x)) >= (clearingJunction ? 2.4 : BODY_IN_LANE)) continue;
         const gap = (o.s - c.s) * c.dir;
-        if (gap > 0 && gap < c.speed + FOLLOW_GAP) { st.halted[k] = true; break; }
+        if (gap > 0 && gap < (clearingJunction ? JUNCTION_EXIT_BRAKE_M : c.speed + FOLLOW_GAP)) { st.halted[k] = true; break; }
       }
     }
   }
@@ -859,7 +868,8 @@ export function tickTraffic(w: WorldState): void {
   const entering = new Map<string, number>();
   const nearing = (k: number) => {
     const c = cars[k], j = c.junction;
-    return !st.halted[k] && !!j && j.ahead <= c.speed + 2 && Math.hypot(c.x - j.x, c.y - j.y) >= JUNCTION_BOX;
+    return !st.halted[k] && !!j && j.ahead <= c.speed + 2 &&
+      !(Math.abs(c.x - j.x) < JUNCTION_BOX && Math.abs(c.y - j.y) < JUNCTION_BOX);
   };
   for (let k = 0; k < cars.length; k++) {
     if (!nearing(k)) continue;
@@ -872,7 +882,8 @@ export function tickTraffic(w: WorldState): void {
     if (entering.get(`${j.x},${j.y}`) !== k) { st.halted[k] = true; continue; }
     const exitAxisX = (j.exit & 1) === 0, exitDir = j.exit < 2 ? 1 : -1, exitLine = Math.round((exitAxisX ? j.y : j.x) / CELL);
     const busy = (x: number, y: number) => Math.abs(x - j.x) < JUNCTION_BOX && Math.abs(y - j.y) < JUNCTION_BOX;
-    let held = ahead.some(p => busy(p.x, p.y));
+    let held = ahead.some(p =>
+      Math.abs(p.x - j.x) < JUNCTION_BOX - 0.15 && Math.abs(p.y - j.y) < JUNCTION_BOX - 0.15);
     for (let m = 0; m < cars.length && !held; m++) {
       if (m === k) continue;
       const o = cars[m];
@@ -900,11 +911,12 @@ export function tickTraffic(w: WorldState): void {
       for (const f of lane) {
         if (st.halted[f]) continue;
         const c = cars[f];
+        const clearingJunction = isInJunctionBox(c);
         for (const l of lane) {
           if (l === f || !st.halted[l]) continue;
-          if (Math.abs(c.axisX ? cars[l].y - c.y : cars[l].x - c.x) >= BODY_IN_LANE) continue;
+          if (Math.abs(c.axisX ? cars[l].y - c.y : cars[l].x - c.x) >= (clearingJunction ? 2.4 : BODY_IN_LANE)) continue;
           const gap = (cars[l].s - c.s) * c.dir;
-          if (gap > 0 && gap < c.speed + FOLLOW_GAP) { st.halted[f] = true; changed = true; break; }
+          if (gap > 0 && gap < (clearingJunction ? JUNCTION_EXIT_BRAKE_M : c.speed + FOLLOW_GAP)) { st.halted[f] = true; changed = true; break; }
         }
       }
     }
@@ -1218,6 +1230,11 @@ export function roadAheadRoom(t: TrafficContext, at: Vec2, next: Vec2, self?: ob
       for (const c of t.carsByStreet.get(cross) ?? []) {
         if (kerbTurn && c.dir !== swing) continue;
         const gap = (s0 - c.s) * c.dir;
+        if (c.halted && !isInJunctionBox(at)) {
+          const across = alongX ? c.y - at.y : c.x - at.x;
+          const along = (alongX ? c.x - at.x : c.y - at.y) * dir;
+          if (Math.abs(across) > 2.3 || along <= 0) continue;
+        }
         if (c.halted ? gap > -CLEAR_PAST && gap < JUNCTION : gap > -CLEAR_PAST && gap < c.speed + GIVE_WAY_LINE) {
           room = Math.min(room, toJunction - GIVE_WAY_LINE);
           break;

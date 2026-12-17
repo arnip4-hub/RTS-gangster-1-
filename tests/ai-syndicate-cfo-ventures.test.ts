@@ -243,9 +243,10 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     delete bootlegger.activeVenture;
     delete syndicate.activeVenture;
 
-    // Scout nearby commercial/industrial blocks honestly (simulating completed `explore` intel) and fund both empires.
+    // Fund the full roadmap, including the casino fit-out and the Syndicate's operating reserve.
+    // Scout nearby commercial/industrial blocks as completed `explore` orders would.
     for (const gang of [bootlegger, syndicate]) {
-      gang.cash = 85_000;
+      gang.cash = gang === syndicate ? 115_000 : 85_000;
       clearCrewOrders(sim, gang.id);
       const hq = ownedBuildings(w, gang.id).find((b) => b.isHQ)!;
       const hqBlk = w.blocks[hq.blockId];
@@ -272,8 +273,8 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
       planIdleCrews(w, syndicate, false, sim.rng);
       sim.advance(25, 1);
 
-      const bootTypes = new Set(ownedBuildings(w, bootlegger.id).map((b) => b.typeId));
-      const syndTypes = new Set(ownedBuildings(w, syndicate.id).map((b) => b.typeId));
+      const bootTypes = new Set(ownedBuildings(w, bootlegger.id).filter((b) => b.state === 'trading').map((b) => b.typeId));
+      const syndTypes = new Set(ownedBuildings(w, syndicate.id).filter((b) => b.state === 'trading').map((b) => b.typeId));
       const bootDone = bootTypes.has('speakeasy') && (bootTypes.has('moonshineStill') || bootTypes.has('brewery'));
       const syndDone =
         ['bookmaker', 'gamblingDen', 'loanShark'].some((t) => syndTypes.has(t)) &&

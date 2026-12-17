@@ -95,8 +95,10 @@ describe('Car-borne Raid arrival, sidewalk dismount, indoor entry, HUD notice & 
     expect(res.ok).toBe(true);
     const order = w.orders[team.orderIds.at(-1)!];
 
-    // Dispatch & board coupe.
-    sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    // Allow the two men to walk from headquarters to the parked coupe.
+    for (let m = 0; m < 60 && !crewIds.every((id) => w.people[id].inVehicle); m++) {
+      sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    }
     expect(order.state).toBe('travelling');
     expect(crewIds.every((id) => w.people[id].inVehicle)).toBe(true);
 

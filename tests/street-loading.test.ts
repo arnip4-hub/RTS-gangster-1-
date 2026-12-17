@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, useGame } from '../src/app/store';
 import { defaultGameOptions } from '../src/app/newGame';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { yieldForPaint } from '../src/yieldForPaint';
 
 vi.mock('../src/yieldForPaint', () => ({ yieldForPaint: vi.fn(async () => {}) }));
@@ -14,6 +15,7 @@ function gate() {
 beforeEach(() => {
   paint.mockReset().mockResolvedValue();
   useGame.getState().startGame({ ...defaultGameOptions(), seed:404, citySize:10 });
+  useGame.getState().sim!.world.phase = 'planning';
   useGame.setState({ autosave:vi.fn(async () => true) });
 });
 afterEach(() => { useGame.setState({ autosave }); vi.restoreAllMocks(); });
@@ -53,17 +55,17 @@ describe('planning to street loading boundary', () => {
     const sim = useGame.getState().sim!, week = sim.world.week;
     // No renderer here: nothing ever releases the loading card.
     expect(useGame.getState().streetLoading).toBe(true);
+    sim.world.minute = FULL_WEEK_MINUTES - 1;
     await useGame.getState().runWeekUnseen();
-    expect(sim.world.phase).toBe('planning');
+    expect(sim.world.phase).toBe('week');
     expect(sim.world.week).toBe(week + 1);
     const ui = useGame.getState();
     expect(ui.streetLoading).toBe(false);
     expect(ui.finishingWeek).toBe(false);
     expect(ui.paused).toBe(false);
-    expect(ui.organizerTab).toBe('newspaper');
     expect(ui.planningView).toBe('plan');
-    // The next week launches and can be run the same way.
-    await useGame.getState().launchWeek();
+    // The same live world can settle another week.
+    sim.world.minute = FULL_WEEK_MINUTES - 1;
     await useGame.getState().runWeekUnseen();
     expect(sim.world.week).toBe(week + 2);
   });

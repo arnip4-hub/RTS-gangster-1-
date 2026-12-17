@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGame } from '../src/app/store';
 import { defaultGameOptions } from '../src/app/newGame';
-import { MINUTES_PER_SECOND } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { yieldForPaint } from '../src/yieldForPaint';
 
 vi.mock('../src/yieldForPaint', () => ({ yieldForPaint: vi.fn(async () => {}) }));
@@ -24,18 +24,19 @@ describe('continuous RTS week cycle', () => {
     vi.mocked(useGame.getState().autosave).mockClear();
 
     sim.world.minute = 7 * 24 * 60 - 1;
-    for (let i = 0; i < 32 && sim.world.phase === 'week'; i++) {
-      useGame.getState().advance(1 / MINUTES_PER_SECOND);
+    useGame.getState().advance(1 / RTS_MINUTES_PER_SECOND);
+    for (let i = 0; i < 32 && sim.world.settlementStage != null; i++) {
+      useGame.getState().advance(0);
     }
-    // launchWeek yields before it snapshots and opens the fresh working week.
+    // The boundary autosave follows settlement on the same live clock.
     await new Promise(resolve => setTimeout(resolve, 0));
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(sim.world.phase).toBe('week');
     expect(sim.world.week).toBe(openingWeek + 1);
-    expect(useGame.getState().streetLoading).toBe(true);
+    expect(useGame.getState().streetLoading).toBe(false);
     expect(useGame.getState().organizerOpen).toBe(false);
-    expect(useGame.getState().organizerTab).toBe('newspaper');
+    expect(sim.world.weeklyEditions?.at(-1)?.week).toBe(openingWeek + 1);
     expect(useGame.getState().autosave).toHaveBeenCalledWith(true);
   });
 });

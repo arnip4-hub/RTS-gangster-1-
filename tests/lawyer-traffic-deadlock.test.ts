@@ -10,14 +10,96 @@ import { campaignMinute, FULL_DAY_MINUTES } from '../src/sim/calendar';
 import { ensurePoliceFile } from '../src/sim/caseEvidence';
 import { CELL, LANE_OFFSET } from '../src/sim/constants';
 import { tickPoliceCases } from '../src/sim/policeCases';
-import { syncPoliceFleetPassenger, tickPoliceFleet } from '../src/sim/policeFleet';
+import { startPoliceBoarding, syncPoliceFleetPassenger, tickPoliceFleet } from '../src/sim/policeFleet';
 import { Sim } from '../src/sim/sim';
+import { tickBuildingEmergencies } from '../src/sim/systems/buildingEmergency';
 import type { CrimeRecord } from '../src/sim/types';
-import { isWheelDriver, roadAheadRoom, tickTraffic, trafficContext } from '../src/sim/traffic';
+import { isWheelDriver, roadAheadRoom, streetKey, tickTraffic, trafficContext, type Car, type TrafficContext } from '../src/sim/traffic';
 import { setDestination } from '../src/sim/movement';
 import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 
 describe('lawyer & police squad-car traffic deadlock prevention', () => {
+  it('lets an approaching driver pass a stopped cross-street car clear of its lane', () => {
+    const junction = { x: 15 * CELL, y: 22 * CELL };
+    const position = { x: junction.x + 5.84, y: junction.y - LANE_OFFSET };
+    const next = { x: junction.x - CELL, y: position.y };
+    const car: Car = {
+      axisX: false, line: 15, dir: -1, truck: false, speed: 5, color: 0, halted: true, waited: 1,
+      x: junction.x - LANE_OFFSET, y: junction.y + 2, s: junction.y + 2,
+    };
+    const context: TrafficContext = {
+      cars: [car], carsByStreet: new Map([[streetKey(false, car.line), [car]]]), drivers: [], crossings: [],
+    };
+    expect(roadAheadRoom(context, position, next)).toBe(Infinity);
+    car.halted = false;
+    expect(roadAheadRoom(context, position, next)).toBeCloseTo(0.34);
+    car.halted = true;
+    car.y = car.s = junction.y - 3.01;
+    expect(roadAheadRoom(context, position, next)).toBeCloseTo(0.34);
+  });
+
+  it('releases a stalled station departure after 45 minutes, including after reload', () => {
+    let sim = new Sim({ ...defaultGameOptions(), seed: 615, citySize: 10 });
+    let w = sim.world;
+    w.minute = 600;
+    const key = Object.keys(w.policeFleet!)[0];
+    const original = w.policeFleet![key];
+    original.driverId = original.crewIds[0];
+    original.partnerId = original.crewIds[1];
+    const driverId = original.driverId, partnerId = original.partnerId;
+    w.people[driverId].buildingId = null;
+    w.people[driverId].pos = { ...original.pos };
+    expect(w.people[partnerId].buildingId).not.toBeNull();
+    startPoliceBoarding(w, original, 'boardingStation');
+    w.minute += 44;
+    sim = Sim.fromSave(structuredClone(w));
+    w = sim.world;
+    const car = w.policeFleet![key];
+    tickPoliceFleet(w);
+    expect(car.state).toBe('boardingStation');
+    w.minute++;
+    tickPoliceFleet(w);
+    expect(car.state).toBe('parkedStation');
+    expect(car.boardingSince).toBeUndefined();
+    expect(w.people[partnerId].buildingId).not.toBeNull();
+    expect(w.people[driverId].inVehicle).toBe(false);
+    expect(car.patrolRetryAt).toBeDefined();
+    w = Sim.fromSave(structuredClone(w)).world;
+    w.minute += 1;
+    tickPoliceFleet(w);
+    expect(w.policeFleet![key].state).toBe('parkedStation');
+    expect(w.policeFleet![key].patrolRetryAt).toBe(car.patrolRetryAt);
+  });
+
+  it('leaves a stalled scene car parked and releases its responders to return on foot', () => {
+    const sim = new Sim({ ...defaultGameOptions(), seed: 615, citySize: 10 });
+    const w = sim.world;
+    w.minute = 600;
+    const car = Object.values(w.policeFleet!)[0];
+    const [lead, partner] = car.crewIds.map(id => w.people[id]);
+    car.driverId = lead.id;
+    car.partnerId = partner.id;
+    car.state = 'parkedScene';
+    lead.buildingId = null;
+    lead.pos = { ...car.pos };
+    for (const officer of [lead, partner]) {
+      officer.emergencyResponse = {
+        week: w.week, buildingId: null, startMinute: 500, untilMinute: 700, kind: 'police', stage: 'working',
+        arrivedMinute: 520, target: { ...car.pos }, home: { ...car.stationSlotPos }, lookAt: { ...car.pos },
+        curbSpot: { ...car.pos }, homeBuildingId: car.homeStationId, vehicle: true, squadCarKey: car.key, leadResponderId: lead.id,
+      };
+    }
+    tickBuildingEmergencies(w, sim.rng, 1);
+    expect(car.state).toBe('boardingScene');
+    w.minute += 45;
+    tickBuildingEmergencies(w, sim.rng, 1);
+    expect(car.state).toBe('parkedScene');
+    expect(car.driverId).toBeNull();
+    expect(lead.emergencyResponse).toMatchObject({ stage: 'returning', vehicle: false });
+    expect(lead.emergencyResponse?.squadCarKey).toBeUndefined();
+    expect(partner.emergencyResponse).toBeUndefined();
+  });
+
   it('never freezes a squad car in roadAheadRoom when partner.id < driver.id during patrol or policeTask dispatch', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 615, citySize: 10 });
     sim.launchWeek();

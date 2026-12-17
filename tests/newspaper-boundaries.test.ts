@@ -4,8 +4,8 @@ import { defaultGameOptions } from '../src/app/newGame';
 import { SCENARIOS, applyScenario } from '../src/app/scenarios';
 import { useGame } from '../src/app/store';
 import { applyTutorial, TUTORIALS } from '../src/app/tutorials';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
-import { MINUTES_PER_SECOND } from '../src/sim/sim';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 
 beforeEach(() => { vi.stubGlobal('indexedDB', new IDBFactory()); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -13,12 +13,13 @@ const fresh = () => useGame.getState().startGame({ ...defaultGameOptions(), seed
 
 async function settle(route: 'clock' | 'skip') {
   const sim = useGame.getState().sim!;
-  sim.launchWeek(); sim.world.minute = MINUTES_PER_WEEK - 1;
+  const week = sim.world.week;
+  sim.world.minute = FULL_WEEK_MINUTES - 1;
   if (route === 'skip') await useGame.getState().finishWeek();
   else {
-    useGame.getState().advance(1 / MINUTES_PER_SECOND);
-    for (let step = 0; step < 100 && sim.world.phase === 'week'; step++) useGame.getState().advance(0);
-    expect(sim.world.phase).not.toBe('week');
+    useGame.getState().advance(1 / RTS_MINUTES_PER_SECOND);
+    for (let step = 0; step < 100 && sim.world.settlementStage != null; step++) useGame.getState().advance(0);
+    expect(sim.world.phase === 'gameOver' || sim.world.week === week + 1).toBe(true);
     await vi.waitFor(() => expect(useGame.getState().savingSnapshot).toBe(false));
   }
 }
@@ -35,15 +36,16 @@ describe('newspaper planning boundaries', () => {
     }
   });
 
-  it.each(['clock', 'skip'] as const)('opens news after %s settlement and clears hidden editor modes', async route => {
+  it.each(['clock', 'skip'] as const)('publishes the new edition after %s settlement and keeps the city live', async route => {
     fresh();
     const state = useGame.getState();
     state.setTab('accountant'); state.setSheet({ kind: 'hoods' });
     state.setOrganizerCollapsed(true); state.setPickMode({ kind: 'policeArea' });
     await settle(route);
-    expect(useGame.getState().sim!.world.phase).toBe('planning');
-    expect(useGame.getState()).toMatchObject({ organizerTab: 'newspaper', screen: 'game', sheet: null,
-      pickMode: null, organizerCollapsed: false, jobCard: null });
+    const world = useGame.getState().sim!.world;
+    expect(world.phase).toBe('week');
+    expect(world.weeklyEditions?.at(-1)?.week).toBe(world.week);
+    expect(useGame.getState().screen).toBe('game');
   });
 
   it.each(['clock', 'skip'] as const)('keeps %s terminal outcomes on the ending screen', async route => {

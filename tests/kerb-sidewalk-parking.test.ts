@@ -11,7 +11,8 @@ import { cityBlockAt, cityStreetInset } from '../src/sim/cityLayout';
 import { CELL, LANE_OFFSET, STREET_WIDTH } from '../src/sim/constants';
 import { Sim } from '../src/sim/sim';
 import type { Block, WorldState } from '../src/sim/types';
-import { kerbParkedOffset, kerbside, PARKED_OFFSET, roadHeading } from '../src/sim/vehicleNavigation';
+import { PARKED_OFFSET, roadHeading } from '../src/sim/vehicleNavigation';
+import { kerbParkedOffset, visualKerbside as kerbside } from '../src/render/scene/sceneVehicles';
 
 const worldCache = new Map<'classic' | 'varied' | 'original', WorldState>();
 

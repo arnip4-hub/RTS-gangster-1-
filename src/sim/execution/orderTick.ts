@@ -430,7 +430,8 @@ function selectOpenStop(w: WorldState, order: Order, fromPos?: Vec2): { ok: bool
   for (let j = order.cursor; j < ids.length; j++) {
     const b = w.buildings[ids[j]];
     if (b && b.state === 'trading' && !isBusinessOpenSoon(w, b)) continue;
-    if (!fromPos) {
+    const explicitExtortion = order.type === 'extort' && order.targetBlockIds.length === 0;
+    if (!fromPos || explicitExtortion) {
       best = j;
       break;
     }
@@ -483,6 +484,7 @@ function pullBackWarrantedActorsBeforeNextStop(w: WorldState, order: Order): boo
       w,
       order,
       'Crew pulled back to headquarters to lay low after an arrest warrant was issued.',
+      true,
     );
     return true;
   }
@@ -495,7 +497,7 @@ function pullBackWarrantedActorsBeforeNextStop(w: WorldState, order: Order): boo
       dismount(w, a);
     }
     clearDestination(a);
-    sendHome(w, a);
+    sendHome(w, a, true);
     const msg = `${ORDERS[order.type].name}: ${a.name} pulled back to headquarters to lay low after an arrest warrant was issued.`;
     order.results.push(msg);
     reportToGang(w, order.gangId, 'police', msg, a.pos, a.id);
@@ -640,7 +642,10 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
   }
   order.reportedCrewSize = chosen.length;
   order.workedMinutes = 0;
-  for (const p of chosen) p.orderId = order.id;
+  for (const p of chosen) {
+    delete p.layingLow;
+    p.orderId = order.id;
+  }
   order.state = 'travelling';
   order.cursor = 0;
   order.completedTargets = 0;

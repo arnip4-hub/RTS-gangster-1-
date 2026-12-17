@@ -4509,6 +4509,16 @@
             ]
           }
         },
+        "bureauInjuryCrimeId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "patrolOrigin": {
           "optional": true,
           "shape": {
@@ -9351,6 +9361,26 @@
           "optional": false,
           "shape": {
             "ref": "T3"
+          }
+        },
+        "boardingSince": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "patrolRetryAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
           }
         },
         "destination": {

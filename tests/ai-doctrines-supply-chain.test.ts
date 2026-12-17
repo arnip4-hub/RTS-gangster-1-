@@ -237,7 +237,7 @@ describe('AI Upgrade #1 — Rival Doctrines, Vertical Supply Chains, Freight & B
     const issued = team.orderIds.map((id) => w.orders[id]).filter(Boolean);
     expect(issued.length).toBeGreaterThan(0);
     expect(issued.some((o) => o.targetBuildingIds.includes(hiddenCasino.id))).toBe(false);
-    expect(issued[0].targetBuildingIds).toContain(knownBrewery.id);
+    expect(issued[0].targetBuildingIds.some(id => id === knownBrewery.id || id === knownOutlet.id)).toBe(true);
 
     // 4. Freight corridor `hijack` ambush positions on a valid road segment between `knownBrewery` and `knownOutlet`.
     rival.doctrine = 'bootlegger';

@@ -2,8 +2,8 @@ import { fearOf, hostilityOf } from '../src/sim/attitudes';
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { issueOrder, interrogatePrisoner, releasePrisoner, type IssueOrderInput } from '../src/sim/api';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { MINUTES_PER_WEEK, RTS_MINUTES_PER_SECOND as MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { presentationEvents } from '../src/sim/presentationEvents';
 import { allBuildings, buildingDoor, dist, placeName, typeOf } from '../src/sim/world';
 
@@ -88,7 +88,7 @@ describe('planned orders produce real gameplay outcomes', () => {
     // a site that still has somebody (a rival may have hired the first one).
     const asked: number[] = [];
     for (let week = 0; week < 3 && !s.gang.recruitIds.some(id => s.w.people[id].role === role); week++) {
-      if (week) s.sim.finishWeek();
+      if (week) { s.w.settlementStage = 0; s.sim.finishWeek(); }
       const candidate = available()!;
       asked.push(candidate.id);
       run(s, { type: 'recruit', buildingIds: [candidate.buildingId!] });
@@ -175,7 +175,7 @@ describe('planned orders produce real gameplay outcomes', () => {
     for (const seed of [404, 405, 406, 407, 408]) {
       const s = fixture(seed), site = allBuildings(s.w).find(b => b.protection?.gangId === s.gang.id)!;
       site.protection!.refusing = true; site.protection!.grievance = 5;
-      run(s, { type: 'intimidate', buildingIds: [site.id] });
+      run(s, { type: 'intimidate', buildingIds: [site.id] }, true);
       if (site.protection!.refusing) continue;
       expect(s.w.crimes.some(c => c.kind === 'intimidate' && c.gangId === s.gang.id)).toBe(false);
       expect(site.protection!.grievance).toBe(0);
@@ -196,7 +196,7 @@ describe('planned orders produce real gameplay outcomes', () => {
       site.protection!.refusing = true;
       const owner = s.w.people[site.ownerPersonId!];
       const before = [hostilityOf(owner, s.gang.id), fearOf(owner, s.gang.id)];
-      const order = run(s, { type: 'intimidate', buildingIds: [site.id] });
+      const order = run(s, { type: 'intimidate', buildingIds: [site.id] }, true);
       if (!order.results.join(' ').includes('has seen sense')) continue;
       expect([hostilityOf(owner, s.gang.id), fearOf(owner, s.gang.id)]).toEqual(whose === 'own'
         ? [Math.max(0, before[0] - 32), Math.min(255, before[1] + 32)] : before);

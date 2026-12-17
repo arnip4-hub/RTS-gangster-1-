@@ -66,7 +66,7 @@ export function releaseGuardPost(w: WorldState, personId: ID): void {
     b.guardIds = b.guardIds.filter(id => id !== personId);
 }
 
-export function finishOrder(w: WorldState, order: Order, failReason: string | null): void {
+export function finishOrder(w: WorldState, order: Order, failReason: string | null, shelterCrew = false): void {
   if (order.kidnapDelivery) {
     const captive = w.people[order.kidnapDelivery.victimId];
     if (captive?.capturedBy === order.gangId) freeCaptive(w, captive, `${captive.name} escaped during transport.`);
@@ -93,7 +93,7 @@ export function finishOrder(w: WorldState, order: Order, failReason: string | nu
     delete p.sprintLeg;
     p.orderId = null;
     if (p.status === 'active' && p.buildingId == null) {
-      sendHome(w, p);
+      sendHome(w, p, shelterCrew);
     }
   }
   order.assignedIds = [];

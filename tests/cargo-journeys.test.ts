@@ -3,9 +3,11 @@ import { defaultGameOptions } from '../src/app/newGame';
 import { cancelOrder, issueOrder, previewOrder, sellVehicle, transferVehicle, leaveVehicle, setWaiting } from '../src/sim/api';
 import { disbandTeam, tickOrders } from '../src/sim/execution';
 import { goodsTotal } from '../src/sim/cargo';
+import { isBusinessOpenSoon } from '../src/sim/businessHours';
 import { plannedTravelSpeed, RETURN_UNLOAD_MINUTES, transportPlan, vehicleOf } from '../src/sim/transport';
 import { personSpeed, stepPerson } from '../src/sim/movement';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND as MINUTES_PER_SECOND } from '../src/sim/constants';
 import { buildingDoor, dist, typeOf } from '../src/sim/world';
 import { DRIVE_MIN_DISTANCE, MINUTES_PER_WEEK, WALK_SPEED } from '../src/sim/constants';
 import { staffFirstCrew } from './helpers/crew';
@@ -35,12 +37,12 @@ const remaining=(s:Fixture)=>Object.values(s.w.vehicleFleet??{}).reduce((n,v)=>n
 
 describe('physical cargo returns and raids',()=>{
  it('cancelled export remains on its truck until a saved physical return arrives, exactly once',()=>{
-  const s=loaded(),cash=s.g.cash;expect(cancelOrder(s.w,s.order.id).ok).toBe(true);
+  const s=loaded(),illegalIncome=s.g.finances!.income.illegal;expect(cancelOrder(s.w,s.order.id).ok).toBe(true);
   expect(s.store.stock.liquor).toBe(0);expect(remaining(s)).toBe(50);expect(s.car.cargo?.purpose).toBe('return');
   expect(sellVehicle(s.w,s.g.id,'truck',s.t.id).ok).toBe(false);
   const restored=Sim.fromSave(structuredClone(s.w));
   for(let i=0;i<800&&remaining(s);i++){s.sim.advance(1/MINUTES_PER_SECOND,1);restored.advance(1/MINUTES_PER_SECOND,1);}
-  expect(remaining(s)).toBe(0);expect(s.store.stock.liquor).toBe(50);expect(s.g.cash).toBe(cash);
+  expect(remaining(s)).toBe(0);expect(s.store.stock.liquor).toBe(50);expect(s.g.finances!.income.illegal).toBe(illegalIncome);
   expect(restored.world.vehicleFleet).toEqual(s.w.vehicleFleet);expect(restored.world.buildings[s.store.id].stock).toEqual(s.store.stock);
   for(let i=0;i<20;i++)s.sim.advance(1/MINUTES_PER_SECOND,1);expect(s.store.stock.liquor).toBe(50);
  });
@@ -64,7 +66,8 @@ describe('physical cargo returns and raids',()=>{
   const s=loaded(),other=s.warehouses[1];other.ownerGangId=s.g.id;other.stock={liquor:0,stolen:0,counterfeit:0};
   s.store.stock.liquor=280;cancelOrder(s.w,s.order.id);until(s,()=>!remaining(s));
   expect(s.store.stock.liquor+other.stock.liquor).toBe(330);expect(s.store.stock.liquor).toBeLessThanOrEqual(300);
-  expect(s.g.cash).toBe(100000);
+  expect(s.order.completedTargets).toBe(0);
+  expect(s.order.results.some(result => result.startsWith('Exported goods'))).toBe(false);
  });
  it('reroutes after the destination is destroyed without crediting it remotely',()=>{
   const s=loaded(),other=s.warehouses[1];cancelOrder(s.w,s.order.id);
@@ -74,7 +77,7 @@ describe('physical cargo returns and raids',()=>{
  it('preserves an unfinished return across the weekend and delivers it on Monday',()=>{
   const s=loaded();cancelOrder(s.w,s.order.id);const pos={...s.car.pos};
   s.w.minute=MINUTES_PER_WEEK;s.w.settlementStage=0;s.sim.finishWeek();
-  expect(s.w.phase).toBe('planning');expect(remaining(s)).toBe(50);expect(s.store.stock.liquor).toBe(0);expect(s.car.pos).toEqual(pos);
+  expect(s.w.phase).toBe('week');expect(remaining(s)).toBe(50);expect(s.store.stock.liquor).toBe(0);expect(s.car.pos).toEqual(pos);
   const saved=Sim.fromSave(structuredClone(s.w));saved.launchWeek();
   for(let i=0;i<800&&Object.values(saved.world.vehicleFleet??{}).some(v=>v.cargo);i++)saved.advance(1/MINUTES_PER_SECOND,1);
   expect(saved.world.buildings[s.store.id].stock.liquor).toBe(50);expect(Object.values(saved.world.vehicleFleet??{}).some(v=>v.cargo)).toBe(false);
@@ -90,7 +93,7 @@ describe('physical cargo returns and raids',()=>{
   expect(leaveVehicle(s.w,s.g.id,driver.id).ok).toBe(true);s.sim.advance(1/MINUTES_PER_SECOND,1);
   expect(s.order.state).toBe('failed');expect(s.store.stock.liquor).toBe(0);expect(s.car.pos).toEqual(pos);expect(remaining(s)).toBe(0);
   for(let i=0;i<300;i++)s.sim.advance(1/MINUTES_PER_SECOND,1);
-  expect(s.store.stock.liquor).toBe(0);expect(s.g.cash).toBe(100000);
+  expect(s.store.stock.liquor).toBe(0);expect(s.order.completedTargets).toBe(0);
  });
  it('does not duplicate a load when a free inventory slot is removed ahead of a busy truck',()=>{
   const s=loaded();s.t.vehicles.truck=2;
@@ -99,7 +102,7 @@ describe('physical cargo returns and raids',()=>{
   for(const id of s.car.occupantIds)s.w.people[id].vehicleKey=next;s.order.exportDelivery!.vehicleKeys=[next];
   expect(transferVehicle(s.w,s.g.id,'truck',s.t.id,false).ok).toBe(true);
   expect(s.order.exportDelivery!.vehicleKeys).toEqual([old]);expect(()=>Sim.fromSave(structuredClone(s.w))).not.toThrow();
-  until(s,()=>s.order.state==='done');expect(s.g.cash).toBe(101300);
+  until(s,()=>s.order.state==='done');expect(s.order.results.filter(result => /^Exported goods.*\$1,300\.$/.test(result))).toHaveLength(1);
  });
  it('raids actual warehouse stock, then delivers before crediting its own warehouse',()=>{
   const s=fixture(),target=s.warehouses[1];target.stock={liquor:60,stolen:0,counterfeit:0};s.store.stock.liquor=0;
@@ -162,12 +165,13 @@ describe('transport previews use the dispatched people and vehicles',()=>{
   const s=fixture();s.t.vehicles={coupe:1,truck:0,speedster:0, panelVan: 0, touringSedan: 0, armoredLimo: 0 };
   const hq=Object.values(s.w.buildings).find(b=>b.isHQ&&b.ownerGangId===s.g.id)!;
   const targets=Object.values(s.w.buildings).filter(b=>b.ownerGangId==null&&b.cls==='commercial'&&!typeOf(b)?.special&&
-    dist(buildingDoor(s.w,b),buildingDoor(s.w,hq))>DRIVE_MIN_DISTANCE+10).slice(0,2);
+    isBusinessOpenSoon(s.w,b,8*60)&&dist(buildingDoor(s.w,b),buildingDoor(s.w,hq))>DRIVE_MIN_DISTANCE+10).slice(0,2);
   expect(targets).toHaveLength(2);
   const target=targets[0]!,nextTarget=targets[1]!,p=s.w.people[s.t.memberIds[0]];
   expect(issueOrder(s.w,s.g.id,{teamId:s.t.id,type:'extort',buildingIds:[target.id],opts:{manpower:1,preferredHoodId:p.id}}).ok).toBe(true);
   s.sim.launchWeek();
-  const other=s.w.people[s.t.memberIds[1]];expect(plannedTravelSpeed(s.w,s.t,[other],'extort')).toBe(WALK_SPEED);
+  expect(vehicleOf(s.w,p)?.orderId).toBe(p.orderId);
+  const other=s.w.people[s.t.memberIds[1]];expect(plannedTravelSpeed(s.w,s.t,[other],'extort')).toBe(personSpeed(other,s.w));
   expect(issueOrder(s.w,s.g.id,{teamId:s.t.id,type:'extort',buildingIds:[nextTarget.id],opts:{manpower:1,preferredHoodId:p.id}}).ok).toBe(true);
   const queued=s.w.orders[s.t.orderIds.at(-1)!];
   expect(queued.targetBuildingIds).toEqual([nextTarget.id]);

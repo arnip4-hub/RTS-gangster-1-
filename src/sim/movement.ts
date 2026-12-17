@@ -1,4 +1,4 @@
-import { BLOCK_SIZE, CELL, PAVEMENT_OFFSET, STREET_WIDTH } from './constants';
+import { BLOCK_SIZE, CELL, movementScale, PAVEMENT_OFFSET, STREET_WIDTH } from './constants';
 import { afterTransportStep, parkedSpots, syncVehicle, transportSpeed, vehicleDriver, vehicleOf } from './transport';
 import { r01 } from './hash';
 import { crossingBlocked, roadAheadBlocked, roadAheadRoom, type TrafficContext } from './traffic';
@@ -142,7 +142,9 @@ export function clearDestination(p: Person): void {
   p.halted = false;
 }
 
-export function personSpeed(p: Person, w?: WorldState): number { return transportSpeed(p,w); }
+export function personSpeed(p: Person, w?: WorldState): number {
+  return transportSpeed(p, w) * (w ? 1 : movementScale());
+}
 
 /**
  * Which block a point belongs to, counting the footway round it as part of the
@@ -481,9 +483,8 @@ function avenueCrossingSpeedScale(
   from: Vec2,
   next: PathPoint,
 ): number {
-  if (!world?.cityLayout?.original?.avenues || next.cross == null || next.cross <= CELL) {
-    return 1;
-  }
+  const avenues = world?.cityLayout?.original?.avenues;
+  if (!avenues || next.cross == null || next.cross <= CELL) return 1;
   const dx = next.x - from.x;
   const dy = next.y - from.y;
   const d = Math.hypot(dx, dy);
@@ -492,6 +493,10 @@ function avenueCrossingSpeedScale(
     x: next.x - (dx / d) * next.cross,
     y: next.y - (dy / d) * next.cross,
   };
+  const median = Math.abs(dx) >= Math.abs(dy)
+    ? avenues.cols?.includes(Math.floor((start.x + next.x) / (2 * CELL)))
+    : avenues.rows?.includes(Math.floor((start.y + next.y) / (2 * CELL)));
+  if (!median) return 1;
   const vStart = projectPoint(world, start);
   const vNext = projectPoint(world, next);
   const visualLen = Math.hypot(vNext.x - vStart.x, vNext.y - vStart.y);

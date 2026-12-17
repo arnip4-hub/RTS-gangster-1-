@@ -12,6 +12,7 @@ import { cancelOrder, issueOrder, issueStreetOrder } from '../src/sim/api';
 import { CELL } from '../src/sim/constants';
 import { isCoastClearForHit, isFortifiedLawBuilding, resolveHitApproach, vantagePoint } from '../src/sim/hitTactics';
 import { Sim } from '../src/sim/sim';
+import { pavementBeside } from '../src/sim/vehicleNavigation';
 import type { Building, Person } from '../src/sim/types';
 import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 import { HitPlanBody } from '../src/ui/HitPlanModal';
@@ -121,8 +122,9 @@ describe('witness hit modes', () => {
     const victim = s.w.people[rivalTeam.lieutenantId]!;
     const cop = s.w.people[s.w.policeIds[0]!]!;
     const hq = allBuildings(s.w).find((b) => b.ownerGangId === s.gang.id && b.isHQ)!;
-    const base = s.w.lots[hq.lotId].center;
-    const spot = { x: base.x + 28, y: base.y };
+    const base = buildingDoor(s.w, hq);
+    const spot = pavementBeside(s.w, { x: base.x + 12, y: base.y });
+    s.gang.knownPeople.push(victim.id);
     const police = s.w.policeIds.map((id) => s.w.people[id]!).filter((p) => p.id !== cop.id);
     const hold = () => {
       pin(victim, spot.x, spot.y, null); victim.status = 'active'; victim.hp = 85;

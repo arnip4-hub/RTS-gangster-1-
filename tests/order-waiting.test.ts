@@ -38,7 +38,8 @@ describe('planned Wait and live Continue', () => {
     const s = fixture(false);
     until(s.sim, s.order, 'executing');
     const started = s.order.workLeft;
-    s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    // A crew parked across the street may still be walking to the door in the executing phase.
+    for (let i = 0; i < 60 && s.order.workLeft === started; i++) s.sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     const remaining = s.order.workLeft;
     expect(remaining).toBe(started - s.order.assignedIds.length);
     expect(remaining).toBeGreaterThan(0);

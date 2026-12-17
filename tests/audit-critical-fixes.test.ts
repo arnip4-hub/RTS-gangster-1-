@@ -205,9 +205,12 @@ describe('Category 1 audit critical fixes, save-validation safety, and deadlock 
     killPerson(w, victim, 'shot in the street');
     expect(victim.bodyRecovery).toEqual({});
 
+    // Isolate the non-fleet fallback from station crew boarding.
+    w.policeFleet = {};
     // Pick one officer far enough (> 45m) to drive a non-fleet police car to the scene.
     const officer = w.people[w.policeIds[0]];
     const farBlock = w.blocks.find((b) => !b.layout?.mergedInto && dist(blockPavement(b, 1), corpsePos) > 120)!;
+    for (const id of w.policeIds) if (id !== officer.id) w.people[id].status = 'jailed';
     officer.buildingId = null;
     officer.pos = blockPavement(farBlock, 1);
     officer.inVehicle = false;
@@ -262,8 +265,9 @@ describe('Category 1 audit critical fixes, save-validation safety, and deadlock 
       (b) => b.state === 'trading' && b.ownerPersonId != null && b.ownerGangId == null,
     )!;
     const target = w.people[shop.ownerPersonId!];
-    target.buildingId = shop.id;
-    target.pos = { ...w.lots[shop.lotId].center };
+    const station = Object.values(w.buildings).find(b => b.typeId === 'policeHQ')!;
+    target.buildingId = station.id;
+    target.pos = { ...w.lots[station.lotId].center };
     target.dest = null;
     target.path = [];
     target.inVehicle = false;
@@ -285,9 +289,14 @@ describe('Category 1 audit critical fixes, save-validation safety, and deadlock 
     expect(target.hp).toBe(initialHp);
     expect(w.crimes.length).toBe(crimesBefore);
 
-    // Once the target steps onto the street outside the door, street combat engages normally.
+    // Once the target leaves the fortified zone, the stakeout can turn into street combat.
+    const offices = Object.values(w.buildings).filter(b => ['policeHQ', 'policeStation', 'fbiHQ', 'courthouse'].includes(b.typeId));
+    const clearDoor = Object.values(w.buildings).map(b => buildingDoor(w, b)).find(pos =>
+      offices.every(b => dist(pos, buildingDoor(w, b)) > 60 && dist(pos, w.lots[b.lotId].center) > 60))!;
+    for (const officer of [...w.policeIds, ...w.fbiIds, w.policeChiefId]) w.people[officer].status = 'jailed';
     target.buildingId = null;
-    target.pos = { x: door.x + 1.5, y: door.y };
+    target.pos = { x: clearDoor.x + 1.5, y: clearDoor.y };
+    shooter.pos = { ...clearDoor };
     for (let i = 0; i < 15 && target.status === 'active' && w.crimes.length === crimesBefore; i++) {
       w.minute++;
       tickStreetOrders(w, sim.rng, 1);

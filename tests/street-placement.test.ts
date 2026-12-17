@@ -28,6 +28,8 @@ function legacyFixture() {
   const sim = fixture(), w = sim.world;
   const block = w.blocks.find(b => w.buildings[w.lots[b.lotIds[4]].buildingId].state === 'empty')!;
   const officer = w.people[w.policeIds[0]], snitch = w.people[w.snitchIds[0]];
+  // A legacy courtyard spawn predates fleet crews being assigned to station interiors.
+  officer.buildingId = null;
   officer.pos = { ...block.center }; snitch.pos = { ...block.center };
   return { sim, w, block, officer, snitch };
 }
@@ -38,7 +40,11 @@ describe('street NPC placement', () => {
     expect(w.policeIds).toHaveLength(Math.round(w.gridW * w.gridH * .22));
     expect(w.snitchIds).toHaveLength(3);
     for (const id of [...w.policeIds, ...w.snitchIds, ...w.fbiIds, w.mayorId,
-      w.policeChiefId, w.fbiHeadId, ...w.judgeIds, ...w.daIds]) expectPavement(w.people[id].pos, w);
+      w.policeChiefId, w.fbiHeadId, ...w.judgeIds, ...w.daIds]) {
+      const person = w.people[id];
+      if (person.buildingId == null) expectPavement(person.pos, w);
+      else expect(person.pos).toEqual(w.lots[w.buildings[person.buildingId].lotId].center);
+    }
     for (const person of Object.values(w.people).filter(p => p.role === 'citizen')) expectPavement(person.pos, w);
   });
 

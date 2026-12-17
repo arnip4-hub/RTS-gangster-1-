@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { assignStaffVehicle, bribeOfficial, hireRecruit } from '../src/sim/api';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND as MINUTES_PER_SECOND } from '../src/sim/constants';
 
 const tick = (sim: Sim) => sim.advance(1 / MINUTES_PER_SECOND, 1);
 

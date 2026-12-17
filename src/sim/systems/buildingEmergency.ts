@@ -17,7 +17,8 @@ import { policeRescueArrival } from '../captivity';
 import type {Building,EmergencyResponse,ID,Person,Vec2,WorldState} from '../types';
 import { peopleList, buildingList } from '../entityLists';
 import { recordPoliceObservation } from '../policeCases';
-import { dispatchPoliceFleet, policeFleetCar, syncPoliceFleetPassenger, tickPoliceFleet } from '../policeFleet';
+import { dispatchPoliceFleet, policeBoardingTimedOut, policeFleetCar, releasePoliceBoarding,
+  startPoliceBoarding, syncPoliceFleetPassenger, tickPoliceFleet } from '../policeFleet';
 
 /** Transient runtime set of buildings with an active unextinguished blaze in the current session.
  *  Keeps WorldState / save schemas untouched while ensuring every fire gets a Fire Engine crew
@@ -556,14 +557,32 @@ function tickPoliceSquadResponse(w: WorldState, lead: Person, minutes: number,
     const reach = 5.5 + cityStreetInset(w);
     const atCurb = (officer: Person) =>
       dist(officer.pos, curbKerb) <= 3.5 || dist(officer.pos, curbSpot) <= reach;
-    car.state = 'boardingScene';
+    startPoliceBoarding(w, car, 'boardingScene');
     for (const officer of [lead, partner]) {
-      if (!atCurb(officer)) {
+      if (officer.buildingId == null && !atCurb(officer)) {
         if (!officer.dest || dist(officer.dest, curbKerb) > 1.5) routeResponderFootStep(w, officer, curbKerb);
         stepPerson(officer, minutes, traffic);
       }
     }
-    if ([lead, partner].some((officer) => !atCurb(officer))) return;
+    if ([lead, partner].some((officer) => officer.buildingId != null || !atCurb(officer))) {
+      if (!policeBoardingTimedOut(w, car)) return;
+      releasePoliceBoarding(w, car);
+      const station = w.buildings[car.homeStationId];
+      for (const officer of [lead, partner]) {
+        const reply = officer.emergencyResponse;
+        if (reply?.squadCarKey !== car.key) continue;
+        delete reply.squadCarKey;
+        delete reply.leadResponderId;
+        reply.vehicle = false;
+        reply.stage = 'returning';
+        reply.home = station ? buildingDoor(w, station) : { ...car.stationSlotPos };
+        officer.inVehicle = false;
+        if (officer.buildingId == null) setDestination(w, officer, reply.home);
+        else delete officer.emergencyResponse;
+      }
+      return;
+    }
+    delete car.boardingSince;
     for (const officer of [lead, partner]) {
       officer.pos = { ...car.pos };
       officer.inVehicle = true;

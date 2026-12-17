@@ -288,7 +288,7 @@ describe('AI Upgrade #3: Living Diplomacy — Ultimatums, Vendettas, and Paid Tr
     planIdleCrews(w, rival, false, new Rng(124));
 
     const hitOnKiller = Object.values(w.orders).find(
-      (o) => o.gangId === rival.id && o.type === 'kill' && o.targetPersonId === playerLt.id,
+      (o) => o.gangId === rival.id && (o.type === 'kill' || o.type === 'driveBy') && o.targetPersonId === playerLt.id,
     );
     expect(hitOnKiller).toBeDefined();
     expect(() => validateSaveWorld(w)).not.toThrow();

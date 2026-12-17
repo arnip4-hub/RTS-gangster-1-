@@ -8,7 +8,6 @@ import type { CrimeParams } from './events';
 import { onGangPayroll } from './payrollMark';
 import { plateForVehicleKey } from './licensePlates';
 import type { Rng } from './rng';
-import { atOffice } from './transport';
 import type { Person, Vec2, WitnessStatement, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { peopleList } from './entityLists';
@@ -74,8 +73,6 @@ export function witnessNight(w: WorldState): boolean {
  * from the other side of town. Shared by interviews and physical searches. */
 export function canObservePerson(w: WorldState, observer: Person, target: Person, maxDistance = 35): boolean {
   if (!availableObserver(observer) || !availableObserver(target)) return false;
-  if (observer.buildingId == null && atOffice(w, target)) return false;
-  if (target.buildingId == null && atOffice(w, observer)) return false;
   if (observer.buildingId !== target.buildingId && (observer.buildingId != null || target.buildingId != null)) return false;
   const range = witnessNight(w) && observer.buildingId == null ? maxDistance * .6 : maxDistance;
   return dist(observer.pos, target.pos) <= range &&

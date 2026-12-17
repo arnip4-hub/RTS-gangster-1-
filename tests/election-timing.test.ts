@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
 import { restoreElectionTiming } from '../src/sim/electionTiming';
 import { killPerson } from '../src/sim/execution';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import { weeklyPolitics } from '../src/sim/systems/politics';
 
 // Independent expected numbers come from the recovered constructor/weekly
@@ -102,9 +103,10 @@ describe('recovered mayor election counter', () => {
     for (let i = 0; i < 18; i++) {
       sim.launchWeek();
       // This fixture exercises every settlement stage, not full street travel.
-      sim.world.minute = MINUTES_PER_WEEK - 1;
-      sim.advance(1 / MINUTES_PER_SECOND, 1);
-      expect(sim.world.phase).toBe('planning');
+      sim.world.minute = FULL_WEEK_MINUTES - 1;
+      sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+      expect(sim.world.phase).toBe('week');
+      expect(sim.world.minute).toBe(0);
       expect(sim.world.election.active).toBe(i === 17);
       if (i === 9) sim = Sim.fromSave(structuredClone(sim.world));
     }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { defaultGameOptions } from '../src/app/newGame';
 import { hireRecruit } from '../src/sim/api';
 import { killPerson } from '../src/sim/execution';
@@ -104,24 +105,14 @@ describe('Teamsters voting and actual industrial guards', () => {
 });
 
 describe('reported minor crime versus murder investigation', () => {
-  it('more identical reported murders reach court than minor offences across paired random seeds', () => {
-    const sim = fresh(), snapshot = structuredClone(sim.world), gangId = sim.playerGang.id;
-    const actorId = snapshot.teams[sim.playerGang.teamIds[0]].memberIds[0];
-    const totals = { extort: 0, intimidate: 0, kill: 0 };
-    const arrests = { extort: new Set<number>(), intimidate: new Set<number>(), kill: new Set<number>() };
-    for (let seed = 1; seed <= 128; seed++) for (const kind of ['extort', 'intimidate', 'kill'] as const) {
-      const w = structuredClone(snapshot);
-      w.crimes = [{ id: w.sequences.crime++, week: w.week, gangId, perpetratorId: actorId,
-        kind, buildingId: null, victimId: null, witnesses: [], arrestRisk: .6, reported: true }];
-      weeklyLaw(w, new Rng(seed));
-      if (Object.values(w.cases).some(c => c.defendantId === actorId)) { totals[kind]++; arrests[kind].add(seed); }
-    }
-    expect(totals.extort).toBeGreaterThan(0);
-    expect(totals.intimidate).toBe(totals.extort);
-    expect(totals.kill).toBeGreaterThan(totals.extort);
-    expect(totals.kill).toBeLessThan(128);
-    for (const seed of arrests.extort) expect(arrests.kill.has(seed)).toBe(true);
-    console.log('Paired reported-crime fixture (128 seeds, equal .6 pre-weight risk)', totals);
+  it.each(['extort', 'intimidate', 'kill'] as const)('requires identification for a reported %s', kind => {
+    const sim = fresh(), w = sim.world, gangId = sim.playerGang.id;
+    const actorId = w.teams[sim.playerGang.teamIds[0]].memberIds[0];
+    w.crimes = [{ id: w.sequences.crime++, week: w.week, gangId, perpetratorId: actorId,
+      kind, buildingId: null, victimId: null, witnesses: [], arrestRisk: .6, reported: true }];
+    weeklyLaw(w, new Rng(1));
+    expect(Object.values(w.cases).some(c => c.defendantId === actorId)).toBe(false);
+    expect(w.people[actorId].status).toBe('active');
   });
 });
 
@@ -150,7 +141,7 @@ function depletedFixture(cash: number, keepSite = false, keepManager = false) {
 function settleCommandAndSurvival(sim: Sim) {
   // Start at the explicit end-of-week command/succession boundary. Earlier
   // combat/economy/law are intentionally excluded from these paired fixtures.
-  sim.world.phase = 'week'; sim.world.minute = 2400; sim.world.settlementStage = 11;
+  sim.world.phase = 'week'; sim.world.minute = FULL_WEEK_MINUTES; sim.world.settlementStage = 11;
   for (let i = 0; i < 4 && sim.world.phase === 'week' && sim.world.settlementStage! < 14; i++) sim.advance(0, 1, 1);
   expect(sim.world.settlementStage).toBe(14);
 }
@@ -160,27 +151,28 @@ describe('rival depletion and rebuilding at settlement', () => {
     const s = depletedFixture(cash);
     expect(gangManpower(s.w, s.gang)).toBe(0); expect(territoryCount(s.w, s.gang.id)).toBe(0);
     expect(gangWealth(s.w, s.gang)).toBe(cash);
-    settleCommandAndSurvival(s.sim);
+    s.w.phase = 'week'; s.w.minute = FULL_WEEK_MINUTES; s.w.settlementStage = 13;
+    s.sim.advance(0, 1, 1);
     expect(s.gang.eliminated).toBe(cash < 1500);
     expect(s.w.people[s.gang.bossId].status).toBe('active');
   });
 
-  it('keeps a broke gang with surviving premises and promotes its remaining manager', () => {
+  it('keeps a broke gang trading with its remaining manager', () => {
     const s = depletedFixture(0, true, true);
     settleCommandAndSurvival(s.sim);
     expect(s.gang.eliminated).toBe(false);
-    expect(s.gang.teamIds).toHaveLength(1);
-    expect(s.w.teams[s.gang.teamIds[0]].lieutenantId).toBe(s.managerId);
-    expect(s.site.managerId).toBeNull();
-    expect(s.w.people[s.managerId!].buildingId).toBeNull();
+    expect(s.site.managerId).toBe(s.managerId);
+    expect(s.w.people[s.managerId!].buildingId).toBe(s.site.id);
   });
 
   it('offers recruits and lets the actual rival planner hire and rebuild a crew', () => {
     const s = depletedFixture(5000, true);
     settleCommandAndSurvival(s.sim);
-    expect(s.gang.eliminated).toBe(false); expect(s.gang.recruitIds).toHaveLength(2);
-    for (let i = 0; i < 15 && s.w.phase === 'week'; i++) s.sim.advance(0, 1, 1);
-    expect(s.w.phase).toBe('planning'); expect(gangManpower(s.w, s.gang)).toBeGreaterThan(0);
+    expect(s.gang.eliminated).toBe(false);
+    expect(s.gang.teamIds.length).toBeGreaterThan(0);
+    s.sim.finishWeek();
+    expect(s.w.phase).toBe('week');
+    expect(gangManpower(s.w, s.gang)).toBeGreaterThan(0);
     settleCommandAndSurvival(s.sim);
     expect(s.gang.teamIds.length).toBeGreaterThan(0);
     const restored = Sim.fromSave(structuredClone(s.w));

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { BLOCK_SIZE, CELL, LANE_OFFSET } from '../../sim/constants';
+import { BLOCK_SIZE, CELL, LANE_OFFSET, STREET_WIDTH } from '../../sim/constants';
 import { activeCarSlots, MAX_CARS } from '../../sim/traffic';
-import type { VehicleTypeId, WorldState } from '../../sim/types';
-import { kerbside } from '../../sim/vehicleNavigation';
+import type { Vec2, VehicleTypeId, WorldState } from '../../sim/types';
+import { kerbside, PARKED_OFFSET } from '../../sim/vehicleNavigation';
+import { cityBlockAt, cityStreetInset } from '../../sim/cityLayout';
 import { projectVehiclePoint, projectVehiclePose } from '../avenueProjection';
 import type { MovingVehicleAudioSource } from '../cityAudio';
 import type { GraphicsQuality } from '../graphicsQuality';
@@ -178,6 +179,49 @@ export interface SceneVehiclesHost {
   vehicleProfile(kind: VehicleTypeId): { width: number; height: number; length: number; nose: number; lampY: number };
 }
 
+const DEFAULT_SIDEWALK_WIDTH = 3.2;
+const ORIGINAL_SIDEWALK_WIDTH = 6.2;
+const KERB_MOUNT_INSET = 0.24;
+
+/**
+ * Lateral distance from the street centreline for a parked/standing vehicle:
+ * - On an inner avenue median or water flank (`use === 'avenue' | 'water'`), stays at `PARKED_OFFSET` (2.8m)
+ *   clear of streetcar tracks and river edges.
+ * - On any sidewalk-fronted block edge, pulls up `kerbEdge - 0.24m` (`3.42m` classic, `4.12m` original,
+ *   `6.42m` varied) so the kerb-side wheels mount ~0.50–0.58m onto the sidewalk slab and clear the driving lane.
+ */
+export function kerbParkedOffset(
+  w: WorldState,
+  centre: Vec2,
+  horizontal: boolean,
+  sideSign: 1 | -1,
+): number {
+  let adj;
+  let opp;
+  if (horizontal) {
+    const row = Math.round(centre.y / CELL);
+    const gx = Math.max(0, Math.min(w.gridW - 1, Math.floor(centre.x / CELL)));
+    adj = cityBlockAt(w, gx, sideSign < 0 ? row - 1 : row);
+    opp = cityBlockAt(w, gx, sideSign < 0 ? row : row - 1);
+  } else {
+    const col = Math.round(centre.x / CELL);
+    const gy = Math.max(0, Math.min(w.gridH - 1, Math.floor(centre.y / CELL)));
+    adj = cityBlockAt(w, sideSign < 0 ? col - 1 : col, gy);
+    opp = cityBlockAt(w, sideSign < 0 ? col : col - 1, gy);
+  }
+  if (!adj || adj.layout?.use === 'avenue' || adj.layout?.use === 'water') {
+    return PARKED_OFFSET;
+  }
+  const pave = w.cityLayout?.original ? ORIGINAL_SIDEWALK_WIDTH : DEFAULT_SIDEWALK_WIDTH;
+  const kerbEdge = STREET_WIDTH / 2 + cityStreetInset(w) - pave;
+  const avenueOuterExtra = w.cityLayout?.original && opp?.layout?.use === 'avenue' ? 0.16 : 0;
+  return kerbEdge - KERB_MOUNT_INSET + avenueOuterExtra;
+}
+
+export function visualKerbside(w: WorldState, p: Vec2, out: Vec2): Vec2 {
+  return kerbside(w, p, out, kerbParkedOffset);
+}
+
 export function pullInVehicle(
   host: Pick<SceneVehiclesHost, 'world' | 'pulledIn' | 'pullDir' | 'actionDelta' | 'kerbScratch' | 'standingCars'>,
   key: string,
@@ -206,7 +250,7 @@ export function pullInVehicle(
   }
   if (now <= 0) { host.pulledIn.set(key, 0); return; }
   host.pulledIn.set(key, now);
-  const k = now * now * (3 - 2 * now), kerb = kerbside(host.world, pos, host.kerbScratch);
+  const k = now * now * (3 - 2 * now), kerb = visualKerbside(host.world, pos, host.kerbScratch);
   pos.x += (kerb.x - pos.x) * k;
   pos.y += (kerb.y - pos.y) * k;
   if (advance && now > 0.5) host.standingCars.push({ x: pos.x, y: pos.y });

@@ -1,5 +1,6 @@
 import { NO_ORIGINAL_CHANNEL, opinionSet } from './attitudes';
-import type { ID, Person, WorldState } from './types';
+import { refreshCaseIdentity } from './caseEvidence';
+import type { CrimeRecord, ID, Person, WorldState } from './types';
 
 /**
  * Attributed violence hardens the Bureau against the responsible gang.
@@ -7,13 +8,18 @@ import type { ID, Person, WorldState } from './types';
  * Call once per resolved planned attack or damaging street attack order.
  * The caller owns deduplication; ordinary crime/witness recording stays separate.
  */
-export function respondToBureauViolence(w: WorldState, gangId: ID, victim: Person): boolean {
+export function respondToBureauViolence(w: WorldState, gangId: ID, victim: Person, attack?: CrimeRecord): boolean {
   const gang = w.gangs[gangId];
   if (!gang || (victim.role !== 'fbi' && victim.role !== 'fbiHead')) return false;
   // An unseen attack cannot identify a responsible gang to the Bureau.
-  if (!w.crimes.some(c => c.reported && c.victimId === victim.id &&
-      c.police?.suspectId != null && w.people[c.police.suspectId]?.gangId === gangId &&
-      c.police.identityConfidence >= 65)) return false;
+  const attributed = (attack ? [attack] : w.crimes).some(crime => {
+    const file = crime.police;
+    if (!crime.reported || crime.victimId !== victim.id || !file) return false;
+    // A firsthand report can arrive in the attack tick, before case review runs.
+    if (file.identityConfidence < 65) refreshCaseIdentity(w, crime);
+    return file.suspectId != null && file.identityConfidence >= 65 && w.people[file.suspectId]?.gangId === gangId;
+  });
+  if (!attributed) return false;
   gang.suspicion = Math.min(100, gang.suspicion + 5);
   const responders = new Set([w.fbiHeadId, ...w.fbiIds]);
   for (const id of responders) {

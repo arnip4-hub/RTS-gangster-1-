@@ -112,6 +112,10 @@ export function validBuildingTarget(w: WorldState, gangId: ID, type: OrderType, 
 
 /** Pure draft shared by the job card and accepted orders. No IDs or time are consumed. */
 export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput): Order | null {
+  return draftOrder(w, gangId, input, false);
+}
+
+function draftOrder(w: WorldState, gangId: ID, input: IssueOrderInput, acceptExplicitCollection: boolean): Order | null {
   const gang = w.gangs[gangId], team = w.teams[input.teamId];
   if (!gang || !team || team.gangId !== gangId || !ORDERS[input.type]) return null;
   const def = ORDERS[input.type];
@@ -121,7 +125,10 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
   const buildingIds = isPersonDriveBy ? [] : [...new Set(input.buildingIds ?? [])];
   const targetBuildingIds = expandTargets(w, gangId, input.type, blockIds, buildingIds, opts)
     .filter(id => {
-      if (buildingIds.includes(id)) return true;
+      if (buildingIds.includes(id)) {
+        return input.type !== 'collectProtection' || acceptExplicitCollection ||
+          !siteAlreadyOrdered(w, gangId, input.type, id, input.replacingOrderId);
+      }
       if (input.type === 'extort') {
         return !siteAlreadyOrdered(w, gangId, input.type, id, input.replacingOrderId);
       }
@@ -243,7 +250,8 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
   }
   if (def.target === 'point' && !validPoint(w, input.pos)) return fail('Choose a place inside the city.');
 
-  const order = previewOrder(w, gangId, { ...input, buildingIds, blockIds, opts })!;
+  // Legacy planners can queue an explicit collection, which settles idempotently at the property.
+  const order = draftOrder(w, gangId, { ...input, buildingIds, blockIds, opts }, w.phase === 'planning')!;
   const targetBuildingIds = order.targetBuildingIds;
 
   if (def.target === 'area' && !targetBuildingIds.length) {

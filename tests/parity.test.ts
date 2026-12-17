@@ -30,10 +30,11 @@ describe('rules from the manual', () => {
     const w = sim.world;
     const gang = sim.playerGang;
     const held = territoryBlocks(w, gang.id);
-    const anchor = held[0] ?? w.blocks[allBuildings(w).find((b) => b.ownerGangId === gang.id)!.blockId];
+    expect(held.length).toBeGreaterThan(0);
     const far = allBuildings(w).find((b) => {
       const blk = w.blocks[b.blockId];
-      return b.ownerGangId == null && b.cls === 'commercial' && Math.abs(blk.gx - anchor.gx) + Math.abs(blk.gy - anchor.gy) > BUY_REACH_BLOCKS + 2;
+      return b.ownerGangId == null && b.cls === 'commercial' && held.every(anchor =>
+        Math.abs(blk.gx - anchor.gx) + Math.abs(blk.gy - anchor.gy) > BUY_REACH_BLOCKS + 2);
     })!;
     expect(nearTerritory(w, gang.id, far.blockId, BUY_REACH_BLOCKS)).toBe(false);
     const res = issueOrder(w, gang.id, { teamId: gang.teamIds[0], type: 'buyPremises', buildingIds: [far.id], opts: { manpower: 1 } });
@@ -78,12 +79,12 @@ describe('rules from the manual', () => {
     expect(order.hunting).toBe(true);
     expect(order.huntStopIds!.length).toBeGreaterThan(0);
     sim.launchWeek();
-    sim.finishWeek();
-    // (Its crew may have been broken up in the week, its orders with it: the order's own state still tells.)
-    const archived = w.lastWeekOrders.find((o) => o.id === order.id) ?? order;
+    for (let i = 0; i < 1500 && !['done', 'failed'].includes(order.state); i++) {
+      sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+    }
     // Either they found him and had a go, or nobody would talk — never left travelling.
-    expect(['done', 'failed']).toContain(archived.state);
-    if (archived.state === 'failed') expect(archived.failReason).toMatch(/where|found/i);
+    expect(['done', 'failed']).toContain(order.state);
+    if (order.state === 'failed') expect(order.failReason).toMatch(/where|found/i);
   });
 
   it('loses the week when a manager is recalled to base', () => {

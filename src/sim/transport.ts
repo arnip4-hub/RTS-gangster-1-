@@ -64,7 +64,7 @@ export function isPersonRunningOnFoot(p: Person, w?: WorldState): boolean {
   );
 }
 export function transportSpeed(p: Person, w?: WorldState): number {
-  const pace = movementScale();
+  const pace = w ? movementScale() : 1;
   // Someone sent after a person on foot or placed in Run Mode hurries, so an
   // ambling target cannot hold a lead at walking pace.
   if (!p.inVehicle) return (isPersonRunningOnFoot(p, w) ? WALK_SPEED * SPRINT_PACE : WALK_SPEED) * pace;
@@ -625,10 +625,11 @@ export function reboardOrRouteActors(w: WorldState, actors: Person[], to: Vec2):
     tryBoard(w, v);
   }
 }
-export function sendHome(w:WorldState,p:Person):void {
+export function sendHome(w:WorldState,p:Person,shelter = false):void {
   if(p.status!=='active'||p.gangId==null)return;
   const destination=base(w,p.gangId,p.pos),v=vehicleOf(w,p);
   p.buildingId=null;
+  if (shelter && ownOffice(w, p.gangId)) p.layingLow = true;
   // Back into the waiting car after stepping out for the job.
   if(v&&!p.inVehicle&&v.boarding&&!p.sprintLeg){
     delete v.boardAfter;
@@ -950,7 +951,7 @@ export function restoreLegacyTransport(w:WorldState):void {
     const team=p.teamId==null?undefined:w.teams[p.teamId];
     const staff=p.role==='accountant'||p.role==='lawyer'?w.gangs[p.gangId!]?.staffVehicles?.[p.role]:null;
     if(!team&&!staff)continue; // police and standalone review figures are not team inventory
-    const shared=team&&Object.entries(w.vehicleFleet??{}).find(([,v])=>v.teamId===team.id&&v.orderId===p.orderId&&p.orderId!=null&&dist(v.pos,p.pos)<3&&v.occupantIds.length<VEHICLES[v.kind].capacity);
+    const shared=team&&Object.entries(w.vehicleFleet??{}).find(([,v])=>v.teamId===team.id&&v.orderId===p.orderId&&(p.orderId!=null ? dist(v.pos,p.pos)<3 : dist(v.pos,p.pos)<0.01)&&v.occupantIds.length<VEHICLES[v.kind].capacity);
     if(shared){p.vehicleKey=shared[0];shared[1].occupantIds.push(p.id);syncVehicle(w,shared[1]);continue;}
     let key:string|undefined,kind:VehicleId|undefined,slot=0;
     if(staff){key=`staff:${p.id}`;kind=staff;}
@@ -985,13 +986,11 @@ export interface ArmoredLimoHitResolution {
  * gang's `w.vehicleFleet` or the city's VIP/official `w.vipFleet`.
  */
 export function isProtectedByArmoredLimo(w: WorldState | undefined, person: Person): boolean {
-  if (!w || !person.inVehicle) return false;
-  if (vehicleOf(w, person)?.kind === 'armoredLimo') return true;
-  const directVip = w.vipFleet?.[`vip:${person.id}`];
-  if (directVip?.kind === 'armoredLimo') return true;
-  if (w.vipFleet) {
+  if (!w || person.inVehicle !== true) return false;
+  if (person.vehicleKey != null && w.vehicleFleet?.[person.vehicleKey]?.kind === 'armoredLimo') return true;
+  if (person.id != null && w.vipFleet) {
     for (const car of Object.values(w.vipFleet)) {
-      if (car.kind === 'armoredLimo' && car.ownerId === person.id) return true;
+      if (car.kind === 'armoredLimo' && car.ownerId != null && car.ownerId === person.id) return true;
     }
   }
   return false;

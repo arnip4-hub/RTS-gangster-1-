@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newCampaignOptions } from '../src/app/newGame';
 import { bodySceneStage, hearseAt, tickBodyRecovery } from '../src/sim/bodyRecovery';
+import { buildingDoor } from '../src/sim/world';
 import { campaignMinute } from '../src/sim/calendar';
 import { createWorld } from '../src/sim/citygen';
 import { killPerson } from '../src/sim/execution';
@@ -12,7 +13,7 @@ describe('street body recovery', () => {
     w.phase = 'week'; w.minute = 600;
     const victim = Object.values(w.people).find(p => p.role === 'citizen' && p.status === 'active')!;
     const officer = w.people[w.policeIds[0]];
-    victim.buildingId = null; victim.pos = { ...officer.pos };
+    victim.buildingId = null; victim.pos = buildingDoor(w, w.buildings[officer.buildingId!]);
     killPerson(w, victim, 'test street death');
     expect(victim.bodyRecovery).toEqual({});
     expect(bodySceneStage(victim, campaignMinute(w))).toBe('body');
@@ -20,7 +21,7 @@ describe('street body recovery', () => {
     officer.pos = { x: victim.pos.x + 50, y: victim.pos.y + 50 };
     tickBodyRecovery(w);
     expect(victim.bodyRecovery?.coveredAt).toBeUndefined();
-    officer.pos = { ...victim.pos }; officer.inVehicle = false;
+    officer.pos = { ...victim.pos }; officer.buildingId = null; officer.inVehicle = false;
     tickBodyRecovery(w);
     const recovery = victim.bodyRecovery!;
     expect(recovery.coveredAt).toBe(campaignMinute(w));

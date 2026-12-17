@@ -1,3 +1,4 @@
+import { visualKerbside } from './sceneVehicles';
 import * as THREE from 'three';
 import { coronerPickupAt, hearseAt } from '../../sim/bodyRecovery';
 import { BURNING_TIMING, escapeSample } from '../../sim/burningEscape';
@@ -10,7 +11,7 @@ import { specialistParticipants } from '../../sim/specialistJobs';
 import { atOffice, officeDoors, vehicleDriver, vehicleOf } from '../../sim/transport';
 import type { ID, Person, PoliceSquadCar, Vec2, VehicleTypeId, WorldState } from '../../sim/types';
 import { policeSquadVehicleKind } from '../../sim/data/vehicles';
-import { kerbside, roadHeading } from '../../sim/vehicleNavigation';
+import { roadHeading } from '../../sim/vehicleNavigation';
 import { ActorLayer, ActorMotion, actorStyleFor } from '../actorLayer';
 import { projectPoint, projectVehiclePose, projectX, projectY } from '../avenueProjection';
 import { BurningPeople } from '../burningPeople';
@@ -234,10 +235,22 @@ export function resolveDrivingFacing(
   return roadHeading(w, rawPos);
 }
 
+type ActorScratch = {
+  nearby: Person[];
+  visitedCells: Set<number>;
+  people: Person[];
+  policeFleetOccupants: Map<ID, PoliceSquadCar>;
+  flowInputs: PedestrianFlowInput[];
+  vehicleObstacles: { x: number; z: number; facing: number; halfL: number; halfW: number }[];
+};
+const actorScratch = new WeakMap<SceneActorsHost, ActorScratch>();
+
 export function findPeopleNear(
   host: Pick<SceneActorsHost, 'world' | 'peopleGrid'>,
   areas: readonly { x: number; z: number; r: number }[],
   watched: ReadonlySet<ID>,
+  out: Person[] = [],
+  seen: Set<number> = new Set(),
 ): Person[] {
   const w = host.world;
   const CELL = BLOCK_SIZE;
@@ -253,7 +266,8 @@ export function findPeopleNear(
     }
     host.peopleGrid = { key, cells };
   }
-  const seen = new Set<number>(), out: Person[] = [];
+  seen.clear();
+  out.length = 0;
   for (const a of areas) {
     const x0 = Math.floor((a.x - a.r) / CELL) - 1, x1 = Math.floor((a.x + a.r) / CELL) + 1;
     const z0 = Math.floor((a.z - a.r) / CELL) - 1, z1 = Math.floor((a.z + a.r) / CELL) + 1;
@@ -289,6 +303,14 @@ function getCachedOfficeDoors(w: WorldState, gangId: ID): Vec2[] {
 }
 
 export function refreshSceneAgents(host: SceneActorsHost): void {
+  let scratch = actorScratch.get(host);
+  if (!scratch) {
+    scratch = {
+      nearby: [], visitedCells: new Set(), people: [], policeFleetOccupants: new Map(),
+      flowInputs: [], vehicleObstacles: [],
+    };
+    actorScratch.set(host, scratch);
+  }
   const w = host.world;
   host.agentIds = [];
   host.burningPeople?.reset();
@@ -327,7 +349,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
 
   const meeting = specialistParticipants(w);
   const doorsOf = (gangId: ID) => getCachedOfficeDoors(w, gangId);
-  const policeFleetOccupants = new Map<ID, PoliceSquadCar>();
+  const { policeFleetOccupants, people } = scratch;
+  policeFleetOccupants.clear();
+  people.length = 0;
   for (const car of Object.values(w.policeFleet ?? {})) {
     if (car.driverId != null && w.people[car.driverId]?.inVehicle) {
       policeFleetOccupants.set(car.driverId, car);
@@ -343,7 +367,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       }
     }
   }
-  const people = findPeopleNear(host, areas, watchedIds).filter(p =>
+  const visiblePerson = (p: Person) =>
     near(p) &&
     (p.status !== 'arrested' || streetPersonVisible(p, null)) &&
     (p.status === 'dead'
@@ -358,8 +382,10 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
             ((host.actionsEnabled && host.characterActions.has(p.id) || host.characterActions.hasDeath(p.id)) &&
               !p.inVehicle &&
               p.status !== 'jailed' &&
-              p.status !== 'kidnapped'))),
-  );
+              p.status !== 'kidnapped')));
+  for (const person of findPeopleNear(host, areas, watchedIds, scratch.nearby, scratch.visitedCells)) {
+    if (visiblePerson(person)) people.push(person);
+  }
   if (watchedIds.size) people.sort((a, b) => Number(watchedIds.has(b.id)) - Number(watchedIds.has(a.id)));
   const hdIds = new Set<number>(), visibleIds = new Set<number>();
   host.camera.updateMatrixWorld(true);
@@ -410,10 +436,11 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   // Pre-compute visual sidewalk flow, rear-approach overtaking & 1930s gang squad unstacking
   let flowPositions: Map<ID, { x: number; z: number; offsetX: number; offsetZ: number }> | undefined;
   if (host.pedestrianFlow) {
-    const flowInputs: PedestrianFlowInput[] = [];
+    const { flowInputs, vehicleObstacles } = scratch;
+    flowInputs.length = 0;
+    vehicleObstacles.length = 0;
     for (const p of people) {
       if (flowInputs.length >= MAX_AGENTS) break;
-      if (!near(p)) continue;
       const shuttle = loadingShuttle(w, p, host.simClock);
       const fell = !shuttle && p.status === 'dead' ? host.shuttleSeen.get(p.id) : undefined;
       const rawPos = shuttle
@@ -477,10 +504,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         exempt,
       });
     }
-    const vehicleObstacles: { x: number; z: number; facing: number; halfL: number; halfW: number }[] = [];
     const kerbTmp = { x: 0, y: 0 };
     const pushCarBox = (raw: { x: number; y: number }, parked: boolean, facing: number, halfL = 2.45, halfW = 0.96) => {
-      const p = parked ? kerbside(w, raw, kerbTmp) : raw;
+      const p = parked ? visualKerbside(w, raw, kerbTmp) : raw;
       const vp = projectVehiclePose(w, p.x, p.y, facing);
       if (Math.abs(vp.x - cx) > reach || Math.abs(vp.y - cz) > reach) return;
       vehicleObstacles.push({ x: vp.x, z: vp.y, facing, halfL, halfW });

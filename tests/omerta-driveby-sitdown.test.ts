@@ -18,9 +18,10 @@ import { getChronicleEditions, publishWeeklyChronicleEdition } from '../src/sim/
 import { placeInPrison, weeklyOmertaAndInformants } from '../src/sim/prison';
 import { Rng } from '../src/sim/rng';
 import { validateSaveWorld } from '../src/sim/saveSchema';
+import { pavementBeside } from '../src/sim/vehicleNavigation';
 import { Sim } from '../src/sim/sim';
 import { businessProfit, weeklyEconomy } from '../src/sim/systems/economy';
-import { allBuildings, CENTRE_LOT } from '../src/sim/world';
+import { allBuildings, buildingDoor, CENTRE_LOT } from '../src/sim/world';
 import { buildingActions } from '../src/ui/buildingActions';
 
 function createBatchASim(seed = 8101, citySize = 10): Sim {
@@ -379,9 +380,10 @@ describe('Batch A — Omertà & State\'s Witnesses, Tommy-Gun Drive-Bys, and Sit
 
     // 2. Outdoor street intercept with adjacent crewmate collateral damage:
     const playerHq = allBuildings(w).find((b) => b.ownerGangId === player.id && b.isHQ)!;
-    const hqCenter = w.lots[playerHq.lotId].center;
+    const hqDoor = buildingDoor(w, playerHq);
+    const intercept = pavementBeside(w, { x: hqDoor.x + 12, y: hqDoor.y });
     rivalLt.buildingId = null;
-    rivalLt.pos = { x: hqCenter.x + 28, y: hqCenter.y };
+    rivalLt.pos = { ...intercept };
     rivalLt.dest = null;
     rivalLt.path = [];
     rivalLt.hp = 85;
@@ -406,6 +408,7 @@ describe('Batch A — Omertà & State\'s Witnesses, Tommy-Gun Drive-Bys, and Sit
       // Hold rivalLt & rivalMate standing outdoors on the street near player turf
       if (rivalLt.status === 'active') {
         rivalLt.buildingId = null;
+        rivalLt.pos = { ...intercept };
         rivalLt.dest = null;
         rivalLt.path = [];
       }

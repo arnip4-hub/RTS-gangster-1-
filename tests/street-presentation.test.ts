@@ -69,8 +69,11 @@ describe('street presentation', () => {
     expect(WALK_SPEED * MINUTES_PER_SECOND).toBeCloseTo(1.8);   // the original's ~1 body height a second
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     sim.launchWeek();
-    const person = Object.values(sim.world.people).find(p => p.role === 'citizen')!;
-    person.pos = {x:100,y:100}; person.dest={x:200,y:100}; person.path=[{x:200,y:100}]; person.halted=false; person.inVehicle=false;
+    const person = sim.world.people[sim.world.teams[sim.playerGang.teamIds[0]].lieutenantId];
+    person.pos = { x: 100, y: 100 }; person.buildingId = null;
+    person.dest = { x: 200, y: 100 }; person.path = [{ ...person.dest }];
+    person.streetOrder = { type: 'goTo', targetPersonId: null, pos: { ...person.dest } };
+    person.halted = false; person.inVehicle = false;
     sim.advance(2,1);
     const slow=previewActorMotion(person,sim.subMinute,{x:0,y:0,moving:false,facing:0});
     expect(slow.x).toBeCloseTo(103.6);

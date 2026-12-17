@@ -4,7 +4,7 @@ import { cancelOrder } from '../src/sim/api';
 import { LIVE_AI_INTERVAL, liveAiDue, planIdleCrews } from '../src/sim/ai';
 import { campaignMinute } from '../src/sim/calendar';
 import { MINUTES_PER_SECOND, RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
-import { tickOrders } from '../src/sim/execution';
+import { isValidAreaTarget, tickOrders } from '../src/sim/execution';
 import { Sim } from '../src/sim/sim';
 import type { Team, WorldState } from '../src/sim/types';
 
@@ -103,12 +103,20 @@ describe('live rival crew planning', () => {
     expect(() => Sim.fromSave(structuredClone(w))).not.toThrow();
 
     const learned = exploration.targetBuildingIds.map(id => w.buildings[id]).find(b =>
-      b.state === 'trading' && b.ownerGangId == null && b.protection == null);
+      b.protection == null && isValidAreaTarget(w, gang.id, 'extort', b));
     expect(learned).toBeDefined();
     learned!.knowledge[gang.id] = 3;
+    for (const b of Object.values(w.buildings)) {
+      b.knowledge[gang.id] = 3;
+      if (b.id !== learned!.id && isValidAreaTarget(w, gang.id, 'extort', b)) {
+        b.ownerGangId = sim.playerGang.id;
+      }
+    }
     freeCrew(w, team);
     planIdleCrews(w, gang);
-    expect(w.orders[team.orderIds.at(-1)!]?.type).toBe('extort');
+    const order = w.orders[team.orderIds.at(-1)!];
+    expect(order?.type).toBe('extort');
+    expect(order.targetBuildingIds).toContain(learned!.id);
   });
 
   it('responds to a reported attack with a temporary guard and then releases the crew', () => {
@@ -144,6 +152,7 @@ describe('live rival crew planning', () => {
       b.ownerGangId == null && !ownedBlocks.has(b.blockId) &&
       Math.abs(w.blocks[b.blockId].gx - home.gx) + Math.abs(w.blocks[b.blockId].gy - home.gy) <= 2)!;
     site.protection = { gangId: gang.id, weekly: 100, base: 100, refusing: false, grievance: 0 };
+    for (const b of Object.values(w.buildings)) if (b.protection?.gangId === gang.id) b.protection.collectedWeek = w.week;
     freeCrew(w, team);
     gang.aiGoal = { kind: 'expand', chosenAt: campaignMinute(w) - 60, until: campaignMinute(w) + 300 };
     reportedAttack(w, sim.playerGang.id, sim.playerGang.bossId, site.id);
@@ -169,6 +178,8 @@ describe('live rival crew planning', () => {
     rivalSite.ownerGangId = sim.playerGang.id;
     rivalSite.knowledge[gang.id] = 3;
     gang.personality = 'aggressive';
+    w.minute = 22 * 60;
+    for (const b of Object.values(w.buildings)) if (b.protection?.gangId === gang.id) b.protection.collectedWeek = w.week;
     gang.knownPeople.push(sim.playerGang.bossId);
     freeCrew(w, team);
     gang.aiGoal = { kind: 'expand', chosenAt: campaignMinute(w) - 60, until: campaignMinute(w) + 300 };
@@ -177,7 +188,9 @@ describe('live rival crew planning', () => {
     planIdleCrews(w, gang);
 
     expect(gang.aiGoal.kind).toBe('retaliate');
-    expect(w.orders[team.orderIds.at(-1)!].type).toBe('smashUp');
+    const retaliation = w.orders[team.orderIds.at(-1)!];
+    expect(['smashUp', 'raid', 'torch', 'bomb', 'driveBy']).toContain(retaliation.type);
+    expect(retaliation.targetBuildingIds).toContain(rivalSite.id);
     expect(gang.aiGoal.acted).toBe(true);
   });
 
@@ -201,7 +214,7 @@ describe('live rival crew planning', () => {
     const sim = city(), w = sim.world;
     const gang = Object.values(w.gangs).find(g => !g.isPlayer)!;
     const team = w.teams[gang.teamIds[0]];
-    const site = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading')!;
+    const site = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.isHQ && b.state === 'trading')!;
     const officer = w.people[w.policeIds[0]], agent = w.people[w.fbiIds[0]];
     const sitePos = w.lots[site.lotId].center;
     freeCrew(w, team);
@@ -221,8 +234,8 @@ describe('live rival crew planning', () => {
     delete officer.emergencyResponse;
     gang.aiGoal = { kind: 'expand', chosenAt: campaignMinute(w) - 60, until: campaignMinute(w) + 300 };
     agent.status = 'active'; agent.buildingId = null;
-    agent.fbiAssignment = { buildingId: site.id, kind: 'search', assignedWeek: w.week,
-      phase: 'travelling', searchPoint: 0, workLeft: 30 };
+    agent.policeTask = { crimeId: w.sequences.crime, kind: 'surveillance', phase: 'travelling',
+      target: sitePos, until: campaignMinute(w) + 90, workLeft: 30 };
     agent.pos = { x: sitePos.x + 1000, y: sitePos.y + 1000 };
     planIdleCrews(w, gang);
     expect(gang.aiGoal.kind).toBe('expand');

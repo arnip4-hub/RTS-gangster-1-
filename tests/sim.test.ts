@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { weekDuration } from '../src/sim/calendar';
 import { Sim } from '../src/sim/sim';
 import { defaultGameOptions } from '../src/app/newGame';
 import {
@@ -94,13 +95,15 @@ describe('city generation', () => {
 });
 
 describe('the working week', () => {
-  it('runs a full week and returns to planning', () => {
+  it('settles the week and keeps the city live', () => {
     const sim = newSim();
     expect(sim.world.phase).toBe('planning');
     sim.launchWeek();
     expect(sim.world.phase).toBe('week');
+    sim.world.minute = weekDuration(sim.world) - 1;
     sim.finishWeek();
-    expect(['planning', 'gameOver']).toContain(sim.world.phase);
+    expect(sim.world.phase).toBe('week');
+    expect(sim.world.minute).toBe(0);
     expect(sim.world.week).toBe(2);
   });
 

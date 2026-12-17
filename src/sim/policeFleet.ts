@@ -1,4 +1,4 @@
-import { FULL_DAY_MINUTES } from './calendar';
+import { campaignMinute, FULL_DAY_MINUTES } from './calendar';
 import { BLOCK_SIZE } from './constants';
 import { activeBlocks, cityStreetInset, hasFootway } from './cityLayout';
 import { clearDestination, setDestination, stepPerson } from './movement';
@@ -9,6 +9,30 @@ import { parkedSpots } from './transport';
 import type { Building, Person, PoliceSquadCar, Vec2, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { onRoad, parkingSpot, pavementBeside, roadHeading } from './vehicleNavigation';
+
+const BOARDING_TIMEOUT = 45;
+
+export function startPoliceBoarding(w: WorldState, car: PoliceSquadCar, state: 'boardingStation' | 'boardingScene'): void {
+  if (car.state !== state || car.boardingSince == null) car.boardingSince = campaignMinute(w);
+  delete car.patrolRetryAt;
+  car.state = state;
+}
+
+export function policeBoardingTimedOut(w: WorldState, car: PoliceSquadCar): boolean {
+  const now = campaignMinute(w);
+  car.boardingSince ??= now;
+  return now - car.boardingSince >= BOARDING_TIMEOUT;
+}
+
+export function releasePoliceBoarding(w: WorldState, car: PoliceSquadCar): void {
+  car.state = car.state === 'boardingStation' ? 'parkedStation' : 'parkedScene';
+  car.driverId = car.partnerId = null;
+  delete car.boardingSince;
+  delete car.destination;
+  delete car.taskTarget;
+  delete car.crimeId;
+  if (car.state === 'parkedStation') car.patrolRetryAt = campaignMinute(w) + 15;
+}
 
 function activePolice(w: WorldState): Person[] {
   return w.policeIds.map((id) => w.people[id]).filter((p): p is Person =>
@@ -145,7 +169,9 @@ function replaceUnavailableCrews(w: WorldState, fleet: Record<string, PoliceSqua
       if (!driverOk) detachNonPoliceFromCar(w, car.key, car.driverId);
       if (!partnerOk) detachNonPoliceFromCar(w, car.key, car.partnerId);
 
-      if (!driverOk || !partnerOk) {
+      const unattendedScene = car.state === 'parkedScene' && car.driverId == null && car.partnerId == null;
+      const soloTask = driverOk && car.partnerId == null && driver?.policeTask?.squadCarKey === car.key;
+      if ((!driverOk || !partnerOk) && !unattendedScene && !soloTask) {
         const survivor = driverOk ? driver! : partnerOk ? partner! : undefined;
         if (survivor && (survivor.inVehicle || car.state === 'patrolling' || car.state === 'responding' || car.state === 'returning' || car.state === 'parkedScene' || car.state === 'boardingScene')) {
           car.driverId = survivor.id;
@@ -239,7 +265,7 @@ function startStationDeparture(w: WorldState, car: PoliceSquadCar, crew: [Person
   const [driver, partner] = crew;
   car.driverId = driver.id;
   car.partnerId = partner.id;
-  car.state = 'boardingStation';
+  startPoliceBoarding(w, car, 'boardingStation');
   const kerb = pavementBeside(w, car.pos);
   for (const officer of crew) {
     if (officer.buildingId != null) {
@@ -299,12 +325,11 @@ function patrolDestination(w: WorldState, car: PoliceSquadCar, stepBias = 0): Ve
 }
 
 function tickStationBoarding(w: WorldState, car: PoliceSquadCar, minutes: number, traffic: ReturnType<typeof trafficContext>): void {
+  const lead = car.driverId == null ? undefined : w.people[car.driverId];
+  if (lead?.policeTask?.squadCarKey === car.key) return;
   const crew = activeCrew(w, car);
   if (!crew) {
-    car.state = 'parkedStation';
-    car.driverId = car.partnerId = null;
-    delete car.destination;
-    delete car.crimeId;
+    releasePoliceBoarding(w, car);
     return;
   }
   const [driver, partner] = crew;
@@ -312,13 +337,32 @@ function tickStationBoarding(w: WorldState, car: PoliceSquadCar, minutes: number
   const reach = 5.5 + cityStreetInset(w);
   const withinReach = (officer: Person) =>
     dist(officer.pos, kerb) <= 3.5 || dist(officer.pos, car.pos) <= reach;
+  const canBoard = (officer: Person) => officer.buildingId == null && !officer.policeTask &&
+    !officer.streetOrder && officer.orderId == null &&
+    (!officer.emergencyResponse || officer.emergencyResponse.squadCarKey === car.key);
   for (const officer of crew) {
-    if (!withinReach(officer)) {
+    if (canBoard(officer) && !withinReach(officer)) {
       if (!officer.dest || dist(officer.dest, kerb) > 1.5) setDestination(w, officer, kerb);
       stepPerson(officer, minutes, traffic);
     }
   }
-  if (crew.some((officer) => !withinReach(officer))) return;
+  if (crew.some((officer) => !canBoard(officer) || !withinReach(officer))) {
+    if (!policeBoardingTimedOut(w, car)) return;
+    releasePoliceBoarding(w, car);
+    for (const officer of crew) {
+      const response = officer.emergencyResponse;
+      if (response?.squadCarKey === car.key) {
+        delete response.squadCarKey;
+        delete response.leadResponderId;
+        response.vehicle = false;
+        response.target = { ...response.lookAt };
+        if (officer.buildingId == null) setDestination(w, officer, response.target);
+        else delete officer.emergencyResponse;
+      } else if (canBoard(officer)) clearDestination(officer);
+    }
+    return;
+  }
+  delete car.boardingSince;
   for (const officer of crew) {
     officer.pos = { ...car.pos };
     officer.inVehicle = true;
@@ -355,7 +399,7 @@ function tickPatrolling(
   }
   const [driver, partner] = crew;
   if (!driver.inVehicle) {
-    car.state = 'boardingStation';
+    startPoliceBoarding(w, car, 'boardingStation');
     return;
   }
   if (
@@ -475,7 +519,7 @@ export function tickPoliceFleet(w: WorldState, minutes = 1): void {
     const crew = activeCrew(w, car);
     if (
       car.state === 'parkedStation' &&
-      activeKeys.has(car.key) &&
+      activeKeys.has(car.key) && (car.patrolRetryAt ?? 0) <= campaignMinute(w) &&
       crew?.every(
         (p) =>
           p.status === 'active' &&
@@ -558,7 +602,7 @@ export function dispatchPoliceFleet(w: WorldState, request: PoliceFleetDispatch)
     } else if (car.state === 'parkedStation') {
       car.driverId = driver.id;
       car.partnerId = partner.id;
-      car.state = 'boardingStation';
+      startPoliceBoarding(w, car, 'boardingStation');
       const kerb = pavementBeside(w, car.pos);
       const stationDoor = buildingDoor(w, station);
       for (const officer of crew) {

@@ -2,6 +2,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { defaultGameOptions } from '../src/app/newGame';
 import { cloneSavedWorld, loadGame, saveGame } from '../src/app/save';
+import { CELL } from '../src/sim/constants';
+import { recordCrime } from '../src/sim/events';
 import { issueOrder, issueStreetOrder } from '../src/sim/api';
 import { respondToBureauViolence } from '../src/sim/bureauViolence';
 import { tickOrders } from '../src/sim/execution';
@@ -28,11 +30,12 @@ function scene(role: PersonRole = 'fbi') {
     for (const key of Object.keys(owner.weapons) as (keyof typeof owner.weapons)[]) owner.weapons[key] = 0;
   }
   for (const p of [actor, target, head, survivor]) {
-    p.status = 'active'; p.hp = 1000; p.pos = { x: 100, y: 100 };
+    p.status = 'active'; p.hp = 1000; p.pos = { x: 2 * CELL - 8, y: 2 * CELL };
+    p.buildingId = null; p.inVehicle = false;
     p.orderId = null; p.streetOrder = null; p.dest = null; p.path = [];
   }
   for (const p of [head, ...w.fbiIds.map(id => w.people[id])]) p.opinion[gang.id] = 10;
-  target.pos.x = 101; actor.skills.firearms = 5; actor.skills.fists = 5; actor.skills.knives = 5;
+  target.pos.x += 1; actor.skills.firearms = 5; actor.skills.fists = 5; actor.skills.knives = 5;
   gang.suspicion = 0; team.weapons.tommy = 1;
   w.messages = []; w.crimes = [];
   return { sim, w, gang, team, actor, target, head, survivor, inactive };
@@ -176,6 +179,9 @@ describe('attributed Bureau violence', () => {
     s.head.opinion[s.gang.id] = -95; s.survivor.opinion[s.gang.id] = -96;
     const other = Object.values(s.w.gangs).find(g => g.id !== s.gang.id)!;
     const otherSuspicion = other.suspicion, otherOpinion = s.head.opinion[other.id];
+    expect(respondToBureauViolence(s.w, s.gang.id, s.target)).toBe(false);
+    recordCrime(s.w, s.sim.rng, { gangId: s.gang.id, perpetratorId: s.actor.id,
+      type: 'assault', victimId: s.target.id, pos: s.target.pos });
     const rngState = s.sim.rng.state;
     expect(respondToBureauViolence(s.w, s.gang.id, s.target)).toBe(true);
     expect(s.gang.suspicion).toBe(100); expect(s.head.opinion[s.gang.id]).toBe(-100);

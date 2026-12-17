@@ -31,7 +31,7 @@ import { buildingValue, releaseGangHoldings } from './execution';
 import { DAY_START_HOUR, MINUTES_PER_DAY, RTS_MINUTES_PER_SECOND } from './constants';
 import { campaignMinute, FULL_DAY_MINUTES, FULL_WEEK_MINUTES, weekDuration } from './calendar';
 import { addMessage, addNews } from './events';
-import { beginWeekOrders, disbandTeam, promoteToLieutenant, replaceLieutenant, tickOrders } from './execution';
+import { beginWeekOrders, disbandTeam, finishOrder, promoteToLieutenant, replaceLieutenant, tickOrders } from './execution';
 import { Rng } from './rng';
 import { allocateWeapons } from './weapons';
 import { homeFor, tickAmbient } from './systems/ambient';
@@ -140,7 +140,7 @@ export class Sim {
     sim.world = state;
     ensureOfficialFamilies(state);
     ensurePoliceFleet(state);
-    ensureVipFleet(state, (world, person) => homeFor(world, person));
+    if (state.vipFleet == null) ensureVipFleet(state, (world, person) => homeFor(world, person));
     sim.rng = new Rng(state.options.seed);
     sim.rng.state = state.rngState;
     ensureRefusingOwnerFamilies(state,sim.rng);
@@ -174,7 +174,7 @@ export class Sim {
     restoreLegacyTransport(state);
     reconcileTransport(state);
     for (const p of Object.values(state.people)) {
-      if (p.layingLow && (p.buildingId == null || !state.buildings[p.buildingId] || state.buildings[p.buildingId].state === 'destroyed' || state.buildings[p.buildingId].ownerGangId !== p.gangId)) {
+      if (p.layingLow && p.buildingId != null && (!state.buildings[p.buildingId] || state.buildings[p.buildingId].state === 'destroyed' || state.buildings[p.buildingId].ownerGangId !== p.gangId)) {
         delete p.layingLow;
       }
       if (p.escortOfId != null && (!state.people[p.escortOfId] || state.people[p.escortOfId].status === 'dead' || state.people[p.escortOfId].gangId !== p.gangId)) {
@@ -259,7 +259,7 @@ export class Sim {
    * next tick will put them.
    */
   get subMinute(): number {
-    return Math.min(0.9999, Math.max(0, this.accumulator));
+    return Math.min(1, Math.max(0, this.accumulator));
   }
 
   /**
@@ -505,15 +505,8 @@ export class Sim {
       case 14: break; // Reserved settlement stage in historical saves; claims are now live.
       case 15: {
         const outcome = this.checkEndConditions();
-        closeFinances(w);
-        if (outcome) {
-          w.outcome = outcome;
-          w.phase = 'gameOver';
-          delete w.settlementStage;
-          // Release vehicles held by the orders settlement just failed, as the
-          // next tick or a restore would: the final save must already agree.
-          reconcileTransport(w);
-        }
+        if (outcome) this.finishGame(outcome);
+        else closeFinances(w);
         break;
       }
       case 16: {
@@ -904,6 +897,11 @@ export class Sim {
   private finishGame(outcome: NonNullable<WorldState['outcome']>): void {
     const w = this.world;
     w.outcome = outcome;
+    for (const order of Object.values(w.orders)) {
+      if (order.state === 'queued' || order.state === 'travelling' || order.state === 'waiting' || order.state === 'executing') {
+        finishOrder(w, order, 'The campaign has ended.');
+      }
+    }
     closeFinances(w);
     w.phase = 'gameOver';
     delete w.settlementStage;

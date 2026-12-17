@@ -3,19 +3,17 @@ import { Sim } from '../src/sim/sim';
 import { defaultGameOptions } from '../src/app/newGame';
 import { fitAreaToWeek, issueOrder, previewOrder } from '../src/sim/api';
 import { activeBlocks } from '../src/sim/cityLayout';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
-import { fitsWeek } from '../src/sim/execution';
+import { fitsWeek, WEEK_BUDGET, weekCharge } from '../src/sim/execution';
 
 describe('area selections the crew has not got the time for', () => {
   it('leaves off the farthest sites until the rest fit the week, and the trimmed order is accepted', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404 });
     const w = sim.world, g = sim.playerGang, team = w.teams[g.teamIds[0]];
-    // Most of the week is already committed.
-    team.timeUsed = MINUTES_PER_WEEK - 300;
     const blocks = activeBlocks(w).map(b => b.id);
     const input = { teamId: team.id, type: 'extort' as const, blockIds: blocks.slice(0, 6), buildingIds: [], opts: { manpower: 1 } as any };
     const all = previewOrder(w, g.id, input)!;
     expect(all.targetBuildingIds.length).toBeGreaterThan(3);
+    team.timeUsed = WEEK_BUDGET - Math.floor(weekCharge(w, team, all) * 0.6);
     const fit = fitAreaToWeek(w, g.id, input)!;
     expect(fit).not.toBeNull();
     expect(fit.buildingIds.length).toBeGreaterThan(0);

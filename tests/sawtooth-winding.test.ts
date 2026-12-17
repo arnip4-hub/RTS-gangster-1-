@@ -30,7 +30,7 @@ describe('sawtooth roof exterior winding', () => {
       const key = [colors.getX(i), colors.getY(i), colors.getZ(i)].map(n => n.toFixed(2)).join(',');
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    expect(Object.fromEntries(counts)).toEqual({ '0.30,0.29,0.28': 6, '0.46,0.55,0.60': 6, '0.16,0.16,0.15': 12 });
+    expect(Object.fromEntries(counts)).toEqual({ '0.74,0.75,0.77': 6, '0.94,0.97,0.97': 6, '0.56,0.55,0.53': 12 });
     geometry.dispose();
   });
 

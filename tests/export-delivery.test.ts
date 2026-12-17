@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { cancelOrder, issueOrder, issueStreetOrder, returnToBase, setWaiting } from '../src/sim/api';
 import { disbandTeam } from '../src/sim/execution';
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
+import { tradeUnions } from '../src/sim/laborUnions';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND as MINUTES_PER_SECOND } from '../src/sim/constants';
 import { allBuildings, buildingDoor, dist } from '../src/sim/world';
 
 const stock = { liquor: 30, stolen: 20, counterfeit: 3 };
@@ -18,6 +20,8 @@ function fixture() {
   const warehouse = allBuildings(w).find(b => b.typeId === 'warehouse')!;
   warehouse.ownerGangId = gang.id; warehouse.stock = { ...stock };
   team.vehicles.truck = 1;
+  // This suite checks gross cargo conservation; tariffs have their own fixtures.
+  for (const union of tradeUnions(w)) union.state = 'destroyed';
   expect(issueOrder(w, gang.id, { teamId: team.id, type: 'export', buildingIds: [warehouse.id],
     opts: { manpower: 1 } }).ok).toBe(true);
   const order = w.orders[team.orderIds.at(-1)!];
@@ -26,7 +30,7 @@ function fixture() {
 }
 type Fixture = ReturnType<typeof fixture>;
 function advanceUntil(sim: Sim, predicate: () => boolean) {
-  for (let i = 0; i < MINUTES_PER_WEEK && !predicate(); i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+  for (let i = 0; i < 1800 && !predicate(); i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
   expect(predicate()).toBe(true);
 }
 function load(s: Fixture) {
@@ -94,7 +98,7 @@ describe('Export travels from the warehouse to a terminal before receiving money
     s.sim.advance(1 / MINUTES_PER_SECOND, 1);
     expect(s.order.exportDelivery!.terminalId).not.toBe(original);
     advanceUntil(s.sim, () => s.order.state === 'done');
-    expect(s.gang.cash).toBe(104_160);
+    expect(s.order.results.filter(result => /^Exported goods.*\$4,160\.$/.test(result))).toHaveLength(1);
   });
 
   it('returns unsold cargo without a sale if all terminals close after loading', () => {
@@ -133,24 +137,20 @@ describe('Export travels from the warehouse to a terminal before receiving money
   it('preserves an unfinished shipment at the week boundary and delivers after a restored Monday', () => {
     const s = fixture(); load(s);
     setWaiting(s.w, s.order.id, true);
-    s.w.minute = MINUTES_PER_WEEK - 1;
-    s.sim.finishWeekSlice(0); // Enters settlement; does not execute its first stage yet.
-    const sim = Sim.fromSave(structuredClone(s.w));
-    sim.finishWeekSlice(0); // Fail unfinished orders, retaining their real truck loads.
-    expect(sim.world.buildings[s.warehouse.id].stock).toEqual(empty);
-    expect(sim.playerGang.cash).toBe(100_000);
-    expect(sim.world.orders[s.order.id].exportDelivery).toBeUndefined();
-    expect(sim.world.orders[s.order.id].completedTargets).toBe(0);
-    const restored = Sim.fromSave(structuredClone(sim.world));
-    restored.finishWeek();
-    const archived = restored.world.lastWeekOrders!.find(o => o.id === s.order.id)!;
-    expect(archived.state).toBe('failed');
-    expect(archived.results.filter(line => line.startsWith('Unsold goods are returning'))).toHaveLength(1);
-    expect(archived.results.some(line => line.startsWith('Exported goods'))).toBe(false);
-    expect(archived.exportDelivery).toBeUndefined();
-    restored.launchWeek();
-    advanceUntil(restored,()=>restored.world.buildings[s.warehouse.id].stock.liquor===stock.liquor);
-    expect(restored.world.buildings[s.warehouse.id].stock).toEqual(stock);
+    s.w.minute = FULL_WEEK_MINUTES - 1;
+    s.sim.finishWeek();
+    const restored = Sim.fromSave(structuredClone(s.w));
+    const order = restored.world.orders[s.order.id];
+    expect(restored.world.phase).toBe('week');
+    expect(order.state).toBe('waiting');
+    expect(order.exportDelivery?.goods).toEqual(stock);
+    expect(restored.world.buildings[s.warehouse.id].stock).toEqual(empty);
+    const beforeSale = restored.playerGang.cash;
+    expect(setWaiting(restored.world, order.id, false).ok).toBe(true);
+    advanceUntil(restored, () => order.state === 'done');
+    expect(order.completedTargets).toBe(1);
+    expect(restored.playerGang.cash - beforeSale).toBe(4_160);
+    expect(restored.world.buildings[s.warehouse.id].stock).toEqual(empty);
   });
 
   it('does not lose or duplicate unsold stock when its crew is disbanded', () => {
@@ -215,6 +215,7 @@ describe('Export travels from the warehouse to a terminal before receiving money
     advanceUntil(s.sim,()=>replacement.stock.liquor===stock.liquor);
     expect(replacement.stock).toEqual(stock);
     expect(s.warehouse.stock).toEqual(empty);
-    expect(s.gang.cash).toBe(100_000);
+    expect(s.order.completedTargets).toBe(0);
+    expect(s.order.results.some(result => result.startsWith('Exported goods'))).toBe(false);
   });
 });

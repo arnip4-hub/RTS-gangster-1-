@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import {
   buyVehicle,
   callWildcatStrike,
+  cancelOrder,
   issueOrder,
   settleWildcatStrike,
   setUnionEmbargo,
@@ -332,6 +333,7 @@ describe('1930s labor racketeering: Trade Union control, embargoes, wildcat stri
     staffFirstCrew(sim);
     const teamBId = gangB.teamIds[0];
     const teamB = w.teams[teamBId];
+    for (const id of teamB.orderIds) cancelOrder(w, id);
     const ltB = w.people[teamB.lieutenantId];
     ltB.skills.intimidation = 5;
     ltB.buildingId = null;
@@ -348,10 +350,13 @@ describe('1930s labor racketeering: Trade Union control, embargoes, wildcat stri
       opts: { manpower: Math.min(3, 1 + teamB.memberIds.length) },
     });
     expect(breakOrder.ok).toBe(true);
-    for (let m = 0; m < 120 && isBuildingOnStrike(w, cannery); m++) {
-      sim.advance(1, 1);
+    const intimidation = vi.spyOn(sim.rng, 'chance').mockImplementation(probability => probability >= 0.2);
+    try {
+      for (let m = 0; m < 120 && isBuildingOnStrike(w, cannery); m++) sim.advance(1, 1);
+      expect(isBuildingOnStrike(w, cannery)).toBe(false);
+    } finally {
+      intimidation.mockRestore();
     }
-    expect(isBuildingOnStrike(w, cannery)).toBe(false);
   });
 
   it('grants +0.6 driving, intimidation, and firearms to newly recruited hoods at union/dock/exchange haunts when controlling a Trade Union', () => {

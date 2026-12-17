@@ -3,7 +3,8 @@ import { defaultGameOptions } from '../src/app/newGame';
 import { act, useGame } from '../src/app/store';
 import { finalScore, recordScorePeaks, scoreMeasures } from '../src/sim/scoring';
 import { payCash, receiveCash } from '../src/sim/finances';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
+import { Sim } from '../src/sim/sim';
 import type { GameOptions, GangWeekStat, ScoreMeasures } from '../src/sim/types';
 import { gangWealth } from '../src/sim/world';
 
@@ -23,7 +24,7 @@ describe('game endings follow the selected game type', () => {
     const { sim, w, gang } = fixture(mode);
     w.electionWinnerGangId = gang.id;
     settle(sim);
-    expect(w.phase).toBe(mode === 'normal' ? 'gameOver' : 'planning');
+    expect(w.phase).toBe(mode === 'normal' ? 'gameOver' : 'week');
     expect(w.outcome?.won).toBe(mode === 'normal' ? true : undefined);
     if (mode === 'normal') expect(w.outcome?.reason).toContain('Mayor');
   });
@@ -134,11 +135,12 @@ describe('final score uses cash and preserved campaign highs', () => {
     act(s => { s.playerGang.cash = 6000; });
     expect(gang.scorePeaks!.cash).toBe(50_000);
     sim.launchWeek(); gang.cash = 60_000;
-    sim.advance(1 / MINUTES_PER_SECOND, 1);
+    const startMinute = w.minute;
+    sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     // The minute's peaks are taken in the frame after its tick (Sim.settleDeferred).
     sim.advance(0.001, 1);
     expect(gang.scorePeaks!.cash).toBe(60_000);
-    expect(w.minute).toBe(1);
+    expect(w.minute).toBe(startMinute + 1);
   });
 
   it('retains real cash receipts spent within the same settlement stage, outside the UI wrapper', () => {

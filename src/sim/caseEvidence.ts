@@ -250,7 +250,9 @@ export function refreshPoliceWanted(w: WorldState): void {
 
   for (const p of peopleList(w)) {
     if (p.gangId == null) continue;
-    p.wanted = scores.get(p.id) ?? 0;
+    const wanted = scores.get(p.id) ?? 0;
+    if (p.wanted > 0 && wanted === 0 && p.buildingId == null) delete p.layingLow;
+    p.wanted = wanted;
     if (federal.has(p.id)) p.fbiWarrant = true; else delete p.fbiWarrant;
   }
 }

@@ -19,6 +19,7 @@ describe('a finished game saves in its canonical state', () => {
     sim.launchWeek();
     const [key, car] = Object.entries(w.vehicleFleet ?? {}).find(([, v]) => v.teamId === team.id)!;
     car.orderId = order.id;   // the crew's car is out on the standing order
+    w.settlementStage = 15;
     sim.finishWeek();
     expect(w.phase).toBe('gameOver');
     expect(['done', 'failed']).toContain(order.state);

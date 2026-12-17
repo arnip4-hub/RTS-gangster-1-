@@ -5,7 +5,8 @@ import { isValidAreaTarget } from '../src/sim/execution';
 import { MINUTES_PER_WEEK } from '../src/sim/constants';
 import { createWorld } from '../src/sim/citygen';
 import { blockRect } from '../src/sim/cityLayout';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { RTS_MINUTES_PER_SECOND as MINUTES_PER_SECOND } from '../src/sim/constants';
 import { allBuildings, buildingDoor, lotFacing } from '../src/sim/world';
 import { workingInside } from '../src/render/characterPresentation';
 

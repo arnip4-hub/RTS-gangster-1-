@@ -120,6 +120,7 @@ export function orderAreaStops(w: WorldState, order: Order, startFrom?: Vec2): v
   const valid = ids.filter(id => w.buildings[id] != null);
   const unresolved = ids.filter(id => w.buildings[id] == null);
   if (valid.length < 2) return;
+  const explicitExtortion = order.type === 'extort' && order.targetBlockIds.length === 0;
   const first = w.buildings[valid[0]];
   const origin = startFrom ?? areaOrderOrigin(w, order, buildingDoor(w, first));
   const remaining = valid.slice();
@@ -127,7 +128,7 @@ export function orderAreaStops(w: WorldState, order: Order, startFrom?: Vec2): v
 
   let firstIndex = 0;
   let firstDistance = Infinity;
-  for (let i = 0; i < remaining.length; i++) {
+  for (let i = 0; i < remaining.length && !explicitExtortion; i++) {
     const b = w.buildings[remaining[i]];
     const distance = manhattan(origin, buildingDoor(w, b));
     if (distance < firstDistance || distance === firstDistance && remaining[i] < remaining[firstIndex]) {
@@ -146,7 +147,7 @@ export function orderAreaStops(w: WorldState, order: Order, startFrom?: Vec2): v
     let bestDistance = Infinity;
     for (let i = 0; i < remaining.length; i++) {
       const b = w.buildings[remaining[i]];
-      const distance = stopDistance(w, current, currentDoor, b);
+      const distance = explicitExtortion ? manhattan(currentDoor, buildingDoor(w, b)) : stopDistance(w, current, currentDoor, b);
       if (distance < bestDistance || distance === bestDistance && remaining[i] < remaining[bestIndex]) {
         bestIndex = i;
         bestDistance = distance;
@@ -155,7 +156,7 @@ export function orderAreaStops(w: WorldState, order: Order, startFrom?: Vec2): v
     route.push(remaining.splice(bestIndex, 1)[0]);
   }
 
-  if (route.length <= 64) {
+  if (!explicitExtortion && route.length <= 64) {
     let improved = true;
     while (improved) {
       improved = false;

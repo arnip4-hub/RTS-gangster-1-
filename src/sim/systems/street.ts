@@ -889,20 +889,27 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         if (lethal) {
           killPerson(w, target, weapon ? 'shot down in the street' : 'killed in close combat', p.gangId ?? undefined, p.id);
         }
-        // One response for this actor's attack order, including after a save/load.
-        // Misses have no victim attribution; later hits/death do not add it again.
-        if (!so.bureauResponseApplied && respondToBureauViolence(w, p.gangId, target)) {
+        const bureauTarget = target.role === 'fbi' || target.role === 'fbiHead';
+        let injury = so.bureauInjuryCrimeId == null ? undefined : w.crimes.find(c =>
+          c.id === so.bureauInjuryCrimeId && c.victimId === target.id && c.perpetratorId === p.id);
+        if (injury && lethal) {
+          injury.kind = 'streetKill';
+        } else if (!injury && (lethal || bureauTarget && !so.bureauResponseApplied)) {
+          injury = recordCrime(w, rng, {
+            gangId: p.gangId,
+            perpetratorId: p.id,
+            type: lethal ? 'streetKill' : 'shootout',
+            pos: target.pos,
+            victimId: target.id,
+            severity: lethal ? 10 : 8,
+          });
+          if (bureauTarget && !lethal) so.bureauInjuryCrimeId = injury.id;
+        }
+        // A response needs an identified attack and only happens once per order.
+        if (bureauTarget && injury && !so.bureauResponseApplied && respondToBureauViolence(w, p.gangId, target, injury)) {
           so.bureauResponseApplied = true;
         }
         if (lethal) {
-          recordCrime(w, rng, {
-            gangId: p.gangId,
-            perpetratorId: p.id,
-            type: 'streetKill',
-            pos: target.pos,
-            victimId: target.id,
-            severity: 10,
-          });
           addMessage(w, 'combat', `${target.name} was ${weapon ? 'shot dead' : 'killed in close combat'} by ${p.name}.`, target.pos, p.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
           p.streetOrder = null; standDown(w, p);
         } else if (w.gangs[p.gangId]?.isPlayer || (target.gangId != null && w.gangs[target.gangId]?.isPlayer)) {
@@ -959,7 +966,6 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
       knockDown(w, target);
       breakWildcatStrikeNearPerson(w, target);
       handleJurorViolenceBlowback(w, p.gangId, target.id, 'assault', rng);
-      respondToBureauViolence(w, p.gangId, target);
       recordCrime(w, rng, {
         gangId: p.gangId,
         perpetratorId: p.id,
@@ -968,6 +974,7 @@ export function tickStreetOrders(w: WorldState, rng: Rng, minutes: number, loado
         victimId: target.id,
         severity: 5,
       });
+      respondToBureauViolence(w, p.gangId, target);
       addMessage(w, 'combat', `${p.name} gave ${target.name} a beating.`, target.pos, p.id);
       endCloseCombat(p);
       p.streetOrder = null; standDown(w, p);

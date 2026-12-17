@@ -59,6 +59,8 @@ export function JobCardPanel() {
           return !!site && selectableOrderSite(w, gang.id, jc, site);
         })
       : rawExpanded;
+  // Keep explicitly chosen sites visible if their availability changes while the editor is open.
+  const listedSites = [...new Set([...expanded, ...jc.buildingIds])];
   const targetCount = def.target === 'area' ? expanded.length : jc.buildingIds.length;
   const person = jc.personId != null ? w.people[jc.personId] : null;
 
@@ -290,9 +292,9 @@ export function JobCardPanel() {
               </div>
             )}
             {/* Which places, and whose: a count alone left the player guessing what was picked. */}
-            {(def.target === 'area' || def.target === 'building') && expanded.length > 0 && (
+            {(def.target === 'area' || def.target === 'building') && listedSites.length > 0 && (
               <ul className="job-sites" aria-label="Chosen sites">
-                {expanded.slice(0, 8).map((id) => {
+                {listedSites.slice(0, 8).map((id) => {
                   const b = w.buildings[id];
                   if (!b) return null;
                   const intel = buildingMapIntel(b, gang.id);
@@ -319,7 +321,7 @@ export function JobCardPanel() {
                     {(holder || owner) && <span className="muted"> · {[holder, owner].filter(Boolean).join(' · ')}</span>}
                   </li>;
                 })}
-                {expanded.length > 8 && <li className="muted">…and {expanded.length - 8} more</li>}
+                {listedSites.length > 8 && <li className="muted">…and {listedSites.length - 8} more</li>}
               </ul>
             )}
             {def.target === 'person' && (

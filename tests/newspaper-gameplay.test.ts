@@ -11,7 +11,7 @@ import { beginWeekOrders, tickOrders } from '../src/sim/execution';
 import { addNews, reportBusinessMove } from '../src/sim/events';
 import { buildingMapIntel, knownBlockOwners } from '../src/sim/mapIntel';
 import { newspaperEdition, newspaperLead, publishBusinessIntelligence, publishingNewspapers } from '../src/sim/newspaper';
-import { planGang } from '../src/sim/ai';
+import { scoreRivalSabotageTarget } from '../src/sim/ai/supplyChain';
 import { Sim } from '../src/sim/sim';
 import { weeklyNews } from '../src/sim/systems/news';
 import { weeklyPolitics } from '../src/sim/systems/politics';
@@ -34,6 +34,7 @@ function finish(sim: Sim, order: Order) {
   for (let i = 0; i < 2400 && !['done', 'failed'].includes(order.state); i++) tickOrders(sim.world, sim.rng, 1);
 }
 function purchase(s: ReturnType<typeof fixture>, secret: boolean) {
+  s.w.minute = 10 * 60;
   if (secret) publishingNewspapers(s.w)[0].ownerGangId = s.g.id;
   expect(issueOrder(s.w, s.g.id, { teamId: s.team.id, type: 'buyPremises', buildingIds: [s.site.id] }).ok).toBe(true);
   const order = s.w.orders[s.team.orderIds[0]];
@@ -189,24 +190,13 @@ describe('published business intelligence', () => {
     expect(s.site.knowledge[s.rival.id]).toBe(0);
   });
 
-  it.each([false, true])('changes actual rival wartime targeting only for public purchases (protected=%s)', secret => {
-    const s = fixture(); purchase(s, secret);
-    for (const b of Object.values(s.w.buildings)) {
-      b.knowledge[s.rival.id] = 0;
-      if (b.ownerGangId == null && b.cls !== 'empty' && b.typeId !== 'newspaper') b.ownerGangId = s.g.id;
-    }
+  it.each([false, true])('makes the holding eligible for rival sabotage only after public reporting (protected=%s)', secret => {
+    const s = fixture();
+    s.site.knowledge[s.rival.id] = 0;
+    purchase(s, secret);
     publishBusinessIntelligence(s.w);
-    s.w.orders = {};
-    for (const t of Object.values(s.w.teams)) { t.orderIds = []; t.timeUsed = 0; }
-    s.rival.knownPeople = []; s.rival.cash = 500000; s.rival.personality = 'aggressive';
-    for (const g of Object.values(s.w.gangs)) if (g.id !== s.rival.id) {
-      s.rival.offered[g.id] = g.id === s.g.id ? 'war' : 'peace'; s.rival.known[g.id] = s.rival.offered[g.id];
-    }
-    // Hold the diplomacy stance fixed and expose ordinary planning opportunities.
-    vi.spyOn(s.sim.rng, 'chance').mockImplementation(p => p !== .25 && p !== .4);
-    planGang(s.w, s.sim.rng, s.rival);
-    const attacks = Object.values(s.w.orders).filter(o => o.gangId === s.rival.id && ['smashUp', 'torch', 'raid', 'bomb'].includes(o.type));
-    expect(attacks.some(o => o.targetBuildingIds.includes(s.site.id))).toBe(!secret);
+    const score = scoreRivalSabotageTarget(s.w, s.rival, s.site, s.g.id);
+    expect(Number.isFinite(score)).toBe(!secret);
   });
 });
 

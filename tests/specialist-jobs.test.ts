@@ -198,8 +198,9 @@ describe('scheduled specialist visits through the real simulation', () => {
     expect(s.gang.employedPoliceIds.length).toBe(8);
   });
 
-  it('empty tour areas are accepted for patrol, then report failure if nobody is met by Friday', () => {
+  it('reports failure after patrolling an area without any eligible officers', () => {
     const s = fixture(), block = s.w.blocks.find(b => !b.layout?.mergedInto)!;
+    for (const id of s.w.policeIds) s.w.people[id].status = 'jailed';
     expect(employPoliceInArea(s.w, s.gang.id, [block.id]).ok).toBe(true);
     // RTS inspections continue across week boundaries: the lawyer patrols the empty area, then reports back.
     s.sim.launchWeek();

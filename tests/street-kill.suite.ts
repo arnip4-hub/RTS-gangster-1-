@@ -12,7 +12,7 @@ import { tickStreetOrders } from '../src/sim/systems/street';
 import { presentationEvents } from '../src/sim/presentationEvents';
 import { previewPosition } from '../src/sim/movement';
 import { dist } from '../src/sim/world';
-import { onRoad } from '../src/sim/vehicleNavigation';
+import { onRoad, pavementBeside } from '../src/sim/vehicleNavigation';
 import { restoreLegacyTransport } from '../src/sim/transport';
 import type { WorldState } from '../src/sim/types';
 import { act, useGame } from '../src/app/store';
@@ -29,10 +29,13 @@ function scene(armed = true, driving = false) {
   for (const p of Object.values(w.people)) p.status = 'jailed';
   for (const p of [actor,target]) Object.assign(p, {status:'active', hp:100, inVehicle:false,
     streetOrder:null, orderId:null, buildingId:null, dest:null, path:[]});
-  for (const key of Object.keys(team.weapons) as (keyof typeof team.weapons)[]) team.weapons[key]=0;
+  for (const inventory of [team.weapons, gang.weapons]) {
+    for (const key of Object.keys(inventory) as (keyof typeof inventory)[]) inventory[key] = 0;
+  }
   team.weapons.pistol = armed ? 1 : 0;
   actor.inVehicle = driving; actor.skills.firearms = 4; actor.skills.fists = 4;
-  actor.pos = {x:20,y:driving ? 1.95 : 5.4}; target.pos = {x:90,y:5.4};
+  actor.pos = driving ? { x: 20, y: 1.95 } : pavementBeside(w, { x: 20, y: 1.95 });
+  target.pos = pavementBeside(w, { x: 90, y: 1.95 });
   w.phase = 'week'; w.minute = 0; w.messages = []; w.crimes = [];
   // Stage a real owned car before comparing restored and uninterrupted play.
   // Migration coverage elsewhere deliberately supplies old boolean-only cars.

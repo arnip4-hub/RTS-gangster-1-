@@ -1,4 +1,4 @@
-import { MINUTES_PER_WEEK } from '../src/sim/constants';
+import { RTS_MINUTES_PER_SECOND } from '../src/sim/constants';
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import {
@@ -14,18 +14,43 @@ import { killPerson } from '../src/sim/execution';
 import { campaignMinute } from '../src/sim/calendar';
 import { addCaseEvidence, ensurePoliceFile } from '../src/sim/caseEvidence';
 import { raidRtsSite } from '../src/sim/fbiRts';
-import { Sim, MINUTES_PER_SECOND } from '../src/sim/sim';
+import { Sim } from '../src/sim/sim';
+import { tickRtsCourts } from '../src/sim/rtsCourts';
 import { campaignWeeklyCost } from '../src/sim/systems/politics';
-import type { Building } from '../src/sim/types';
+import type { Building, CrimeRecord, Person } from '../src/sim/types';
 import { allBuildings, buildingDoor, gangManpower, protectedBuildings } from '../src/sim/world';
 
 function newSim(seed = 4711) {
   return new Sim({ ...defaultGameOptions(), seed, citySize: 10, startMoney: 60_000, startHoods: 4 });
 }
 
-function playWeek(sim: Sim) {
+function playWeek(sim: Sim, completePlayerJobs = false) {
   sim.launchWeek();
+  if (completePlayerJobs) {
+    const activeJobs = () => Object.values(sim.world.orders).some(o =>
+      o.gangId === sim.playerGang.id && ['queued', 'travelling', 'waiting', 'executing'].includes(o.state));
+    for (let minute = 0; minute < 900 && activeJobs(); minute++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
+  }
+  sim.world.settlementStage = 0;
   sim.finishWeek();
+}
+
+function chargeFixture(sim: Sim, suspect: Person) {
+  sim.launchWeek();
+  const w = sim.world;
+  const now = campaignMinute(w);
+  const officer = w.people[w.policeIds[0]];
+  const crime: CrimeRecord = {
+    id: w.sequences.crime++, week: w.week, gangId: suspect.gangId!, perpetratorId: suspect.id,
+    kind: 'raid', buildingId: null, victimId: null, witnesses: [], arrestRisk: 0, reported: true, reportedAt: now,
+  };
+  w.crimes.push(crime);
+  const file = ensurePoliceFile(w, crime, suspect.pos);
+  file.stage = 'arrested';
+  addCaseEvidence(w, crime, { kind: 'direct', strength: 80, personId: suspect.id, collectedAt: now, note: 'Officer identified the raider.' });
+  suspect.status = 'arrested';
+  suspect.custody = { crimeId: crime.id, officerId: officer.id, arrestedAt: now, reviewAt: now, releaseAt: now + 60, transport: 'station' };
+  tickRtsCourts(w, sim.rng);
 }
 
 function freeSiteNear(sim: Sim): Building {
@@ -60,7 +85,7 @@ describe('regressions', () => {
       buildingIds: [target.id],
       opts: { manpower: 1 },
     });
-    playWeek(sim);
+    playWeek(sim, true);
 
     const lt = w.people[team.lieutenantId];
     expect(lt.buildingId).toBeNull();
@@ -131,8 +156,7 @@ describe('regressions', () => {
     const w = first.world;
     const gang = first.playerGang;
     const hood = w.people[w.teams[gang.teamIds[0]].memberIds[0]];
-    hood.status = 'arrested';
-    playWeek(first);
+    chargeFixture(first, hood);
     const caseIds = Object.values(first.world.cases).map((c) => c.id);
     expect(caseIds.length).toBeGreaterThan(0);
 
@@ -140,11 +164,12 @@ describe('regressions', () => {
     newSim(77);
     const restored = Sim.fromSave(JSON.parse(JSON.stringify(first.world)));
     const g2 = restored.playerGang;
-    const another = restored.world.people[restored.world.teams[g2.teamIds[0]].memberIds[0]];
-    if (another) another.status = 'arrested';
-    playWeek(restored);
+    const another = restored.world.people[restored.world.teams[g2.teamIds[0]].lieutenantId];
+    expect(another).toBeDefined();
+    chargeFixture(restored, another);
 
     const ids = Object.values(restored.world.cases).map((c) => c.id);
+    expect(ids.length).toBe(caseIds.length + 1);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -160,6 +185,7 @@ describe('regressions', () => {
     const hood = w.people[w.teams[gang.teamIds[0]].memberIds[0]];
     site.managerId = hood.id;
     hood.buildingId = site.id;
+    hood.pos = { ...w.lots[site.lotId].center };
     hood.teamId = null;
     w.teams[gang.teamIds[0]].memberIds = w.teams[gang.teamIds[0]].memberIds.filter((id) => id !== hood.id);
 
@@ -174,7 +200,8 @@ describe('regressions', () => {
     file.raidDueAt = now;
     expect(raidRtsSite(w, sim.rng, site, agent)).toBe(true);
 
-    expect(hood.status).toBe('arrested');
+    expect(hood.buildingId).toBeNull();
+    expect(site.managerId).toBeNull();
     expect(gang.poolIds).toContain(hood.id);
   });
 
@@ -203,19 +230,18 @@ describe('regressions', () => {
     for (const t of Object.values(w.teams)) expect(t.memberIds).not.toContain(victim.id);
   });
 
-  it('gives a defendant at least one planning phase before the verdict', () => {
+  it('gives a charged defendant time to prepare before the hearing', () => {
     const sim = newSim(2468);
     const w = sim.world;
     const gang = sim.playerGang;
     const hood = w.people[w.teams[gang.teamIds[0]].memberIds[0]];
-    hood.status = 'arrested';
-    playWeek(sim);
+    chargeFixture(sim, hood);
 
     const c = Object.values(w.cases).find((x) => x.defendantId === hood.id);
     expect(c).toBeTruthy();
     // Still to be heard, so there is time to bribe a judge or find a lawyer.
     expect(['awaiting', 'onTrial']).toContain(c!.status);
-    expect(c!.weeksToTrial).toBeGreaterThan(0);
+    expect(c!.trialAt).toBeGreaterThan(campaignMinute(w));
   });
 
   it('reports money earned during the week, not just at the settlement', () => {
@@ -229,7 +255,7 @@ describe('regressions', () => {
       buildingIds: [target.id],
       opts: { manpower: 2 },
     });
-    playWeek(sim);
+    playWeek(sim, true);
 
     const archived = w.lastWeekOrders.find((o) => o.gangId === gang.id && o.type === 'raid');
     expect(archived).toBeTruthy();
@@ -263,7 +289,7 @@ describe('regressions', () => {
     const job = Object.values(w.specialistJobs!).find(j => j.actorId === lawyer.id)!;
     expect(job.quotedPrice).toBe(playerPrice);
     sim.launchWeek();
-    for (let i = 0; i < MINUTES_PER_WEEK && job.state !== 'done'; i++) sim.advance(1 / MINUTES_PER_SECOND, 1);
+    for (let i = 0; i < 1440 && job.state !== 'done'; i++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
     expect(job.state).toBe('done');
     expect(before - player.cash).toBe(playerPrice);
   });
@@ -274,14 +300,9 @@ describe('regressions', () => {
     const someone = Object.values(w.people).find((p) => p.role === 'citizen')!;
     killPerson(w, someone, 'died in week one');
     playWeek(sim);
-    const firstNotice = w.news.filter((n) => n.section === 'deaths').length;
-
-    // A quiet week should not reprint the same name.
+    expect(w.weeklyEditions?.at(-1)?.obituaries.join(' ')).toContain(someone.name);
     playWeek(sim);
-    const notices = w.news.filter((n) => n.section === 'deaths');
-    for (const n of notices.slice(firstNotice)) {
-      expect(n.body).not.toContain(someone.name);
-    }
+    expect(w.weeklyEditions?.at(-1)?.obituaries.join(' ')).not.toContain(someone.name);
   });
 
   it('does not half-hire a lieutenant when every slot is taken', () => {
@@ -332,7 +353,9 @@ describe('regressions', () => {
     const before = protectedBuildings(sim.world, sim.playerGang.id).length;
     const restored = Sim.fromSave(JSON.parse(JSON.stringify(sim.world)));
     expect(protectedBuildings(restored.world, restored.playerGang.id).length).toBe(before);
+    const week = restored.world.week;
     playWeek(restored);
-    expect(restored.world.phase).not.toBe('week');
+    expect(restored.world.phase).toBe('week');
+    expect(restored.world.week).toBe(week + 1);
   });
 });

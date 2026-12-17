@@ -229,7 +229,11 @@ describe('Fix Batch B — Web Audio leak cleanup, hot-path helpers, and 2-week A
       .slice(0, 4);
     expect(shops.length).toBeGreaterThanOrEqual(3);
 
-    for (const shop of shops) {
+    for (const [i, shop] of shops.entries()) {
+      const officer = w.people[w.policeIds[i]];
+      officer.buildingId = null;
+      officer.inVehicle = false;
+      officer.pos = { ...buildingDoor(w, shop) };
       const owner = w.people[shop.ownerPersonId!];
       owner.buildingId = shop.id;
       owner.pos = { ...w.lots[shop.lotId].center };
@@ -240,6 +244,7 @@ describe('Fix Batch B — Web Audio leak cleanup, hot-path helpers, and 2-week A
         gangId: rival.id,
         perpetratorId: suspect.id,
         buildingId: shop.id,
+        victimId: owner.id,
         pos: buildingDoor(w, shop),
         isPublic: true,
       });

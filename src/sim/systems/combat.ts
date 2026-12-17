@@ -14,7 +14,7 @@ import { pavementBeside } from '../vehicleNavigation';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { fireRate, originalFireRoll } from '../fireRoll';
 import { presentAttack } from '../presentationEvents';
-import type { Rng } from '../rng';
+import { Rng } from '../rng';
 import type { CrimeRecord, ID, Person, WorldState } from '../types';
 import { dist2 } from '../world';
 import { blockClaimants } from '../territory';
@@ -330,7 +330,12 @@ export function fileGunfight(w: WorldState, rng: Rng, shooter: Person, pos: { x:
 }
 
 /** Both deliberate combat and accidental fire use the same allocated weapon. */
-function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadout, shots = 1): void {
+function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadout, shots = 1, peaceFire = false): void {
+  // Witness variability must not consume draws from the rare peace-fire shot stream.
+  const reportGunfight = (pos: Person['pos'], homicide: boolean, victimId?: ID) => {
+    const witnessRng = peaceFire ? new Rng(rng.state ^ Math.imul(a.id, 0x9e3779b1) ^ campaignMinute(w)) : rng;
+    fileGunfight(w, witnessRng, a, pos, homicide, victimId);
+  };
   const lawShooter = a.gangId == null && (a.role === 'police' || a.role === 'fbi');
   const { weapon, spec, skill } = attackProfile(loadout, a);
   // Gunfire follows the original roll (fireRoll.ts): no hit points, a wound
@@ -400,7 +405,7 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
       const rawDamage = shot ? 64 : spec.damage * rng.range(0.7, 1.25);
       const limoHit = resolveArmoredLimoHit(w, rng, b, rawDamage, Boolean(shot?.kills));
       if (limoHit.ricochet) {
-        fileGunfight(w, rng, a, b.pos, false);
+        reportGunfight(b.pos, false);
         if (showCombatMsg) {
           addMessage(w, 'combat', `Gunfire ricochets off ${b.name}'s armored limousine!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
         }
@@ -414,7 +419,7 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
     if (b.hp <= 0) {
       killPerson(w, b, `${weapon ? 'gunned down' : 'killed in close combat'} by ${w.gangs[a.gangId!]?.name ?? 'a rival'}`, a.gangId!, a.id);
       completeAmbush(w, a, b);
-      if (weapon) fileGunfight(w, rng, a, b.pos, true, b.id);
+      if (weapon) reportGunfight(b.pos, true, b.id);
       else recordCrime(w, rng, {
         gangId: a.gangId!, perpetratorId: a.id, type: 'kill',
         pos: b.pos, victimId: b.id, severity: 9,
@@ -426,13 +431,13 @@ function exchange(w: WorldState, rng: Rng, a: Person, b: Person, loadout: Loadou
       if (b.gangId != null && w.gangs[b.gangId]?.bossId === b.id) {
         recordBossTrauma(w, b.gangId, 10 * 1440);
       }
-      if (weapon) fileGunfight(w, rng, a, b.pos, false);
+      if (weapon) reportGunfight(b.pos, false);
       if (showCombatMsg)
         addMessage(w, 'combat', weapon ? `Shots exchanged — ${b.name} is hit.` : `${b.name} was struck in close combat.`, b.pos, b.id, weapon ? 'gunshot' : undefined, undefined, 'gunfight');
     }
   } else {
     if (weapon) {
-      fileGunfight(w, rng, a, a.pos, false);
+      reportGunfight(a.pos, false);
       if (!wasUnderFire && b.gangId != null && w.gangs[b.gangId]?.isPlayer) {
         addMessage(w, 'combat', `${b.name} is under gunfire in the street!`, b.pos, b.id, 'gunshot', undefined, 'gunfight');
       }
@@ -563,6 +568,6 @@ export function tickCombat(
     const target = peacefulTarget(w, a, nearby, profile.spec.range);
     if (!target) continue;
     const probability = Math.min(1, 0.0001 * Math.max(0, 2.5 - a.skills.intelligence) * Math.max(0, minutes));
-    if (peaceFireOpportunity(rng.state, w.week, w.minute, a.id, probability)) exchange(w, rng, a, target, loadout);
+    if (peaceFireOpportunity(rng.state, w.week, w.minute, a.id, probability)) exchange(w, rng, a, target, loadout, 1, true);
   }
 }
