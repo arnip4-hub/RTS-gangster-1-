@@ -7,7 +7,7 @@ import { BUILDING_BY_ID } from '../data/buildings';
 import { addMessage, addNews } from '../events';
 import { currentFinances, payCash } from '../finances';
 import type { Rng } from '../rng';
-import type { Gang, ID, WorldState } from '../types';
+import { cityDisplayName, type Gang, type ID, type WorldState } from '../types';
 import { allBuildings, buildingDoor, dist, money, territoryBlocks, territoryCount } from '../world';
 
 /** The original weekly pass advances the election before the mayor record.
@@ -333,7 +333,7 @@ function concludeElection(w: WorldState): void {
       section: 'politics',
       headline: 'NEW MAYOR ELECTED',
       frontPagePriority: 3,
-      body: `${w.people[winner.id]?.name ?? 'The winner'} has been elected Mayor of New Temperance in a decisive result.`,
+      body: `${w.people[winner.id]?.name ?? 'The winner'} has been elected Mayor of ${cityDisplayName(w)} in a decisive result.`,
       gangId: winner.gangId,
     });
     w.weekLog.push(`${gang?.name ?? 'A gang leader'} won the mayoral election.`);

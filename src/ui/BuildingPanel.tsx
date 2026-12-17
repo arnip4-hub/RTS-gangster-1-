@@ -43,6 +43,8 @@ import { allocateGangWeapons } from '../sim/weapons';
 import { PERSONAL_FIREARMS } from './ArmoryRosterModal';
 import { fearOf, hostilityOf } from '../sim/attitudes';
 import { summarizeBuildingIntel } from '../sim/buildingIntelSummary';
+import { blockDistrictInfo } from '../sim/districts';
+import { streetLocation } from '../sim/cityLayout';
 import { businessCarryingCost } from '../sim/businessState';
 import { goodsDeliverySummary } from '../sim/goodsDelivery';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
@@ -93,6 +95,7 @@ export function BuildingPanel() {
 
   const t = BUILDING_BY_ID[b.typeId];
   const blk = w.blocks[b.blockId];
+  const district = blockDistrictInfo(w, b.blockId);
   const lot = w.lots[b.lotId];
   const knowledge = b.ownerGangId === gang.id ? 4 : (b.knowledge[gang.id] ?? 0);
   const mine = b.ownerGangId === gang.id;
@@ -198,6 +201,8 @@ export function BuildingPanel() {
               {cls} · block {blk.gx},{blk.gy} · lot {lot.index === 4 ? 'centre' : lot.index}
             </Kicker>
             <h4>{t?.name ?? 'Empty land'}</h4>
+            <div className="tiny">{streetLocation(w, buildingDoor(w, b))}</div>
+            <div className="tiny"><strong>{district.name}</strong> · {district.hint}</div>
             <div className="sub">
               {fireStage==='scorched'?'Fire damaged':fireStage==='repairing'?'Under repair':fireStage==='awaiting-repair'?'Awaiting repairs':b.fbiClosedWeek!=null&&b.state==='ceased'?'Closed by FBI':b.state[0].toUpperCase() + b.state.slice(1)}
               {b.state === 'damaged' && b.repairCompleteWeek==null && ` · repairs ${money(b.repairCost)}`} · land value {blk.landValue}

@@ -19,6 +19,7 @@ import type { GameOptions, ID, MessageCategory, OrderOptions, OrderType, SimMess
 import { specialistTargetEligible } from '../sim/specialistJobs';
 import type { OverlayKind } from '../render/scene';
 import type { KeyboardPanMode } from '../render/scene/sceneCamera';
+import { LAKEHAVEN } from '../sim/types';
 import { defaultGameOptions, newCampaignOptions } from './newGame';
 import { cloneSavedWorldResponsive, loadGame, loadSlotWorld, saveGame, type SaveSlot } from './save';
 import { yieldForInput } from '../yieldForInput';
@@ -514,7 +515,7 @@ export const useGame = create<GameState>((set, get) => ({
           playerHeritage: o.playerHeritage, playerSitter: o.playerSitter, playerFemale: o.playerFemale,
           playerPortrait: o.playerPortrait, playerColor: o.playerColor } }
       // Every new game gets a new city; the seed box can still bring one back.
-      : screen === 'newGame' ? { options: { ...o, seed: defaultGameOptions().seed } }
+      : screen === 'newGame' ? { options: { ...o, cityName: LAKEHAVEN, seed: defaultGameOptions().seed } }
       : {};
     set({ screen, ...fresh, ...(screen !== 'game' ? { streetLoading: false } : {}) });
   },

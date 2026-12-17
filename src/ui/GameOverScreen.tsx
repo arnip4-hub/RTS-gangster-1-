@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { recordHallOfFame } from '../app/save';
 import { useGame } from '../app/store';
 import { gangManpower, territoryCount, money } from '../sim/world';
+import { cityDisplayName } from '../sim/types';
 import { MASTHEADS, art } from './art';
 import { HallOfFame } from './HallOfFame';
 
@@ -36,17 +37,20 @@ export function GameOverScreen({ recordResult = true }: { recordResult?: boolean
   }
 
   const w = sim.world;
+  const city = cityDisplayName(w);
   const gang = sim.playerGang;
   const outcome = w.outcome!;
   const boss = w.people[gang.bossId];
 
-  if (intro) return <EndingSequence won={outcome.won} boss={boss?.name ?? gang.name} reason={outcome.reason} onDone={() => setIntro(false)} />;
+  if (intro) return <EndingSequence city={city} won={outcome.won} boss={boss?.name ?? gang.name} reason={outcome.reason} onDone={() => setIntro(false)} />;
 
   return (
     <div className="desk key-art">
       <div className="paper gameover-sheet">
         <div className="masthead">
-          <ArtImage className="masthead-img" src={MASTHEADS[0]} alt="New Temperance Herald" />
+          {city === cityDisplayName()
+            ? <ArtImage className="masthead-img" src={MASTHEADS[0]} alt={`${city} Herald`} />
+            : <h2>{city} Herald</h2>}
           <div className="meta">
             <span>Special edition · Week {w.week}</span>
             <span>Final</span>
@@ -58,7 +62,7 @@ export function GameOverScreen({ recordResult = true }: { recordResult?: boolean
             <h1>{outcome.won ? 'The City Is Yours' : 'It Ends Here'}</h1>
             <div className="reason">
               {outcome.reason}
-              {outcome.won && boss ? ` New Temperance answers to ${boss.name}.` : ''}
+              {outcome.won && boss ? ` ${city} answers to ${boss.name}.` : ''}
             </div>
             <div className="gameover-stats">
               <div>
@@ -117,7 +121,7 @@ export function GameOverScreen({ recordResult = true }: { recordResult?: boolean
 
 /** Manual p.82: the short ending sequence before the score newspaper. It
  * advances by itself after a few seconds; a click or key skips it. */
-export function EndingSequence({ won, boss, reason, onDone }: { won: boolean; boss: string; reason: string; onDone: () => void }) {
+export function EndingSequence({ city = cityDisplayName(), won, boss, reason, onDone }: { city?: string; won: boolean; boss: string; reason: string; onDone: () => void }) {
   useEffect(() => {
     const timer = window.setTimeout(onDone, 4500);
     const key = () => onDone();
@@ -127,7 +131,7 @@ export function EndingSequence({ won, boss, reason, onDone }: { won: boolean; bo
   return (
     <div className={`ending-sequence ${won ? 'won' : 'lost'}`} role="status" aria-live="polite" onClick={onDone}>
       <div className="ending-card">
-        <div className="ending-kicker">{won ? 'New Temperance, 1928' : 'The end of the line'}</div>
+        <div className="ending-kicker">{won ? `${city} · ${city === cityDisplayName() ? 1928 : 1930}` : 'The end of the line'}</div>
         <h1>{won ? 'Victory' : 'Defeat'}</h1>
         <div className="ending-boss">{boss}</div>
         <p>{reason}</p>

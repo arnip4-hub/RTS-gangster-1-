@@ -5,7 +5,7 @@ import { publishBusinessIntelligence } from '../newspaper';
 import { pressStories } from '../pressStories';
 import { describeCrime } from './law';
 import type { Rng } from '../rng';
-import type { WorldState } from '../types';
+import { cityDisplayName, type WorldState } from '../types';
 import { placeName } from '../world';
 import { peopleList, buildingList } from '../entityLists';
 import { campaignMinute, FULL_DAY_MINUTES } from '../calendar';
@@ -147,14 +147,14 @@ function pickFront(
   }
   if (crimeCount === 0) {
     return {
-      headline: `A QUIET ${daily?'DAY':'WEEK'} IN NEW TEMPERANCE`,
+      headline: `A QUIET ${daily?'DAY':'WEEK'} IN ${cityDisplayName(w).toUpperCase()}`,
       body: `Police report an unusually peaceful ${daily?'day':'week'}. Business leaders welcomed the calm.`,
       gangId: null,
     };
   }
   return {
     headline: 'POLICE INVESTIGATE CITY CRIME',
-    body: `Police received ${crimeCount} crime report${crimeCount === 1 ? '' : 's'} ${daily?'since yesterday':'this week'}. Investigations continue across New Temperance.`,
+    body: `Police received ${crimeCount} crime report${crimeCount === 1 ? '' : 's'} ${daily?'since yesterday':'this week'}. Investigations continue across ${cityDisplayName(w)}.`,
     gangId: null,
   };
 }

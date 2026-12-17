@@ -1,5 +1,7 @@
 import { BUILDING_BY_ID } from './data/buildings';
 import { NEWSPAPER_NAMES } from './data/names';
+import { blockDistrictInfo } from './districts';
+import { cityDisplayName } from './types';
 import { buildingList, peopleList } from './entityLists';
 import type {
   Building,
@@ -71,17 +73,23 @@ export function newspaperLead(items: NewsItem[]): NewsItem | null {
   return lead;
 }
 
+export function openingNewspaper(w: WorldState, week: number, editionAt?: number): NewsItem {
+  const city = cityDisplayName(w);
+  return {
+    week, section: 'front', headline: `WELCOME TO ${city.toUpperCase()}`,
+    body: `A new week begins in ${city}. Business owners open their doors as the city takes to the streets.`,
+    gangId: null,
+    ...(editionAt == null ? {} : { eventAt: editionAt, editionAt }),
+  };
+}
+
 /** Editions contain only published reports, never unfinished orders or private logs. */
 export function newspaperEdition(w: WorldState, gangId: ID): { paper: Building | null; week: number; editionAt?: number; items: NewsItem[] } {
   const paper = deliveredNewspaper(w, gangId), week = Math.max(0, w.week - 1);
   const editionAt = w.lastNewspaperMinute;
   const items = paper ? w.news.filter(n => (editionAt==null ? n.week === week : n.editionAt===editionAt) &&
     (n.paperOwnerId == null || paper.ownerGangId === n.paperOwnerId)) : [];
-  if (paper && week === 0 && !items.some(n => n.section === 'front')) items.unshift({
-    week, section: 'front', headline: 'WELCOME TO NEW TEMPERANCE',
-    body: 'A new week begins in New Temperance. Business owners open their doors as the city prepares for another working week.',
-    gangId: null,
-  });
+  if (paper && week === 0 && !items.some(n => n.section === 'front')) items.unshift(openingNewspaper(w, week));
   return { paper, week, editionAt, items };
 }
 
@@ -130,6 +138,7 @@ function nearestBlockId(w: WorldState, pos: Vec2): ID | null {
 
 function districtLabel(w: WorldState, blockId: ID | null | undefined): string {
   if (blockId == null || !w.blocks[blockId]) return 'Downtown';
+  if (w.options.cityName?.trim()) return blockDistrictInfo(w, blockId).name;
   const blk = w.blocks[w.blocks[blockId]?.layout?.mergedInto ?? blockId] ?? w.blocks[blockId];
   if (blk.layout?.name) return blk.layout.name;
   switch (blk.district) {
@@ -144,7 +153,7 @@ function districtLabel(w: WorldState, blockId: ID | null | undefined): string {
     case 'civic':
       return 'Civic Square';
     default:
-      return 'New Temperance';
+      return cityDisplayName(w);
   }
 }
 
@@ -250,7 +259,7 @@ function computePublicEnemy(
         gangName: g.name,
         heatSummary: reasons.length
           ? `Cited on the precinct docket for ${reasons.join(', ')}.`
-          : `Under heightened precinct watch across New Temperance.`,
+          : `Under heightened precinct watch across ${cityDisplayName(w)}.`,
       };
     }
   }
@@ -305,17 +314,18 @@ export function buildWeeklyChronicleEdition(
     w.turfSnapshot = currentHoldings;
   }
 
+  const city = cityDisplayName(w);
   const fbiPadlocksThisWeek = buildingList(w).filter((b) => b.fbiClosedWeek === completedWeek);
   const prohibitionNote =
     fbiPadlocksThisWeek.length > 0
       ? `Volstead Enforcement: Federal agents padlocked ${fbiPadlocksThisWeek.length} illicit operation${fbiPadlocksThisWeek.length === 1 ? '' : 's'} this week as Prohibition crackdowns intensified.`
-      : 'Volstead Enforcement: Prohibition remains strictly in force across New Temperance; federal agents and precinct squads patrol commercial avenues.';
+      : `Volstead Enforcement: Prohibition remains strictly in force across ${city}; federal agents and precinct squads patrol commercial avenues.`;
 
   // ---- Priority Lead Story Selection ----
-  let bannerHeadline = 'VOLSTEAD AGENTS & SYNDICATES VIE FOR NEW TEMPERANCE STREETS';
+  let bannerHeadline = `VOLSTEAD AGENTS & SYNDICATES VIE FOR ${city.toUpperCase()} STREETS`;
   let leadDeck = 'Police Chief orders tighter beat patrols as rival outfits court merchant blocks.';
   let leadBody =
-    'Precinct captains and federal Volstead agents maintained steady watch along New Temperance commercial wards this week as rival organisations expanded storefronts and neighbourhood protection routes.';
+    `Precinct captains and federal Volstead agents maintained steady watch along ${city} commercial wards this week as rival organisations expanded storefronts and neighbourhood protection routes.`;
   let leadPhotoSection: WeeklyEdition['leadPhotoSection'] = 'front';
 
   const sitDownMassacre = weekNews.find((n) => n.headline.includes('BLOODBATH AT RESTAURANT SIT-DOWN'));
@@ -380,7 +390,7 @@ export function buildWeeklyChronicleEdition(
             : 'TORCH ARSON';
       bannerHeadline = `${kindWord} ROCKS ${distName.toUpperCase()}!`;
       leadDeck = `${heavyWave.length} major street attack${heavyWave.length === 1 ? '' : 's'} reported as ${siteLabel} comes under fire.`;
-      leadBody = `Sirens echoed across ${distName} after ${siteLabel} was struck in a brazen ${featured.kind === 'driveBy' ? 'moving-car drive-by shooting' : featured.kind === 'bomb' ? 'dynamite bombing' : 'arson attack'}. Precinct detectives logged ${heavyWave.length} heavy racketeering strike${heavyWave.length === 1 ? '' : 's'} across New Temperance this week.`;
+      leadBody = `Sirens echoed across ${distName} after ${siteLabel} was struck in a brazen ${featured.kind === 'driveBy' ? 'moving-car drive-by shooting' : featured.kind === 'bomb' ? 'dynamite bombing' : 'arson attack'}. Precinct detectives logged ${heavyWave.length} heavy racketeering strike${heavyWave.length === 1 ? '' : 's'} across ${city} this week.`;
     }
     leadPhotoSection = 'crime';
   } else if (fbiPadlocksThisWeek.length > 0) {

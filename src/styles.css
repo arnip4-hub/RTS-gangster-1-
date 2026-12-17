@@ -3632,6 +3632,7 @@ img.facade {
   border-bottom: 1px dotted var(--dots);
 }
 .tutorial-card .head h4 { font-size: 22px; line-height: 1; }
+.tutorial-card.opening-brief .head h4 { font-size: 17px; line-height: 1.15; }
 .tutorial-card .close { align-self: flex-start; }
 .tutorial-card .steps {
   list-style: none;

@@ -8,7 +8,7 @@ import {
   newspaperNameIndex,
 } from '../../sim/newspaper';
 import type { Sim } from '../../sim/sim';
-import type { NewsItem } from '../../sim/types';
+import { cityDisplayName, type NewsItem } from '../../sim/types';
 import { MASTHEADS, art, pressPhoto } from '../art';
 import { Empty } from '../common';
 import { WEEK_DAYS } from '../WeekClock';
@@ -33,6 +33,7 @@ export function NewspaperTab() {
 
 export function NewspaperContent({ sim }: { sim: Sim }) {
   const w = sim.world;
+  const city = cityDisplayName(w);
   const editions = getChronicleEditions(w);
   const latestEdition = editions[editions.length - 1]!;
 
@@ -69,12 +70,14 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
     <div className="newspaper">
       <div className="masthead">
         {paper ? (
-          <img className="masthead-img" src={MASTHEADS[paperIndex]} alt={paperName} />
+          w.options.cityName?.trim() && city !== cityDisplayName()
+            ? <h1>{paperName.replace(cityDisplayName(), city)}</h1>
+            : <img className="masthead-img" src={MASTHEADS[paperIndex]} alt={paperName} />
         ) : (
           <h2>No newspaper available</h2>
         )}
         <div className="meta">
-          <span>New Temperance</span>
+          <span>{city}</span>
           <span>
             {editionAt == null
               ? lastWeek === 0
@@ -159,7 +162,7 @@ export function NewspaperContent({ sim }: { sim: Sim }) {
             </div>
             <div className="chronicle-meta">
               <span>Vol. XXXI · No. {activeEdition.editionNumber}</span>
-              <span>New Temperance · {activeEdition.dateLabel}</span>
+              <span>{city} · {activeEdition.dateLabel}</span>
               <span>Sunday Broadsheet · Five Cents</span>
             </div>
           </header>

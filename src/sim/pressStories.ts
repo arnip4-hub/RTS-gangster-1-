@@ -1,5 +1,5 @@
 import { addNews } from './events';
-import type { Gang, WorldState } from './types';
+import { cityDisplayName, type Gang, type WorldState } from './types';
 import { gangManpower, gangWealth, money, territoryCount } from './world';
 import { activeBlocks } from './cityLayout';
 import { peopleList } from './entityLists';
@@ -81,7 +81,7 @@ export function pressStories(w: WorldState, since?: number): void {
     const issue=since==null?w.week*7:Math.floor(since/1440);
     const story = ERA_STORIES[((issue + (w.rngState >>> 0)) % ERA_STORIES.length + ERA_STORIES.length) % ERA_STORIES.length];
     // Colour runs inside the paper, not as the lead.
-    addNews(w, { section: 'city', headline: story[0], body: story[1], gangId: null });
+    addNews(w, { section: 'city', headline: story[0], body: story[1].replace('New Temperance', cityDisplayName(w)), gangId: null });
   }
 }
 

@@ -47,7 +47,7 @@ import { dispatchFbi, normalizeFbiInvestigations, tickFbi, weeklyFbi } from './s
 import { tickLaw, weeklyLaw } from './systems/law';
 import { tickPrison } from './prison';
 import { dailyNews } from './systems/news';
-import { publishWeeklyChronicleEdition } from './newspaper';
+import { openingNewspaper, publishWeeklyChronicleEdition } from './newspaper';
 import { territoryGoodwill, weeklyOpinion } from './systems/opinion';
 import { weeklyPolitics } from './systems/politics';
 import { replenishRecruitPool } from './recruitPool';
@@ -58,7 +58,7 @@ import { tickStreetOrders } from './systems/street';
 import { tickWitnessReports } from './events';
 import { normalizeRtsPolice } from './policeCases';
 import { normalizeRtsCourts } from './rtsCourts';
-import type { GameOptions, Gang, ID, WorldState } from './types';
+import { cityDisplayName, type GameOptions, type Gang, type ID, type WorldState } from './types';
 
 /** Ambient walking slices per minute (ambientSlices). */
 const AMBIENT_SLICES = 6;
@@ -226,9 +226,7 @@ export class Sim {
     w.minute = 8 * 60;
     if (w.lastNewspaperMinute == null) {
       w.lastNewspaperMinute = campaignMinute(w, 6 * 60);
-      w.news.push({ week: w.week, eventAt: w.lastNewspaperMinute, editionAt: w.lastNewspaperMinute,
-        section: 'front', headline: 'WELCOME TO NEW TEMPERANCE',
-        body: 'A new day begins in New Temperance as businesses open and the city takes to the streets.', gangId: null });
+      w.news.push(openingNewspaper(w, w.week, w.lastNewspaperMinute));
     }
     w.messages = [];
     w.weekLog = [];
@@ -917,7 +915,7 @@ export class Sim {
     if (!race) return false;
     const winner = w.gangs[race.gangId], won = winner.isPlayer;
     const objective = race.mode === 'wealth'
-      ? `${money(race.target)} in total wealth` : `${race.target} block${race.target === 1 ? '' : 's'} of New Temperance`;
+      ? `${money(race.target)} in total wealth` : `${race.target} block${race.target === 1 ? '' : 's'} of ${cityDisplayName(w)}`;
     const reason = race.tiedGangIds.length > 1
       ? `${won ? 'You' : winner.name} won the tie-break for the ${objective} target.`
       : race.basis === 'legacy'
@@ -957,7 +955,7 @@ export class Sim {
 
     // ---- winning
     if (w.options.mode === 'normal' && w.electionWinnerGangId === player.id) {
-      return this.makeOutcome(true, 'You were elected Mayor of New Temperance.', 35);
+      return this.makeOutcome(true, `You were elected Mayor of ${cityDisplayName(w)}.`, 35);
     }
 
     const rivals = Object.values(w.gangs).filter((g) => !g.isPlayer && !g.eliminated);

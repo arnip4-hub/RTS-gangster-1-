@@ -23,6 +23,7 @@ import { plannedCrimeBlocks, specialistPeopleBySite } from '../app/specialistSel
 import { specialistTargetEligible } from '../sim/specialistJobs';
 import { lieutenantAreaChoices } from '../sim/lieutenantAreas';
 import { yieldForPaint } from '../yieldForPaint';
+import { cityDisplayName, LAKEHAVEN } from '../sim/types';
 import { StreetLoading } from './StreetLoading';
 import { WEEK_DAYS, weekTime } from './WeekClock';
 import { dayIndex } from '../sim/world';
@@ -541,6 +542,7 @@ export function CityView() {
       onContextMenu={(e) => e.preventDefault()}
     />
     {showStreetLoading ? <StreetLoading
+      cityName={sim ? cityDisplayName(sim.world) : LAKEHAVEN}
       message={sim?.world.phase === 'planning' ? 'Saving your orders and getting the week ready…' : openingMessage}
       continuous={!!sim?.world.options.continuousTime}
       // Only once the week has opened: before that the orders are still being saved.

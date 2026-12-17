@@ -1,5 +1,5 @@
-import { COMPACT_CITY_SIZES, ORIGINAL_CITY } from '../sim/newGameValidation';
-import type { GameOptions } from '../sim/types';
+import { ORIGINAL_CITY } from '../sim/newGameValidation';
+import { LAKEHAVEN, type GameOptions } from '../sim/types';
 import { money } from '../sim/world';
 import { scenarioById } from './scenarios';
 import { tutorialById } from './tutorials';
@@ -21,7 +21,7 @@ export function defaultGameOptions(): GameOptions {
     powerWeeks: 40,
     wealthTarget: 250_000,
     territoryTarget: 125,
-    citySize: COMPACT_CITY_SIZES.default,
+    citySize: 10,
     cityLayout: 'varied',
   };
 }
@@ -29,7 +29,16 @@ export function defaultGameOptions(): GameOptions {
 /** What the New Game screen offers first: the original 40 × 32 city. The
  * compact square default above remains the baseline for tests and tools. */
 export function newCampaignOptions(): GameOptions {
-  return { ...defaultGameOptions(), continuousTime: true, citySize: ORIGINAL_CITY.w, cityHeight: ORIGINAL_CITY.h };
+  return {
+    ...defaultGameOptions(),
+    cityName: LAKEHAVEN,
+    continuousTime: true,
+    citySize: ORIGINAL_CITY.w,
+    cityHeight: ORIGINAL_CITY.h,
+    startMoney: 7500,
+    startHoods: 5,
+    startBusinesses: 4,
+  };
 }
 
 export const MODE_LABELS: Record<GameOptions['mode'], string> = {

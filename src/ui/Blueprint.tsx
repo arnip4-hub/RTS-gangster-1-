@@ -1,3 +1,4 @@
+import { blockDistrictInfo } from '../sim/districts';
 import { attitudeScore } from '../sim/attitudes';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { useGame } from '../app/store';
@@ -151,6 +152,7 @@ export function Blueprint() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [legendOpen, setLegendOpen] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<ID | null>(null);
+  const [hoveredBlock, setHoveredBlock] = useState<ID | null>(null);
   const [showActivity, setShowActivity] = useState(true);
   const mapBounds = useRef<MapArea>({ x: 0, y: 0, w: 1, h: 1 });
   const markerHits = useRef<PlanMarkerHit[]>([]);
@@ -706,7 +708,14 @@ export function Blueprint() {
       // Held, not yet a drag: the tag follows the block under the pointer.
       if (d.button === 0) { holdBlockTag(p); composite.current(); }
     }
-    // Merely pointing at the map shows nothing, as in the original.
+    if (!d) {
+      const a = mapBounds.current, f = frame.current, w = sim.world;
+      const inside = p.x >= a.x && p.x <= a.x + a.w && p.y >= a.y && p.y <= a.y + a.h;
+      const block = inside ? blockAt(w,
+        Math.floor(unprojectX(w, (p.x - f.ox) / f.scale) / CELL),
+        Math.floor(unprojectY(w, (p.y - f.oy) / f.scale) / CELL)) : undefined;
+      setHoveredBlock(block?.id ?? null);
+    }
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -782,6 +791,7 @@ export function Blueprint() {
 
   if (!sim) return null;
   const block = selectedBlock == null ? null : sim.world.blocks[selectedBlock];
+  const districtBlock = hoveredBlock ?? selectedBlock ?? sim.world.buildings[selectedBuildingId ?? -1]?.blockId;
   const live = sim.world.phase === 'week';
   const playerColor = GANG_COLORS[sim.playerGang.color].hex;
   const target = jobCard ? ORDERS[jobCard.type].target : null;
@@ -796,6 +806,7 @@ export function Blueprint() {
       aria-label="City plan. Select blocks and buildings; scroll to zoom or drag to pan."
       onPointerDown={onDown}
       onPointerMove={onMove}
+      onPointerLeave={() => setHoveredBlock(null)}
       onPointerUp={onUp}
       onPointerCancel={() => { drag.current = null; releaseBlockTag(); composite.current(); }}
       onWheel={onWheel}
@@ -813,7 +824,7 @@ export function Blueprint() {
       <p className={jobCard || isBoxing(0) ? 'target-hint' : undefined}>{jobCard ? `${ORDERS[jobCard.type].name} · ${targetHint}`
         : pickMode?.kind === 'lieutenantArea' ? 'Allocate your territory · click or drag · repeat to remove · right-drag to pan'
         : isBoxing(0) ? 'Click or drag to select · repeat over a selected area to clear it · right-drag to pan'
-        : ''}</p>
+        : districtBlock == null ? '' : blockDistrictInfo(sim.world, districtBlock).name}</p>
     </div>
     <nav className="city-plan-overlays" aria-label="City plan overlays">
       {([['territory','Territory'],['lieutenant',"Lt’s Area"],['landValue','Land Value'],['security','Security'],['hostility','Hostility'],['crime','Crime Hot Spots'],['events','Events']] as const).map(([id,label])=><button key={id} aria-pressed={overlays.includes(id)} onClick={()=>useGame.getState().toggleOverlay(id)}>{label}</button>)}
@@ -821,7 +832,7 @@ export function Blueprint() {
     </nav>
     <div className="city-plan-bottom">
       <button aria-expanded={legendOpen} aria-controls="city-plan-legend" onClick={()=>setLegendOpen(!legendOpen)}>[?] Legend</button>
-      {block && <div className="city-plan-block"><b>Block {block.gx}, {block.gy}</b> · {blockTypeName(sim.world,block.gx,block.gy)} <button aria-label="Close selected block" onClick={()=>setSelectedBlock(null)}>×</button></div>}
+      {block && <div className="city-plan-block"><b>Block {block.gx}, {block.gy}</b> · {blockDistrictInfo(sim.world, block.id).name} <button aria-label="Close selected block" onClick={()=>setSelectedBlock(null)}>×</button></div>}
       {legendOpen && <div id="city-plan-legend" className="city-plan-key" aria-label="City plan key">
       <div className="city-plan-key-row">
         <span><i style={{ background: playerColor }} />Your property</span>

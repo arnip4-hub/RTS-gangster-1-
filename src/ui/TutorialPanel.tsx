@@ -1,45 +1,65 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useGame } from '../app/store';
-import { tutorialById } from '../app/tutorials';
+import { OPENING_BRIEF, tutorialById } from '../app/tutorials';
+import { cityDisplayName, type WorldState } from '../sim/types';
 import { Kicker, Rivets } from './common';
 
-/** The lesson card: the tutorial's steps, ticked off as the world shows them done. */
-export function TutorialPanel() {
+const dismissedCards = new WeakSet<WorldState>();
+const openingProgress = new WeakMap<WorldState, boolean[]>();
+
+/** Lessons use their saved checklist. The campaign brief belongs to the current UI session. */
+export function TutorialPanel({ showOpening = false }: { showOpening?: boolean }) {
   const sim = useGame((s) => s.sim);
+  const attract = useGame((s) => s.attract);
   useGame((s) => s.version);
-  const [dismissed, setDismissed] = useState(false);
-  const [folded, setFolded] = useState(false);
-  const tutorial = sim ? tutorialById(sim.world.options.tutorialId) : null;
-  const ticked = sim?.world.tutorialProgress?.lessonId === tutorial?.id
-    ? sim?.world.tutorialProgress?.completed ?? [] : [];
-  const live = sim && tutorial ? tutorial.steps.map((s) => s.done(sim.world, sim.playerGang.id)) : [];
-  if (!sim || dismissed || !tutorial) return null;
-  const done = tutorial.steps.map((_, i) => live[i] || ticked.includes(i));
-  const next = done.findIndex((d) => !d);
-  const finished = next === -1;
+  const [dismissed, setDismissed] = useState<WorldState | null>(null);
+  const [folded, setFolded] = useState<WorldState | null>(null);
+  const world = sim?.world;
+  const tutorial = tutorialById(world?.options.tutorialId);
+  const opening = showOpening && !attract && world?.phase === 'week' && world.week === 1 &&
+    world.options.tutorialId == null && world.options.scenarioId == null;
+  const steps = tutorial?.steps ?? (opening ? OPENING_BRIEF : []);
+  const ticked = world?.tutorialProgress?.lessonId === tutorial?.id ? world?.tutorialProgress?.completed : [];
+  const previous = opening && world ? openingProgress.get(world) : undefined;
+  const done = steps.map((step, i) => !!(previous?.[i] || ticked?.includes(i) ||
+    (world && sim && step.done(world, sim.playerGang.id))));
+
+  useEffect(() => {
+    if (opening && world && done.some((checked, i) => checked && !previous?.[i])) {
+      openingProgress.set(world, done);
+    }
+  });
+
+  if (!world || !steps.length || dismissed === world || dismissedCards.has(world)) return null;
+  const isFolded = folded === world;
+  const city = cityDisplayName(world);
+  const title = tutorial?.name ?? `Establishing the Outfit in ${city}`;
+  const kicker = tutorial ? `Lesson ${tutorial.id} of 4` : 'Week 1 Underboss Brief';
+  const next = done.indexOf(false);
 
   return (
-    <div className="brass tutorial-card" role="region" aria-label={`Lesson ${tutorial.id}: ${tutorial.name}`}>
+    <div className={`brass tutorial-card${opening ? ' opening-brief' : ''}`} role="region" aria-label={`${kicker} · ${title}`}>
       <div className="paper">
         <Rivets />
         <div className="head">
           <div>
-            <Kicker>Lesson {tutorial.id} of 4</Kicker>
-            <h4>{tutorial.name}</h4>
+            <Kicker>{kicker}</Kicker>
+            <h4>{title}</h4>
           </div>
           <div className="row" style={{ gap: 4 }}>
-            <button className="btn sm" onClick={() => setFolded(!folded)} title={folded ? 'Open the card' : 'Fold the card'}>
-              {folded ? '▾' : '▴'}
+            <button className="btn sm" onClick={() => setFolded(isFolded ? null : world)} aria-expanded={!isFolded}
+              aria-label={isFolded ? 'Open the card' : 'Fold the card'}>
+              {isFolded ? '▾' : '▴'}
             </button>
-            <button className="close" onClick={() => setDismissed(true)} aria-label="Close">
+            <button className="close" onClick={() => { dismissedCards.add(world); setDismissed(world); }} aria-label="Close">
               ×
             </button>
           </div>
         </div>
-        {!folded && (
+        {!isFolded && (
           <ol className="steps">
-            {tutorial.steps.map((step, i) => (
-              <li key={i} className={done[i] ? 'done' : i === next ? 'now' : ''}>
+            {steps.map((step, i) => (
+              <li key={step.text} className={done[i] ? 'done' : i === next ? 'now' : ''}>
                 <span className="tick">{done[i] ? '✓' : i === next ? '▸' : ''}</span>
                 <div>
                   <div className="step-text">{step.text}</div>
@@ -49,8 +69,8 @@ export function TutorialPanel() {
             ))}
           </ol>
         )}
-        {finished && !folded && (
-          <div className="foot-note">That is the lesson. Play on, or start the next one from the main menu.</div>
+        {next === -1 && !isFolded && (
+          <div className="foot-note">{tutorial ? 'That is the lesson. Play on, or start the next one from the main menu.' : 'Your outfit has a foothold in the city.'}</div>
         )}
       </div>
     </div>

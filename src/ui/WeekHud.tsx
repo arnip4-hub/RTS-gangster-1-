@@ -12,8 +12,9 @@ import type { OverlayKind } from '../render/scene';
 import { VIEW_ZOOM, viewForZoom, type CityViewMode } from '../render/viewModes';
 import { evaluateGangFinances } from '../sim/ai/cfo';
 import { cargoActivity } from '../sim/cargo';
-import { streetLocation } from '../sim/cityLayout';
-import { ORDERS, WEAPONS } from '../sim/constants';
+import { blockDistrictInfo } from '../sim/districts';
+import { cityBlockAt, streetLocation } from '../sim/cityLayout';
+import { CELL, ORDERS, WEAPONS } from '../sim/constants';
 import { personMapPosition } from '../sim/mapIntel';
 import { personListIds, togglePersonList, type PersonListKind } from '../sim/personLists';
 import { restingStatus } from '../sim/transport';
@@ -239,7 +240,7 @@ export function WeekHud() {
   const [autoPauseOpen, setAutoPauseOpen] = useState(false);
   const [tickerCollapsed, setTickerCollapsed] = useState(false);
   const [messageId, setMessageId] = useState<number | null>(null);
-  const [place, setPlace] = useState('');
+  const [place, setPlace] = useState({ street: '', district: '' });
   const [flashes, setFlashes] = useState<MessageCategory[]>([]);
   const [alertNow, setAlertNow] = useState(() => Date.now());
 
@@ -267,7 +268,12 @@ export function WeekHud() {
         setView(useGame.getState().weekPlanOpen ? 'plan' : viewForZoom(city.getZoom()));
         setRemoved(city.areBuildingsRemoved());
         setFlipped(city.isFlipped());
-        setPlace(streetLocation(worldRef.current, cameraApi.hoverPoint ?? city.getTarget()));
+        const world = worldRef.current;
+        const point = cameraApi.hoverPoint ?? city.getTarget();
+        const block = cityBlockAt(world, Math.floor(point.x / CELL), Math.floor(point.y / CELL));
+        const street = streetLocation(world, point);
+        const district = block ? blockDistrictInfo(world, block.id).name : '';
+        setPlace((previous) => previous.street === street && previous.district === district ? previous : { street, district });
       }
     };
     sync();
@@ -732,8 +738,9 @@ export function WeekHud() {
               })}
             </aside>
           )}
-          <span className="rts-street-address" title={place}>
-            {place}
+          <span className="rts-street-address" title={[place.street, place.district].filter(Boolean).join(' · ')}>
+            <span className="rts-address-street">{place.street}</span>
+            {place.district && <span className="rts-address-district"> · {place.district}</span>}
           </span>
         </>
       )}
@@ -861,7 +868,7 @@ export function WeekHud() {
           </section>
         )}
         <div className="week-tutorial">
-          <TutorialPanel />
+          <TutorialPanel showOpening />
         </div>
         {rosterOpen && (
           <section

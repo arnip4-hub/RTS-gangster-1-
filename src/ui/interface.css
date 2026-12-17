@@ -812,7 +812,10 @@
 .classic-hud :is(.rts-camera-pill,.rts-roof-overlays,.rts-message-ticker) .interface-button .icon { width:13px!important; height:13px!important; }
 .classic-hud :is(.rts-camera-pill,.rts-roof-overlays) .interface-glyph { font:15px/15px Georgia; height:15px; }
 .classic-hud :is(.rts-camera-pill,.rts-roof-overlays,.rts-message-ticker) .interface-caption { font:700 11px var(--font-body); }
-.classic-hud .rts-street-address { top:62px; left:198px; padding:4px 8px; font:600 11px var(--font-body); max-width:280px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:0.92; }
+.classic-hud .rts-street-address { top:62px; left:198px; padding:4px 8px; font:600 11px var(--font-body); max-width:min(420px, calc(100vw - 220px)); display:flex; gap:4px; white-space:nowrap; opacity:0.92; }
+.rts-address-street,.rts-address-district { overflow:hidden; text-overflow:ellipsis; }
+.rts-address-district { flex:0 1 auto; min-width:0; }
+.rts-address-street { flex:1 2 auto; min-width:0; }
 .classic-hud .rts-live-alerts {
   position:absolute; right:14px; bottom:102px; z-index:9; width:min(330px,calc(100vw - 220px));
   display:flex; flex-direction:column; gap:6px; pointer-events:none;

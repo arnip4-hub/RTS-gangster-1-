@@ -1397,7 +1397,14 @@ export interface SimMessage {
   alertKind?: LiveAlertKind;
 }
 
+export const LAKEHAVEN = 'Lakehaven';
+
+export function cityDisplayName(w?: Pick<WorldState, 'options'> | null): string {
+  return w?.options?.cityName?.trim() || 'New Temperance';
+}
+
 export interface GameOptions {
+  cityName?: string;
   seed: number;
   /** RTS calendar: seven full days and live settlement without a street reset. */
   continuousTime?: boolean;

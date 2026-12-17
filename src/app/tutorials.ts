@@ -1,6 +1,8 @@
+import { blockDistrictInfo } from '../sim/districts';
+import { VEHICLE_ORDER } from '../sim/constants';
 import { FULL_DAY_MINUTES } from '../sim/calendar';
 import type { Building, GameOptions, WorldState } from '../sim/types';
-import { allBuildings, ownedBuildings, protectedBuildings } from '../sim/world';
+import { allBuildings, ownedBuildings, protectedBuildings, teamsOf } from '../sim/world';
 import { peopleList } from '../sim/entityLists';
 
 /**
@@ -62,7 +64,7 @@ export const TUTORIALS: Tutorial[] = [
     options: { ...QUIET, seed: 101 },
     steps: [
       { text: 'Open the Lieutenants page and look at your crew', hint: 'Press Book [O] or F1 to open the Organizer on the Lieutenants page. The dial beside the lieutenant fills as you give him work.', done: (w) => !!w.tutorialActions?.lieutenantsViewed },
-      { text: 'Give the crew an Extort order on a nearby block', hint: 'Minor Crimes → Extort, then click a single block (or Shift-click a few shops). Work in bite-sized areas rather than sweeping a huge district at once: crews can only shake down proprietors during open business hours, and smaller batches leave you time and muscle to deal with refusers.', done: (w, g) => hasOrder(w, g, ['extort']) },
+      { text: 'Give the crew an Extort order on a nearby block', hint: 'Select your crew and use Extort in the bottom command bar. Work in bite-sized groups during business hours so you can deal with refusers before moving on.', done: (w, g) => hasOrder(w, g, ['extort']) },
       { text: 'Return to the streets and watch your crew set out', hint: 'Click Back to the City or press Esc / [O] to watch the live street view. Speed the clock with > and slow it with <.', done: (w, g) => hasOrder(w, g, ['extort']) && (w.phase === 'week' || w.week > 1) },
       { text: 'Carry out the Extort order on the streets', hint: 'Watch your crew visit open businesses in real time (use > to speed the clock; if night falls after closing time, they wait until morning opening). Once the route finishes, open Book [O] to check the report.', done: (w, g) => hasExecutedExtort(w, g) || protectedBuildings(w, g).length > startingProtectedCount(w) || w.week > 1 },
       { text: 'Read the results on the Reports panel', hint: 'Open Book [O] → Lieutenants → Reports. Pacing one block at a time lets you answer refusers right away — send Intimidate (even to their home at night) or Smash Up / Torch after hours before expanding to the next block.', done: (w) => !!w.tutorialActions?.reportsViewed },
@@ -74,7 +76,7 @@ export const TUTORIALS: Tutorial[] = [
     blurb: 'Premises, fronts and the illegal trade behind them.',
     options: { ...QUIET, seed: 202, startMoney: 12_000 },
     steps: [
-      { text: 'Buy premises within two blocks of your territory', hint: 'Business Orders → Buy Premises, then click an unowned site. The land in the middle of a block is cheapest, but is only sold to you once you own a business in front of it.', done: (w, g) => hasOrder(w, g, ['buyPremises']) },
+      { text: 'Buy premises within two blocks of your territory', hint: 'Select an unowned site and use Buy Premises in the bottom command bar. Buy a street front before purchasing the centre lot behind it.', done: (w, g) => hasOrder(w, g, ['buyPremises']) },
       { text: 'Own a second legal site', hint: 'The purchase completes during the week. Your sites are listed under Businesses [B].', done: (w, g) => ownedBuildings(w, g).filter((b) => isLegalSite(b)).length >= 2 },
       { text: 'Own the centre lot of a block you have a legal front on', hint: 'Illegal businesses only fit the centre of a block, behind a legal site of yours on the same block. Your office already sits on one; this is about a second.', done: (w, g) => allBuildings(w).some((b) => b.ownerGangId === g && b.state !== 'destroyed' && w.lots[b.lotId]?.index === 4 && b.typeId !== 'office' && allBuildings(w).some(front => front.blockId === b.blockId && front.ownerGangId === g && isLegalSite(front) && front.state === 'trading' && (front.hidesId == null || front.hidesId === b.id))) },
       { text: 'Set up an illegal business behind the front', hint: 'Business Orders → Set Up Business on the centre lot. The closer the front matches, the better it hides.', done: (w, g) => allBuildings(w).some((b) => {
@@ -82,7 +84,7 @@ export const TUTORIALS: Tutorial[] = [
         return b.ownerGangId === g && b.cls === 'illegal' && b.typeId !== 'office' && b.state === 'trading' &&
           !!front && front.ownerGangId === g && front.blockId === b.blockId && isLegalSite(front) && front.state === 'trading' && front.hidesId === b.id;
       }) },
-      { text: 'Send a hood to collect protection', hint: 'Business Orders → Collect Protection, with Repeat so it happens every week.', done: (w, g) => hasOrder(w, g, ['collectProtection']) },
+      { text: 'Send a hood to collect protection', hint: 'Select your crew and use Collect Unpaid in the bottom command bar. For a standing collection route, use Repeat on the order card.', done: (w, g) => hasOrder(w, g, ['collectProtection']) },
     ],
   },
   {
@@ -91,7 +93,7 @@ export const TUTORIALS: Tutorial[] = [
     blurb: 'The lawyer, the accountant, and keeping your people out of court.',
     options: { ...QUIET, seed: 303, startMoney: 12_000 },
     steps: [
-      { text: 'Recruit a lawyer', hint: 'Personnel → Recruit at a law office or the courthouse, then hire him from the Recruitment sheet.', done: (w, g) => hasSpecialist(w, g, 'lawyer') },
+      { text: 'Recruit a lawyer', hint: 'Use Recruit at a law office or courthouse, then hire a lawyer from Armory & Roster [I].', done: (w, g) => hasSpecialist(w, g, 'lawyer') },
       { text: 'Bribe an official', hint: 'Lawyer page → Bribe Officials. A friendly judge throws cases out.', done: (w, g) => peopleList(w).some((p) => p.bribedBy === g && p.status !== 'dead' && ['police', 'policeChief', 'judge', 'da', 'mayor'].includes(p.role)) },
       { text: 'Put an officer on the payroll', hint: 'Lawyer page → Employ Police, by name or by marking an area for him to tour.', done: (w, g) => (w.gangs[g]?.employedPoliceIds ?? []).some(id => { const p = w.people[id]; return p?.role === 'police' && p.status === 'active' && p.employedBy === g; }) },
       { text: 'Recruit an accountant', hint: 'Personnel → Recruit at an accountancy or the main bank.', done: (w, g) => hasSpecialist(w, g, 'accountant') },
@@ -104,7 +106,7 @@ export const TUTORIALS: Tutorial[] = [
     blurb: 'Arms, intelligence and violence — when talking stops.',
     options: { ...QUIET, seed: 404, opponents: 'normal', startMoney: 12_000 },
     steps: [
-      { text: 'Buy a weapon from the black market', hint: 'Lieutenants page → Weapons (W). Choose Buy, then accept the $100 pistol offer; it goes straight to the selected crew.', done: (w, g) => !!w.gangs[g]?.isPlayer && !!w.tutorialActions?.weaponBought },
+      { text: 'Buy a weapon from the black market', hint: 'Open Armory & Roster [I], choose your crew and buy a pistol from the Weapons tab.', done: (w, g) => !!w.gangs[g]?.isPlayer && !!w.tutorialActions?.weaponBought },
       { text: 'Give an Explore order on a rival block', hint: 'Personnel → Explore on a block containing a rival-owned or protected business. Check the site’s details to see who holds it. Stealth keeps the scout unseen.', done: (w, g) => !!w.gangs[g]?.isPlayer && !!w.tutorialActions?.rivalExplorationOrdered },
       { text: 'Offer a rival Aggression or Gang Warfare', hint: 'Diplomacy page (F4). They learn your stance a week late.', done: (w, g) => Object.entries(w.gangs[g]?.offered ?? {}).some(([id, d]) => Number(id) !== g && !!w.gangs[Number(id)] && !w.gangs[Number(id)].eliminated && (d === 'aggression' || d === 'war')) },
       { text: 'Give a violent order', hint: 'Violent Crimes: Smash Up a rival site, or Ambush their streets. Priority hoods avoid the police.', done: (w, g) => hasOrder(w, g, ['smashUp', 'assault', 'torch', 'bomb', 'kill', 'ambush']) },
@@ -144,3 +146,54 @@ export function applyTutorial(base: GameOptions, tutorial: Tutorial): GameOption
   return { ...base, ...tutorial.options, continuousTime: true, cityHeight: tutorial.options.cityHeight,
     tutorialId: tutorial.id, scenarioId: undefined };
 }
+
+
+/** The opening brief reads milestones from normal campaign state. */
+export const OPENING_BRIEF: readonly TutorialStep[] = [
+  {
+    text: 'Collect Street Tribute',
+    hint: 'Select your crew and click Collect Unpaid in the bottom command bar, or set a Repeat route.',
+    done: (w, g) => protectedBuildings(w, g).some((b) => b.protection?.collectedWeek === w.week),
+  },
+  {
+    text: 'Claim Your Home Block',
+    hint: 'Use Extort on two open shops near headquarters during business hours.',
+    done: (w, g) => {
+      const hq = ownedBuildings(w, g).find((b) => b.isHQ);
+      const home = hq && w.blocks[hq.blockId];
+      if (!home) return false;
+      const won = new Set<number>();
+      for (const order of playerOrders(w, g)) {
+        if (order.type !== 'extort' || order.completedTargets === 0) continue;
+        for (const id of order.targetBuildingIds) {
+          const site = w.buildings[id];
+          if (site?.protection?.gangId !== g) continue;
+          const block = w.blocks[site.blockId];
+          if (block && Math.abs(block.gx - home.gx) + Math.abs(block.gy - home.gy) <= 2) won.add(id);
+        }
+      }
+      return won.size >= 2;
+    },
+  },
+  {
+    text: 'Motorize & Arm the Crew',
+    hint: 'Open Armory & Roster [I] to issue or buy firearms. Assign a Coupe, Panel Van, or Touring Sedan to your crew.',
+    done: (w, g) => teamsOf(w, w.gangs[g]).some((team) =>
+      VEHICLE_ORDER.some((kind) => (team.vehicles[kind] ?? 0) > 0) &&
+      Object.entries(team.weapons).some(([kind, count]) => kind !== 'explosives' && count > 0)),
+  },
+  {
+    text: 'Open a Back-Lot Racket',
+    hint: 'Buy Premises on a cover shop and its centre lot, then use Set Up Business behind the front.',
+    done: (w, g) => ownedBuildings(w, g).some((b) => b.cls === 'illegal' && !b.isHQ && b.typeId !== 'office' &&
+      b.state === 'trading' && b.frontId != null && w.buildings[b.frontId]?.ownerGangId === g),
+  },
+  {
+    text: 'Line Up Legal Cover',
+    hint: 'Explore a civic block or recruit a Lawyer before your first case reaches court.',
+    done: (w, g) => hasSpecialist(w, g, 'lawyer') || playerOrders(w, g).some((order) =>
+      order.type === 'explore' && order.completedTargets > 0 &&
+      [...order.targetBlockIds, ...order.targetBuildingIds.map((id) => w.buildings[id]?.blockId)]
+        .some((id) => id != null && (w.blocks[id]?.district === 'civic' || blockDistrictInfo(w, id).tag === 'Civic'))),
+  },
+];

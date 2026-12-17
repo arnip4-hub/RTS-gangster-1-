@@ -33,6 +33,7 @@ import { bossName, generatedCityDimensions, isOriginalCity, potentialTerritoryCa
  * the original's street density rather than its head count. */
 const ORIGINAL_CIVILIANS = 6000, ORIGINAL_POLICE = 400;
 import {
+  LAKEHAVEN,
   SKILLS,
   type Block,
   type Building,
@@ -1196,6 +1197,37 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
   // The original city offers every starting member his own wage quote.
   if (original) for (const g of Object.values(w.gangs))
     for (const p of gangMembers(w, g)) if (p.role !== 'boss') originalStartingWage(p, g.id);
+
+  if (w.cityLayout?.original) {
+    const standardLakehaven = options.cityName === LAKEHAVEN &&
+      options.tutorialId == null && options.scenarioId == null;
+    const publicStorefront = (site: Building) => site.ownerGangId == null &&
+      !site.protection && site.hidesId == null && ['commercial', 'industrial', 'tenement', 'charity'].includes(site.cls);
+
+    for (const hq of Object.values(w.buildings)) {
+      if (!hq.isHQ || hq.ownerGangId == null) continue;
+      const sites = w.blocks[hq.blockId].lotIds.map((id) => w.buildings[w.lots[id].buildingId]);
+      const familiar = sites.filter(publicStorefront);
+      if (standardLakehaven && w.gangs[hq.ownerGangId].isPlayer && !familiar.length) {
+        // An original row-house HQ can occupy the only shop on its block.
+        // Keep a daytime corner shop public for the opening orders.
+        const corner = sites.find((site) => site.typeId === 'residence' && site.ownerGangId == null && !site.protection);
+        if (corner) {
+          corner.typeId = 'drugStore';
+          corner.cls = 'commercial';
+          corner.originalKind = originalKindByName('Drug Store');
+          const shopRng = new Rng(hash32(options.seed ^ corner.id));
+          const owner = createPerson(w, shopRng, 'owner', w.lots[corner.lotId].center, { buildingId: corner.id });
+          for (const gang of Object.values(w.gangs)) owner.opinion[gang.id] = shopRng.int(-6, 6);
+          corner.ownerPersonId = owner.id;
+          familiar.push(corner);
+        }
+      }
+      for (const site of familiar) {
+        site.knowledge[hq.ownerGangId] = Math.max(site.knowledge[hq.ownerGangId] ?? 0, 2);
+      }
+    }
+  }
 
   ensureGangDoctrines(w);
   forgetEntityLists(w);

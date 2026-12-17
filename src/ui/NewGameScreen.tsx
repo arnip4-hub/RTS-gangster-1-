@@ -8,12 +8,18 @@ import { bossName } from '../sim/newGameValidation';
 import { bossFace, HERITAGE_BY_ID, HERITAGES, sitterCount, type Heritage } from '../sim/heritage';
 import { COMPACT_CITY_SIZES, generatedCityDimensions, isOriginalCity, ORIGINAL_CITY, reconcileTerritorySetup,
   territorySetupMaximum, territorySetupMinimum, TerritoryTargetError } from '../sim/newGameValidation';
-import type { GameOptions, GangColorName, Person } from '../sim/types';
+import { LAKEHAVEN, type GameOptions, type GangColorName, type Person } from '../sim/types';
 import { crestUrl } from './art';
 import { Icon } from './common';
 import { Plaque } from './Plaque';
 import { audio } from '../audio/audio';
 import { Portrait } from './Portrait';
+
+const CITY_PRESETS = {
+  original: 'Lakehaven — Grand Metropolis (40×32)',
+  varied: 'Lakehaven Harbor — District Ward',
+  classic: 'Old Lakehaven — Classic Grid',
+} as const;
 
 /** Step through the current portrait pool, preserving the name sentinel. */
 function stepPortrait(current: number, dir: 1 | -1, female: boolean): number {
@@ -43,6 +49,7 @@ export function NewGameScreen() {
   const currentCapacity = capacity?.key === capacityKey(options) ? capacity.maximum : undefined;
   const targetMaximum = territorySetupMaximum(options, currentCapacity);
   const cityDims = generatedCityDimensions(options), originalCity = isOriginalCity(options);
+  const preset = originalCity ? 'original' : options.cityLayout ?? 'varied';
   useEffect(() => setSeedText(String(options.seed)), [options.seed]);
   // Options may come from an older save before this form is opened. Updating
   // the separate setup options must not rewrite that saved world's objective.
@@ -67,12 +74,12 @@ export function NewGameScreen() {
     const d = newCampaignOptions();
     set({ mode: d.mode, scenarioId: undefined, tutorialId: undefined, economy: d.economy, opponents: d.opponents,
       startMoney: d.startMoney, startHoods: d.startHoods, startBusinesses: d.startBusinesses, powerWeeks: d.powerWeeks,
-      wealthTarget: d.wealthTarget, territoryTarget: d.territoryTarget, citySize: d.citySize, cityHeight: d.cityHeight });
+      wealthTarget: d.wealthTarget, territoryTarget: d.territoryTarget, citySize: d.citySize, cityHeight: d.cityHeight, cityName: d.cityName, cityLayout: d.cityLayout });
   };
   const beginGame = () => {
     try {
       startGame({ ...options, continuousTime: true,
-        cityLayout: 'varied', playerPortrait: options.playerPortrait || portraitFromName(options.playerName) });
+        cityName: LAKEHAVEN, playerPortrait: options.playerPortrait || portraitFromName(options.playerName) });
     } catch (error) {
       if (error instanceof TerritoryTargetError) {
         setCapacity({ key: capacityKey(options), maximum: error.maximum });
@@ -186,7 +193,7 @@ export function NewGameScreen() {
                 <div><dt>Money</dt><dd>${options.startMoney.toLocaleString('en-US')}</dd></div>
                 <div><dt>Hoods</dt><dd>{options.startHoods}</dd></div>
                 <div><dt>Businesses</dt><dd>{options.startBusinesses}</dd></div>
-                <div><dt>City</dt><dd>{cityDims.w} × {cityDims.h}{originalCity ? ' · original' : ''}</dd></div>
+                <div><dt>City</dt><dd>{CITY_PRESETS[preset]}</dd></div>
               </dl>
             </div>
           </div>
@@ -363,11 +370,16 @@ export function NewGameScreen() {
                     {cityDims.w} × {cityDims.h} blocks
                   </span>
                 </label>
-                {seg(originalCity ? 'original' : 'compact', ['original', 'compact'] as const, cap, (v) =>
-                  v === 'original' ? set({ citySize: ORIGINAL_CITY.w, cityHeight: ORIGINAL_CITY.h })
-                    : !originalCity ? undefined : set({ citySize: COMPACT_CITY_SIZES.default, cityHeight: undefined }))}
+                <select aria-label="City preset" className="ivory-input" value={preset} onChange={(e) => {
+                  const choice = e.target.value as keyof typeof CITY_PRESETS;
+                  if (choice === 'original') set({ citySize: ORIGINAL_CITY.w, cityHeight: ORIGINAL_CITY.h });
+                  else set({ citySize: originalCity ? COMPACT_CITY_SIZES.default : options.citySize,
+                    cityHeight: undefined, cityLayout: choice });
+                }}>
+                  {Object.entries(CITY_PRESETS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
                 {originalCity
-                  ? <div className="scene-small">The original game's 40 × 32 city.</div>
+                  ? <div className="scene-small">Riverfront docks, elevated rail, four tramway avenues, and distinct boroughs.</div>
                   : <input id="NewGameScreen-field-7" className="brass-rail" type="range" min={COMPACT_CITY_SIZES.min} max={COMPACT_CITY_SIZES.max} value={options.citySize}
                     onChange={(e) => set({ citySize: Number(e.target.value), cityHeight: undefined })} />}
               </div>

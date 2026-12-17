@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useGame } from '../app/store';
 import { audio } from '../audio/audio';
+import { cityDisplayName } from '../sim/types';
 import { ORDERS } from '../sim/constants';
 import { AttractMode } from './AttractMode';
 import { ArmoryRosterModal } from './ArmoryRosterModal';
@@ -88,7 +89,7 @@ export function GameScreen() {
 
       {(savingToQuit || savingSnapshot) && !streetLoading && <div className="modal-back" role="status"><div className="paper sheet">Saving your city…</div></div>}
       {hint && !jobCard && !staff && !(planShown && pickMode?.kind === 'lieutenantArea') && <div className="paper hint-pill">{hint}</div>}
-      {helpOpen && <HelpSheet onClose={() => setHelpOpen(false)} />}
+      {helpOpen && <HelpSheet city={cityDisplayName(sim.world)} onClose={() => setHelpOpen(false)} />}
       {armoryRosterOpen && <ArmoryRosterModal />}
       {quitPrompt && (
         <ConfirmDialog

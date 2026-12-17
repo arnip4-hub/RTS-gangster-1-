@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LAKEHAVEN } from '../sim/types';
 import { DialogFrame } from './DialogFrame';
 import { Rivets } from './common';
 
@@ -26,6 +27,7 @@ export const LOADING_TIPS = [
 
 export interface StreetLoadingProps {
   message: string;
+  cityName?: string;
   failed: boolean;
   continuous?: boolean;
   /** The week is being run without the street view. */
@@ -44,13 +46,13 @@ export interface StreetLoadingProps {
   onStop?: () => void;
 }
 
-export function StreetLoading({ message, failed, continuous = false, resolving = false, progress, detail, attempts = 0, onRetry, onExit, onSkip, onStop }: StreetLoadingProps) {
+export function StreetLoading({ message, cityName = LAKEHAVEN, failed, continuous = false, resolving = false, progress, detail, attempts = 0, onRetry, onExit, onSkip, onStop }: StreetLoadingProps) {
   const [tip] = useState(() => LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)]);
   if (resolving) {
     return <DialogFrame title="Running the week" onClose={() => {}} width={460} className="street-loading">
       <div className="paper street-loading-card">
         <Rivets />
-        <div className="kicker">New Temperance · Working week</div>
+        <div className="kicker">{cityName} · Working week</div>
         <h2>Running the week</h2>
         <div className="street-loading-spinner" aria-hidden="true" />
         <p role="status" aria-live="polite">Your crews are at work without the street view{progress ? ` · ${progress}` : ''}</p>
@@ -62,7 +64,7 @@ export function StreetLoading({ message, failed, continuous = false, resolving =
   return <DialogFrame title={failed ? 'City unavailable' : 'Opening the streets'} onClose={() => {}} width={460} className="street-loading">
     <div className="paper street-loading-card">
       <Rivets />
-      <div className="kicker">New Temperance · Working week</div>
+      <div className="kicker">{cityName} · Working week</div>
       <h2>{failed ? 'The city could not be displayed' : 'Opening the streets'}</h2>
       {!failed && <div className="street-loading-spinner" aria-hidden="true" />}
       <p role={failed ? 'alert' : 'status'} aria-live="polite">

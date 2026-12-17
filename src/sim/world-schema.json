@@ -539,6 +539,16 @@
     },
     "T4": {
       "object": {
+        "cityName": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
         "seed": {
           "optional": false,
           "shape": {

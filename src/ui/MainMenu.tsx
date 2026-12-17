@@ -8,6 +8,7 @@ import { Plaque } from './Plaque';
 import { audio } from '../audio/audio';
 import { HelpSheet } from './HelpSheet';
 import { applyTutorial, tutorialById, TUTORIALS } from '../app/tutorials';
+import { LAKEHAVEN } from '../sim/types';
 import { HallOfFame } from './HallOfFame';
 
 type Sheet = null | 'load' | 'tutorials' | 'hall' | 'help' | 'credits';
@@ -138,7 +139,7 @@ export function MainMenu() {
     <div className="scene scene-casino">
       <div className="scene-light" aria-hidden="true" />
       <h1 className="scene-title">
-        <span className="rts-wordmark">RTS Gangster 1</span>
+        <span className="rts-wordmark">RTS Gangster 1<small>{LAKEHAVEN} · 1930</small></span>
       </h1>
 
       <nav className="plaque-stack" aria-label="Main menu">
@@ -233,14 +234,14 @@ export function MainMenu() {
             footer={
               <>
                 <button className="btn" onClick={() => setSheet(null)}>Cancel</button>
-                <button className="btn brass" onClick={() => startGame(applyTutorial(useGame.getState().options, chosen))}>Hit the Streets</button>
+                <button className="btn brass" onClick={() => startGame(applyTutorial({ ...useGame.getState().options, cityName: LAKEHAVEN }, chosen))}>Hit the Streets</button>
               </>
             }
           >
             <div className="scenario-list tutorial-list" role="listbox" aria-label="Tutorials">
               {TUTORIALS.map((t) => (
                 <button key={t.id} role="option" aria-selected={t.id === chosen.id} className={`paper scenario${t.id === chosen.id ? ' on' : ''}`}
-                  onClick={() => setLesson(t.id)} onDoubleClick={() => startGame(applyTutorial(useGame.getState().options, t))}>
+                  onClick={() => setLesson(t.id)} onDoubleClick={() => startGame(applyTutorial({ ...useGame.getState().options, cityName: LAKEHAVEN }, t))}>
                   <b>Tutorial {t.id}: {t.name}</b>
                 </button>
               ))}
@@ -260,7 +261,7 @@ export function MainMenu() {
           onClose={() => setSheet(null)}
           onStartLesson={(id) => {
             const t = tutorialById(id);
-            if (t) startGame(applyTutorial(useGame.getState().options, t));
+            if (t) startGame(applyTutorial({ ...useGame.getState().options, cityName: LAKEHAVEN }, t));
           }}
         />
       )}
@@ -284,7 +285,7 @@ export function MainMenu() {
             <p>RTS Gangster 1 features six noir jazz score recordings — Sideline Hush, two Muted Trumpet Phrases pieces, Cobblestone City Life, and two 1935 Sidewalk pieces — provided for this project by solpallagolturinn, paired with procedural 1920s city ambience.</p>
             <h4>Type and tools</h4>
             <p>Barlow, Barlow Condensed, Special Elite and Cinzel from Google Fonts (Open Font License) · Three.js · React · Vite · Zustand · Electron · Vitest.</p>
-            <p className="muted">New Temperance is fictional. Any resemblance to a Chicago of the 1920s is entirely the point.</p>
+            <p className="muted">Lakehaven is fictional, inspired by Prohibition-era Chicago.</p>
             <p className="muted">Version {__APP_VERSION__}</p>
           </div>
         </Modal>

@@ -1,12 +1,13 @@
+import { LAKEHAVEN } from '../sim/types';
 import { TUTORIALS } from '../app/tutorials';
 import { Modal } from './common';
 
 /** The short briefing from the main menu, also opened in the game with `?`. */
-export function HelpSheet({ onClose, onStartLesson }: { onClose: () => void; onStartLesson?: (id: number) => void }) {
+export function HelpSheet({ city = LAKEHAVEN, onClose, onStartLesson }: { city?: string; onClose: () => void; onStartLesson?: (id: number) => void }) {
   return (
     <Modal title="How to Play" kicker="A short briefing · four pages" onClose={onClose} width={900}>
       <p style={{ fontSize: 15, margin: '0 0 16px', lineHeight: 1.5 }}>
-        You run one of four gangs in New Temperance. New campaigns drop straight onto the live streets outside your headquarters.
+        You run one of four gangs in {city}. New campaigns drop straight onto the live streets outside your headquarters.
       </p>
       <p>Use Tab and Shift+Tab to move between controls, Enter or Space to activate them,
         and the arrow keys to change Organizer tabs. Choose on map lets you search for
