@@ -82,7 +82,7 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     team.weapons = { ...emptyWeapons(), pistol: 2 };
     rival.weapons = emptyWeapons();
     rival.vehicles = emptyVehicles();
-    team.vehicles = { ...emptyVehicles(), coupe: 1 };
+    team.vehicles = { ...emptyVehicles(), panelVan: 1 };
 
     // Pick a scouted purchasable shop near rival's territory and issue `buyPremises`.
     const hq = ownedBuildings(w, rival.id).find((b) => b.isHQ)!;
@@ -94,6 +94,9 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
         b.protection == null &&
         b.cls === 'commercial' &&
         w.lots[b.lotId].index !== CENTRE_LOT &&
+        buildingsOfBlock(w, blk).some((site) =>
+          w.lots[site.lotId].index === CENTRE_LOT && site.cls === 'empty' && site.ownerGangId == null
+        ) &&
         Math.abs(blk.gx - hqBlk.gx) + Math.abs(blk.gy - hqBlk.gy) <= 2
       );
     })!;
@@ -115,6 +118,7 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     const snap = evaluateGangFinances(w, rival);
     expect(snap.committedCash).toBe(ask);
     expect(snap.availableLiquidCash).toBe(1400);
+    expect(snap.mobileCrews).toBeGreaterThan(0);
 
     const ownedBefore = ownedBuildings(w, rival.id).map((b) => b.id).sort((a, b) => a - b);
     const crewPistolsBefore = team.weapons.pistol ?? 0;
@@ -128,7 +132,30 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     // 2. Weekday morning `rebalanceSolvency` did NOT fire-sale any owned building, active crew weapon, or sole car!
     expect(ownedBuildings(w, rival.id).map((b) => b.id).sort((a, b) => a - b)).toEqual(ownedBefore);
     expect(team.weapons.pistol ?? 0).toBe(crewPistolsBefore);
-    expect((team.vehicles.coupe ?? 0) + (rival.vehicles.coupe ?? 0)).toBe(1);
+    expect((team.vehicles.panelVan ?? 0) + (rival.vehicles.panelVan ?? 0)).toBe(1);
+
+    const centre = buildingsOfBlock(w, w.blocks[targetShop.blockId]).find((site) =>
+      w.lots[site.lotId].index === CENTRE_LOT
+    )!;
+    rival.activeVenture = {
+      targetTypeId: 'casino', stage: 'acquireFront', targetCash: 0,
+      blockId: targetShop.blockId, frontBuildingId: targetShop.id, centreBuildingId: centre.id,
+      startedAt: campaignMinute(w),
+    };
+    const fitOut = BUILDING_BY_ID.casino.cost;
+    const remainingAfterFront = premisesAskingPrice(w, centre) + fitOut;
+    const operatingReserve = evaluateGangFinances(w, rival).operatingReserve;
+    rival.cash = operatingReserve + ask + remainingAfterFront + 500;
+    const funded = evaluateGangFinances(w, rival);
+    expect(funded.ventureTarget).toBe(ask + remainingAfterFront);
+    expect(funded.ventureSavings).toBe(remainingAfterFront);
+    expect(funded.discretionaryCash).toBeLessThanOrEqual(500);
+
+    rival.doctrine = 'syndicate';
+    rival.activeVenture.targetTypeId = 'whorehouse';
+    expect(evaluateGangFinances(w, rival).ventureTarget).toBe(
+      ask + remainingAfterFront + BUILDING_BY_ID.whorehouse.cost
+    );
   });
 
   it('keeps legal commerce running under layLow and assigns an active manager immediately on newly opened AI businesses', () => {
@@ -243,10 +270,9 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     delete bootlegger.activeVenture;
     delete syndicate.activeVenture;
 
-    // Fund the full roadmap, including the casino fit-out and the Syndicate's operating reserve.
-    // Scout nearby commercial/industrial blocks as completed `explore` orders would.
+    // Scout nearby commercial/industrial blocks as completed `explore` orders would and fund both gangs.
     for (const gang of [bootlegger, syndicate]) {
-      gang.cash = gang === syndicate ? 115_000 : 85_000;
+      gang.cash = 85_000;
       clearCrewOrders(sim, gang.id);
       const hq = ownedBuildings(w, gang.id).find((b) => b.isHQ)!;
       const hqBlk = w.blocks[hq.blockId];

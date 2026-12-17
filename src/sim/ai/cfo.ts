@@ -29,6 +29,7 @@ import {
 import { campaignWeeklyCost } from '../systems/politics';
 import type { Building, Gang, ID, Team, VehicleId, WeaponId, WorldState } from '../types';
 import { allBuildings, gangMembers, ownedBuildings, teamsOf } from '../world';
+import { gangDoctrine } from './doctrines';
 
 export const FOOT_CREW_RACKET_CAPACITY = 14;
 export const MOBILE_CREW_RACKET_CAPACITY = 24;
@@ -352,14 +353,25 @@ export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSn
     } else if (v.stage === 'acquireFront') {
       const frontStep = v.targetCash > 0 ? v.targetCash : committedCapitalCash;
       const centreSite = v.centreBuildingId != null ? w.buildings[v.centreBuildingId] : undefined;
-      const centreEst =
-        centreSite && centreSite.ownerGangId == null ? premisesAskingPrice(w, centreSite) : 1400;
-      ventureTarget = frontStep + centreEst + Math.min(4500, Math.round(defCost * 0.55));
+      const centreStep = centreSite
+        ? centreSite.ownerGangId === gang.id ? 0 : premisesAskingPrice(w, centreSite)
+        : 1400;
+      // Buying the front and land must leave enough escrow to complete the fit-out.
+      ventureTarget = frontStep + centreStep + defCost;
     } else if (v.stage === 'acquireCentreLot') {
       const centreStep = v.targetCash > 0 ? v.targetCash : committedCapitalCash;
       ventureTarget = centreStep + defCost;
     } else {
       ventureTarget = v.targetCash > 0 ? v.targetCash : Math.max(defCost, committedCapitalCash);
+    }
+    if (
+      v.targetTypeId === 'whorehouse' &&
+      gangDoctrine(w, gang) === 'syndicate' &&
+      !owned.some((b) => b.typeId === 'casino' && b.state !== 'destroyed')
+    ) {
+      // Retain the next fit-out through payment for this one. Discretionary
+      // jobs can be booked while construction is still in flight.
+      ventureTarget += BUILDING_BY_ID.casino.cost;
     }
   }
 
