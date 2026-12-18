@@ -1306,8 +1306,8 @@ export class CityLandscape {
     if (this.river) this.river.waterTime.value = seconds;
   }
 
-  updateTrams(minute: number): void {
-    this.trams?.update(minute);
+  updateTrams(minute: number, focus?: THREE.Vector3): void {
+    this.trams?.update(minute, focus);
   }
 
   get audioTrams() {

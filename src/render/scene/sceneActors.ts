@@ -842,7 +842,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       host.dummy.scale.setScalar(0.95);
       host.dummy.updateMatrix();
       host.actors.push(p, host.dummy.matrix, host.colorScratch, 0, -1, undefined, host.wardrobeFor(p));
-    } else if (vehicle === 'speedster' && !host.sculptModelsActive) {
+    } else if (vehicle === 'speedster') {
       host.dummy.position.set(pos.x - Math.sin(facing) * 0.72, surface - 0.1, pos.y - Math.cos(facing) * 0.72);
       host.dummy.scale.setScalar(1);
       host.dummy.updateMatrix();

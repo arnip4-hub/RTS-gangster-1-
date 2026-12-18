@@ -1,3 +1,5 @@
+import { hourOfDay } from '../sim/calendar';
+import { r01 } from '../sim/hash';
 import type { PersonRole } from '../sim/types';
 
 /** Restrained 12-slot base period enamel paints (`TRAFFIC_PAINT_SLOTS = 12`), shared by fleet & save tests. */
@@ -29,7 +31,10 @@ export const PERIOD_TRAFFIC_PAINTS = [
 
 export type AmbientTrafficBodyKind =
   | 'truck'
+  | 'openStakeTruck'
+  | 'armoredBankTruck'
   | 'panelVan'
+  | 'ambulance'
   | 'checkerCab'
   | 'coupe'
   | 'touringSedan'
@@ -39,22 +44,28 @@ export type AmbientTrafficBodyKind =
 /**
  * Deterministically picks the 1930s street vehicle body for a background traffic timetable slot
  * without drawing from `sim.rng`:
- * - Commercial slots (`truck === true`): ~58% heavy canvas `truck`, ~42% enclosed `panelVan`.
- * - Taxi slots: `checkerCab`.
+ * - Commercial slots: ~30% open stake truck, ~38% canvas truck, ~32% panel van.
+ *   A small, independent subset represents bank runs between 07:30 and 18:30.
+ * - Taxi slots keep their cabs. Rare municipal ambulances use other motorcar slots.
  * - Civilian motorcar slots: ~34% `coupe`, ~34% `touringSedan`, ~18% `speedster`, ~14% `armoredLimo`.
  */
 export function trafficBodyForSlot(
   slot: number,
   isTruck: boolean,
   isTaxi: boolean,
+  minute = 0,
 ): AmbientTrafficBodyKind {
-  const roll = (((slot * 2654435761) >>> 0) % 100);
+  const roll = (Math.imul(slot, 2654435761) >>> 0) % 100;
   if (isTruck) {
-    return roll < 58 ? 'truck' : 'panelVan';
+    const hour = hourOfDay(minute);
+    if (hour >= 7.5 && hour < 18.5 && r01(slot, 616) < 0.038) return 'armoredBankTruck';
+    if (roll < 30) return 'openStakeTruck';
+    return roll < 68 ? 'truck' : 'panelVan';
   }
   if (isTaxi) {
     return 'checkerCab';
   }
+  if (r01(slot, 621) < 0.022) return 'ambulance';
   if (roll < 34) return 'coupe';
   if (roll < 68) return 'touringSedan';
   if (roll < 86) return 'speedster';

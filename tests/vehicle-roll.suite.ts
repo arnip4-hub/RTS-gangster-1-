@@ -19,7 +19,7 @@ describe('vehicle roll and street fittings', () => {
     expect(samples.size).toBe(2);
   });
 
-  it('hides the new vehicle pools when streets close', () => {
+  it.each([false, true])('hides vehicle pools when streets close (ground pools built: %s)', (hasGroundPools) => {
     const mesh = () => ({ visible: true, dispose() {} });
     const city = Object.assign(Object.create(CityRenderer.prototype), {
       streetsOpen: true,
@@ -36,6 +36,7 @@ describe('vehicle roll and street fittings', () => {
       taillights: { mesh: mesh() },
       taxiSigns: { mesh: mesh() },
       policeBeacons: { mesh: mesh() },
+      ...(hasGroundPools ? { contactShadows: { mesh: mesh() }, headlampRoadPools: { mesh: mesh() } } : {}),
       agentMesh: { visible: true, count: 0 },
       actorMotion: { clear() {} },
       actors: { setVisible() {} },
@@ -50,5 +51,9 @@ describe('vehicle roll and street fittings', () => {
     expect(city.taxiSigns.mesh.visible).toBe(false);
     expect(city.policeBeacons.mesh.visible).toBe(false);
     expect(city.headlamps.mesh.visible).toBe(false);
+    if (hasGroundPools) {
+      expect(city.contactShadows.mesh.visible).toBe(false);
+      expect(city.headlampRoadPools.mesh.visible).toBe(false);
+    }
   });
 });

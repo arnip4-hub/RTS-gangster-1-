@@ -101,6 +101,44 @@ export function prepareVehicleBodyPaint(geometry: THREE.BufferGeometry, kind: Ve
 }
 
 export type VehiclePaintFinish = 'enamel' | 'illustrated';
+export const VEHICLE_TRIM_FINISH = { neutral: 0, chrome: 1, glass: 2, matte: 3 } as const;
+export type VehicleTrimFinish = typeof VEHICLE_TRIM_FINISH[keyof typeof VEHICLE_TRIM_FINISH];
+
+/** Use one material and one instanced draw for coachwork and all of its trim. */
+export function applyProceduralVehicleFinish(shader: Parameters<THREE.Material['onBeforeCompile']>[0]): void {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>
+      attribute float aTint;
+      attribute float aTrimFinish;
+      varying float vCoachwork;
+      varying float vTrimFinish;`)
+    .replace('#include <color_vertex>', `#include <color_vertex>
+      vCoachwork = aTint;
+      vTrimFinish = aTrimFinish;
+      #if defined(USE_COLOR) && defined(USE_INSTANCING_COLOR)
+        vColor.xyz = color.xyz * mix(vec3(1.0), instanceColor, aTint);
+      #endif`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>
+      varying float vCoachwork;
+      varying float vTrimFinish;`)
+    .replace('#include <map_fragment>', `#include <map_fragment>
+      float coachMask = clamp(vCoachwork, 0.0, 1.0);
+      // The attribute is constant across each sculpted part's triangles.
+      vec3 finishIds = vec3(${VEHICLE_TRIM_FINISH.chrome}.0, ${VEHICLE_TRIM_FINISH.glass}.0, ${VEHICLE_TRIM_FINISH.matte}.0);
+      vec3 trimFinishes = (vec3(1.0) - step(vec3(0.5), abs(finishIds - vTrimFinish))) * (1.0 - coachMask);
+      float trimMask = dot(trimFinishes, vec3(1.0));`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.37, coachMask);
+      roughnessFactor = roughnessFactor * (1.0 - trimMask) + dot(trimFinishes, vec3(0.16, 0.09, 0.88));`)
+    .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+      metalnessFactor = mix(metalnessFactor, 0.14, coachMask);
+      metalnessFactor = metalnessFactor * (1.0 - trimMask) + dot(trimFinishes, vec3(0.86, 0.12, 0.03));`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      float skyFacing = max(0.0, inverseTransformDirection(normal, viewMatrix).y);
+      diffuseColor.rgb += vec3(0.008, 0.014, 0.023) * skyFacing * trimFinishes.y;`);
+}
+
 export interface VehiclePaintOptions {
   finish?: VehiclePaintFinish;
   /** Cream doors against a dark body, for period police coupes. */

@@ -74,13 +74,14 @@ export class SculptReviewLayer {
 
   constructor(private scene: THREE.Scene, private carCapacity: number,
     private onReady: () => void, private characterCapacity = MAX_DETAILED_CHARACTERS,
-    private options: { painted?: boolean; coachworkPaint?: boolean } = {}) {}
+    private options: { painted?: boolean; coachworkPaint?: boolean; vehicles?: boolean } = {}) {}
 
   async load(): Promise<void> {
     try {
       const loader = new GLTFLoader();
+      const vehicleKinds = this.options.vehicles === false ? [] : SCULPT_VEHICLE_KINDS;
       const [results,[weaponResult,combatResult]] = await Promise.all([Promise.allSettled([
-        ...SCULPT_VEHICLE_KINDS.map(kind => loader.loadAsync(`${BASE}/${kind}.glb`)),
+        ...vehicleKinds.map(kind => loader.loadAsync(`${BASE}/${kind}.glb`)),
         ...STYLES.map(style => loader.loadAsync(`${BASE}/${style}.glb`)),
         ...EQUIPMENT_KINDS.map(kind => loader.loadAsync(`${BASE}/weapons/${GENERATED_EQUIPMENT[kind].file}.glb`)),
       ]),Promise.allSettled([loadWeaponMotions(),loadCombatMotions()] as const)]);
@@ -95,16 +96,16 @@ export class SculptReviewLayer {
         const failed = results.find(result => result.status === 'rejected') as PromiseRejectedResult;
         throw failed.reason;
       }
-      const cars = loaded.slice(0, SCULPT_VEHICLE_KINDS.length);
-      const people = loaded.slice(SCULPT_VEHICLE_KINDS.length, SCULPT_VEHICLE_KINDS.length+STYLES.length);
-      const props = loaded.slice(SCULPT_VEHICLE_KINDS.length+STYLES.length);
+      const cars = loaded.slice(0, vehicleKinds.length);
+      const people = loaded.slice(vehicleKinds.length, vehicleKinds.length + STYLES.length);
+      const props = loaded.slice(vehicleKinds.length + STYLES.length);
       this.sourceScenes.push(...loaded.map(asset => asset.scene));
       const maxTexture = textureLimit();
       // Each rig shares its style's one painted atlas; identities are uniforms
       // and geometry parameters, never an additional texture per citizen.
       if (this.options.painted) {
         const paintedStyles = ['fedora', 'woman', 'worker', 'police', 'fbi'] as const;
-        const maps = await Promise.all([...paintedStyles, ...SCULPT_VEHICLE_KINDS].map(async style => {
+        const maps = await Promise.all([...paintedStyles, ...vehicleKinds].map(async style => {
           const texture = await new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}art/city/illustrated-${style}-albedo.jpg`);
           texture.flipY = false;
           texture.colorSpace = THREE.SRGBColorSpace;
@@ -168,7 +169,7 @@ export class SculptReviewLayer {
           material.needsUpdate = true;
         }
       });
-      SCULPT_VEHICLE_KINDS.forEach((kind, index) => {
+      vehicleKinds.forEach((kind, index) => {
         const vehicle = createSculptVehicle(cars[index].scene, kind, this.carCapacity, { painted: this.options.painted, coachworkPaint: this.options.coachworkPaint ?? !!this.options.painted, finish: 'enamel' });
         this.vehicles.set(kind, { parts: vehicle.parts, count: 0 });
         this.vehicleMaterials.push(...vehicle.ownedMaterials);

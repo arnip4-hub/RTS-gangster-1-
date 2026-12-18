@@ -170,7 +170,7 @@ describe('1920s Fire Engine dispatch, shared crew rig, save safety, and sculpted
     for (const geo of [highGeo, lodGeo]) {
       const pos = geo.getAttribute('position');
       const normals = geo.getAttribute('normal');
-      expect(pos.count % 3).toBe(0);
+      expect((geo.index?.count ?? pos.count) % 3).toBe(0);
       expect(geo.getAttribute('aTint')).toBeDefined();
       expect(geo.getAttribute('aBodyPaint')).toBeDefined();
       expect(geo.boundingBox!.min.y).toBeCloseTo(0, 5);

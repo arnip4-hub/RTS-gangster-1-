@@ -3,13 +3,28 @@ import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SculptReviewLayer } from '../src/render/sculptReviewLayer';
-import { createSculptVehicle, SCULPT_VEHICLE_PROFILE } from '../src/render/sculptVehicles';
+import { createFireEngineMaterial, createSculptVehicle, SCULPT_VEHICLE_PROFILE } from '../src/render/sculptVehicles';
 import { paintedVehicleMaterial, vehicleBodyPaintWeight, vehiclePaintPixels } from '../src/render/vehiclePaint';
+import { createVehicleMaterial } from '../src/render/vehicles';
 
 const point = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const side = point(0, 0, 1);
 
 describe('selective 1930s vehicle coachwork paint', () => {
+  it('shades procedural chrome, glass and matte trim in the same pass as enamel', () => {
+    for (const material of [createVehicleMaterial(), createFireEngineMaterial()]) {
+      const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+      material.onBeforeCompile(shader as Parameters<THREE.Material['onBeforeCompile']>[0], {} as THREE.WebGLRenderer);
+      expect(shader.vertexShader).toContain('attribute float aTrimFinish;');
+      expect(shader.fragmentShader).toContain('* (1.0 - coachMask);');
+      expect(shader.fragmentShader).toContain('roughnessFactor = mix(roughnessFactor, 0.37, coachMask);');
+      expect(shader.fragmentShader).toContain('metalnessFactor = mix(metalnessFactor, 0.14, coachMask);');
+      expect(shader.fragmentShader).toContain('vec3(0.16, 0.09, 0.88)');
+      expect(shader.fragmentShader).toContain('vec3(0.86, 0.12, 0.03)');
+      material.dispose();
+    }
+  });
+
   it('keeps coupe rubber, glass, chrome and roof separate from painted doors and bonnet', () => {
     const size = SCULPT_VEHICLE_PROFILE.coupe;
     const weight = (p: THREE.Vector3, sample = { r: .12, g: .12, b: .12 }) =>

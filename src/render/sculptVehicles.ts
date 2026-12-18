@@ -1,8 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { prepareSculptCoupeRoof } from './sculptCoupeRoof';
-import { FIRE_ENGINE_CHARCOAL_PAINT, FIRE_ENGINE_TRIM_PAINT } from './vehicleLivery';
-import { paintedVehicleMaterial, prepareVehicleBodyPaint, vehiclePaintPixels } from './vehiclePaint';
+import {
+  addRadiator, addRunningGear, coachPoint, coachRod, loftCoachwork, mergeCoachParts,
+  type CoachPart, type CoachStation, type Detail,
+} from './sculptCoachwork';
+import { FIRE_ENGINE_CHARCOAL_PAINT, FIRE_ENGINE_PAINT, FIRE_ENGINE_TRIM_PAINT } from './vehicleLivery';
+import {
+  applyProceduralVehicleFinish, paintedVehicleMaterial, prepareVehicleBodyPaint, vehiclePaintPixels, VEHICLE_TRIM_FINISH,
+} from './vehiclePaint';
 import { VEHICLE_PROFILE } from './vehicles';
 
 export type SculptAssetVehicleId = 'coupe' | 'truck' | 'speedster';
@@ -21,7 +27,7 @@ export const SCULPT_VEHICLE_PROFILE: Record<
   speedster: { ...VEHICLE_PROFILE.speedster, height: 1.72 },
 };
 
-/** Envelope and cowl lamp anchor for the 1920s open-cab municipal pumper-ladder. */
+/** Envelope and cowl lamp anchor for the 1931 open-cab municipal pumper-ladder. */
 export const FIRE_ENGINE_PROFILE = {
   length: 6.10,
   width: 2.02,
@@ -32,315 +38,194 @@ export const FIRE_ENGINE_PROFILE = {
   beaconY: 1.68,
 } as const;
 
-interface FirePart {
-  geometry: THREE.BufferGeometry;
-  color: number;
-  paint?: boolean;
-}
-
 const TYRE_BLACK = 0x1b1b1d;
 const CHARCOAL = FIRE_ENGINE_CHARCOAL_PAINT;
 const BRASS = FIRE_ENGINE_TRIM_PAINT;
-const STEEL = 0x5c6268;
 const GLASS = 0x57717b;
-const LEATHER = 0x3b2419;
-const LADDER_WOOD = 0xb88644;
-const LADDER_RUNG = 0xc99b59;
-const HOSE_CANVAS = 0xcabfa0;
-const HOSE_CANVAS_ALT = 0xb5a889;
+const BENCH_LEATHER = 0x282323;
+const LADDER_WOOD = 0xa56d3d;
+const HOSE_CANVAS = 0xbfa17e;
 const RUBY_LENS = 0xb51620;
-const PAINT_CARRIER = 0xf4f0e8;
 
-function fBox(
-  w: number,
-  h: number,
-  d: number,
-  x: number,
-  y: number,
-  z: number,
-  color: number,
-  paint = false,
-  radius = 0.022,
-): FirePart {
-  const geometry = new RoundedBoxGeometry(w, h, d, 1, Math.min(radius, w / 3, h / 3, d / 3));
-  geometry.translate(x, y, z);
-  return { geometry, color, paint };
+function firePart(geometry: THREE.BufferGeometry, color: number): CoachPart {
+  const finish = color === BRASS ? VEHICLE_TRIM_FINISH.chrome :
+    color === GLASS || color === RUBY_LENS ? VEHICLE_TRIM_FINISH.glass :
+    color === TYRE_BLACK || color === BENCH_LEATHER || color === HOSE_CANVAS ? VEHICLE_TRIM_FINISH.matte :
+    VEHICLE_TRIM_FINISH.neutral;
+  return { geometry, color, finish };
 }
 
 function fCylinder(
-  radiusTop: number,
-  radiusBottom: number,
-  height: number,
-  x: number,
-  y: number,
-  z: number,
-  color: number,
-  axis: 'x' | 'y' | 'z' = 'y',
-  radialSegments = 14,
-  paint = false,
-): FirePart {
-  const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegments);
+  radiusTop: number, radiusBottom: number, height: number, x: number, y: number, z: number, color: number,
+  axis: 'x' | 'y' | 'z', segments: number,
+): CoachPart {
+  const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments);
   if (axis === 'z') geometry.rotateX(Math.PI / 2);
   if (axis === 'x') geometry.rotateZ(Math.PI / 2);
-  geometry.translate(x, y, z);
-  return { geometry, color, paint };
+  return firePart(geometry.translate(x, y, z), color);
 }
 
-function mergeFireEngineParts(parts: FirePart[]): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const colors: number[] = [];
-  const tint: number[] = [];
-  const bodyPaint: number[] = [];
+/** An open-cab municipal pumper with red coachwork, brass fittings and a hose bed. */
+export function sculptFireEngineGeometry(detail: Detail = 'high'): THREE.BufferGeometry {
+  const high = detail === 'high', seg = high ? 16 : 8;
+  const parts: CoachPart[] = [];
+  const box = (
+    w: number, h: number, d: number, x: number, y: number, z: number, color: number, radius = .022,
+  ): CoachPart => {
+    const geometry = high
+      ? new RoundedBoxGeometry(w, h, d, 1, Math.min(radius, w / 3, h / 3, d / 3))
+      : new THREE.BoxGeometry(w, h, d);
+    return firePart(geometry.translate(x, y, z), color);
+  };
 
-  for (const part of parts) {
-    const geo = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
-    const pos = geo.getAttribute('position');
-    const normal = geo.getAttribute('normal');
-    const color = new THREE.Color(part.color);
-    const paintFlag = part.paint ? 1 : 0;
-    for (let i = 0; i < pos.count; i++) {
-      const nx = normal.getX(i);
-      const ny = normal.getY(i);
-      const nz = normal.getZ(i);
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-      normals.push(nx / nLen, ny / nLen, nz / nLen);
-      colors.push(color.r, color.g, color.b);
-      tint.push(paintFlag);
-      bodyPaint.push(paintFlag);
-    }
-    if (geo !== part.geometry) geo.dispose();
-    part.geometry.dispose();
+  addRunningGear(parts, {
+    axles: [-1.96, 1.98], radius: .44, halfWidth: .975, front: 2.71, rear: -2.78,
+    fenderColor: FIRE_ENGINE_PAINT, rimColor: FIRE_ENGINE_PAINT, wheelStyle: 'artillery',
+  }, detail);
+
+  // Long tapered bonnet with a high firewall and a slimmer snout.
+  const bonnet: CoachStation[] = [
+    [.62, .57, 1.02, 1.29, .746], [.83, .52, 1.07, 1.41, .742],
+    [1.19, .50, 1.06, 1.38, .697], [1.81, .51, 1.03, 1.33, .643],
+    [2.43, .52, .99, 1.25, .572], [2.76, .54, .97, 1.20, .535],
+  ];
+  parts.push(firePart(loftCoachwork(bonnet, detail), FIRE_ENGINE_PAINT));
+  addRadiator(parts, {
+    x: 2.785, y: 1.015, width: 1.06, height: .70, bumperX: 2.98, halfWidth: .939,
+    color: BRASS, rake: .035, lampY: FIRE_ENGINE_PROFILE.lampY,
+  }, detail);
+  parts.push(fCylinder(.044, .064, .106, 2.754, 1.39, 0, BRASS, 'y', seg));
+
+  // A raked, split windshield frames the open seating area.
+  const rake = .212, screenX = .62, screenY = 1.53;
+  const windshield = (height: number, width: number, z: number, offsetY: number, color: number) => {
+    const glass = high
+      ? new RoundedBoxGeometry(.028, height, width, 1, .007)
+      : new THREE.BoxGeometry(.028, height, width);
+    glass.translate(0, offsetY, z).rotateZ(rake).translate(screenX, screenY, 0);
+    parts.push(firePart(glass, color));
+  };
+  windshield(.394, 1.352, 0, 0, GLASS);
+  for (const offset of [-.196, .196]) windshield(.032, 1.42, 0, offset, BRASS);
+  for (const z of [-.695, 0, .695]) windshield(.424, .031, z, 0, BRASS);
+
+  parts.push(firePart(loftCoachwork([
+    [-.22, .53, .72, .82, .69], [-.07, .52, .75, .89, .738],
+    [.46, .52, .76, .88, .744], [.65, .54, .74, .83, .732],
+  ], detail), FIRE_ENGINE_PAINT));
+  parts.push(firePart(loftCoachwork([
+    [-.18, .79, .90, 1.01, .60], [-.04, .79, .92, 1.02, .667],
+    [.31, .79, .905, 1.007, .663], [.41, .79, .88, .97, .622],
+  ], detail), BENCH_LEATHER));
+  parts.push(firePart(loftCoachwork([
+    [-.27, .88, 1.15, 1.30, .604], [-.18, .87, 1.19, 1.33, .656],
+    [-.06, .89, 1.16, 1.30, .647], [.035, .88, 1.08, 1.185, .602],
+  ], detail), BENCH_LEATHER));
+  if (high) {
+    const steering = new THREE.TorusGeometry(.156, .018, 5, 14).rotateY(Math.PI / 2).rotateZ(-.43);
+    parts.push(firePart(steering.translate(.465, 1.25, -.34), TYRE_BLACK));
+    parts.push(firePart(coachRod([
+      new THREE.Vector3(.61, .965, -.34), new THREE.Vector3(.465, 1.25, -.34),
+    ], .019, detail), BRASS));
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setAttribute('aTint', new THREE.Float32BufferAttribute(tint, 1));
-  geometry.setAttribute('aBodyPaint', new THREE.Float32BufferAttribute(bodyPaint, 1));
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
-}
+  // Cast brass bell and the ruby beacon share the raised cowl.
+  const bell = new THREE.LatheGeometry([
+    new THREE.Vector2(0, 0), new THREE.Vector2(.112, 0), new THREE.Vector2(.115, .023),
+    new THREE.Vector2(.094, .038), new THREE.Vector2(.081, .067),
+    new THREE.Vector2(.070, .14), new THREE.Vector2(.044, .174), new THREE.Vector2(0, .179),
+  ], seg).translate(.95, 1.419, -.36);
+  parts.push(firePart(bell, BRASS));
+  parts.push(fCylinder(.032, .058, .076, .95, 1.62, -.36, BRASS, 'y', seg));
+  const { beaconX, beaconY } = FIRE_ENGINE_PROFILE;
+  parts.push(fCylinder(.038, .05, .19, beaconX, 1.475, 0, BRASS, 'y', seg));
+  parts.push(fCylinder(.084, .062, .093, beaconX, 1.592, 0, BRASS, 'y', seg));
+  parts.push(firePart(new THREE.SphereGeometry(.089, seg, high ? 9 : 6)
+    .scale(1, 1.09, 1).translate(beaconX, beaconY, 0), RUBY_LENS));
 
-/**
- * Sculpted 1920s American LaFrance / Ahrens-Fox inspired open-cab pumper-ladder:
- * - `'high'`: full detail near camera (spoked wheels, engine louvers, midship pump gauges/valves,
- *   9-rung side extension ladders, brass fire bell, ruby warning lamp, multi-layer canvas hose bed).
- * - `'lod'`: clean simplified silhouette for distant views / light graphics.
- * Grounded at `y = 0`, forward along `+X`.
- */
-export function sculptFireEngineGeometry(detail: 'high' | 'lod' = 'high'): THREE.BufferGeometry {
-  const high = detail === 'high';
-  const seg = high ? 16 : 8;
-  const parts: FirePart[] = [];
-
-  const axles: readonly [number, number] = [-1.96, 1.98];
-  const wheelRadius = 0.44;
-  const halfTrack = 0.90;
-
-  // 1. Spoked red/brass artillery wheels, swept dark charcoal fenders, and brass-edged running boards.
-  for (const ax of axles) {
+  // The rear body is a deep red, rolled-edge hose bed, separate from the cab.
+  const bed: CoachStation[] = [
+    [-2.93, .51, .855, .94, .746], [-2.80, .47, .99, 1.14, .811],
+    [-2.36, .47, .99, 1.13, .816], [-1.15, .47, .99, 1.13, .812],
+    [-.94, .47, .96, 1.075, .782], [-.86, .50, .875, .95, .738],
+  ];
+  parts.push(firePart(loftCoachwork(bed, detail), FIRE_ENGINE_PAINT));
+  parts.push(box(.245, .073, 1.78, -2.906, .414, 0, CHARCOAL));
+  for (const reelX of [-2.32, -1.64]) {
+    parts.push(fCylinder(.226, .226, 1.42, reelX, 1.185, 0, HOSE_CANVAS, 'z', seg));
     for (const side of [-1, 1]) {
-      const z = side * halfTrack;
-      // Rubber tyre + painted vermilion rim + brass hubcap
-      parts.push(fCylinder(wheelRadius, wheelRadius, 0.18, ax, wheelRadius, z, TYRE_BLACK, 'z', seg));
-      parts.push(fCylinder(wheelRadius * 0.68, wheelRadius * 0.68, 0.19, ax, wheelRadius, z, PAINT_CARRIER, 'z', seg, true));
-      parts.push(fCylinder(wheelRadius * 0.24, wheelRadius * 0.24, 0.22, ax, wheelRadius, z, BRASS, 'z', seg));
+      parts.push(fCylinder(.262, .262, .044, reelX, 1.185, side * .709, BRASS, 'z', seg));
+      parts.push(fCylinder(.051, .051, .112, reelX, 1.185, side * .732, CHARCOAL, 'z', 8));
+    }
+    if (high) {
+      for (const z of [-.48, -.31, -.14, .03, .20, .37, .54]) {
+        const coil = new THREE.TorusGeometry(.227, .019, 4, 14).translate(reelX, 1.185, z);
+        parts.push(firePart(coil, HOSE_CANVAS));
+      }
+    }
+  }
+
+  // Midship brass pump gauges and thumb valves break up the side silhouette.
+  parts.push(box(.616, .562, 1.44, -.564, .907, 0, CHARCOAL, .040));
+  parts.push(fCylinder(.23, .28, .19, -.564, 1.226, 0, BRASS, 'y', seg));
+  parts.push(firePart(new THREE.SphereGeometry(.168, seg, high ? 10 : 6)
+    .scale(1, .75, 1).translate(-.564, 1.352, 0), BRASS));
+  for (const side of [-1, 1]) {
+    const lz = side * .927;
+    const sideFinish = side === 1 ? 0 : Math.PI;
+    const pinstripe = (stations: readonly CoachStation[], radius: number) =>
+      firePart(coachRod(stations.map(([x]) => coachPoint(stations, x, sideFinish, .010)), radius, detail), BRASS);
+    parts.push(pinstripe(bonnet, .011), pinstripe(bed, .009));
+    parts.push(box(.636, .321, .039, -.578, .989, side * .735, BRASS, .012));
+    parts.push(box(.603, .285, .044, -.578, .989, side * .741, CHARCOAL, .011));
+    for (const gx of [-.765, -.565, -.365]) {
+      parts.push(fCylinder(.073, .073, .054, gx, 1.036, side * .762, BRASS, 'z', 10));
+      parts.push(fCylinder(.055, .055, .057, gx, 1.036, side * .767, 0xe9dec2, 'z', 10));
       if (high) {
-        for (let s = 0; s < 4; s++) {
-          const spoke = new THREE.BoxGeometry(0.042, wheelRadius * 1.24, 0.20);
-          spoke.rotateZ((s * Math.PI) / 4);
-          spoke.translate(ax, wheelRadius, z);
-          parts.push({ geometry: spoke, color: PAINT_CARRIER, paint: true });
-        }
+        parts.push(firePart(new THREE.BoxGeometry(.012, .065, .008).rotateZ(-.44)
+          .translate(gx, 1.036, side * .799), CHARCOAL));
       }
-      // Swept charcoal mudguard arch
-      const fender = new THREE.TorusGeometry(wheelRadius + 0.08, 0.072, high ? 6 : 4, high ? 18 : 10, Math.PI);
-      fender.translate(ax, wheelRadius + 0.03, z);
-      parts.push({ geometry: fender, color: CHARCOAL });
     }
-  }
-
-  // Heavy chassis frame + dark charcoal running boards with brass trim molding
-  parts.push(fBox(5.68, 0.16, 1.36, -0.02, 0.43, 0, CHARCOAL));
-  for (const side of [-1, 1]) {
-    parts.push(fBox(3.52, 0.07, 0.34, 0.01, 0.37, side * 0.86, CHARCOAL));
-    parts.push(fBox(3.54, 0.035, 0.035, 0.01, 0.39, side * 1.02, BRASS, false, 0.006));
-  }
-
-  // 2. Long louvered hood, vertical brass radiator grille, bumper, and twin brass headlamps.
-  parts.push(fBox(1.52, 0.66, 1.38, 1.98, 0.92, 0, PAINT_CARRIER, true, 0.055));
-  for (const side of [-1, 1]) {
-    // Gold-leaf beltline stripe along hood & cowl
-    parts.push(fBox(2.12, 0.035, 0.02, 1.66, 1.06, side * 0.70, BRASS, false, 0.004));
+    parts.push(fCylinder(.083, .106, .24, -.634, .839, side * .838, BRASS, 'z', seg));
+    parts.push(fCylinder(.064, .064, .06, -.634, .839, side * .955, GLASS, 'z', 8));
+    parts.push(fCylinder(.08, .088, .374, -.873, .982, side * .863, BRASS, 'y', seg));
+    parts.push(fCylinder(.04, .064, .064, -.873, 1.195, side * .863, BRASS, 'y', 8));
     if (high) {
+      parts.push(box(.19, .035, .035, -.878, 1.238, side * .866, TYRE_BLACK));
+      // Louvers follow the taper instead of floating off the narrow end.
       for (let i = 0; i < 8; i++) {
-        parts.push(fBox(0.02, 0.28, 0.018, 1.36 + i * 0.15, 0.90, side * 0.698, CHARCOAL, false, 0.003));
+        const x = 1.36 + .143 * i;
+        const p = coachPoint(bonnet, x, sideFinish, .008);
+        parts.push(box(.023, .18, .019, p.x, p.y - .11, p.z, CHARCOAL, .003));
       }
     }
-  }
-  // Tall brass radiator shell + vertical brass slats + radiator motometer cap
-  parts.push(fBox(0.11, 0.74, 1.28, 2.78, 0.94, 0, BRASS, false, 0.025));
-  parts.push(fBox(0.118, 0.62, 1.12, 2.788, 0.94, 0, CHARCOAL, false, 0.008));
-  const slatCount = high ? 7 : 3;
-  for (let i = 0; i < slatCount; i++) {
-    const t = (i / (slatCount - 1) - 0.5) * 0.96;
-    parts.push(fBox(0.018, 0.58, 0.018, 2.846, 0.94, t, BRASS, false, 0.003));
-  }
-  parts.push(fCylinder(0.045, 0.045, 0.11, 2.78, 1.36, 0, BRASS, 'y', 10));
-  parts.push(fBox(0.11, 0.095, 1.92, 2.98, 0.42, 0, BRASS, false, 0.018));
 
-  // Twin polished brass drum headlamps
-  for (const side of [-1, 1]) {
-    parts.push(fCylinder(0.145, 0.145, 0.17, 2.76, 1.04, side * 0.72, BRASS, 'x', seg));
-    parts.push(fCylinder(0.118, 0.118, 0.022, 2.852, 1.04, side * 0.72, 0xf3e4b2, 'x', seg));
-  }
-
-  // 3. Open-air bench cab (sculpted cowl, split brass windshield frame, leather bench — NO enclosed roof).
-  parts.push(fBox(0.64, 0.74, 1.48, 0.92, 0.96, 0, PAINT_CARRIER, true, 0.045));
-  // Split brass windshield frame + glass
-  parts.push(fBox(0.042, 0.36, 1.40, 0.68, 1.50, 0, GLASS, false, 0.008));
-  parts.push(fBox(0.052, 0.034, 1.46, 0.68, 1.68, 0, BRASS, false, 0.006));
-  parts.push(fBox(0.052, 0.38, 0.032, 0.68, 1.50, 0, BRASS, false, 0.005));
-  for (const side of [-1, 1]) {
-    parts.push(fBox(0.052, 0.40, 0.034, 0.68, 1.49, side * 0.72, BRASS, false, 0.005));
-  }
-  // Open bench seat, backrest, side bolsters, and brass steering wheel
-  parts.push(fBox(0.76, 0.16, 1.46, 0.24, 0.68, 0, PAINT_CARRIER, true, 0.03));
-  parts.push(fBox(0.56, 0.15, 1.36, 0.24, 0.84, 0, LEATHER, false, 0.03));
-  parts.push(fBox(0.14, 0.44, 1.36, -0.05, 1.11, 0, LEATHER, false, 0.03));
-  for (const side of [-1, 1]) {
-    parts.push(fBox(0.62, 0.32, 0.08, 0.22, 1.02, side * 0.72, PAINT_CARRIER, true, 0.02));
-  }
-  if (high) {
-    const wheel = new THREE.TorusGeometry(0.16, 0.02, 6, 16);
-    wheel.rotateY(Math.PI / 2);
-    wheel.rotateZ(-0.42);
-    wheel.translate(0.36, 1.24, -0.34);
-    parts.push({ geometry: wheel, color: TYRE_BLACK });
-    parts.push(fCylinder(0.022, 0.022, 0.56, 0.50, 1.04, -0.34, BRASS, 'y', 8));
-  }
-
-  // 4. Cowl-mounted polished brass fire bell + crimson warning beacon lamp housing.
-  // Brass fire bell on driver-side cowl (`z = -0.34`)
-  parts.push(fCylinder(0.022, 0.028, 0.14, 0.92, 1.40, -0.34, BRASS, 'y', 8));
-  parts.push(fCylinder(0.055, 0.115, 0.14, 0.92, 1.52, -0.34, BRASS, 'y', seg));
-  parts.push(fCylinder(0.02, 0.055, 0.05, 0.92, 1.61, -0.34, BRASS, 'y', 10));
-  // Crimson warning beacon lamp pedestal centered on cowl (`x = 0.92, y = 1.68, z = 0`)
-  parts.push(fCylinder(0.032, 0.044, 0.22, FIRE_ENGINE_PROFILE.beaconX, 1.44, 0, BRASS, 'y', 10));
-  parts.push(fCylinder(0.082, 0.082, 0.11, FIRE_ENGINE_PROFILE.beaconX, 1.60, 0, BRASS, 'y', 12));
-  const beaconGlobe = new THREE.SphereGeometry(0.088, high ? 12 : 8, high ? 10 : 6);
-  beaconGlobe.translate(FIRE_ENGINE_PROFILE.beaconX, FIRE_ENGINE_PROFILE.beaconY, 0);
-  parts.push({ geometry: beaconGlobe, color: RUBY_LENS });
-
-  // 5. Midship cylindrical brass/steel water pump manifold + pressure gauges & side intakes.
-  parts.push(fBox(0.56, 0.42, 1.44, -0.44, 0.72, 0, CHARCOAL));
-  parts.push(fCylinder(0.28, 0.28, 1.48, -0.44, 1.06, 0, STEEL, 'z', seg));
-  for (const side of [-1, 1]) {
-    parts.push(fCylinder(0.295, 0.295, 0.08, -0.44, 1.06, side * 0.74, BRASS, 'z', seg));
-    parts.push(fCylinder(0.11, 0.11, 0.22, -0.44, 0.96, side * 0.88, BRASS, 'z', 10));
-  }
-  // Upright Ahrens-Fox style brass pump pressure dome + twin gauges
-  parts.push(fCylinder(0.13, 0.15, 0.30, -0.44, 1.42, 0, BRASS, 'y', seg));
-  const pumpDome = new THREE.SphereGeometry(0.13, high ? 12 : 8, high ? 8 : 6);
-  pumpDome.translate(-0.44, 1.57, 0);
-  parts.push({ geometry: pumpDome, color: BRASS });
-  if (high) {
-    for (const side of [-1, 1]) {
-      parts.push(fCylinder(0.065, 0.065, 0.06, -0.34, 1.38, side * 0.34, BRASS, 'z', 10));
-      parts.push(fCylinder(0.048, 0.048, 0.072, -0.34, 1.38, side * 0.34, 0xf5ecd2, 'z', 10));
+    // The varnished wooden ladder is carried above the bed by brass brackets.
+    for (const x of [-2.62, -1.08]) {
+      parts.push(box(.050, .33, .18, x, 1.28, side * .85, BRASS, .009));
+    }
+    for (const y of [1.20, 1.49]) {
+      parts.push(box(2.43, .045, .054, -1.60, y, lz, LADDER_WOOD, .007));
+      for (const x of [-2.78, -.43]) parts.push(box(.067, .052, .060, x, y, lz, BRASS, .007));
+    }
+    const rungs = high ? 9 : 4;
+    for (let r = 0; r < rungs; r++) {
+      parts.push(fCylinder(.02, .02, .297, -2.67 + r * 2.12 / (rungs - 1), 1.345, lz, LADDER_WOOD, 'y', 6));
     }
   }
 
-  // 6. Rear hose bed packed with folded canvas hose layers + tailboard step.
-  parts.push(fBox(2.06, 0.18, 1.62, -1.76, 0.62, 0, CHARCOAL));
-  for (const side of [-1, 1]) {
-    parts.push(fBox(2.04, 0.66, 0.09, -1.75, 1.04, side * 0.77, PAINT_CARRIER, true, 0.025));
-    parts.push(fBox(1.98, 0.04, 0.024, -1.75, 1.08, side * 0.822, BRASS, false, 0.004));
-    parts.push(fCylinder(0.022, 0.022, 2.04, -1.75, 1.44, side * 0.77, BRASS, 'x', 8));
-    // Hard black rubber suction hoses racked above the fenders
-    if (high) {
-      parts.push(fCylinder(0.055, 0.055, 1.94, -1.74, 0.84, side * 0.88, TYRE_BLACK, 'x', 10));
-    }
-  }
-  // Folded canvas fire hose layers inside the open-top bed
-  const hoseLayers = high ? 4 : 2;
-  for (let layer = 0; layer < hoseLayers; layer++) {
-    const ly = 0.79 + layer * (high ? 0.115 : 0.22);
-    parts.push(
-      fBox(
-        1.92,
-        high ? 0.105 : 0.20,
-        1.38,
-        -1.74,
-        ly,
-        0,
-        layer % 2 === 0 ? HOSE_CANVAS : HOSE_CANVAS_ALT,
-        false,
-        0.028,
-      ),
-    );
-  }
-  // Rear tailboard step + brass rear stanchions
-  parts.push(fBox(0.28, 0.075, 1.78, -2.91, 0.45, 0, CHARCOAL));
-  for (const side of [-1, 1]) {
-    parts.push(fCylinder(0.024, 0.024, 0.96, -2.78, 0.96, side * 0.77, BRASS, 'y', 8));
-  }
-
-  // 7. Wooden/brass extension ladders mounted horizontally along both left and right side racks.
-  const rungCount = high ? 9 : 5;
-  for (const side of [-1, 1]) {
-    const lz = side * 0.955;
-    // Brass J-hook mounting brackets
-    for (const bx of [-0.95, -2.42]) {
-      parts.push(fBox(0.06, 0.40, 0.14, bx, 1.38, side * 0.88, BRASS, false, 0.008));
-    }
-    // Upper and lower varnished wood ladder rails + brass end-shoes
-    for (const ry of [1.26, 1.56]) {
-      parts.push(fBox(2.42, 0.052, 0.042, -1.56, ry, lz, LADDER_WOOD, false, 0.008));
-      parts.push(fBox(0.09, 0.058, 0.048, -0.34, ry, lz, BRASS, false, 0.006));
-      parts.push(fBox(0.09, 0.058, 0.048, -2.78, ry, lz, BRASS, false, 0.006));
-    }
-    // Horizontal wooden rungs
-    for (let r = 0; r < rungCount; r++) {
-      const rx = -2.62 + (r / Math.max(1, rungCount - 1)) * 2.12;
-      parts.push(fCylinder(0.017, 0.017, 0.28, rx, 1.41, lz, LADDER_RUNG, 'y', 8));
-    }
-  }
-
-  // Ground strictly to y = 0 so tyres rest cleanly on the road surface.
-  const merged = mergeFireEngineParts(parts);
-  const minY = merged.boundingBox?.min.y ?? 0;
-  if (Math.abs(minY) > 1e-6) {
-    merged.translate(0, -minY, 0);
-    merged.computeBoundingBox();
-    merged.computeBoundingSphere();
-  }
-  return merged;
+  return mergeCoachParts(parts);
 }
 
-/** Glossy 1920s fire-department enamel material supporting `aTint` vermilion coachwork coloring. */
+/** Glossy fire-department enamel material supporting `aTint` vermilion coachwork coloring. */
 export function createFireEngineMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     roughness: 0.34,
     metalness: 0.22,
     vertexColors: true,
   });
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aTint;')
-      .replace(
-        '#include <color_vertex>',
-        `#include <color_vertex>
-        #if defined(USE_COLOR) && defined(USE_INSTANCING_COLOR)
-          vColor.xyz = color.xyz * mix(vec3(1.0), instanceColor, aTint);
-        #endif`,
-      );
-  };
-  material.customProgramCacheKey = () => 'og-fire-engine-enamel-v1';
+  material.onBeforeCompile = applyProceduralVehicleFinish;
+  material.customProgramCacheKey = () => 'og-fire-engine-enamel-v2';
   return material;
 }
 

@@ -3,7 +3,6 @@ import { streetSound } from '../audio/streetSound';
 import { campaignMinute } from '../sim/calendar';
 import { cityStreetInset } from '../sim/cityLayout';
 import { peopleList } from '../sim/entityLists';
-import { MAX_CARS } from '../sim/traffic';
 import type { Building, ID, Person, VehicleTypeId, WorldState } from '../sim/types';
 import { roadHeading } from '../sim/vehicleNavigation';
 import { yieldForInput } from '../yieldForInput';
@@ -95,15 +94,16 @@ import {
 } from './scene/sceneTypes';
 import {
   buildSceneTraffic,
+  createTaxiSignTexture,
   pullInVehicle,
   refreshSceneTraffic,
   type PeriodFleetPools,
   type SceneVehiclesHost,
 } from './scene/sceneVehicles';
+import { PERIOD_FLEET_PROFILES } from './sculptPeriodFleet';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SculptRubble } from './sculptRubble';
 import { SculptTrees } from './sculptTrees';
-import { isSculptAssetVehicleId, SCULPT_VEHICLE_PROFILE } from './sculptVehicles';
 import { releaseAttachedShaders, ShadowMaterialOwner } from './shadowMaterialOwnership';
 import { streetSurfaceHeight, visualStreetSurfaceHeight } from './streetSurface';
 import { TaggedView, TaggedViews, type TaggedViewRect } from './taggedView';
@@ -281,17 +281,15 @@ export class CityRenderer implements
   footRings!: InstancePool;
   waitMarks!: InstancePool;
   arrestMarks!: InstancePool;
-  sedans!: InstancePool;
-  trucks!: InstancePool;
-  hearses!: InstancePool;
   fireEnginesHigh!: InstancePool;
   fireEnginesLod!: InstancePool;
-  speedsters!: InstancePool;
   periodFleet!: PeriodFleetPools;
   headlamps!: InstancePool;
   taillights!: InstancePool;
   taxiSigns!: InstancePool;
   policeBeacons!: InstancePool;
+  contactShadows?: InstancePool;
+  headlampRoadPools?: InstancePool;
   lastVehicleYaw = new Map<string, number>();
   lastVehiclePose = new Map<string, { x: number; z: number; yaw: number; pulling?: boolean }>();
   activeVehicleYaw = new Set<string>();
@@ -614,7 +612,10 @@ export class CityRenderer implements
     this.glowMat = new THREE.MeshBasicMaterial({ color: 0xffdc9a, transparent: true, opacity: 0 });
     this.headlampMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4, transparent: true, opacity: 0 });
     this.taillightMat = new THREE.MeshBasicMaterial({ color: 0xc43a2f, transparent: true, opacity: 0 });
-    this.taxiSignMat = new THREE.MeshBasicMaterial({ color: 0xf0c14a, transparent: true, opacity: 0.85 });
+    this.taxiSignMat = new THREE.MeshBasicMaterial({
+      map: this.ownedTextures.own(createTaxiSignTexture()),
+      toneMapped: false,
+    });
     this.beaconMat = new THREE.MeshBasicMaterial({ color: 0xff5a3c, transparent: true, opacity: 0.9 });
   }
 
@@ -637,17 +638,15 @@ export class CityRenderer implements
 
   private buildTraffic(): void {
     const built = buildSceneTraffic(this.scene, this.headlampMat, this.taillightMat, this.taxiSignMat, this.beaconMat);
-    this.sedans = built.sedans;
-    this.trucks = built.trucks;
-    this.hearses = built.hearses;
     this.fireEnginesHigh = built.fireEnginesHigh;
     this.fireEnginesLod = built.fireEnginesLod;
-    this.speedsters = built.speedsters;
     this.periodFleet = built.periodFleet;
     this.headlamps = built.headlamps;
     this.taillights = built.taillights;
     this.taxiSigns = built.taxiSigns;
     this.policeBeacons = built.policeBeacons;
+    this.contactShadows = built.contactShadows;
+    this.headlampRoadPools = built.headlampRoadPools;
     this.preferSculptModels = useDetailedModels(window.location.search);
     if (this.preferSculptModels) this.ensureSculptModels();
     this.syncVehiclePresentation();
@@ -657,10 +656,10 @@ export class CityRenderer implements
     if (this.sculptModels) return;
     const layer = new SculptReviewLayer(
       this.scene,
-      MAX_CARS + MAX_AGENTS,
+      0,
       () => this.syncVehiclePresentation(),
       MAX_AGENTS,
-      { painted: true, coachworkPaint: true },
+      { painted: true, vehicles: false },
     );
     this.sculptModels = layer;
     this.sculptLoad = layer.load().then(() => {
@@ -674,22 +673,20 @@ export class CityRenderer implements
     this.sculptModelsActive = this.preferSculptModels && !!this.sculptModels?.ready && !this.disposed;
     if (previousModels !== this.sculptModelsActive) this.preparationRevision++;
     this.sculptModels?.setVisible(this.streetsOpen && this.sculptModelsActive);
-    this.sedans.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
-    this.trucks.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
-    this.hearses.mesh.visible = this.streetsOpen;
     if (this.fireEnginesHigh) this.fireEnginesHigh.mesh.visible = this.streetsOpen;
     if (this.fireEnginesLod) this.fireEnginesLod.mesh.visible = this.streetsOpen;
     if (this.periodFleet) {
       for (const pair of Object.values(this.periodFleet)) {
-        pair.high.mesh.visible = this.streetsOpen;
-        pair.lod.mesh.visible = this.streetsOpen;
+        pair.high.mesh.visible = this.streetsOpen && pair.high.mesh.count > 0;
+        pair.lod.mesh.visible = this.streetsOpen && pair.lod.mesh.count > 0;
       }
     }
-    this.speedsters.mesh.visible = this.streetsOpen && !this.sculptModelsActive;
     const fittings = this.streetsOpen;
-    if (this.taxiSigns) this.taxiSigns.mesh.visible = fittings;
+    if (this.taxiSigns) this.taxiSigns.mesh.visible = fittings && this.taxiSigns.mesh.count > 0;
     if (this.policeBeacons) this.policeBeacons.mesh.visible = fittings;
     if (this.taillights) this.taillights.mesh.visible = fittings && this.taillightMat.opacity > 0.02;
+    if (this.contactShadows) this.contactShadows.mesh.visible = fittings && this.contactShadows.mesh.count > 0;
+    if (this.headlampRoadPools) this.headlampRoadPools.mesh.visible = fittings && this.headlampRoadPools.mesh.count > 0;
   }
 
   setSculptModelsEnabled(enabled: boolean): void {
@@ -776,10 +773,7 @@ export class CityRenderer implements
   }
 
   vehicleProfile(kind: VehicleTypeId) {
-    if (this.sculptModelsActive && isSculptAssetVehicleId(kind)) {
-      return SCULPT_VEHICLE_PROFILE[kind];
-    }
-    return VEHICLE_PROFILE_BY_TYPE[kind];
+    return kind === 'fireEngine' ? VEHICLE_PROFILE_BY_TYPE.fireEngine : PERIOD_FLEET_PROFILES[kind];
   }
 
   pullIn(key: string, pos: { x: number; y: number }, standing: boolean, advance = true): void {
@@ -1076,7 +1070,7 @@ export class CityRenderer implements
     this.landscape?.updateWater(this.clock);
     this.simClock += dt * this.timeScale;
     this.landscape?.updateTrains(this.simClock);
-    this.landscape?.updateTrams(this.world.minute + this.subMinute);
+    this.landscape?.updateTrams(this.world.minute + this.subMinute, this.target);
     const bodyNow = campaignMinute(this.world, this.world.minute + this.subMinute);
     const activeHearsePickup = peopleList(this.world).some(
       (p) =>
@@ -1389,17 +1383,15 @@ export class CityRenderer implements
       this.footRings,
       this.waitMarks,
       this.arrestMarks,
-      this.sedans,
-      this.trucks,
-      this.hearses,
       this.fireEnginesHigh,
       this.fireEnginesLod,
       ...Object.values(this.periodFleet ?? {}).flatMap(pair => [pair.high, pair.lod]),
-      this.speedsters,
       this.headlamps,
       this.taillights,
       this.taxiSigns,
       this.policeBeacons,
+      this.contactShadows,
+      this.headlampRoadPools,
     ]) {
       p?.dispose();
     }

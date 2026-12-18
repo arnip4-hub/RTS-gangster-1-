@@ -1,15 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { useGame } from '../src/app/store';
 import {
+  ALL_PERIOD_ROAD_VEHICLES,
   PERIOD_FLEET_PROFILES,
   PERIOD_SCULPT_VEHICLE_KINDS,
   sculptPeriodVehicleGeometry,
 } from '../src/render/sculptPeriodFleet';
-import { SCULPT_VEHICLE_KINDS } from '../src/render/sculptVehicles';
+import { SCULPT_VEHICLE_KINDS, sculptFireEngineGeometry } from '../src/render/sculptVehicles';
+import { sculptStreetcar } from '../src/render/sculptStreetcar';
 import { PERIOD_TRAFFIC_PAINTS, trafficBodyForSlot } from '../src/render/vehicleLivery';
+import { VEHICLE_TRIM_FINISH } from '../src/render/vehiclePaint';
 import { vehicleForPerson } from '../src/render/vehicles';
 import {
   buyVehicle,
@@ -40,8 +44,25 @@ import { roadPosition } from '../src/sim/vehicleNavigation';
 import { ensureVipFleet } from '../src/sim/vipFleet';
 import { allBuildings, buildingDoor } from '../src/sim/world';
 import { VehiclesGaragePanel } from '../src/ui/ArmoryPanels';
+import { iconUrl } from '../src/ui/art';
 
 describe('1920s-1930s Period Vehicle Fleet Expansion', () => {
+  it.each([{ size: 32, folder: 'icons', pixels: 256 }, { size: 16, folder: 'icons-small', pixels: 32 }])(
+    'ships three dedicated $size px vehicle icons in $folder', ({ size, folder, pixels }) => {
+      const icons = ['panelVan', 'touringSedan', 'armoredLimo'].map((kind) => {
+        const url = iconUrl(`vehicles/${kind}`, size);
+        expect(url).toBe(`/art/${folder}/vehicles/${kind}.png`);
+        const png = readFileSync(`public${url}`);
+        expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+        expect(png.readUInt32BE(16)).toBe(pixels);
+        expect(png.readUInt32BE(20)).toBe(pixels);
+        expect(png[25]).toBe(6); // RGBA
+        return png.toString('base64');
+      });
+      expect(new Set(icons).size).toBe(3);
+    },
+  );
+
   it('supports buying, transferring, materializing, boarding, saving, and selling all 6 purchasable VehicleIds while preserving legacy stats', () => {
     expect(VEHICLE_ORDER).toEqual([
       'coupe',
@@ -393,8 +414,47 @@ describe('1920s-1930s Period Vehicle Fleet Expansion', () => {
     expect(limoDeaths).toBeLessThan(coupeDeaths);
   });
 
+  it('builds a merged indexed road fleet and a lighter curved streetcar for distant views', () => {
+    expect(new Set(ALL_PERIOD_ROAD_VEHICLES).size).toBe(13);
+    const paintable = new Set([...VEHICLE_ORDER, 'openStakeTruck']);
+    for (const kind of [...ALL_PERIOD_ROAD_VEHICLES, 'fireEngine'] as const) {
+      const make = (detail: 'high' | 'lod') => kind === 'fireEngine'
+        ? sculptFireEngineGeometry(detail) : sculptPeriodVehicleGeometry(kind, detail);
+      const high = make('high'), lod = make('lod');
+      expect(high.index!.count).toBeGreaterThan(lod.index!.count);
+      for (const mesh of [high, lod]) {
+        expect(mesh.groups).toHaveLength(0);
+        expect(mesh.boundingBox!.min.y).toBeCloseTo(0);
+        expect(mesh.getAttribute('position').array.every(Number.isFinite)).toBe(true);
+        expect(mesh.getAttribute('normal').array.every(Number.isFinite)).toBe(true);
+        expect(mesh.getAttribute('aBodyPaint').array.includes(1)).toBe(paintable.has(kind));
+        expect(mesh.getAttribute('aBodyPaint').array.includes(0)).toBe(true);
+        mesh.dispose();
+      }
+    }
+    const high = sculptStreetcar('high'), lod = sculptStreetcar('lod');
+    expect(high).toHaveLength(lod.length);
+    expect(high[0].material.color.getHex()).toBe(0xffffff);
+    expect(high[0].geometry.boundingBox!.max.y).toBeLessThan(3);
+    const vertexCount = (parts: typeof high) => parts.reduce((sum, p) => sum + p.geometry.getAttribute('position').count, 0);
+    expect(vertexCount(high)).toBeGreaterThan(vertexCount(lod));
+    for (const { geometry, material } of [...high, ...lod]) {
+      expect(geometry.getAttribute('position').array.every(Number.isFinite)).toBe(true);
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
   it('builds grounded high & lod 3D geometries for all 6 period vehicles while keeping SCULPT_VEHICLE_KINDS strictly to the 3 GLB assets', () => {
     expect(SCULPT_VEHICLE_KINDS).toEqual(['coupe', 'truck', 'speedster']);
+    const fleetBounds = {
+      policeCruiser: [-2.31, 2.41, 2.085, 0.994],
+      paddyWagon: [-2.77, 2.61, 2.472, 1.01],
+      panelVan: [-2.45, 2.43, 2.105, 0.98],
+      touringSedan: [-2.41, 2.49, 1.855, 0.994],
+      armoredLimo: [-2.65, 2.73, 1.885, 1.024],
+      checkerCab: [-2.27, 2.39, 1.95, 0.97],
+    } as const;
 
     for (const kind of PERIOD_SCULPT_VEHICLE_KINDS) {
       const high = sculptPeriodVehicleGeometry(kind, 'high');
@@ -402,6 +462,7 @@ describe('1920s-1930s Period Vehicle Fleet Expansion', () => {
       const prof = PERIOD_FLEET_PROFILES[kind];
 
       expect(high.getAttribute('position').count).toBeGreaterThan(lod.getAttribute('position').count);
+      expect(lod.getAttribute('position').count).toBeLessThan(18_000);
       for (const geo of [high, lod]) {
         expect(geo.getAttribute('position').count).toBeGreaterThan(100);
         expect(geo.getAttribute('normal').count).toBe(geo.getAttribute('position').count);
@@ -409,9 +470,21 @@ describe('1920s-1930s Period Vehicle Fleet Expansion', () => {
         expect(geo.getAttribute('aTint').count).toBe(geo.getAttribute('position').count);
         geo.computeBoundingBox();
         const box = geo.boundingBox!;
+        const [rear, front, roof, halfWidth] = fleetBounds[kind];
+        expect(box.min.x).toBeCloseTo(rear, 4);
+        expect(box.max.x).toBeCloseTo(front, 4);
+        expect(box.max.y).toBeCloseTo(roof, 4);
+        expect(box.min.z).toBeCloseTo(-halfWidth, 4);
+        expect(box.max.z).toBeCloseTo(halfWidth, 4);
         expect(box.min.y, `${kind} grounded at y=0`).toBeCloseTo(0, 4);
         expect(box.max.y, `${kind} height`).toBeGreaterThan(prof.height * 0.85);
         expect(box.max.x - box.min.x, `${kind} length`).toBeGreaterThan(prof.length * 0.85);
+        expect(geo.groups).toHaveLength(0);
+        const trim = geo.getAttribute('aTrimFinish');
+        expect(trim.count).toBe(geo.getAttribute('position').count);
+        expect(new Set(trim.array)).toEqual(new Set(Object.values(VEHICLE_TRIM_FINISH)));
+        const mask = geo.getAttribute('aBodyPaint');
+        expect(mask.array.every((painted, i) => !painted || trim.array[i] === VEHICLE_TRIM_FINISH.neutral)).toBe(true);
         geo.dispose();
       }
     }
@@ -425,8 +498,8 @@ describe('1920s-1930s Period Vehicle Fleet Expansion', () => {
       seenTruckBodies.add(trafficBodyForSlot(slot, true, false));
     }
     expect(trafficBodyForSlot(3, false, true)).toBe('checkerCab');
-    expect([...seenCarBodies].sort()).toEqual(['armoredLimo', 'coupe', 'speedster', 'touringSedan']);
-    expect([...seenTruckBodies].sort()).toEqual(['panelVan', 'truck']);
+    expect([...seenCarBodies].sort()).toEqual(['ambulance', 'armoredLimo', 'coupe', 'speedster', 'touringSedan']);
+    expect([...seenTruckBodies].sort()).toEqual(['openStakeTruck', 'panelVan', 'truck']);
 
     // Police Cruiser vs Paddy Wagon & Federal Touring Sedan assignment
     const sim = new Sim({ ...defaultGameOptions(), seed: 717, citySize: 12 });
