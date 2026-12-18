@@ -133,16 +133,28 @@ describe('the city traffic', () => {
     const w = world();
     w.phase = 'week'; w.minute = 10;
     tickTraffic(w);
-    const target = carsAt(w, w.minute).find(c => !c.halted)!;
-    const p = Object.values(w.people).find(q => q.role === 'hood' && q.status === 'active')!;
+    const cars = carsAt(w, w.minute);
+    const slot = cars.findIndex(c => !c.halted && (c.junction?.ahead ?? Infinity) > c.speed + FOLLOW_GAP);
+    expect(slot).toBeGreaterThanOrEqual(0);
+    const target = cars[slot];
+    const player = Object.values(w.gangs).find(g => g.isPlayer)!;
+    const p = w.people[w.teams[player.teamIds[0]].memberIds[0]];
+    p.buildingId = null;
     // Four metres in front of it, in its lane, on the way somewhere.
     const ahead = target.s + 4 * target.dir;
-    p.inVehicle = true; p.dest = { x: 0, y: 0 }; p.path = [{ x: 0, y: 0 }];
+    const destination = ahead + 30 * target.dir;
+    p.inVehicle = true;
+    p.dest = target.axisX ? { x: destination, y: target.y } : { x: target.x, y: destination };
+    p.path = [p.dest];
     p.pos = target.axisX ? { x: ahead, y: target.y } : { x: target.x, y: ahead };
     w.minute++;
     tickTraffic(w);
-    const index = carsAt(w, w.minute).findIndex(c => c.line === target.line && c.axisX === target.axisX && c.dir === target.dir && Math.abs(c.s - target.s) < target.speed + 2);
-    expect(carsAt(w, w.minute)[index].halted).toBe(true);
+    const stopped = carsAt(w, w.minute)[slot];
+    expect(stopped.halted).toBe(true);
+    expect((ahead - stopped.s) * target.dir).toBeGreaterThan(0);
+    w.minute++;
+    tickTraffic(w);
+    expect(carsAt(w, w.minute)[slot]).toMatchObject({ halted: true, s: stopped.s });
   });
 
   it('a car is drawn along the road it took in the minute, ending where the tick left it', () => {

@@ -1230,7 +1230,10 @@ export function roadAheadRoom(t: TrafficContext, at: Vec2, next: Vec2, self?: ob
       for (const c of t.carsByStreet.get(cross) ?? []) {
         if (kerbTurn && c.dir !== swing) continue;
         const gap = (s0 - c.s) * c.dir;
-        if (c.halted && !isInJunctionBox(at)) {
+        // A stopped car may be clear of the approach but still occupy the
+        // lane this driver will join at the corner.
+        const occupiesExitLane = kerbTurn && Math.abs(alongX ? c.x - next.x : c.y - next.y) < SAME_LANE;
+        if (c.halted && !occupiesExitLane && !isInJunctionBox(at)) {
           const across = alongX ? c.y - at.y : c.x - at.x;
           const along = (alongX ? c.x - at.x : c.y - at.y) * dir;
           if (Math.abs(across) > 2.3 || along <= 0) continue;
