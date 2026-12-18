@@ -70,5 +70,6 @@ export function scenarioById(id: string | undefined): Scenario | null {
 export function applyScenario(base: GameOptions, scenario: Scenario): GameOptions {
   // Authored scenarios are square compact cities unless they say otherwise.
   return { ...base, ...scenario.options, continuousTime: true, cityHeight: scenario.options.cityHeight,
+    metropolisLayout: scenario.options.metropolisLayout,
     scenarioId: scenario.id, tutorialId: undefined };
 }

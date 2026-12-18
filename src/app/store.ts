@@ -515,7 +515,7 @@ export const useGame = create<GameState>((set, get) => ({
           playerHeritage: o.playerHeritage, playerSitter: o.playerSitter, playerFemale: o.playerFemale,
           playerPortrait: o.playerPortrait, playerColor: o.playerColor } }
       // Every new game gets a new city; the seed box can still bring one back.
-      : screen === 'newGame' ? { options: { ...o, cityName: LAKEHAVEN, seed: defaultGameOptions().seed } }
+      : screen === 'newGame' ? { options: { ...o, cityName: o.cityName ?? LAKEHAVEN, seed: defaultGameOptions().seed } }
       : {};
     set({ screen, ...fresh, ...(screen !== 'game' ? { streetLoading: false } : {}) });
   },

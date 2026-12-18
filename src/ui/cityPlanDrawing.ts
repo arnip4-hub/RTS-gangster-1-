@@ -1,3 +1,4 @@
+import { elevatedRailEnd } from '../sim/cityLayout';
 import { CELL, GANG_COLORS, STREET_WIDTH } from '../sim/constants';
 import { BUILDING_BY_ID } from '../sim/data/buildings';
 import { buildingMapIntel } from '../sim/mapIntel';
@@ -201,6 +202,17 @@ function drawRiver(ctx: CanvasRenderingContext2D, w: WorldState,
   const at = (x: number, y: number) => x >= 0 && y >= 0 && x < w.gridW && y < w.gridH ? w.blocks[y * w.gridW + x] : undefined;
   const river = w.blocks.filter(wet);
   if (!river.length) return;
+  if (w.cityLayout?.original?.metropolisLayout === 'harbor') {
+    const south = Y(w.gridH * CELL);
+    ctx.fillStyle = PLAN.water;
+    const width = ctx.canvas.width, bottom = ctx.canvas.height;
+    ctx.fillRect(0, south, width, Math.max(0, bottom - south));
+    const west = Y(river.find(b => b.gx === 0)!.gy * CELL);
+    const east = Y(river.find(b => b.gx === w.gridW - 1)!.gy * CELL);
+    const left = X(0), right = X(w.gridW * CELL);
+    if (left > 0) ctx.fillRect(0, west, left, south - west);
+    if (right < width) ctx.fillRect(right, east, width - right, south - east);
+  }
 
   const plot = STREET_WIDTH / 2 + cityStreetInset(w);
   const kerb = plot - paveWidth(w);
@@ -407,7 +419,7 @@ export function drawElevatedRail(ctx: CanvasRenderingContext2D, w: WorldState,
   const col = w.cityLayout?.original?.railColumn;
   if (col == null) return;
   const x = X((col + .5) * CELL), band = Math.max(2, S(5.5));
-  const y0 = Y(0), railH = Y(w.gridH * CELL) - y0;
+  const y0 = Y(0), railH = Y(elevatedRailEnd(w)) - y0;
   ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(x - band / 2 + S(1.2), y0, band, railH);
   ctx.fillStyle = PLAN.rail; ctx.fillRect(x - band / 2, y0, band, railH);
   if (S(CELL) >= 20) {

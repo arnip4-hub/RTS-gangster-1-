@@ -177,9 +177,9 @@ export class PondWaterMaterial extends THREE.MeshPhysicalMaterial {
   /** The river's channel, as the water rectangles of its blocks (world metres;
    * y is world z). Rectangles at the edge of the city are carried on past it,
    * since the river flows on off the map. */
-  setRiverMask(rects: WaterRect[], cityW: number, cityH: number): void {
+  setRiverMask(rects: WaterRect[], cityW: number, cityH: number, coastalHorizon = false): void {
     if (!this.river || !rects.length) return;
-    const margin = 14, past = 30;
+    const margin = 14, past = coastalHorizon ? 560 : 30;
     const open = rects.map(r => {
       const x0 = r.x <= 0 ? r.x - past : r.x, y0 = r.y <= 0 ? r.y - past : r.y;
       const x1 = r.x + r.w >= cityW ? r.x + r.w + past : r.x + r.w, y1 = r.y + r.h >= cityH ? r.y + r.h + past : r.y + r.h;

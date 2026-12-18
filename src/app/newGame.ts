@@ -1,5 +1,5 @@
 import { ORIGINAL_CITY } from '../sim/newGameValidation';
-import { LAKEHAVEN, type GameOptions } from '../sim/types';
+import { LAKEHAVEN, PORT_CALUMET, type GameOptions } from '../sim/types';
 import { money } from '../sim/world';
 import { scenarioById } from './scenarios';
 import { tutorialById } from './tutorials';
@@ -39,6 +39,10 @@ export function newCampaignOptions(): GameOptions {
     startHoods: 5,
     startBusinesses: 4,
   };
+}
+
+export function newHarborCampaignOptions(): GameOptions {
+  return { ...newCampaignOptions(), cityName: PORT_CALUMET, metropolisLayout: 'harbor' };
 }
 
 export const MODE_LABELS: Record<GameOptions['mode'], string> = {

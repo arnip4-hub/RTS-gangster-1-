@@ -1,3 +1,4 @@
+import { cityDisplayName, PORT_CALUMET } from './types';
 import { cityBlockAt } from './cityLayout';
 import type { Block, ID, WorldState } from './types';
 
@@ -68,6 +69,15 @@ function classify(w: WorldState, block: Block): DistrictInfo {
     Math.abs(gy + 0.5 - w.gridH / 2) <= w.gridH / 4;
   const avenue = !!terrain && (terrain.avenues.cols.some((x) => Math.abs(x - gx) <= 1) ||
     terrain.avenues.rows.some((y) => Math.abs(y - gy) <= 1));
+  if (w.options.metropolisLayout === 'harbor' || cityDisplayName(w) === PORT_CALUMET) {
+    if (riverfront && landValue >= 68 && gx >= 26) return {
+      name: 'Seaside Esplanade', tag: 'Upscale', hint: 'Oceanfront hotels and boardwalk, with prime clientele for Casinos, Jazz Clubs, and Speakeasies.',
+    };
+    if (dockside || riverfront && gx <= 25) return {
+      name: 'Calumet Harbor & Piers', tag: 'Harbor', hint: 'Deep-water slips, warehouses, import and export, and waterfront unions.',
+    };
+    if (upscale) return { ...GILDED, name: 'Gilded Mile' };
+  }
   if (dockside || riverfront && (district === 'commercial' || district === 'industrial')) return HARBOR;
   if (civicLandmark) return CIVIC;
   if (rail || factories >= 4 || block.layout?.rail && district === 'industrial') return FOUNDRY;

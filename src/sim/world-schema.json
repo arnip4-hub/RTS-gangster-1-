@@ -549,6 +549,19 @@
             ]
           }
         },
+        "metropolisLayout": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "river"
+              },
+              {
+                "literal": "harbor"
+              }
+            ]
+          }
+        },
         "seed": {
           "optional": false,
           "shape": {
@@ -1309,6 +1322,19 @@
               },
               {
                 "literal": 3
+              }
+            ]
+          }
+        },
+        "metropolisLayout": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "river"
+              },
+              {
+                "literal": "harbor"
               }
             ]
           }

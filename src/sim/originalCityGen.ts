@@ -1,3 +1,4 @@
+import type { MetropolisLayout } from './types';
 /**
  * Port of the original new-city generator, `CityGen_Generate` (0x5330C0) and its
  * helpers: district seeds (0x5370B0), land-value diffusion (0x537170), district
@@ -87,6 +88,7 @@ export interface OriginalBlockBuilder {
 }
 
 export interface OriginalCityOptions {
+  metropolisLayout?: MetropolisLayout;
   seed: number; w?: number; h?: number;
   /** Churches to place (our override of the original's four). */
   churches?: number;
@@ -193,15 +195,31 @@ export function generateOriginalCity(opts: OriginalCityOptions): OriginalCityPla
   };
 
   // §3.2 terrain roll: bit0 river, bit1 elevated rail.
+  const harbor = opts.metropolisLayout === 'harbor';
   const roll = r() % 20;
-  const layout = (roll === 0 ? 1 : roll === 1 ? 2 : 3) as 1 | 2 | 3;
+  const layout = (harbor ? 3 : roll === 0 ? 1 : roll === 1 ? 2 : 3) as 1 | 2 | 3;
   plan.layout = layout;
   const hasRiver = (layout & 1) !== 0, hasRail = (layout & 2) !== 0;
   const record = Array.from({ length: W }, () => ({ row: 0, turned: false, delta: 0 }));
   let riverMin = 40, riverMax = 0;
 
   // §3.3 river.
-  if (!hasRiver) {
+  if (harbor) {
+    const west = 6 + r() % 3 - 1;
+    const east = 17 + r() % 3 - 1;
+    const shores = record.map((_, x) =>
+      (x >= west && x < west + 6 || x >= east && x < east + 6) ? 25
+        : x >= 26 ? (x >= 38 ? 27 + x % 2 : 26 + Math.floor(x / 4) % 2)
+        : x < 5 ? 27 + Math.floor(x / 3) : 27);
+    for (let x = 0; x < W; x++) {
+      const row = shores[x], delta = x === 0 ? 0 : row - shores[x - 1];
+      record[x] = { row, turned: delta !== 0, delta };
+      for (let y = row; y < H; y++) build(x, y, C.RIVER_H);
+    }
+    plan.river = record;
+    riverMin = Math.min(...shores) * 5;
+    riverMax = H * 5 - 1;
+  } else if (!hasRiver) {
     for (const rec of record) { rec.row = H; rec.turned = false; rec.delta = 0; }
     riverMin = u8(5 * H); riverMax = H + 4; // QUIRK: the no-river maximum is not ×5.
   } else {
@@ -245,7 +263,17 @@ export function generateOriginalCity(opts: OriginalCityOptions): OriginalCityPla
 
   // §3.4 elevated rail and station.
   let railCol = W;
-  if (hasRail) {
+  if (harbor) {
+    railCol = 15 + r() % 8;
+    const row = record[railCol].row - 1;
+    build(railCol, row, C.STATION);
+    plan.station = { x: railCol, y: row };
+    for (let y = 0; y < row; y++) {
+      const v = r() % 9 + 62;
+      grid(railCol, y, v); setLV(railCol, y, v); build(railCol, y, C.RAIL);
+    }
+    plan.railColumn = railCol;
+  } else if (hasRail) {
     do {
       const s = r() & 1;
       railCol = (s ? 10 : -16) + (W >> 1) + r() % 6;
@@ -263,13 +291,13 @@ export function generateOriginalCity(opts: OriginalCityOptions): OriginalCityPla
   }
 
   // §3.5 avenues: four columns and four rows, stamped in vertical/horizontal pairs.
-  const pickCol = (f: () => number) => { let c; do { c = f(); spin('avenue column'); } while (record[c]?.turned || c === railCol); return c; };
+  const pickCol = (f: () => number) => { let c; do { c = f(); spin('avenue column'); } while ((!harbor && record[c]?.turned) || c === railCol); return c; };
   const pickRow = (f: () => number) => { let v; do { v = f(); spin('avenue row'); } while (hasRail && content(railCol, v) === C.STATION); return v; };
   const cols = [pickCol(() => r() % 4 + 4), pickCol(() => 14 - r() % 4), pickCol(() => r() % 4 + 26), pickCol(() => W - r() % 4 - 2)];
-  const rows = [pickRow(() => r() % 3 + 3), pickRow(() => 12 - r() % 3), pickRow(() => r() % 3 + 21), pickRow(() => H + r() % 3 - 6)];
+  const rows = harbor ? [r() % 3 + 3, r() % 3 + 9, r() % 3 + 16, r() % 3 + 21] : [pickRow(() => r() % 3 + 3), pickRow(() => 12 - r() % 3), pickRow(() => r() % 3 + 21), pickRow(() => H + r() % 3 - 6)];
   plan.avenues = { cols, rows };
   for (let k = 0; k < 4; k++) {
-    for (let y = 0; y < H; y++) {
+    for (let y = 0; y < (harbor ? record[cols[k]].row : H); y++) {
       const c = content(cols[k], y);
       if (c === C.AVENUE_H || c === C.EMPTY || c === C.RIVER_H) build(cols[k], y, C.AVENUE_V);
     }
@@ -290,6 +318,16 @@ export function generateOriginalCity(opts: OriginalCityOptions): OriginalCityPla
     edge(b + 1, i + 1); edge(W - b - 2, i + 1); edge(W - b - 2, H - i - 2); edge(b + 1, H - i - 2);
   }
   for (let i = 0; i < n; i++) if (plan.content[i] !== C.EMPTY) plan.gridId[i] = BLOCKED;
+
+  if (harbor) {
+    for (let x = 27; x <= 37; x++) {
+      const y = record[x].row - 1;
+      if (content(x, y) !== C.EMPTY) continue;
+      const value = 182 + r() % 34;
+      grid(x, y, value); setLV(x, y, value);
+      build(x, y, x % 4 === 0 ? C.HOTEL_LARGE : C.MIXED);
+    }
+  }
 
   // §3.7 centre, bank and six department stores.
   const cx0 = (cols[1] + cols[2]) >> 1, cy0 = (rows[1] + rows[2]) >> 1;
@@ -414,7 +452,12 @@ export function generateOriginalCity(opts: OriginalCityOptions): OriginalCityPla
   let ax = hasRail ? railCol : (r() & 1) ? cols[3] : cols[0];
   let ay = hasRiver ? record[ax].row : (r() & 1) ? rows[2] : rows[1];
   plan.industrialAnchor = { x: ax, y: ay };
-  {
+  if (harbor) {
+    const waterfront = Array.from({ length: 22 }, (_, i) => i + 3)
+      .filter(x => content(x, record[x].row - 1) === C.EMPTY)
+      .sort((a, b) => Math.abs(a - 14) - Math.abs(b - 14));
+    ax = waterfront[0]; ay = record[ax].row - 1;
+  } else {
     const dir = r() & 3;
     let dx = dir === 0 ? 1 : dir === 2 ? -1 : 0, dy = dir === 1 ? 1 : dir === 3 ? -1 : 0;
     const mirror = r() & 1;
@@ -449,7 +492,12 @@ export function generateOriginalCity(opts: OriginalCityOptions): OriginalCityPla
   const docksX = ax, docksY = ay;
   const nearIndustry = (id: number, key: 'waterPlant' | 'powerPlant') => {
     let x, y;
-    for (;;) {
+    if (harbor) {
+      x = Array.from({ length: 22 }, (_, i) => i + 3)
+        .filter(col => content(col, record[col].row - 1) === C.EMPTY)
+        .sort((a, b) => Math.abs(a - docksX) - Math.abs(b - docksX))[0];
+      y = record[x].row - 1;
+    } else for (;;) {
       const v = r() & 7; x = docksX + (v >= 4 ? v - 3 : v - 4); spin(key);
       if (x < 0 || x >= W || !hasRiver) { y = rows[1] + r() % (rows[2] - rows[1] + 1); }
       else {
@@ -642,7 +690,9 @@ function placeParks(plan: OriginalCityPlan, r: () => number, build: (x: number, 
       px = r() % ((W >> 1) - pw - 1) + o.x; py = o.y + r() % ((H >> 1) - ph - 1);
       let free = 0;
       for (let y = py; y < py + ph; y++) for (let x = px; x < px + pw; x++) if (plan.content[y * W + x] === C.EMPTY) free++;
-      ok = free === pw * ph && clearOfRiver(plan, q, py, py + ph);
+      ok = free === pw * ph && (plan.riverFineRows.max === plan.h * 5 - 1
+        ? plan.river!.slice(px, px + pw).every(shore => py + ph <= shore.row - 1)
+        : clearOfRiver(plan, q, py, py + ph));
       tries++;
     } while (!ok && tries < 1000);
     // QUIRK: a fit found on the 1,000th try still counts as a failure.
@@ -669,7 +719,9 @@ function placeMiniPark(plan: OriginalCityPlan, r: () => number, build: (x: numbe
     px = r() % ((W >> 1) - pw - 1) + o.x; py = r() % ((H >> 1) - ph - 1) + o.y;
     let free = 0;
     for (let y = py; y < py + ph; y++) for (let x = px; x < px + pw; x++) if (plan.content[y * W + x] === C.EMPTY) free++;
-    ok = free === pw * ph && clearOfRiver(plan, q, py, py + ph);
+    ok = free === pw * ph && (plan.riverFineRows.max === plan.h * 5 - 1
+        ? plan.river!.slice(px, px + pw).every(shore => py + ph <= shore.row - 1)
+        : clearOfRiver(plan, q, py, py + ph));
     tries++;
   } while (!ok && tries < 1000);
   if (tries >= 1000) { plan.notes.push(`Church mini-park in quadrant ${q} fell back to its last try (${px},${py}).`); return { x: px, y: py }; }

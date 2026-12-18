@@ -1397,6 +1397,9 @@ export interface SimMessage {
   alertKind?: LiveAlertKind;
 }
 
+export const PORT_CALUMET = 'Port Calumet';
+export type MetropolisLayout = 'river' | 'harbor';
+
 export const LAKEHAVEN = 'Lakehaven';
 
 export function cityDisplayName(w?: Pick<WorldState, 'options'> | null): string {
@@ -1405,6 +1408,7 @@ export function cityDisplayName(w?: Pick<WorldState, 'options'> | null): string 
 
 export interface GameOptions {
   cityName?: string;
+  metropolisLayout?: MetropolisLayout;
   seed: number;
   /** RTS calendar: seven full days and live settlement without a street reset. */
   continuousTime?: boolean;
@@ -1482,6 +1486,7 @@ export interface WorldState {
     /** The original generator's terrain, in block coordinates. */
     original?: {
       layout: 1 | 2 | 3;
+      metropolisLayout?: MetropolisLayout;
       railColumn: number | null; station: { x: number; y: number } | null;
       avenues: { cols: number[]; rows: number[] };
       docks: { x: number; y: number } | null;

@@ -1,3 +1,4 @@
+import { elevatedRailEnd } from '../sim/cityLayout';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { activeBlocks, blockRect, cityBlockAt, cityStreetInset, hasFootway } from '../sim/cityLayout';
@@ -1135,7 +1136,7 @@ export class CityLandscape {
     // Elevated railway (projected across compressed E-W avenues cleanly with 1:1 rigid girder width)
     const rail = w.cityLayout?.original;
     if (rail?.railColumn != null) {
-      const cx = projectX(w, (rail.railColumn + 0.5) * CELL), deckY = 9, length = projCityH;
+      const cx = projectX(w, (rail.railColumn + 0.5) * CELL), deckY = 9, length = projectY(w, elevatedRailEnd(w));
       box(13, cx, deckY, length / 2, 5.6, 0.8, length);
       for (const side of [-1, 1]) {
         line(13, cx + side * 2.75, 0, cx + side * 2.75, length, deckY + 0.9, 0.18, 1);
@@ -1178,10 +1179,12 @@ export class CityLandscape {
       if (w.cityLayout.original && pts.length === 2 && (pts[0].x === pts[1].x || pts[0].y === pts[1].y)) {
         const alongX = pts[0].y === pts[1].y;
         const fixed = alongX ? projectY(w, pts[0].y) : projectX(w, pts[0].x);
-        const spanEnd = alongX ? projCityW : projCityH;
+        const project = alongX ? projectX : projectY;
+        const spanStart = project(w, alongX ? pts[0].x : pts[0].y);
+        const spanEnd = project(w, alongX ? pts[1].x : pts[1].y);
         for (const offset of gauges) {
-          if (alongX) rails(0, fixed + offset, spanEnd, fixed + offset);
-          else rails(fixed + offset, 0, fixed + offset, spanEnd);
+          if (alongX) rails(spanStart, fixed + offset, spanEnd, fixed + offset);
+          else rails(fixed + offset, spanStart, fixed + offset, spanEnd);
         }
         continue;
       }
@@ -1221,7 +1224,14 @@ export class CityLandscape {
       }
     }
 
-    this.river?.setRiverMask(riverRects, projCityW, projCityH);
+    const coast = w.cityLayout.original?.metropolisLayout === 'harbor';
+    if (coast) {
+      const sea = { x: -480, y: projCityH, w: projCityW + 960, h: 520 };
+      add(new THREE.PlaneGeometry(sea.w, sea.h).rotateX(-Math.PI / 2),
+        12, projCityW / 2, 0.03, projCityH + sea.h / 2);
+      riverRects.push(sea);
+    }
+    this.river?.setRiverMask(riverRects, projCityW, projCityH, coast);
     batches.forEach((batch, i) => {
       if (!batch.length) return;
       const geometry = mergeGeometries(batch); batch.forEach(g => g.dispose());

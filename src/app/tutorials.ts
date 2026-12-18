@@ -144,6 +144,7 @@ export function captureTutorialProgress(w: WorldState): number[] {
 /** The player's identity kept, the lesson's quiet city set. */
 export function applyTutorial(base: GameOptions, tutorial: Tutorial): GameOptions {
   return { ...base, ...tutorial.options, continuousTime: true, cityHeight: tutorial.options.cityHeight,
+    metropolisLayout: tutorial.options.metropolisLayout,
     tutorialId: tutorial.id, scenarioId: undefined };
 }
 

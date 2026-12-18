@@ -84,7 +84,7 @@ export function streetLocation(w: WorldState, pos: Vec2): string {
   }
   // Inside a block rather than on the street round it.
   if (Math.min(dx, dy) > STREET_WIDTH / 2) {
-    if (use === 'water') return 'On the river';
+    if (use === 'water') return w.options.metropolisLayout === 'harbor' ? 'In the harbor' : 'On the river';
     if (use === 'park') return `In ${block!.layout!.name ?? 'the park'}`;
   }
   if (dx < STREET_WIDTH && dy < STREET_WIDTH) return `On the corner of ${ns(lx)} & ${ew(ly)}`;
@@ -311,4 +311,15 @@ export function layOutCity(w: WorldState, rng: Rng): void {
       stops: points.filter((_, i) => i > 0 && i < points.length - 1 && i % 3 === 1)
         .map((pos, i) => ({ name: `${route.name} stop ${i + 1}`, pos: { ...pos } })) });
   }
+}
+
+/** Track length in city coordinates, including the terminal block. */
+export function elevatedRailEnd(w: WorldState): number {
+  const layout = w.cityLayout?.original;
+  if (layout?.metropolisLayout !== 'harbor' || layout.railColumn == null) return w.gridH * CELL;
+  for (let y = w.gridH - 1; y >= 0; y--) {
+    const block = w.blocks[y * w.gridW + layout.railColumn];
+    if (block?.layout?.rail) return (y + 1) * CELL;
+  }
+  return 0;
 }

@@ -73,8 +73,10 @@ export function originalTramLines(w: WorldState): TramLine[] {
   }
   for (const col of avenues.cols) {
     const x = (col + .5) * CELL;
+    const shore = w.cityLayout?.original?.metropolisLayout === 'harbor'
+      ? w.blocks.find((b) => b.gx === col && b.layout?.use === 'water') : undefined;
     lines.push({ name: `${streetName(w, 'ns', col)} tramway`, color: ORIGINAL_TRAM_COLOR,
-      points: [{ x, y: 0 }, { x, y: w.gridH * CELL }], stops: [] });
+      points: [{ x, y: 0 }, { x, y: (shore?.gy ?? w.gridH) * CELL }], stops: [] });
   }
   return lines;
 }

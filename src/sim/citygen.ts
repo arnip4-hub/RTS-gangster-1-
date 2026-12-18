@@ -34,6 +34,7 @@ import { bossName, generatedCityDimensions, isOriginalCity, potentialTerritoryCa
 const ORIGINAL_CIVILIANS = 6000, ORIGINAL_POLICE = 400;
 import {
   LAKEHAVEN,
+  PORT_CALUMET,
   SKILLS,
   type Block,
   type Building,
@@ -322,6 +323,7 @@ function rezoneOriginalRiverfront(
   for (const block of w.blocks) {
     const l = block.layout!;
     const gx = block.gx, gy = block.gy;
+    if (w.options.metropolisLayout === 'harbor' && gx >= 26) continue;
     const orig = block.original!;
     if (l.mergedInto != null || l.use !== 'urban' || l.rail) continue;
     if (PROTECTED_LANDMARK_CONTENTS.has(orig.content)) continue;
@@ -511,7 +513,7 @@ function originalDistrict(c: number, lv: number): DistrictKind {
  */
 function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
   const seeding = createOriginalBusinessSeeding();
-  const plan = generateOriginalCitySafe({ seed: w.options.seed,
+  const plan = generateOriginalCitySafe({ seed: w.options.seed, metropolisLayout: w.options.metropolisLayout,
     churches: churchCountForSize(Math.min(w.gridW, w.gridH)), builder: seeding.builder });
   const W = plan.w, at = (x: number, y: number) => y * W + x;
   for (let gy = 0; gy < plan.h; gy++) for (let gx = 0; gx < W; gx++) {
@@ -618,6 +620,7 @@ function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
     });
   }
   w.cityLayout = { version: 1, tramLines: [], original: { layout: plan.layout, railColumn: plan.railColumn,
+    ...(w.options.metropolisLayout === 'harbor' ? { metropolisLayout: 'harbor' as const } : {}),
     station: plan.station, avenues: plan.avenues, docks: plan.docks, notes: plan.notes } };
   // The avenues are tramways (0x4EC3D0, 0x53A520): one line down the middle of each.
   w.cityLayout.tramLines = originalTramLines(w);
@@ -1199,7 +1202,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     for (const p of gangMembers(w, g)) if (p.role !== 'boss') originalStartingWage(p, g.id);
 
   if (w.cityLayout?.original) {
-    const standardLakehaven = options.cityName === LAKEHAVEN &&
+    const standardMetropolis = (options.cityName === LAKEHAVEN || options.cityName === PORT_CALUMET) &&
       options.tutorialId == null && options.scenarioId == null;
     const publicStorefront = (site: Building) => site.ownerGangId == null &&
       !site.protection && site.hidesId == null && ['commercial', 'industrial', 'tenement', 'charity'].includes(site.cls);
@@ -1208,7 +1211,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       if (!hq.isHQ || hq.ownerGangId == null) continue;
       const sites = w.blocks[hq.blockId].lotIds.map((id) => w.buildings[w.lots[id].buildingId]);
       const familiar = sites.filter(publicStorefront);
-      if (standardLakehaven && w.gangs[hq.ownerGangId].isPlayer && !familiar.length) {
+      if (standardMetropolis && w.gangs[hq.ownerGangId].isPlayer && !familiar.length) {
         // An original row-house HQ can occupy the only shop on its block.
         // Keep a daytime corner shop public for the opening orders.
         const corner = sites.find((site) => site.typeId === 'residence' && site.ownerGangId == null && !site.protection);

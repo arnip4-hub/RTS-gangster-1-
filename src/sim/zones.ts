@@ -68,7 +68,15 @@ function buildZones(w: WorldState): CityZones {
     !containsType(w, block, 'church');
   const bordersWater = (block: Block) => directions.some(([dx, dy]) => isOpenWater(at(w, block.gx + dx, block.gy + dy)));
 
-  if (docks && eligible(docks)) {
+  if (docks && w.options.metropolisLayout === 'harbor') {
+    harborBlocks.add(docks.id);
+    for (const block of roots.filter(block => eligible(block) && bordersWater(block) &&
+      block.gx <= 25 && Math.abs(block.gx - docks.gx) <= 12)
+      .sort((a, b) => Math.abs(a.gx - docks.gx) - Math.abs(b.gx - docks.gx) || a.id - b.id)) {
+      if (harborBlocks.size >= 22) break;
+      harborBlocks.add(block.id);
+    }
+  } else if (docks && eligible(docks)) {
     const shore = roots.filter(block => eligible(block) && bordersWater(block) &&
       (Math.abs(block.gx - docks.gx) <= 5 || block.district === 'industrial' ||
         containsType(w, block, 'powerPlant', 'waterPlant', 'docks')));
@@ -119,7 +127,7 @@ function buildZones(w: WorldState): CityZones {
 
   const riverfrontBlocks = new Set<ID>();
   for (const block of roots) {
-    if (!eligible(block)) continue;
+    if (!eligible(block) || w.options.metropolisLayout === 'harbor' && block.gx >= 26) continue;
     if (
       bordersWaterNear(block) &&
       (block.district === 'industrial' || industrialBeltBlocks.has(block.id) || harborBlocks.has(block.id))
