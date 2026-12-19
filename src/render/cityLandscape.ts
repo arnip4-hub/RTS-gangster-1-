@@ -23,6 +23,7 @@ import { lotFacing, profileForLot } from './profile';
 import { riverBank, riverCrossing } from './riverBanks';
 import { TREE_KINDS, type TreePlacement } from './sculptTrees';
 import { StreetTrams } from './streetTrams';
+import type { TaggedViews } from './taggedView';
 import { makeHeadlessCanvas } from './textures';
 import { KERB_H, r01 } from './util';
 
@@ -1306,8 +1307,8 @@ export class CityLandscape {
     if (this.river) this.river.waterTime.value = seconds;
   }
 
-  updateTrams(minute: number, focus?: THREE.Vector3): void {
-    this.trams?.update(minute, focus);
+  updateTrams(minute: number, focus?: THREE.Vector3, reach?: number, tagged?: Pick<TaggedViews, 'contains'>): void {
+    this.trams?.update(minute, focus, reach, tagged);
   }
 
   get audioTrams() {

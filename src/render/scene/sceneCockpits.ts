@@ -65,12 +65,9 @@ class SeatedBatch {
       mesh.count = 0;
       return;
     }
-    const attributes = [mesh.instanceMatrix, mesh.instanceColor!, this.poses];
-    for (const attr of attributes) {
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, count * attr.itemSize);
-    }
-    this.instances.commit();
+    this.instances.commit(true);
+    this.poses.clearUpdateRanges();
+    this.poses.addUpdateRange(0, count);
     this.poses.needsUpdate = true;
   }
 }

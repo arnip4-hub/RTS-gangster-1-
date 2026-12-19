@@ -5,6 +5,7 @@ import type { WorldState } from '../sim/types';
 import { hasAvenueCompression, projectX, projectY } from './avenueProjection';
 import type { TramAudioSource } from './cityAudio';
 import { sculptStreetcar } from './sculptStreetcar';
+import type { TaggedViews } from './taggedView';
 
 /**
  * Street trams on the city's tram lines (`sim/trams.ts`): a double-ended
@@ -65,7 +66,7 @@ export class StreetTrams {
   }
 
   /** Place every tram at a moment of the working week (minutes, fractional). */
-  update(minute: number, focus?: THREE.Vector3): void {
+  update(minute: number, focus?: THREE.Vector3, reach = Infinity, tagged?: Pick<TaggedViews, 'contains'>): void {
     const safeMinute =
       minute >= this.w.minute && minute <= this.w.minute + 1
         ? this.w.minute + Math.min(0.9999, Math.max(0, minute - this.w.minute))
@@ -101,11 +102,14 @@ export class StreetTrams {
         moving: !t.halted && !t.dwelling,
         stopped: t.halted || t.dwelling,
       });
+      const distance = focus ? Math.max(Math.abs(vx - focus.x), Math.abs(vz - focus.z)) : 0;
+      const inTaggedView = distance > Math.min(reach, DETAILED_REACH) && tagged?.contains(vx, vz);
+      if (distance > reach && !inTaggedView) continue;
       this.quat.setFromAxisAngle(this.up, Math.atan2(t.dx, t.dy));
       // Wheels on the rail heads, which stand about 6 cm proud of the bed.
       this.pos.set(vx, .06, vz);
       this.matrix.compose(this.pos, this.quat, this.one);
-      const far = focus && Math.max(Math.abs(vx - focus.x), Math.abs(vz - focus.z)) > DETAILED_REACH;
+      const far = distance > DETAILED_REACH && !inTaggedView;
       const batch = far ? this.lodParts : this.parts;
       batch[0].setColorAt(batch[0].count, this.lineTints[t.line] ?? this.fallbackTint);
       for (const mesh of batch) mesh.setMatrixAt(mesh.count++, this.matrix);

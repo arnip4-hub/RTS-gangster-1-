@@ -30,6 +30,26 @@ import { KERB_H } from '../src/render/util';
 const world = createWorld({ ...newCampaignOptions(), seed: 404 }).world;
 
 describe('1930s flush street-running streetcar avenues', () => {
+  it('omits distant tram geometry while retaining tagged trams and audio positions', () => {
+    const trams = new StreetTrams(world);
+    try {
+      trams.update(420);
+      const sources = trams.audioSources.slice();
+      const [first, second] = sources;
+      expect(sources.length).toBeGreaterThan(2);
+      const focus = new THREE.Vector3(first.x, 0, first.z);
+      const tagged = { contains: (x: number, z: number) => x === second.x && z === second.z };
+      trams.update(420, focus, 0.01, tagged);
+      // Each five-layer set has the same instances. The line body is its first mesh.
+      const bodies = trams.group.children.filter(mesh => mesh.name.endsWith('-0')) as THREE.InstancedMesh[];
+      expect(bodies.reduce((sum, body) => sum + body.count, 0)).toBe(2);
+      expect(trams.audioSources).toEqual(sources);
+      expect(bodies.filter(mesh => mesh.visible)).toHaveLength(1);
+    } finally {
+      trams.dispose();
+    }
+  });
+
   it('removes raised avenue medians, grass, median trees & stone X-slabs and runs trams & rails 100% flush at y = 0', () => {
     const flushAvenues = activeBlocks(world).filter(
       (b) => b.layout?.use === 'avenue' && !riverCrossing(b),

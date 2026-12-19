@@ -120,12 +120,19 @@ export class InstancePool {
     return i;
   }
 
-  commit(): void {
+  commit(activeOnly = false): void {
     this.mesh.count = this.n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    if (this.uvAttr) this.uvAttr.needsUpdate = true;
-    if (this.walkAttr) this.walkAttr.needsUpdate = true;
+    if (!this.n) return;
+    this.upload(this.mesh.instanceMatrix, activeOnly);
+    if (this.mesh.instanceColor) this.upload(this.mesh.instanceColor, activeOnly);
+    if (this.uvAttr) this.upload(this.uvAttr, activeOnly);
+    if (this.walkAttr) this.upload(this.walkAttr, activeOnly);
+  }
+
+  private upload(attribute: THREE.InstancedBufferAttribute, activeOnly: boolean): void {
+    attribute.clearUpdateRanges();
+    if (activeOnly) attribute.addUpdateRange(0, this.n * attribute.itemSize);
+    attribute.needsUpdate = true;
   }
 
   /** Tint an already-built site's instances without allocating another draw layer. */

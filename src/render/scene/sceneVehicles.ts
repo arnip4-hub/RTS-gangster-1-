@@ -701,9 +701,12 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.fireCabCrew?.reset();
   host.activeVehicleYaw.clear();
 
-  const carReach = host.groundReach() + BLOCK_SIZE, carCx = host.target.x, carCz = host.target.z;
-  const audioReach = host.groundReach() * 1.35;
+  const groundReach = host.groundReach();
+  const carReach = groundReach + BLOCK_SIZE, carCx = host.target.x, carCz = host.target.z;
+  const audioReach = groundReach * 1.35;
   const mainView = camera === host.camera;
+  const isInView = (x: number, z: number) => !mainView ||
+    (Math.abs(x - carCx) <= carReach && Math.abs(z - carCz) <= carReach) || host.tagged.contains(x, z);
   const detailedReachSq = (BLOCK_SIZE * 2.6) ** 2;
   const isNear = (x: number, z: number) =>
     (x - carCx) ** 2 + (z - carCz) ** 2 <= detailedReachSq || host.tagged.contains(x, z);
@@ -718,7 +721,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const vp = projectVehiclePoint(w, simX, simZ, c.axisX);
     const x = vp.x;
     const z = vp.y;
-    if (mainView && (Math.abs(x - carCx) > carReach || Math.abs(z - carCz) > carReach) && !host.tagged.contains(x, z)) continue;
+    if (!isInView(x, z)) continue;
     const taxi = !c.truck && isTrafficTaxi(carIndex);
     const body = trafficBodyForSlot(carIndex, c.truck, taxi, minute);
     const nominalYaw = c.axisX ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
@@ -773,9 +776,6 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const vp = projectVehiclePose(w, simX, simZ, d.facing);
     const dx = vp.x;
     const dz = vp.y;
-    const nominalYaw = d.facing - Math.PI / 2;
-    const pulled = host.pulledIn.get(d.carKey) ?? 0;
-    const yaw = resolveVisualVehicleYaw(host, d.carKey, dx, dz, nominalYaw, !!d.moving, pulled);
     if (mainView && host.audioVehicles && d.moving && !d.pullingIn && Math.abs(dx - carCx) <= audioReach && Math.abs(dz - carCz) <= audioReach) {
       const mps =
         d.kind === 'fireEngine'
@@ -826,7 +826,10 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
                             : 1.0,
       });
     }
+    if (!isInView(dx, dz)) continue;
     const kind = d.coroner ? 'hearse' : d.kind;
+    const pulled = host.pulledIn.get(d.carKey) ?? 0;
+    const yaw = resolveVisualVehicleYaw(host, d.carKey, dx, dz, d.facing - Math.PI / 2, !!d.moving, pulled);
     const { vehY, kerbTilt, hLeft, hRight } = computeVehicleKerbPose(
       w,
       dx,
@@ -880,24 +883,24 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
 
   host.openCarDrivers?.commit(host.streetsOpen);
   host.fireCabCrew?.commit(host.streetsOpen);
-  host.fireEnginesHigh.commit();
-  host.fireEnginesLod.commit();
+  host.fireEnginesHigh.commit(true);
+  host.fireEnginesLod.commit(true);
   for (const pair of Object.values(host.periodFleet)) {
-    pair.high.commit();
-    pair.lod.commit();
+    pair.high.commit(true);
+    pair.lod.commit(true);
     pair.high.mesh.visible = host.streetsOpen && pair.high.mesh.count > 0;
     pair.lod.mesh.visible = host.streetsOpen && pair.lod.mesh.count > 0;
   }
-  host.headlamps.commit();
-  host.taillights.commit();
-  host.taxiSigns.commit();
-  host.policeBeacons.commit();
+  host.headlamps.commit(true);
+  host.taillights.commit(true);
+  host.taxiSigns.commit(true);
+  host.policeBeacons.commit(true);
   if (host.contactShadows) {
-    host.contactShadows.commit();
+    host.contactShadows.commit(true);
     host.contactShadows.mesh.visible = host.streetsOpen;
   }
   if (host.headlampRoadPools) {
-    host.headlampRoadPools.commit();
+    host.headlampRoadPools.commit(true);
     host.headlampRoadPools.mesh.visible = roadLightsOn;
     const material = host.headlampRoadPools.mesh.material as THREE.MeshBasicMaterial;
     material.opacity = 0.19 * THREE.MathUtils.smoothstep(dusk, 0.05, 0.78);

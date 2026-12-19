@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { streetSound } from '../audio/streetSound';
 import { campaignMinute } from '../sim/calendar';
+import { BLOCK_SIZE } from '../sim/constants';
 import { cityStreetInset } from '../sim/cityLayout';
 import { peopleList } from '../sim/entityLists';
 import type { Building, ID, Person, VehicleTypeId, WorldState } from '../sim/types';
@@ -1079,7 +1080,6 @@ export class CityRenderer implements
     this.landscape?.updateWater(this.clock);
     this.simClock += dt * this.timeScale;
     this.landscape?.updateTrains(this.simClock);
-    this.landscape?.updateTrams(this.world.minute + this.subMinute, this.target);
     const bodyNow = campaignMinute(this.world, this.world.minute + this.subMinute);
     const activeHearsePickup = peopleList(this.world).some(
       (p) =>
@@ -1157,6 +1157,7 @@ export class CityRenderer implements
       const h = watched.inVehicle ? this.vehicleProfile(vehicleForPerson(this.world, watched)).height * 0.5 : 1;
       view.target.set(vPos.x, streetSurfaceHeight(this.world, pos.x, pos.y) + h, vPos.y);
     }
+    this.landscape?.updateTrams(this.world.minute + this.subMinute, this.target, this.groundReach() + BLOCK_SIZE, this.tagged);
     if (this.streetsOpen) {
       this.refreshAgents();
       this.refreshTraffic(dusk);

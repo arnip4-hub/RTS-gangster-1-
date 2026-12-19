@@ -94,6 +94,32 @@ function expectSeatInCar(
 }
 
 describe('open-cockpit vehicle occupants', () => {
+  it('does not upload unused vehicle instances or update empty vehicle buffers', () => {
+    const { host, pools, dispose } = sceneFixture({ ...defaultGameOptions(), seed: 1928 });
+    vi.spyOn(traffic, 'activeCarSlots').mockReturnValue([]);
+    const body = pools.periodFleet.speedster.high.mesh;
+    try {
+      const version = body.instanceMatrix.version;
+      refreshSceneTraffic(host, 0);
+      expect(body.count).toBe(0);
+      expect(body.instanceMatrix.version).toBe(version);
+
+      host.drivers = [{ x: 62, z: 63, facing: 0, hex: 0x833625, kind: 'speedster', carKey: 'speedster:solo', occupants: 1 }];
+      refreshSceneTraffic(host, 0);
+      expect(body.count).toBe(1);
+      expect(body.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 16 }]);
+      expect(body.instanceColor!.updateRanges).toEqual([{ start: 0, count: 3 }]);
+
+      const uploadedVersion = body.instanceMatrix.version;
+      host.drivers = [];
+      refreshSceneTraffic(host, 0);
+      expect(body.count).toBe(0);
+      expect(body.instanceMatrix.version).toBe(uploadedVersion);
+    } finally {
+      dispose();
+    }
+  });
+
   it('keeps both seat poses topology-compatible for instancing and within the geometry budget', () => {
     for (const detail of ['high', 'lod'] as const) {
       const roadster = [sculptSeatedOccupantGeometry('driver', detail), sculptSeatedOccupantGeometry('passenger', detail)];
