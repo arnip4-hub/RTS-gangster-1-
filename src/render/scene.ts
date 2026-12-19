@@ -100,6 +100,7 @@ import {
   type PeriodFleetPools,
   type SceneVehiclesHost,
 } from './scene/sceneVehicles';
+import type { SeatedOccupantInstances } from './scene/sceneCockpits';
 import { PERIOD_FLEET_PROFILES } from './sculptPeriodFleet';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SculptRubble } from './sculptRubble';
@@ -290,6 +291,9 @@ export class CityRenderer implements
   policeBeacons!: InstancePool;
   contactShadows?: InstancePool;
   headlampRoadPools?: InstancePool;
+  openCarDrivers?: SeatedOccupantInstances;
+  openCarPassengers?: SeatedOccupantInstances;
+  fireCabCrew?: SeatedOccupantInstances;
   lastVehicleYaw = new Map<string, number>();
   lastVehiclePose = new Map<string, { x: number; z: number; yaw: number; pulling?: boolean }>();
   activeVehicleYaw = new Set<string>();
@@ -647,6 +651,9 @@ export class CityRenderer implements
     this.policeBeacons = built.policeBeacons;
     this.contactShadows = built.contactShadows;
     this.headlampRoadPools = built.headlampRoadPools;
+    this.openCarDrivers = built.openCarDrivers;
+    this.openCarPassengers = built.openCarPassengers;
+    this.fireCabCrew = built.fireCabCrew;
     this.preferSculptModels = useDetailedModels(window.location.search);
     if (this.preferSculptModels) this.ensureSculptModels();
     this.syncVehiclePresentation();
@@ -687,6 +694,8 @@ export class CityRenderer implements
     if (this.taillights) this.taillights.mesh.visible = fittings && this.taillightMat.opacity > 0.02;
     if (this.contactShadows) this.contactShadows.mesh.visible = fittings && this.contactShadows.mesh.count > 0;
     if (this.headlampRoadPools) this.headlampRoadPools.mesh.visible = fittings && this.headlampRoadPools.mesh.count > 0;
+    if (this.openCarDrivers) this.openCarDrivers.mesh.visible = fittings && this.openCarDrivers.mesh.count > 0;
+    if (this.fireCabCrew) this.fireCabCrew.mesh.visible = fittings && this.fireCabCrew.mesh.count > 0;
   }
 
   setSculptModelsEnabled(enabled: boolean): void {
@@ -1392,6 +1401,8 @@ export class CityRenderer implements
       this.policeBeacons,
       this.contactShadows,
       this.headlampRoadPools,
+      this.openCarDrivers,
+      this.fireCabCrew,
     ]) {
       p?.dispose();
     }

@@ -55,8 +55,8 @@ export function trafficBodyForSlot(
   isTaxi: boolean,
   minute = 0,
 ): AmbientTrafficBodyKind {
-  const roll = (Math.imul(slot, 2654435761) >>> 0) % 100;
   if (isTruck) {
+    const roll = (Math.imul(slot, 2654435761) >>> 0) % 100;
     const hour = hourOfDay(minute);
     if (hour >= 7.5 && hour < 18.5 && r01(slot, 616) < 0.038) return 'armoredBankTruck';
     if (roll < 30) return 'openStakeTruck';
@@ -66,6 +66,8 @@ export function trafficBodyForSlot(
     return 'checkerCab';
   }
   if (r01(slot, 621) < 0.022) return 'ambulance';
+  // Hash the body slot independently of the periodic roadster passenger sampler.
+  const roll = r01(slot, 622) * 100;
   if (roll < 34) return 'coupe';
   if (roll < 68) return 'touringSedan';
   if (roll < 86) return 'speedster';

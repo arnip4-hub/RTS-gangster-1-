@@ -19,6 +19,7 @@ import {
   FIRE_ENGINE_PROFILE,
   sculptFireEngineGeometry,
 } from '../sculptVehicles';
+import { FIRE_ENGINE_OCCUPANT_SEATS, SPEEDSTER_OCCUPANT_SEATS } from '../sculptSeatedOccupants';
 import { visualStreetSurfaceHeight } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import {
@@ -30,6 +31,7 @@ import {
   trafficBodyForSlot,
 } from '../vehicleLivery';
 import { vehicleLightGeometry } from '../vehicles';
+import { buildCockpitOccupants, type SeatedOccupantInstances } from './sceneCockpits';
 import { MAX_AGENTS, VEHICLE_GROUND_CLEARANCE, type DriverEntry } from './sceneTypes';
 
 export type PeriodFleetPools = Record<
@@ -133,7 +135,7 @@ export function buildSceneTraffic(
   taillightMat: THREE.MeshBasicMaterial,
   taxiSignMat: THREE.MeshBasicMaterial,
   beaconMat: THREE.MeshBasicMaterial,
-): {
+): ReturnType<typeof buildCockpitOccupants> & {
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   periodFleet: PeriodFleetPools;
@@ -190,6 +192,7 @@ export function buildSceneTraffic(
   const policeBeacons = new InstancePool(new THREE.SphereGeometry(0.09, 8, 6), beaconMat, capacity, { dynamic: true, color: true });
   const contactShadows = buildVehicleGroundPool(capacity, false);
   const headlampRoadPools = buildVehicleGroundPool(capacity, true);
+  const cockpits = buildCockpitOccupants(scene, 2 * capacity, 2 * (fireEnginesHigh.capacity + fireEnginesLod.capacity));
   for (const p of [fireEnginesHigh, fireEnginesLod, headlamps, taillights,
     taxiSigns, policeBeacons, contactShadows, headlampRoadPools]) {
     scene.add(p.mesh);
@@ -208,6 +211,7 @@ export function buildSceneTraffic(
     policeBeacons,
     contactShadows,
     headlampRoadPools,
+    ...cockpits,
   };
 }
 
@@ -238,6 +242,9 @@ export interface SceneVehiclesHost {
   policeBeacons: InstancePool;
   contactShadows?: InstancePool;
   headlampRoadPools?: InstancePool;
+  openCarDrivers?: SeatedOccupantInstances;
+  openCarPassengers?: SeatedOccupantInstances;
+  fireCabCrew?: SeatedOccupantInstances;
   tagged: TaggedViews;
   dummy: THREE.Object3D;
   colorScratch: THREE.Color;
@@ -654,6 +661,25 @@ function placeFireBeacon(
   host.dummy.scale.setScalar(1);
 }
 
+const WOOL_COATS = [0x695b49, 0x425050, 0x616054, 0x443b38, 0x62556b, 0x3a4b3d, 0x78644d, 0x4b4b56];
+const CHARCOAL_COAT = new THREE.Color(0x373634);
+
+function placeCockpitSeat(
+  host: SceneVehiclesHost,
+  pool: SeatedOccupantInstances | undefined,
+  x: number, y: number, z: number, yaw: number, roll: number,
+  seat: readonly [number, number, number],
+  pose?: 0 | 1,
+): void {
+  if (!pool) return;
+  const at = localOffsetToVehicleWorld(x, y, z, yaw, roll, ...seat);
+  host.dummy.position.set(at.x, at.y, at.z);
+  host.dummy.rotation.set(roll, yaw, 0, 'YXZ');
+  host.dummy.scale.setScalar(1);
+  host.dummy.updateMatrix();
+  pool.push(host.dummy.matrix, host.colorScratch, pose);
+}
+
 export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camera = host.camera): void {
   const w = host.world;
   const night = dusk > 0.02 && host.streetsOpen;
@@ -671,14 +697,17 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.policeBeacons.reset();
   host.contactShadows?.reset();
   host.headlampRoadPools?.reset();
+  host.openCarDrivers?.reset();
+  host.fireCabCrew?.reset();
   host.activeVehicleYaw.clear();
 
   const carReach = host.groundReach() + BLOCK_SIZE, carCx = host.target.x, carCz = host.target.z;
   const audioReach = host.groundReach() * 1.35;
   const mainView = camera === host.camera;
+  const detailedReachSq = (BLOCK_SIZE * 2.6) ** 2;
   const isNear = (x: number, z: number) =>
-    host.graphicsQuality !== 'light' &&
-    (Math.hypot(x - carCx, z - carCz) <= BLOCK_SIZE * 2.6 || host.tagged.contains(x, z));
+    (x - carCx) ** 2 + (z - carCz) ** 2 <= detailedReachSq || host.tagged.contains(x, z);
+  const detailedBodies = host.graphicsQuality !== 'light';
 
   if (mainView && host.audioVehicles) host.audioVehicles.length = 0;
   const minute = w.minute + host.subMinute;
@@ -715,8 +744,18 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     host.dummy.updateMatrix();
     const paint = taxi ? TAXI_VEHICLE_PAINT : body === 'ambulance' || body === 'armoredBankTruck' ? 0xffffff
       : periodTrafficPaint(c.color, carIndex);
-    const pool = isNear(x, z) ? host.periodFleet[body].high : host.periodFleet[body].lod;
+    const nearCamera = (detailedBodies || body === 'speedster') && isNear(x, z);
+    const pool = detailedBodies && nearCamera ? host.periodFleet[body].high : host.periodFleet[body].lod;
     pool.push(host.dummy.matrix, host.colorScratch.setHex(paint));
+    if (body === 'speedster' && nearCamera && host.streetsOpen) {
+      const woolIndex = (carIndex * 5) % WOOL_COATS.length;
+      host.colorScratch.setHex(WOOL_COATS[woolIndex]);
+      placeCockpitSeat(host, host.openCarDrivers, x, VEHICLE_GROUND_CLEARANCE, z, yaw, roll, SPEEDSTER_OCCUPANT_SEATS.driver);
+      if ((carIndex * 7 + 3) % 11 < 5) {
+        host.colorScratch.setHex(WOOL_COATS[(woolIndex + 3) % WOOL_COATS.length]);
+        placeCockpitSeat(host, host.openCarPassengers, x, VEHICLE_GROUND_CLEARANCE, z, yaw, roll, SPEEDSTER_OCCUPANT_SEATS.passenger);
+      }
+    }
     if (taxi && night) placeTaxiSign(host, x, z, yaw, roll);
     if (night && body === 'ambulance') placeServiceBeacon(host, x, z, yaw, roll, body, !c.halted);
     if (night) placeVehicleLights(host, x, z, yaw, roll, body, dusk, false);
@@ -802,15 +841,33 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     host.dummy.scale.setScalar(1);
     host.dummy.updateMatrix();
     host.colorScratch.setHex(d.hex);
-    const nearCamera = isNear(dx, dz);
+    const nearCamera = (detailedBodies || kind === 'speedster' || kind === 'fireEngine') && isNear(dx, dz);
+    const detailed = detailedBodies && nearCamera;
     if (kind === 'fireEngine') {
-      (nearCamera ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
+      (detailed ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
       placeFireBeacon(host, dx, dz, yaw, roll, !!d.emergency, vehY);
     } else {
-      (nearCamera ? host.periodFleet[kind].high : host.periodFleet[kind].lod).push(
+      (detailed ? host.periodFleet[kind].high : host.periodFleet[kind].lod).push(
         host.dummy.matrix,
         host.colorScratch,
       );
+    }
+    if (host.streetsOpen && nearCamera && kind === 'speedster') {
+      const occupants = d.occupants ?? Number(!!(d.moving || d.pullingIn));
+      if (occupants > 0) {
+        host.colorScratch.setHex(d.driverHex ?? d.hex).lerp(CHARCOAL_COAT, 0.73);
+        placeCockpitSeat(host, host.openCarDrivers, dx, vehY, dz, yaw, roll, SPEEDSTER_OCCUPANT_SEATS.driver);
+      }
+      if (occupants > 1) {
+        host.colorScratch.setHex(d.passengerHex ?? 0x686552).multiplyScalar(0.79);
+        placeCockpitSeat(host, host.openCarPassengers, dx, vehY, dz, yaw, roll, SPEEDSTER_OCCUPANT_SEATS.passenger);
+      }
+    }
+    // A parked engine can keep its warning beacon on after its crew has dismounted.
+    if (host.streetsOpen && nearCamera && kind === 'fireEngine' && (d.moving || (d.occupants ?? Number(!!d.emergency)) > 0)) {
+      host.colorScratch.setHex(0xffffff);
+      placeCockpitSeat(host, host.fireCabCrew, dx, vehY, dz, yaw, roll, FIRE_ENGINE_OCCUPANT_SEATS.driver, 0);
+      placeCockpitSeat(host, host.fireCabCrew, dx, vehY, dz, yaw, roll, FIRE_ENGINE_OCCUPANT_SEATS.officer, 1);
     }
     if (kind === 'policeCruiser' || kind === 'paddyWagon' ||
       (kind === 'coupe' && (d.role === 'police' || d.role === 'policeChief'))) {
@@ -821,6 +878,8 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       pulled > 0.01 ? (hLeft + hRight) * 0.5 : undefined);
   }
 
+  host.openCarDrivers?.commit(host.streetsOpen);
+  host.fireCabCrew?.commit(host.streetsOpen);
   host.fireEnginesHigh.commit();
   host.fireEnginesLod.commit();
   for (const pair of Object.values(host.periodFleet)) {

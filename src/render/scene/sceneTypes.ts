@@ -49,6 +49,10 @@ export interface DriverEntry {
   facing: number;
   hex: number;
   kind: VehicleTypeId;
+  /** Actual seated riders in an open cockpit, including a stationary driver. */
+  occupants?: number;
+  driverHex?: number;
+  passengerHex?: number;
   role?: PersonRole;
   delivery?: boolean;
   moving?: boolean;

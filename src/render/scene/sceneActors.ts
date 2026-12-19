@@ -240,6 +240,7 @@ type ActorScratch = {
   visitedCells: Set<number>;
   people: Person[];
   policeFleetOccupants: Map<ID, PoliceSquadCar>;
+  firePassengers: Map<ID, Person>;
   flowInputs: PedestrianFlowInput[];
   vehicleObstacles: { x: number; z: number; facing: number; halfL: number; halfW: number }[];
 };
@@ -306,7 +307,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   let scratch = actorScratch.get(host);
   if (!scratch) {
     scratch = {
-      nearby: [], visitedCells: new Set(), people: [], policeFleetOccupants: new Map(),
+      nearby: [], visitedCells: new Set(), people: [], policeFleetOccupants: new Map(), firePassengers: new Map(),
       flowInputs: [], vehicleObstacles: [],
     };
     actorScratch.set(host, scratch);
@@ -331,6 +332,23 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   const viewer = host.overlayGang != null ? w.gangs[host.overlayGang] : null;
   const known = new Set<ID>(viewer?.knownPeople ?? []);
   const viewerHex = viewer ? Number(GANG_COLORS[viewer.color].light.replace('#', '0x')) : 0xffffff;
+  const coatHex = (p: Person): number => {
+    if (p.role === 'police') return 0x263e59;
+    if (p.role === 'fbi') return 0x24242c;
+    if (p.gangId != null) {
+      const gang = w.gangs[p.gangId];
+      if (gang && (viewer == null || p.gangId === viewer.id || known.has(p.id))) {
+        return Number(GANG_COLORS[gang.color].light.replace('#', '0x'));
+      }
+    } else if (p.role === 'hood' || p.role === 'lieutenant') return 0xf2f2f2;
+    else if (p.role === 'snitch') return 0xcfa93f;
+    return COAT_COLORS[rint(p.id, 86, COAT_COLORS.length)];
+  };
+  const cockpitSeats = (driver: Person, passenger?: Person) => ({
+    occupants: passenger ? 2 : 1,
+    driverHex: coatHex(driver),
+    passengerHex: passenger ? coatHex(passenger) : undefined,
+  });
 
   const watchedIds = host.tagged.watchedIds();
   for (const id of host.corpseFacings.keys()) {
@@ -349,8 +367,9 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
 
   const meeting = specialistParticipants(w);
   const doorsOf = (gangId: ID) => getCachedOfficeDoors(w, gangId);
-  const { policeFleetOccupants, people } = scratch;
+  const { policeFleetOccupants, firePassengers, people } = scratch;
   policeFleetOccupants.clear();
+  firePassengers.clear();
   people.length = 0;
   for (const car of Object.values(w.policeFleet ?? {})) {
     if (car.driverId != null && w.people[car.driverId]?.inVehicle) {
@@ -384,6 +403,12 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
               p.status !== 'jailed' &&
               p.status !== 'kidnapped')));
   for (const person of findPeopleNear(host, areas, watchedIds, scratch.nearby, scratch.visitedCells)) {
+    const response = person.emergencyResponse;
+    const lead = response?.leadResponderId;
+    if (person.inVehicle && person.status === 'active' && response?.week === w.week &&
+      response.vehicleKind === 'fireEngine' && lead != null && lead !== person.id && !firePassengers.has(lead)) {
+      firePassengers.set(lead, person);
+    }
     if (visiblePerson(person)) people.push(person);
   }
   if (watchedIds.size) people.sort((a, b) => Number(watchedIds.has(b.id)) - Number(watchedIds.has(a.id)));
@@ -750,15 +775,8 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       haloShown = true;
     }
 
-    let hex = COAT_COLORS[rint(p.id, 86, COAT_COLORS.length)];
+    const hex = coatHex(p);
     const own = viewer != null && p.gangId === viewer.id;
-    if (p.role === 'police') hex = 0x263e59;
-    else if (p.role === 'fbi') hex = 0x24242c;
-    else if (p.gangId != null) {
-      const gang = w.gangs[p.gangId];
-      if (gang && (own || viewer == null || known.has(p.id))) hex = Number(GANG_COLORS[gang.color].light.replace('#', '0x'));
-    } else if (p.role === 'hood' || p.role === 'lieutenant') hex = 0xf2f2f2;
-    else if (p.role === 'snitch') hex = 0xcfa93f;
 
     host.colorScratch.setHex(hex);
     if (p.status === 'beaten') host.colorScratch.multiplyScalar(0.6);
@@ -830,23 +848,6 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         if (nozzle) host.emergencyHoses?.push(nozzle, projectPoint(w, response.lookAt), surface, action.time);
       }
       if (visibleIds.has(p.id)) host.characterDetailStats[detailed ? 'detailed' : 'simplified']++;
-    } else if (vehicle === 'fireEngine') {
-      const isLead = p.emergencyResponse?.leadResponderId == null || p.emergencyResponse.leadResponderId === p.id;
-      const side = isLead ? -0.34 : 0.34;
-      const fwd = 0.22;
-      host.dummy.position.set(
-        pos.x + Math.sin(facing) * fwd - Math.cos(facing) * side,
-        surface + 0.14,
-        pos.y + Math.cos(facing) * fwd + Math.sin(facing) * side,
-      );
-      host.dummy.scale.setScalar(0.95);
-      host.dummy.updateMatrix();
-      host.actors.push(p, host.dummy.matrix, host.colorScratch, 0, -1, undefined, host.wardrobeFor(p));
-    } else if (vehicle === 'speedster') {
-      host.dummy.position.set(pos.x - Math.sin(facing) * 0.72, surface - 0.1, pos.y - Math.cos(facing) * 0.72);
-      host.dummy.scale.setScalar(1);
-      host.dummy.updateMatrix();
-      host.actors.push(p, host.dummy.matrix, host.colorScratch, 0, -1);
     }
     host.agentIds.push(p.id);
 
@@ -879,6 +880,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
             facing,
             hex: FIRE_ENGINE_PAINT,
             kind: 'fireEngine',
+            ...cockpitSeats(p, firePassengers.get(p.id)),
             role: 'firefighter',
             moving: pulled === 0 && !!p.dest,
             carKey: fireKey,
@@ -895,6 +897,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
             facing: p.emergencyResponse.parkedFacing ?? roadHeading(w, p.emergencyResponse.curbSpot),
             hex: FIRE_ENGINE_PAINT,
             kind: 'fireEngine',
+            occupants: 0,
             role: 'firefighter',
             moving: false,
             carKey: fireKey,
@@ -908,12 +911,17 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       (!p.vehicleKey || w.vehicleFleet?.[p.vehicleKey]?.driverId === p.id)) {
       const carKey = p.vehicleKey ?? `p${p.id}`;
       const pulled = host.pulledIn.get(carKey) ?? 0;
+      const passengerId = vehicle === 'speedster' ? vehicleOf(w, p)?.occupantIds.find(id => {
+        const person = w.people[id];
+        return id !== p.id && person?.status === 'active' && person.inVehicle && person.vehicleKey === carKey;
+      }) : undefined;
       host.drivers.push({
         x: rawPos.x,
         z: rawPos.y,
         facing,
         hex: carPaint,
         kind: vehicle,
+        ...(vehicle === 'speedster' ? cockpitSeats(p, passengerId == null ? undefined : w.people[passengerId]) : {}),
         role: p.role,
         moving: pulled === 0 && (driverPreview.moving || (!!activeDriver.dest && !activeDriver.halted)),
         carKey,
@@ -949,6 +957,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
           (lastYaw != null ? snapCardinalFacing(lastYaw + Math.PI / 2) : roadHeading(w, parkedPos)),
         hex: vehiclePaintFor(carKey, p.role),
         kind: vehicle,
+        ...(vehicle === 'speedster' ? { occupants: 0 } : {}),
         role: p.role,
         moving: false,
         carKey,
@@ -968,6 +977,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         facing: lastParkedYaw != null ? snapCardinalFacing(lastParkedYaw + Math.PI / 2) : roadHeading(w, car.pos),
         hex: carPaint,
         kind: car.kind,
+        ...(car.kind === 'speedster' ? { occupants: 0 } : {}),
         role: p.role,
         carKey: parkedKey,
         pullingIn: parkedPull > 0.05 && parkedPull < 0.95,
@@ -1038,6 +1048,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         facing,
         hex: car.paintHex,
         kind: car.kind,
+        ...(car.kind === 'speedster' ? cockpitSeats(owner) : {}),
         role: owner.role,
         moving: pulled === 0 && (preview.moving || (!!owner.dest && !owner.halted)),
         carKey: car.key,
@@ -1062,6 +1073,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
         facing,
         hex: car.paintHex,
         kind: car.kind,
+        ...(car.kind === 'speedster' ? { occupants: 0 } : {}),
         role: owner?.role,
         moving: false,
         carKey: car.key,
@@ -1080,6 +1092,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
       facing: lastFleetYaw != null ? snapCardinalFacing(lastFleetYaw + Math.PI / 2) : roadHeading(w, car.pos),
       hex: vehiclePaintFor(key),
       kind: car.kind,
+      ...(car.kind === 'speedster' ? { occupants: 0 } : {}),
       carKey: key,
       pullingIn: fleetPull > 0.05 && fleetPull < 0.95,
     });
