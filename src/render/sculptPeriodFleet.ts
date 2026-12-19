@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {
-  addBumper, addCoachWheel, addRadiator, addRunningGear, bulletLamp, coachPatch, coachPoint, coachRod,
-  loftCoachwork, mergeCoachParts, type CoachPart, type CoachStation, type Detail,
+  addBonnetTrim, addBumper, addCoachWheel, addCoachWindow, addDoorHardware, addRadiator, addRakedWindshield, addRearDoor,
+  addRunningGear, bonnetFirewallX, bulletLamp, coachPatch, coachPoint, coachRod, coachRoofInsert, sideWindowPair, SMOKED_GLASS,
+  loftCoachwork, mergeCoachParts, rearPanel, type CoachPart, type CoachStation, type Detail, type WindowOpening,
 } from './sculptCoachwork';
 import { buildCoreFleet } from './sculptCoreFleet';
 import { buildSpecialtyFleet } from './sculptSpecialtyFleet';
@@ -76,7 +77,7 @@ export const PERIOD_FLEET_PROFILES: Record<
 };
 
 const CHROME = 0xc8c3b7, BRASS = 0xcea253, BLACK = 0x181a20, PADDING = 0x303039;
-const GLASS = 0x2d3d43, ARMORED_GLASS = 0x243036, NAVY = 0x202e43, IVORY = 0xf0e9da, CANARY = 0xeab62f;
+const ARMORED_GLASS = 0x111920, NAVY = 0x202e43, IVORY = 0xf0e9da, CANARY = 0xeab62f;
 const CARRIER = 0xf5f2eb, RUBY = 0xb41322;
 
 interface CoachDesign {
@@ -85,6 +86,7 @@ interface CoachDesign {
   halfWidth: number;
   roof: number;
   back: number;
+  hoodFraction: number;
   paint: boolean;
   color: number;
   hoodColor: number;
@@ -94,18 +96,18 @@ interface CoachDesign {
 
 // The bumper extremities and crown heights also bound the existing traffic selection proxies.
 const DESIGNS: Record<ClosedCoachKind, CoachDesign> = {
-  policeCruiser: { rear: -2.31, front: 2.41, halfWidth: 0.994, roof: 1.90, back: -1.31,
-    paint: false, color: IVORY, hoodColor: BLACK, fender: BLACK, windows: [[-1.62, -1.05], [-0.97, -0.31], [-0.23, 0.51]] },
-  paddyWagon: { rear: -2.77, front: 2.61, halfWidth: 1.01, roof: 2.34, back: -2.44,
-    paint: false, color: NAVY, hoodColor: NAVY, fender: NAVY, windows: [[-2.21, -1.55], [-1.35, -0.70], [-0.36, 0.58]] },
-  panelVan: { rear: -2.45, front: 2.43, halfWidth: 0.98, roof: 2.105, back: -2.20,
-    paint: true, color: CARRIER, hoodColor: CARRIER, fender: BLACK, windows: [[-0.26, 0.57]] },
-  touringSedan: { rear: -2.41, front: 2.49, halfWidth: 0.994, roof: 1.855, back: -1.62,
-    paint: true, color: CARRIER, hoodColor: CARRIER, fender: 0x332124, windows: [[-1.70, -1.20], [-1.11, -0.41], [-0.33, 0.56]] },
-  armoredLimo: { rear: -2.65, front: 2.73, halfWidth: 1.024, roof: 1.885, back: -2.08,
-    paint: true, color: CARRIER, hoodColor: CARRIER, fender: 0x273543, windows: [[-1.39, -0.56], [-0.47, 0.52]] },
-  checkerCab: { rear: -2.27, front: 2.39, halfWidth: 0.97, roof: 1.842, back: -1.77,
-    paint: false, color: CANARY, hoodColor: CANARY, fender: NAVY, windows: [[-1.79, -1.19], [-1.12, -0.42], [-0.34, 0.55]] },
+  policeCruiser: { rear: -2.31, front: 2.41, halfWidth: 0.994, roof: 1.90, back: -1.38, hoodFraction: .267,
+    paint: false, color: IVORY, hoodColor: BLACK, fender: BLACK, windows: [[-1.34, -.77], [-.68, .10], [.19, 1.02]] },
+  paddyWagon: { rear: -2.77, front: 2.61, halfWidth: 1.01, roof: 2.34, back: -2.44, hoodFraction: .223,
+    paint: false, color: NAVY, hoodColor: NAVY, fender: NAVY, windows: [[-2.21, -1.44], [-1.22, -.44], [.15, 1.26]] },
+  panelVan: { rear: -2.45, front: 2.43, halfWidth: 0.98, roof: 2.105, back: -2.20, hoodFraction: .222,
+    paint: true, color: CARRIER, hoodColor: CARRIER, fender: BLACK, windows: [[.18, 1.20]] },
+  touringSedan: { rear: -2.41, front: 2.49, halfWidth: 0.994, roof: 1.855, back: -1.76, hoodFraction: .277,
+    paint: true, color: CARRIER, hoodColor: CARRIER, fender: 0x332124, windows: [[-1.58, -.85], [-.76, .08], [.17, .972]] },
+  armoredLimo: { rear: -2.65, front: 2.73, halfWidth: 1.024, roof: 1.885, back: -2.08, hoodFraction: .265,
+    paint: true, color: CARRIER, hoodColor: CARRIER, fender: 0x273543, windows: [[-1.38, -.68], [-.59, .24], [.33, 1.17]] },
+  checkerCab: { rear: -2.27, front: 2.39, halfWidth: 0.97, roof: 1.842, back: -1.64, hoodFraction: .266,
+    paint: false, color: CANARY, hoodColor: CANARY, fender: NAVY, windows: [[-1.62, -.91], [-.82, .023], [.113, .99]] },
 };
 
 function cylinder(radius: number, height: number, x: number, y: number, z: number, color: number, detail: Detail, finish = FINISH.chrome): CoachPart {
@@ -123,78 +125,120 @@ function shellLine(
   rail(parts, points.map(([x, angle]) => coachPoint(shell, x, angle, offset)), radius, color, detail, finish);
 }
 
-function bonnetFor(profile: typeof PERIOD_FLEET_PROFILES[PeriodSculptVehicleKind]): CoachStation[] {
+function bonnetFor(nose: number, firewall: number, cowl: number): CoachStation[] {
+  // The broad scuttle and the narrower bonnet meet at a separate firewall seam.
+  const end = nose - .103;
   return [
-    [0.42, 0.47, 0.88, 1.33, 0.715],
-    [0.82, 0.49, 0.91, 1.28, 0.696],
-    [1.31, 0.52, 0.905, 1.23, 0.635],
-    [profile.nose - 0.30, 0.56, 0.89, 1.18, 0.485],
-    [profile.nose - 0.085, 0.59, 0.88, 1.15, 0.378],
-    [profile.nose - 0.033, 0.65, 0.85, 1.101, 0.304, -0.065],
+    [firewall - .025, .47, cowl - .29, cowl, .70, 0, .09, .076],
+    [firewall + .20, .49, cowl - .30, cowl - .022, .655, 0, .09, .069],
+    [(firewall + end) / 2, .51, cowl - .31, cowl - .062, .555, 0, .09, .064],
+    [end - .14, .55, cowl - .32, cowl - .102, .389, 0, .08, .05],
+    [end, .57, cowl - .33, cowl - .116, .322, 0, .08, .043],
   ];
 }
 
-function buildCabin(kind: ClosedCoachKind, design: CoachDesign): CoachStation[] {
+function buildCabin(kind: ClosedCoachKind, design: CoachDesign, firewall: number): CoachStation[] {
   const { rear, roof, back } = design;
   const upright = kind === 'panelVan' || kind === 'paddyWagon';
+  const belt = upright ? 1.29 : 1.22;
+  const frontRoof = roof - .033;
+  const rake = -(frontRoof - belt) * Math.tan(THREE.MathUtils.degToRad(upright ? 13 : 16));
+  const shaped = (x: number, floor: number, waist: number, top: number, width: number, rake = 0): CoachStation =>
+    [x, floor, waist, top, width, rake, .13, .075];
+  // Roof-to-tail transitions follow the body style rather than sharing a fastback.
+  const tail: Record<ClosedCoachKind, CoachStation[]> = {
+    policeCruiser: [
+      [rear + .14, .52, .84, .99, .53],
+      [-1.94, .46, .935, 1.17, .67],
+      [-1.65, .44, 1.10, 1.47, .755],
+    ],
+    touringSedan: [
+      [-2.12, .51, .92, 1.19, .58],
+      [-1.98, .46, 1.13, 1.48, .755],
+    ],
+    armoredLimo: [
+      [rear + .14, .52, 1.03, 1.39, .55],
+      [-2.36, .46, 1.18, 1.66, .71],
+    ],
+    checkerCab: [
+      [rear + .14, .52, .88, 1.13, .57],
+      [-1.87, .45, 1.14, 1.48, .745],
+    ],
+    panelVan: [
+      [rear + .14, .56, belt, roof - .22, .64],
+      [rear + .23, .46, belt, roof - .108, .746, .025],
+    ],
+    paddyWagon: [
+      [rear + .14, .56, belt, roof - .24, .65],
+      [rear + .235, .46, belt, roof - .11, .751, .022],
+    ],
+  };
   return [
-    [rear + 0.14, 0.52, 0.77, upright ? 1.57 : 0.98, upright ? 0.53 : 0.44, 0.04],
-    [Math.min(rear + 0.25, back - 0.06), 0.45, 0.94, upright ? roof - 0.14 : 1.15, 0.71, 0.05],
-    [back, 0.42, 1.10, roof - 0.06, 0.79, 0.03],
-    [Math.max(back + 0.23, -1.44), 0.41, 1.125, roof - 0.012, 0.80],
-    [-0.46, 0.41, 1.14, roof, 0.793],
-    [0.26, 0.43, 1.13, roof - 0.018, 0.774, upright ? -0.043 : -0.066],
-    [0.54, 0.46, 1.13, roof - 0.070, 0.749, -0.16],
-    [0.70, 0.48, 1.09, 1.31, 0.709, -0.018],
-    [0.83, 0.51, 0.98, 1.22, 0.69],
+    ...tail[kind],
+    shaped(back, .42, belt, roof - .085, .79),
+    shaped(Math.max(back + .23, -1.44), .41, belt, roof - .019, .805),
+    shaped(.03, .41, belt, roof, .793),
+    shaped(firewall, .46, belt, frontRoof, .722, rake),
   ];
 }
 
 function crownInsert(
-  parts: CoachPart[], shell: readonly CoachStation[], x0: number, x1: number, a0: number, a1: number,
+  parts: CoachPart[], shell: readonly CoachStation[], x0: number, x1: number, edge: number,
   detail: Detail, color = PADDING,
 ): void {
   parts.push({
-    geometry: coachPatch(shell, x0, x1, a0, a1, detail, 0.004, 0.10),
+    geometry: coachRoofInsert(shell, x0, x1, edge, detail, .10),
     color, finish: FINISH.matte,
   });
 }
 
-function glassPanels(parts: CoachPart[], shell: readonly CoachStation[], design: CoachDesign, kind: ClosedCoachKind, detail: Detail): void {
-  for (const side of [0, Math.PI]) {
-    const a = side === 0 ? 1 : -1;
-    for (const [i, [x0, x1]] of design.windows.entries()) {
-      const narrow = kind === 'armoredLimo';
-      const barred = kind === 'paddyWagon' && i < 2;
-      const low = barred ? 0.22 : narrow ? 0.21 : 0.11;
-      const top = narrow ? 0.44 : barred ? 0.63 : 0.70;
-      parts.push(
-        { geometry: coachPatch(shell, x0 - 0.017, x1 + 0.017, side + a * (low - 0.025), side + a * (top + 0.028), detail, 0.008, 0.17),
-          color: kind === 'checkerCab' ? 0xd29931 : 0x262c2e, finish: FINISH.matte },
-        { geometry: coachPatch(shell, x0, x1, side + a * low, side + a * top, detail, 0.015, 0.14),
-          color: narrow ? ARMORED_GLASS : GLASS, finish: FINISH.glass },
-      );
-      if (barred) for (let bar = 1; bar <= 5; bar++) {
-        const x = THREE.MathUtils.lerp(x0, x1, bar / 6);
-        shellLine(parts, shell, [[x, side + a * (low + 0.015)], [x, side + a * (top - 0.03)]], 0.011, CHROME, 'lod', 0.023);
+function glassPanels(
+  parts: CoachPart[], shell: readonly CoachStation[], design: CoachDesign, kind: ClosedCoachKind, detail: Detail,
+): WindowOpening[] {
+  const [firewall] = shell[shell.length - 1];
+  const openings: WindowOpening[] = [];
+  for (const [i, [start, end]] of design.windows.entries()) {
+    const narrow = kind === 'armoredLimo';
+    const barred = kind === 'paddyWagon' && i < 2;
+    const top = narrow ? .475 : barred ? .61 : .72;
+    const low = narrow ? .14 : barred ? .43 : .085;
+    const pair = sideWindowPair(start, Math.min(end, firewall - .07), low, top);
+    for (const opening of pair) {
+      openings.push(opening);
+      addCoachWindow(parts, shell, opening, detail, narrow ? ARMORED_GLASS : SMOKED_GLASS);
+      if (!barred) continue;
+      const [x0, x1, a0, a1] = opening;
+      for (let bar = 1; bar <= 6; bar++) {
+        const x = THREE.MathUtils.lerp(x0, x1, bar / 7);
+        shellLine(parts, shell, [[x, a0], [x, a1]], .009, 0x363a3c, 'lod', -.015, FINISH.matte);
       }
     }
-    // Coachline and door handles follow the gentle waist rather than floating on a plane.
-    shellLine(parts, shell, [[design.back, side - a * 0.053], [-0.74, side - a * 0.029], [0.03, side - a * 0.025], [0.55, side - a * 0.052]],
-      0.009, kind === 'paddyWagon' ? IVORY : 0x908b83, detail);
-    for (const x of [0.02, ...(kind === 'panelVan' || kind === 'paddyWagon' ? [] : [-0.88])]) {
-      shellLine(parts, shell, [[x - 0.06, side - a * 0.18], [x + 0.04, side - a * 0.18]], 0.012, CHROME, 'lod', 0.029);
-      if (detail === 'high') shellLine(parts, shell, [[x - 0.12, side], [x - 0.12, side - a * 0.29], [x - 0.08, side - a * 0.70]],
-        0.006, BLACK, 'lod', 0.006, FINISH.matte);
-    }
   }
-  parts.push(
-    { geometry: coachPatch(shell, 0.565, 0.716, 0.31, Math.PI - 0.31, detail, 0.014, 0.21), color: BLACK, finish: FINISH.matte },
-    { geometry: coachPatch(shell, 0.578, 0.702, 0.35, Math.PI - 0.35, detail, 0.021, 0.18), color: GLASS, finish: FINISH.glass },
-  );
-  shellLine(parts, shell, [[0.566, 0.39], [0.565, 0.81], [0.567, Math.PI / 2], [0.565, 2.34], [0.566, 2.751]],
-    0.021, kind === 'checkerCab' || design.paint ? BLACK : design.color, detail, 0.033, FINISH.matte);
-  shellLine(parts, shell, [[0.585, Math.PI / 2], [0.698, Math.PI / 2]], 0.010, CHROME, 'lod', 0.026);
+  for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
+    const waist = [design.back, -1.04, -.50, firewall - .045].filter(x => x >= design.back);
+    if (kind !== 'checkerCab') shellLine(parts, shell, waist.map(x => [x, angle - side * .012]),
+      .012, kind === 'paddyWagon' ? NAVY : CHROME, 'lod', .015);
+    shellLine(parts, shell, [design.back + .06, -.95, -.39, firewall - .013].filter(x => x >= design.back)
+      .map(x => [x, angle + side * .845]), .011, design.color, 'lod', .017, FINISH.neutral);
+  }
+  const backlight: Partial<Record<ClosedCoachKind, WindowOpening>> = {
+    policeCruiser: [-1.88, -1.43, 1.00, Math.PI - 1.00],
+    touringSedan: [-2.055, -1.81, 1.02, Math.PI - 1.02],
+    armoredLimo: [-2.37, -2.105, 1.06, Math.PI - 1.06],
+    checkerCab: [-1.99, -1.68, 1.05, Math.PI - 1.05],
+  };
+  const rearGlass = backlight[kind];
+  if (rearGlass) {
+    openings.push(rearGlass);
+    addCoachWindow(parts, shell, rearGlass, detail);
+  }
+  const lastBay = design.windows[design.windows.length - 1];
+  addDoorHardware(parts, shell, lastBay[0] + .12, 'lod');
+  if (kind !== 'panelVan' && kind !== 'paddyWagon') {
+    const rearBay = design.windows[design.windows.length - 2];
+    addDoorHardware(parts, shell, rearBay[0] + .12, 'lod');
+  }
+  return openings;
 }
 
 function spare(parts: CoachPart[], x: number, y: number, z: number, side: number, detail: Detail): void {
@@ -231,7 +275,7 @@ function crest(
 
 function vanSignboards(parts: CoachPart[], shell: readonly CoachStation[], detail: Detail): void {
   for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
-    const x0 = -2.01, x1 = -0.43;
+    const x0 = -2.01, x1 = -.01;
     const at = (v: number) => angle + side * v;
     parts.push(
       { geometry: coachPatch(shell, x0 - 0.017, x1 + 0.017, at(0.121), at(0.576), detail, 0.010, 0.18),
@@ -258,50 +302,59 @@ function vanSignboards(parts: CoachPart[], shell: readonly CoachStation[], detai
 function decorateCabin(
   parts: CoachPart[], shell: readonly CoachStation[], kind: ClosedCoachKind, design: CoachDesign, detail: Detail,
 ): void {
+  const [firewall] = shell[shell.length - 1];
   switch (kind) {
     case 'panelVan':
-      crownInsert(parts, shell, -2.05, 0.34, 0.82, Math.PI - 0.82, detail);
+      crownInsert(parts, shell, -2.05, firewall - .27, 0.82, detail);
       for (const angle of [0.96, 1.16, 1.36, 1.57, 1.77, 1.97, 2.17]) {
         if (detail === 'lod' && angle !== 1.57 && angle !== 0.96 && angle !== 2.17) continue;
-        shellLine(parts, shell, [[-1.99, angle], [-1.55, angle], [-0.58, angle], [0.20, angle]], 0.009, 0x494742, detail, 0.012, FINISH.matte);
+        shellLine(parts, shell, [[-1.99, angle], [-1.55, angle], [-0.31, angle], [firewall - .31, angle]], 0.009, 0x494742, detail, 0.012, FINISH.matte);
       }
       vanSignboards(parts, shell, detail);
-      for (const z of [-0.20, 0.20]) {
-        rail(parts, [new THREE.Vector3(-2.30, 1.05, z), new THREE.Vector3(-2.29, 1.30, z)], 0.014, CHROME, 'lod');
-      }
       break;
     case 'touringSedan':
     case 'armoredLimo': {
       const limo = kind === 'armoredLimo';
-      crownInsert(parts, shell, limo ? -1.94 : -1.48, limo ? -0.88 : 0.28, 0.84, Math.PI - 0.84, detail);
-      spare(parts, 1.01, 0.83, design.halfWidth - 0.16, 1, detail);
+      crownInsert(parts, shell, limo ? -1.94 : -1.48, limo ? -0.61 : firewall - .27, 0.98, detail);
+      spare(parts, firewall + .28, .99, design.halfWidth - .16, 1, detail);
       if (limo) {
-        spare(parts, 1.01, 0.83, -design.halfWidth + 0.16, -1, detail);
+        spare(parts, firewall + .28, .99, -design.halfWidth + .16, -1, detail);
         for (const [angle, side] of [[0, 1], [Math.PI, -1]]) shellLine(parts, shell,
           [[-1.97, angle + side * 0.19], [-1.84, angle + side * 0.22], [-1.74, angle + side * 0.36],
             [-1.64, angle + side * 0.50], [-1.52, angle + side * 0.53]], 0.015, CHROME, detail, 0.022);
         parts.push(cylinder(0.033, 0.098, design.front - 0.32, 1.207, 0, CHROME, detail));
       } else {
+        const caseX = -2.305;
         parts.push({
-          geometry: loftCoachwork([[-2.27, 0.55, 0.64, 0.77, 0.38], [-2.19, 0.53, 0.70, 0.87, 0.47],
-            [-1.95, 0.52, 0.72, 0.885, 0.48], [-1.86, 0.50, 0.68, 0.83, 0.42]], detail), color: BLACK, finish: FINISH.matte,
+          geometry: loftCoachwork([[caseX, .60, .90, 1.145, .51, 0, .06, .050],
+            [-2.235, .56, .90, 1.195, .555, 0, .06, .055],
+            [-1.94, .56, .90, 1.195, .555, 0, .06, .055]], detail),
+          color: 0x272527, finish: FINISH.matte,
         });
+        for (const side of [-1, 1]) {
+          const z = side * .331;
+          rail(parts, [new THREE.Vector3(caseX - .011, .64, z), new THREE.Vector3(caseX - .016, 1.105, z),
+            new THREE.Vector3(-2.23, 1.212, z), new THREE.Vector3(-2.025, 1.211, z)], .019,
+          0x594a41, 'lod', FINISH.matte);
+          parts.push({ geometry: rearPanel(caseX - .023, 1.07, z, .062, .046, .009, 'lod'),
+            color: CHROME, finish: FINISH.chrome });
+        }
       }
       break;
     }
     case 'checkerCab': {
-      parts.push({ geometry: coachPatch(shell, -1.97, 0.43, 0.76, Math.PI - 0.76, detail, 0.017, 0.105), color: NAVY });
+      parts.push({ geometry: coachRoofInsert(shell, -1.60, firewall - .025, .76, detail, .105, .017), color: NAVY });
       for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
-        const cells = 35, start = -1.89, end = 0.68;
-        parts.push({ geometry: coachPatch(shell, start, end, angle, angle - side * 0.081, detail, 0.013), color: IVORY });
+        const cells = 40, start = -1.63, end = firewall - .025;
+        parts.push({ geometry: coachPatch(shell, start, end, angle - side * .024, angle + side * .055, detail, .019), color: IVORY });
         for (let i = 0; i < cells; i++) {
           const x0 = THREE.MathUtils.lerp(start, end, i / cells), x1 = THREE.MathUtils.lerp(start, end, (i + 1) / cells);
-          const row = i % 2;
-          const points = [[x0, angle - side * 0.04 * row], [x1, angle - side * 0.04 * row],
-            [x1, angle - side * 0.04 * (row + 1)], [x0, angle - side * 0.04 * (row + 1)]]
-            .map(([x, a]) => coachPoint(shell, x, a, 0.017));
+          const lower = angle - side * .024, middle = angle - side * .002, upper = angle + side * .055;
+          const a0 = i % 2 ? middle : lower, a1 = i % 2 ? upper : middle;
+          const points = [[x0, a0], [x1, a0], [x1, a1], [x0, a1]]
+            .map(([x, a]) => coachPoint(shell, x, a, .023));
           const geometry = new THREE.BufferGeometry().setFromPoints([points[0], points[1], points[2], points[3]]);
-          geometry.setIndex(side < 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
+          geometry.setIndex(side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
           geometry.computeVertexNormals();
           parts.push({ geometry, color: BLACK, finish: FINISH.matte });
         }
@@ -316,7 +369,8 @@ function decorateCabin(
       const wheel: CoachPart[] = [];
       addCoachWheel(wheel, 0, 0, 0, 1, 0.29, CANARY, 'artillery', false, detail);
       mount.rotation.y = -Math.PI / 2;
-      mount.position.set(-2.075, 0.84, 0);
+      mount.position.set(-2.16, .83, 0);
+      mount.rotation.x = .13;
       mount.updateMatrix();
       for (const part of wheel) parts.push({ ...part, geometry: part.geometry.applyMatrix4(mount.matrix) });
       break;
@@ -324,57 +378,65 @@ function decorateCabin(
     case 'paddyWagon': {
       parts.push({
         geometry: loftCoachwork([[-1.63, 2.20, 2.32, 2.349, 0.37], [-1.52, 2.18, 2.33, 2.365, 0.45],
-          [-0.57, 2.18, 2.33, 2.365, 0.45], [-0.46, 2.19, 2.31, 2.348, 0.37]], detail), color: NAVY,
+          [-0.27, 2.18, 2.33, 2.365, 0.45], [-0.16, 2.19, 2.31, 2.348, 0.37]], detail), color: NAVY,
       });
       for (const [angle, side] of [[0, 1], [Math.PI, -1]]) parts.push({
-        geometry: coachPatch(shell, -2.27, -0.40, angle + side * 0.025, angle - side * 0.18, detail, 0.012), color: IVORY,
+        geometry: coachPatch(shell, -2.27, .03, angle - side * .065, angle - side * .156, detail, .013), color: IVORY,
       });
       for (const z of [-0.56, 0.56]) beacon(parts, 0.18, 2.40, z, 2.472, detail);
       const bell = new THREE.LatheGeometry([new THREE.Vector2(0.08, 0), new THREE.Vector2(0.059, 0.033),
-        new THREE.Vector2(0.032, 0.11), new THREE.Vector2(0.004, 0.13)], 12).translate(0.84, 1.045, 0.73);
+        new THREE.Vector2(0.032, 0.11), new THREE.Vector2(0.004, 0.13)], 12).translate(firewall + .085, 1.045, .73);
       parts.push({ geometry: bell, color: BRASS, finish: FINISH.chrome });
       break;
     }
     case 'policeCruiser':
       beacon(parts, 0.08, 2.02, 0, 2.085, detail);
-      for (const [angle, side] of [[0, 1], [Math.PI, -1]]) crest(parts, shell, 0.15, angle - side * 0.35, side, detail);
-      parts.push(...bulletLamp(0.68, 1.46, 0.63, 0.075, CHROME, detail), ...bulletLamp(1.24, 0.99, -0.74, 0.10, CHROME, detail));
+      for (const [angle, side] of [[0, 1], [Math.PI, -1]]) crest(parts, shell, .66, angle - side * 0.35, side, detail);
+      parts.push(...bulletLamp(firewall + .075, 1.46, 0.63, 0.075, CHROME, detail), ...bulletLamp(1.24, 0.99, -0.74, 0.10, CHROME, detail));
       break;
   }
 }
 
 function buildClosedCoach(kind: ClosedCoachKind, detail: Detail): THREE.BufferGeometry {
   const design = DESIGNS[kind], profile = PERIOD_FLEET_PROFILES[kind];
-  const shell = buildCabin(kind, design), bonnet = bonnetFor(profile);
-  const parts: CoachPart[] = [
-    { geometry: loftCoachwork(shell, detail), color: design.color, paint: design.paint },
+  const firewall = bonnetFirewallX(profile.nose + .045, design.rear + .14, design.hoodFraction);
+  const shell = buildCabin(kind, design, firewall);
+  const [, , belt] = shell[shell.length - 1];
+  const bonnet = bonnetFor(profile.nose, firewall, belt + .046);
+  const parts: CoachPart[] = [];
+  const openings = glassPanels(parts, shell, design, kind, detail);
+  parts.push(
+    { geometry: loftCoachwork(shell, detail, openings, true), color: design.color, paint: design.paint },
     { geometry: loftCoachwork(bonnet, detail), color: design.hoodColor, paint: design.paint },
-  ];
+  );
+  addRakedWindshield(parts, shell, detail, design.color, design.paint, kind === 'checkerCab' ? NAVY : design.color);
+  addBonnetTrim(parts, bonnet, detail);
   const whitewall = kind === 'touringSedan' || kind === 'armoredLimo';
   const bumperInset = detail === 'high' ? 0.052 : 0.028;
   const rearAxle = design.rear + (kind === 'armoredLimo' || kind === 'paddyWagon' ? 0.97 : 0.86);
   addRunningGear(parts, {
     axles: [rearAxle, profile.nose - 0.56], radius: kind === 'paddyWagon' ? 0.393 : 0.36,
-    halfWidth: design.halfWidth, rear: design.rear + 0.045, front: design.front - 0.055,
+    halfWidth: design.halfWidth, rear: design.rear + 0.045, front: design.front - 0.055, frontFenderTuck: .07,
     fenderColor: design.fender, rimColor: kind === 'checkerCab' ? 0xd59b2b : design.fender, whitewall,
     wheelStyle: whitewall ? 'wire' : 'artillery',
   }, detail);
-  addRadiator(parts, { x: profile.nose + 0.019, y: 0.887, width: 0.67, height: 0.68,
+  addRadiator(parts, { x: profile.nose - .055, y: belt - .314, width: .69, height: .68,
     bumperX: design.front - bumperInset, halfWidth: design.halfWidth, lampY: profile.lampY, rake: 0.17 }, detail);
   addBumper(parts, design.rear + bumperInset, design.halfWidth * 0.88, detail, true);
-  for (const side of [-1, 1]) parts.push(...bulletLamp(design.rear + 0.19, 0.70, side * 0.62, 0.045, CHROME, 'lod', -1));
-  glassPanels(parts, shell, design, kind, detail);
-  decorateCabin(parts, shell, kind, design, detail);
-  if (detail === 'high') {
-    for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
-      shellLine(parts, bonnet, [[0.81, angle + side * 0.19], [1.34, angle + side * 0.20],
-        [profile.nose - 0.24, angle + side * 0.27]], 0.009, CHROME, detail);
-      for (let n = 0; n < 11; n++) {
-        const x = 1.02 + n * 0.063;
-        shellLine(parts, bonnet, [[x, angle - side * 0.25], [x + 0.035, angle - side * 0.034]], 0.008, BLACK, 'lod', 0.009, FINISH.matte);
-      }
-    }
+  const [tailX, , , tailRoof, tailWidth] = shell[0];
+  for (const side of [-1, 1]) {
+    const lamps = bulletLamp(tailX - .015, .75, side * tailWidth * .84, .046, CHROME, 'lod', -1);
+    lamps[1].color = RUBY;
+    parts.push(...lamps);
   }
+  if (kind === 'panelVan' || kind === 'paddyWagon') {
+    addRearDoor(parts, { x: tailX, width: 1.04, bottom: .69, top: tailRoof - .16, split: true,
+      glass: kind === 'paddyWagon' ? SMOKED_GLASS : undefined, seam: kind === 'panelVan' ? 0x534f47 : 0x101923 }, detail);
+  } else if (kind !== 'touringSedan' && kind !== 'checkerCab') {
+    parts.push({ geometry: rearPanel(tailX - .012, .806, 0, .37, .148, .021, detail),
+      color: 0x302b29, finish: FINISH.matte });
+  }
+  decorateCabin(parts, shell, kind, design, detail);
   const geometry = mergeCoachParts(parts);
   // Keep the established bumper and roof clearances when simplifying the curved parts.
   const { min, max } = geometry.boundingBox!;

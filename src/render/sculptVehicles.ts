@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { prepareSculptCoupeRoof } from './sculptCoupeRoof';
 import {
-  addRadiator, addRunningGear, coachPoint, coachRod, loftCoachwork, mergeCoachParts,
+  addBonnetTrim, addRadiator, addRunningGear, coachPoint, coachRod, loftCoachwork, mergeCoachParts,
+  coachworkStretch, FIRE_ENGINE_CAB_SHIFT, rearPanel, shiftCoachStations,
   type CoachPart, type CoachStation, type Detail,
 } from './sculptCoachwork';
 import { FIRE_ENGINE_CHARCOAL_PAINT, FIRE_ENGINE_PAINT, FIRE_ENGINE_TRIM_PAINT } from './vehicleLivery';
@@ -34,17 +35,17 @@ export const FIRE_ENGINE_PROFILE = {
   height: 2.08,
   nose: 2.86,
   lampY: 1.04,
-  beaconX: 0.92,
+  beaconX: .92 + FIRE_ENGINE_CAB_SHIFT,
   beaconY: 1.68,
 } as const;
 
 const TYRE_BLACK = 0x1b1b1d;
 const CHARCOAL = FIRE_ENGINE_CHARCOAL_PAINT;
 const BRASS = FIRE_ENGINE_TRIM_PAINT;
-const GLASS = 0x57717b;
+const GLASS = 0x26333d;
 const BENCH_LEATHER = 0x282323;
 const LADDER_WOOD = 0xa56d3d;
-const HOSE_CANVAS = 0xbfa17e;
+const HOSE_CANVAS = 0x9f7850;
 const RUBY_LENS = 0xb51620;
 
 function firePart(geometry: THREE.BufferGeometry, color: number): CoachPart {
@@ -80,23 +81,26 @@ export function sculptFireEngineGeometry(detail: Detail = 'high'): THREE.BufferG
 
   addRunningGear(parts, {
     axles: [-1.96, 1.98], radius: .44, halfWidth: .975, front: 2.71, rear: -2.78,
-    fenderColor: FIRE_ENGINE_PAINT, rimColor: FIRE_ENGINE_PAINT, wheelStyle: 'artillery',
+    fenderColor: FIRE_ENGINE_PAINT, rimColor: FIRE_ENGINE_PAINT, wheelStyle: 'artillery', frontFenderTuck: .07,
   }, detail);
 
-  // Long tapered bonnet with a high firewall and a slimmer snout.
-  const bonnet: CoachStation[] = [
-    [.62, .57, 1.02, 1.29, .746], [.83, .52, 1.07, 1.41, .742],
-    [1.19, .50, 1.06, 1.38, .697], [1.81, .51, 1.03, 1.33, .643],
-    [2.43, .52, .99, 1.25, .572], [2.76, .54, .97, 1.20, .535],
-  ];
+  const bonnet = shiftCoachStations([
+    [.65, .54, 1.027, 1.397, .746, 0, .085, .085],
+    [.88, .52, 1.024, 1.39, .722, 0, .085, .080],
+    [1.26, .51, 1.015, 1.366, .672, 0, .085, .075],
+    [1.89, .51, 1.005, 1.330, .60, 0, .085, .070],
+    [2.51, .52, .99, 1.291, .50, 0, .085, .060],
+    [2.728, .54, .97, 1.277, .435, 0, .085, .056],
+  ], coachworkStretch(.65, 2.728, .65 + FIRE_ENGINE_CAB_SHIFT, 2.728));
   parts.push(firePart(loftCoachwork(bonnet, detail), FIRE_ENGINE_PAINT));
   addRadiator(parts, {
-    x: 2.785, y: 1.015, width: 1.06, height: .70, bumperX: 2.98, halfWidth: .939,
-    color: BRASS, rake: .035, lampY: FIRE_ENGINE_PROFILE.lampY,
+    x: 2.77, y: .883, width: .96, height: .817, bumperX: 2.98, halfWidth: .939,
+    color: BRASS, rake: .045, lampY: FIRE_ENGINE_PROFILE.lampY,
   }, detail);
-  parts.push(fCylinder(.044, .064, .106, 2.754, 1.39, 0, BRASS, 'y', seg));
+  addBonnetTrim(parts, bonnet, detail, BRASS);
 
   // A raked, split windshield frames the open seating area.
+  const cabStart = parts.length;
   const rake = .212, screenX = .62, screenY = 1.53;
   const windshield = (height: number, width: number, z: number, offsetY: number, color: number) => {
     const glass = high
@@ -129,14 +133,16 @@ export function sculptFireEngineGeometry(detail: Detail = 'high'): THREE.BufferG
     ], .019, detail), BRASS));
   }
 
+  for (const part of parts.slice(cabStart)) part.geometry.translate(FIRE_ENGINE_CAB_SHIFT, 0, 0);
+
   // Cast brass bell and the ruby beacon share the raised cowl.
   const bell = new THREE.LatheGeometry([
     new THREE.Vector2(0, 0), new THREE.Vector2(.112, 0), new THREE.Vector2(.115, .023),
     new THREE.Vector2(.094, .038), new THREE.Vector2(.081, .067),
     new THREE.Vector2(.070, .14), new THREE.Vector2(.044, .174), new THREE.Vector2(0, .179),
-  ], seg).translate(.95, 1.419, -.36);
+  ], seg).translate(.95 + FIRE_ENGINE_CAB_SHIFT, 1.419, -.36);
   parts.push(firePart(bell, BRASS));
-  parts.push(fCylinder(.032, .058, .076, .95, 1.62, -.36, BRASS, 'y', seg));
+  parts.push(fCylinder(.032, .058, .076, .95 + FIRE_ENGINE_CAB_SHIFT, 1.62, -.36, BRASS, 'y', seg));
   const { beaconX, beaconY } = FIRE_ENGINE_PROFILE;
   parts.push(fCylinder(.038, .05, .19, beaconX, 1.475, 0, BRASS, 'y', seg));
   parts.push(fCylinder(.084, .062, .093, beaconX, 1.592, 0, BRASS, 'y', seg));
@@ -144,38 +150,58 @@ export function sculptFireEngineGeometry(detail: Detail = 'high'): THREE.BufferG
     .scale(1, 1.09, 1).translate(beaconX, beaconY, 0), RUBY_LENS));
 
   // The rear body is a deep red, rolled-edge hose bed, separate from the cab.
-  const bed: CoachStation[] = [
+  const bedX = coachworkStretch(-2.93, -.86, -2.93, -.86 + FIRE_ENGINE_CAB_SHIFT);
+  const bed = shiftCoachStations([
     [-2.93, .51, .855, .94, .746], [-2.80, .47, .99, 1.14, .811],
     [-2.36, .47, .99, 1.13, .816], [-1.15, .47, .99, 1.13, .812],
     [-.94, .47, .96, 1.075, .782], [-.86, .50, .875, .95, .738],
-  ];
+  ], bedX);
   parts.push(firePart(loftCoachwork(bed, detail), FIRE_ENGINE_PAINT));
   parts.push(box(.245, .073, 1.78, -2.906, .414, 0, CHARCOAL));
-  for (const reelX of [-2.32, -1.64]) {
-    parts.push(fCylinder(.226, .226, 1.42, reelX, 1.185, 0, HOSE_CANVAS, 'z', seg));
+  parts.push(box(bedX(-.954) - bedX(-2.874), .027, 1.41, bedX(-1.914), 1.155, 0, 0x462625, .005));
+  for (const x of [-2.40, -1.68].map(bedX)) {
+    const y = 1.226;
+    parts.push(box(.37, .065, 1.12, x, 1.179, 0, 0x623823, .007));
+    parts.push(fCylinder(.118, .118, .94, x, y, 0, 0x5a3425, 'z', seg));
     for (const side of [-1, 1]) {
-      parts.push(fCylinder(.262, .262, .044, reelX, 1.185, side * .709, BRASS, 'z', seg));
-      parts.push(fCylinder(.051, .051, .112, reelX, 1.185, side * .732, CHARCOAL, 'z', 8));
+      parts.push(fCylinder(.201, .201, .037, x, y, side * .464, FIRE_ENGINE_PAINT, 'z', seg));
+      parts.push(fCylinder(.201, .201, .014, x, y, side * .487, BRASS, 'z', seg));
+      parts.push(fCylinder(.148, .148, .020, x, y, side * .495, FIRE_ENGINE_PAINT, 'z', seg));
+      parts.push(fCylinder(.065, .065, .043, x, y, side * .512, BRASS, 'z', 10));
     }
     if (high) {
-      for (const z of [-.48, -.31, -.14, .03, .20, .37, .54]) {
-        const coil = new THREE.TorusGeometry(.227, .019, 4, 14).translate(reelX, 1.185, z);
+      for (let i = 0; i < 10; i++) {
+        const z = THREE.MathUtils.lerp(-.391, .391, i / 9);
+        const coil = new THREE.TorusGeometry(.136 + .006 * (i % 2), .044, 5, seg).translate(x, y, z);
         parts.push(firePart(coil, HOSE_CANVAS));
       }
+    } else {
+      const profile = Array.from({ length: 13 }, (_, i) => new THREE.Vector2(i % 2 ? .174 : .148, -.437 + .874 * i / 12));
+      const coil = new THREE.LatheGeometry(profile, 8).rotateX(Math.PI / 2).translate(x, y, 0);
+      parts.push(firePart(coil, HOSE_CANVAS));
     }
   }
 
+  // The tailboard has a shallow locker and paired lamps below the hose bed.
+  const tailX = bed[0][0];
+  parts.push(firePart(rearPanel(tailX - .009, .726, 0, 1.265, .271, .033, detail, .012), BRASS));
+  parts.push(box(.036, .033, .159, tailX - .028, .714, 0, BRASS, .008));
+  for (const side of [-1, 1]) {
+    const z = side * .645;
+    parts.push(fCylinder(.044, .051, .039, tailX - .010, .77, z, BRASS, 'x', 8));
+    parts.push(fCylinder(.034, .035, .017, tailX - .034, .77, z, RUBY_LENS, 'x', 8));
+    // The brass extinguishers sit on the rear step underneath the ladder brackets.
+    parts.push(fCylinder(.076, .076, .283, -2.79, 1.19, z, BRASS, 'y', seg));
+    parts.push(fCylinder(.044, .065, .076, -2.79, 1.366, z, BRASS, 'y', seg));
+  }
+
   // Midship brass pump gauges and thumb valves break up the side silhouette.
+  const pumpStart = parts.length;
   parts.push(box(.616, .562, 1.44, -.564, .907, 0, CHARCOAL, .040));
   parts.push(fCylinder(.23, .28, .19, -.564, 1.226, 0, BRASS, 'y', seg));
   parts.push(firePart(new THREE.SphereGeometry(.168, seg, high ? 10 : 6)
     .scale(1, .75, 1).translate(-.564, 1.352, 0), BRASS));
   for (const side of [-1, 1]) {
-    const lz = side * .927;
-    const sideFinish = side === 1 ? 0 : Math.PI;
-    const pinstripe = (stations: readonly CoachStation[], radius: number) =>
-      firePart(coachRod(stations.map(([x]) => coachPoint(stations, x, sideFinish, .010)), radius, detail), BRASS);
-    parts.push(pinstripe(bonnet, .011), pinstripe(bed, .009));
     parts.push(box(.636, .321, .039, -.578, .989, side * .735, BRASS, .012));
     parts.push(box(.603, .285, .044, -.578, .989, side * .741, CHARCOAL, .011));
     for (const gx of [-.765, -.565, -.365]) {
@@ -192,25 +218,29 @@ export function sculptFireEngineGeometry(detail: Detail = 'high'): THREE.BufferG
     parts.push(fCylinder(.04, .064, .064, -.873, 1.195, side * .863, BRASS, 'y', 8));
     if (high) {
       parts.push(box(.19, .035, .035, -.878, 1.238, side * .866, TYRE_BLACK));
-      // Louvers follow the taper instead of floating off the narrow end.
-      for (let i = 0; i < 8; i++) {
-        const x = 1.36 + .143 * i;
-        const p = coachPoint(bonnet, x, sideFinish, .008);
-        parts.push(box(.023, .18, .019, p.x, p.y - .11, p.z, CHARCOAL, .003));
-      }
     }
 
+  }
+  for (const part of parts.slice(pumpStart)) part.geometry.translate(FIRE_ENGINE_CAB_SHIFT, 0, 0);
+
+  const ladderX = coachworkStretch(-2.815, -.385, -2.815, -.385 + FIRE_ENGINE_CAB_SHIFT);
+  for (const side of [-1, 1]) {
+    const lz = side * .927;
+    const sideFinish = side === 1 ? 0 : Math.PI;
+    const pinstripe = (stations: readonly CoachStation[], radius: number) =>
+      firePart(coachRod(stations.map(([x]) => coachPoint(stations, x, sideFinish, .010)), radius, detail), BRASS);
+    parts.push(pinstripe(bonnet, .011), pinstripe(bed, .009));
     // The varnished wooden ladder is carried above the bed by brass brackets.
-    for (const x of [-2.62, -1.08]) {
+    for (const x of [-2.62, -1.08].map(bedX)) {
       parts.push(box(.050, .33, .18, x, 1.28, side * .85, BRASS, .009));
     }
     for (const y of [1.20, 1.49]) {
-      parts.push(box(2.43, .045, .054, -1.60, y, lz, LADDER_WOOD, .007));
-      for (const x of [-2.78, -.43]) parts.push(box(.067, .052, .060, x, y, lz, BRASS, .007));
+      parts.push(box(ladderX(-.385) - ladderX(-2.815), .045, .054, ladderX(-1.60), y, lz, LADDER_WOOD, .007));
+      for (const x of [-2.78, -.43].map(ladderX)) parts.push(box(.067, .052, .060, x, y, lz, BRASS, .007));
     }
     const rungs = high ? 9 : 4;
     for (let r = 0; r < rungs; r++) {
-      parts.push(fCylinder(.02, .02, .297, -2.67 + r * 2.12 / (rungs - 1), 1.345, lz, LADDER_WOOD, 'y', 6));
+      parts.push(fCylinder(.02, .02, .297, ladderX(-2.67 + r * 2.12 / (rungs - 1)), 1.345, lz, LADDER_WOOD, 'y', 6));
     }
   }
 

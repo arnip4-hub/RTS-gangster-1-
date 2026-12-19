@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Detail } from './sculptCoachwork';
+import { FIRE_ENGINE_CAB_SHIFT, SPEEDSTER_COCKPIT_SHIFT, type Detail } from './sculptCoachwork';
 
 type Point = readonly [x: number, y: number, z: number];
 type Finish = readonly [color: number, tint: number];
@@ -18,12 +18,12 @@ export type SeatedFirefighterRole = 'driver' | 'officer';
 
 // In vehicle-local space, +X is forward and Y rests on the seat cushion.
 export const SPEEDSTER_OCCUPANT_SEATS = {
-  driver: [-.60, .90, -.275],
-  passenger: [-.60, .90, .275],
+  driver: [-.60 + SPEEDSTER_COCKPIT_SHIFT, .90, -.275],
+  passenger: [-.60 + SPEEDSTER_COCKPIT_SHIFT, .90, .275],
 } as const satisfies Record<SeatedOccupantRole, Point>;
 export const FIRE_ENGINE_OCCUPANT_SEATS = {
-  driver: [.15, 1.00, -.34],
-  officer: [.15, 1.00, .34],
+  driver: [.15 + FIRE_ENGINE_CAB_SHIFT, 1.00, -.34],
+  officer: [.15 + FIRE_ENGINE_CAB_SHIFT, 1.00, .34],
 } as const satisfies Record<SeatedFirefighterRole, Point>;
 
 const COAT: Finish = [0xd7d0c2, 1];

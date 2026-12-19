@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { TRAM_LENGTH } from '../sim/trams';
 
 const CREAM = 0xe3d5af;
-const WOOD = 0x805034;
+const WOOD = 0x91542e;
 const GOLD = 0xb18a4c;
 const IRON = 0x34322d;
 const RUBBER = 0x232725;
 const END_SHOULDER = TRAM_LENGTH / 2 - 1.04;
 const END_CURVE = 0.84;
-const GLASS = 0x303b37;
+const GLASS = 0x151f28;
 
 type Surface = 'livery' | 'coach' | 'glass' | 'brass' | 'running';
 type Ring = readonly [y: number, halfWidth: number, shoulder: number, endCurve: number];
@@ -81,7 +81,7 @@ function panel(
   project: PanelProject,
   u0: number, u1: number, y0: number, y1: number,
   offset: number, arch: number, reverse: boolean,
-  frame = false,
+  frame = false, detailed = true,
 ): THREE.BufferGeometry {
   const vertices: number[] = [];
   const faces: number[] = [];
@@ -91,7 +91,7 @@ function panel(
     const top = y1 - arch * (corners * .9 + (progress - .5) ** 2 * .4);
     return frame ? [bottom, bottom + .041, top - .043, top] : [bottom, (bottom + top) * .5, top];
   };
-  const samples = [0, .047, .10, .22, .36, .50, .64, .78, .90, .953, 1];
+  const samples = detailed ? [0, .047, .10, .22, .36, .50, .64, .78, .90, .953, 1] : [0, .073, .30, .50, .70, .927, 1];
   const rows = frame ? 4 : 3;
   samples.forEach((u, i) => {
     column(u).forEach(y => vertices.push(...project(THREE.MathUtils.lerp(u0, u1, u), y, offset)));
@@ -164,8 +164,9 @@ export function sculptStreetcar(lod: 'high' | 'lod' = 'high'): StreetcarPart[] {
     // The dark pane sits behind the wood lip. A layered reveal makes the
     // arches legible from the RTS view without transparent instance sorting.
     const margin = (u1 - u0) * .025;
-    add('coach', panel(surface, u0, u1, y0, y1, .025, .096, flip, true), WOOD);
-    add('glass', panel(surface, u0 + margin, u1 - margin, y0 + .024, y1 - .024, .016, .089, flip), GLASS);
+    add('coach', panel(surface, u0, u1, y0, y1, .032, .096, flip, true, detailed), WOOD);
+    if (detailed) add('coach', panel(surface, u0, u1, y0, y1, .014, .096, flip, true), 0x59351f);
+    add('glass', panel(surface, u0 + margin, u1 - margin, y0 + .024, y1 - .024, -.006, .089, flip, false, detailed), GLASS);
   };
 
   // Belly, swelled waist and waist moulding. Two smooth bows meet the
@@ -176,9 +177,9 @@ export function sculptStreetcar(lod: 'high' | 'lod' = 'high'): StreetcarPart[] {
     [1.35, 1.171, END_SHOULDER, END_CURVE], [1.48, 1.167, END_SHOULDER, END_CURVE],
   ]);
   rings('coach', CREAM, [
-    [1.43, 1.171, END_SHOULDER, END_CURVE], [1.53, 1.174, END_SHOULDER, END_CURVE],
-    [1.95, 1.166, END_SHOULDER, END_CURVE], [2.38, 1.149, END_SHOULDER, END_CURVE],
-    [2.66, 1.13, END_SHOULDER, END_CURVE], [2.74, 1.121, END_SHOULDER, END_CURVE],
+    [1.43, 1.171, END_SHOULDER, END_CURVE], [1.535, 1.174, END_SHOULDER, END_CURVE],
+    [1.57, 1.132, END_SHOULDER, END_CURVE - .042], [2.63, 1.083, END_SHOULDER, END_CURVE - .042],
+    [2.667, 1.13, END_SHOULDER, END_CURVE], [2.74, 1.121, END_SHOULDER, END_CURVE],
   ]);
   rings('livery', 0xc9c2b5, [[2.698, 1.138, END_SHOULDER, .855], [2.745, 1.148, END_SHOULDER, .86]]);
   rings('coach', CREAM, [
@@ -188,14 +189,15 @@ export function sculptStreetcar(lod: 'high' | 'lod' = 'high'): StreetcarPart[] {
   ]);
 
   // Clerestory glazing sits underneath its second curved, cantilevered roof.
-  rings('coach', 0xd1c49e, [[2.955, .755, 3.47, .19], [3.205, .729, 3.46, .18]]);
+  rings('coach', WOOD, [[2.955, .755, 3.47, .19], [3.045, .749, 3.47, .19], [3.208, .729, 3.46, .18]]);
+  rings('coach', CREAM, [[3.158, .732, 3.48, .18], [3.178, .762, 3.50, .205], [3.196, .762, 3.50, .205]]);
   rings('coach', CREAM, [
-    [3.19, .744, 3.48, .205], [3.225, .797, 3.53, .222], [3.279, .788, 3.53, .218],
+    [3.198, .744, 3.48, .205], [3.20, .797, 3.53, .222], [3.279, .797, 3.53, .218],
     [3.329, .639, 3.45, .219], [3.369, .343, 3.37, .193], [3.381, .025, 3.30, .169],
   ]);
   for (const side of [-1, 1]) {
     for (let bay = -4; bay <= 4; bay++) {
-      box('glass', GLASS, side * .750, 3.113, bay * .758, .012, .142, .647);
+      box('glass', GLASS, side * .748, 3.111, bay * .758, .013, .147, .681);
       if (detailed) trim('coach', WOOD, [side * .76, 3.054, bay * .758 - .32], [side * .76, 3.054, bay * .758 + .32], .011);
     }
   }
@@ -208,6 +210,13 @@ export function sculptStreetcar(lod: 'high' | 'lod' = 'high'): StreetcarPart[] {
       window(surface, center - .465, center + .465, 1.56, 2.62, side > 0);
       trim('coach', WOOD, surface(center - .418, 2.277, .03), surface(center + .418, 2.277, .03), .023);
     }
+    // Raised posts and the cantrail sit ahead of the dark glazing belt.
+    for (let post = 0; post < 7; post++) {
+      const z = (post - 3) * 1.027;
+      trim('coach', CREAM, surface(z, 1.485, -.022), surface(z, 2.70, .015), .048, 4);
+    }
+    trim('coach', WOOD, surface(-3.10, 1.525, .034), surface(3.10, 1.525, .034), .025);
+    trim('coach', WOOD, surface(-3.10, 2.668, .025), surface(3.10, 2.668, .025), .020);
     const line = (z0: number, y0: number, z1: number, y1: number): void =>
       trim('brass', GOLD, surface(z0, y0, .014), surface(z1, y1, .014), .010);
     line(-3.055, .663, 3.055, .663);
@@ -217,11 +226,12 @@ export function sculptStreetcar(lod: 'high' | 'lod' = 'high'): StreetcarPart[] {
     if (detailed) line(0, .663, 0, 1.36);
     for (const end of [-1, 1]) {
       const center = end * 3.811;
-      add('coach', panel(surface, center - .490, center + .490, .55, 2.644, .021, .067, side > 0), WOOD);
+      add('coach', panel(surface, center - .490, center + .490, .55, 2.644, .032, .067, side > 0, true, detailed), WOOD);
       for (const leaf of [-1, 1]) {
         const leafCenter = center + leaf * .232;
-        add('glass', panel(surface, leafCenter - .173, leafCenter + .173, 1.47, 2.558, .031, .065, side > 0), GLASS);
-        add('running', panel(surface, leafCenter - .164, leafCenter + .164, .69, 1.335, .03, .05, side > 0), 0x4e3c2e);
+        window(surface, leafCenter - .192, leafCenter + .192, 1.42, 2.59, side > 0);
+        add('coach', panel(surface, leafCenter - .217, leafCenter + .217, .59, 1.48, .029, .015, side > 0, false, detailed), WOOD);
+        add('running', panel(surface, leafCenter - .164, leafCenter + .164, .69, 1.335, .03, .05, side > 0, false, detailed), 0x4e3c2e);
         trim('coach', WOOD, surface(leafCenter - .17, 2.07, .037), surface(leafCenter + .17, 2.07, .037), .019);
       }
       trim('brass', GOLD, surface(center + .051, 1.46, .038), surface(center + .051, 1.55, .038), .015);
@@ -289,6 +299,7 @@ export function sculptStreetcar(lod: 'high' | 'lod' = 'high'): StreetcarPart[] {
     const z = truck * 2.62;
     for (const side of [-1, 1]) {
       trim('running', IRON, [side * .61, .426, z - .95], [side * .61, .426, z + .95], .113, 4);
+      if (detailed) trim('running', 0x58524a, [side * .83, .46, z - .84], [side * .83, .46, z + .84], .044, 4);
       for (const axle of [-1, 1]) {
         const wheelZ = z + axle * .60;
         const sections = detailed ? 18 : 10;

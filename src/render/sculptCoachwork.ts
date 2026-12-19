@@ -11,8 +11,26 @@ export interface CoachPart {
 
 /** Stations run rear-to-front along +X. Rake shifts the upper body along X in metres. */
 export type CoachStation = readonly [
-  x: number, bottom: number, belt: number, roof: number, halfWidth: number, rake?: number, tumblehome?: number,
+  x: number, bottom: number, belt: number, roof: number, halfWidth: number, rake?: number, tumblehome?: number, crown?: number,
 ];
+
+// The seated figures share these longitudinal shifts with their steering wheels and benches.
+export const SPEEDSTER_COCKPIT_SHIFT = .45;
+export const FIRE_ENGINE_CAB_SHIFT = .89;
+
+export function bonnetFirewallX(radiatorFace: number, tail: number, hoodFraction: number): number {
+  return THREE.MathUtils.lerp(radiatorFace, tail, hoodFraction);
+}
+
+/** Resize a longitudinal section between two fixed model-space references. */
+export function coachworkStretch(from: number, to: number, newFrom: number, newTo: number): (x: number) => number {
+  const scale = (newTo - newFrom) / (to - from);
+  return x => newFrom + (x - from) * scale;
+}
+
+export function shiftCoachStations(stations: readonly CoachStation[], atX: (x: number) => number): CoachStation[] {
+  return stations.map(([x, ...station]) => [atX(x), ...station]);
+}
 
 function stationValue(stations: readonly CoachStation[], i: number, column: number): number {
   return stations[i][column] ?? (column === 6 ? 0.12 : 0);
@@ -35,12 +53,24 @@ function coachSection(stations: readonly CoachStation[], x: number): CoachStatio
       (-2 * t3 + 3 * t2) * b + (t3 - t2) * m1;
     return THREE.MathUtils.clamp(value, Math.min(a, b), Math.max(a, b));
   };
-  return [x, sample(1), sample(2), sample(3), sample(4), sample(5), sample(6)];
+  return [x, sample(1), sample(2), sample(3), sample(4), sample(5), sample(6), sample(7)];
 }
 
+const EAVE_ANGLE = .86;
+const EAVE = Math.sin(EAVE_ANGLE);
+export const SMOKED_GLASS = 0x151f28;
+
 function sectionPoint(section: CoachStation, angle: number): THREE.Vector3 {
-  const [x, bottom, belt, roof, width, rake = 0, tumblehome = 0.12] = section;
+  const [x, bottom, belt, roof, width, rake = 0, tumblehome = 0.12, crown = 0] = section;
   const s = Math.sin(angle), c = Math.cos(angle);
+  if (crown > 0 && s >= 0) {
+    const upper = s / EAVE;
+    const rise = upper <= 1
+      ? (roof - belt - crown) * upper
+      : roof - belt - crown + crown * (s - EAVE) / (1 - EAVE);
+    const lateral = upper <= 1 ? 1 - tumblehome * upper : (1 - tumblehome) * Math.abs(c) / Math.cos(EAVE_ANGLE);
+    return new THREE.Vector3(x + rake * rise / (roof - belt), belt + rise, Math.sign(c) * width * lateral);
+  }
   const upper = Math.max(0, s);
   const height = Math.sign(s) * Math.abs(s) ** (s >= 0 ? 0.87 : 0.58);
   const lateral = Math.sign(c) * Math.abs(c) ** (s >= 0 ? 0.58 : 0.50);
@@ -77,30 +107,215 @@ function quad(indices: number[], a: number, b: number, c: number, d: number, rev
   else indices.push(a, b, c, a, c, d);
 }
 
-export function loftCoachwork(stations: readonly CoachStation[], detail: Detail): THREE.BufferGeometry {
+export type WindowOpening = readonly [start: number, end: number, low: number, top: number];
+
+export function sideWindowPair(x0: number, x1: number, low: number, top: number): [WindowOpening, WindowOpening] {
+  return [[x0, x1, low, top], [x0, x1, Math.PI - top, Math.PI - low]];
+}
+
+const sorted = (positions: number[]) => [...new Set(positions)].sort((a, b) => a - b);
+
+function sectionAngles(stations: readonly CoachStation[], detail: Detail, windows: readonly WindowOpening[] = []): number[] {
   const sides = detail === 'high' ? 28 : 12;
-  const subdiv = detail === 'high' ? 4 : 2;
-  const sections = [stations[0]];
+  const angles = Array.from({ length: sides }, (_, i) => 2 * Math.PI * i / sides);
+  if (stations.some(section => section[7])) angles.push(EAVE_ANGLE, Math.PI - EAVE_ANGLE, Math.PI / 2);
+  for (const [, , low, top] of windows) angles.push(low, top);
+  return sorted(angles);
+}
+
+export function loftCoachwork(
+  stations: readonly CoachStation[], detail: Detail, windows: readonly WindowOpening[] = [], openFront = false,
+): THREE.BufferGeometry {
+  const angles = sectionAngles(stations, detail, windows);
+  const sides = angles.length;
+  const subdiv = detail === 'high' ? (windows.length ? 3 : 4) : (windows.length ? 1 : 2);
+  const xs = [stations[0][0]];
   for (let i = 1; i < stations.length; i++) {
     for (let j = 1; j <= subdiv; j++) {
-      sections.push(coachSection(stations, THREE.MathUtils.lerp(stations[i - 1][0], stations[i][0], j / subdiv)));
+      xs.push(THREE.MathUtils.lerp(stations[i - 1][0], stations[i][0], j / subdiv));
     }
   }
+  for (const [start, end] of windows) xs.push(start, end);
+  const rows = sorted(xs);
   const positions: number[] = [], indices: number[] = [];
-  for (const [row, section] of sections.entries()) {
-    for (let side = 0; side < sides; side++) {
-      const point = sectionPoint(section, 2 * Math.PI * side / sides);
+  for (const [row, x] of rows.entries()) {
+    const section = coachSection(stations, x);
+    for (const [side, angle] of angles.entries()) {
+      const point = sectionPoint(section, angle);
       positions.push(point.x, point.y, point.z);
       if (row === 0) continue;
       const next = (side + 1) % sides;
+      const xMid = (rows[row - 1] + x) / 2;
+      const aMid = (angle + (next ? angles[next] : 2 * Math.PI)) / 2;
+      if (windows.some(([start, end, low, top]) => start < xMid && xMid < end && low < aMid && aMid < top)) continue;
       quad(indices, (row - 1) * sides + side, row * sides + side, row * sides + next, (row - 1) * sides + next);
     }
   }
-  const last = (sections.length - 1) * sides;
-  for (let side = 1; side < sides - 1; side++) {
-    indices.push(0, side, side + 1, last, last + side + 1, last + side);
+
+  // End panels use separate vertices so their normals do not soften the firewall crease.
+  for (const row of openFront ? [0] : [0, rows.length - 1]) {
+    const base = positions.length / 3;
+    positions.push(...positions.slice(row * sides * 3, (row + 1) * sides * 3));
+    for (let side = 1; side < sides - 1; side++) {
+      if (row === 0) indices.push(base, base + side, base + side + 1);
+      else indices.push(base, base + side + 1, base + side);
+    }
   }
   return indexedSurface(positions, indices);
+}
+
+export function addCoachWindow(
+  parts: CoachPart[], shell: readonly CoachStation[], opening: WindowOpening, detail: Detail,
+  color = SMOKED_GLASS, surround = 0x25292c,
+): void {
+  const [x0, x1, a0, a1] = opening;
+  const edge = (inset: number, depth: number) => {
+    const x = (u: number) => THREE.MathUtils.lerp(x0 + inset, x1 - inset, u);
+    const a = (v: number) => THREE.MathUtils.lerp(a0 + inset, a1 - inset, v);
+    const arch = depth < 0 ? .18 : 0;
+    const knots = [[0,0], [.065,0], [.5,0], [.935,0], [1,0], [1,1 - arch],
+      [.935,1 - arch * .32], [.75,1 - arch * .08], [.5,1],
+      [.25,1 - arch * .08], [.065,1 - arch * .32], [0,1 - arch]];
+    return knots.map(([u, v]) => coachPoint(shell, x(u), a(v), depth));
+  };
+  const outer = edge(-.012, .015), inner = edge(.011, -.035);
+  const positions = [...outer, ...inner].flatMap(p => p.toArray());
+  const indices: number[] = [];
+  for (let i = 0; i < outer.length; i++) {
+    const next = (i + 1) % outer.length;
+    quad(indices, i, next, outer.length + next, outer.length + i);
+  }
+  parts.push({ geometry: indexedSurface(positions, indices), color: surround });
+  parts.push({ geometry: coachPatch(shell, x0, x1, a0, a1, detail, -.036), color, finish: FINISH.glass });
+}
+
+export function addRakedWindshield(
+  parts: CoachPart[], shell: readonly CoachStation[], detail: Detail,
+  color: number, paint: boolean, visorColor = color,
+): void {
+  const front = shell[shell.length - 1];
+  const [x, , belt, roof, width, rake = 0, , crown = .08] = front;
+  const planeX = (y: number) => x + rake * Math.max(0, y - belt) / (roof - belt);
+  const y0 = belt + .03, y1 = roof - crown - .04;
+  const opening = new THREE.Path();
+  const z0 = width * .83, z1 = width * .72;
+  opening.moveTo(-z0 + .035, y0);
+  opening.lineTo(z0 - .035, y0);
+  opening.quadraticCurveTo(z0, y0, z0 - .005, y0 + .05);
+  opening.lineTo(z1, y1 - .035);
+  opening.quadraticCurveTo(z1 - .01, y1, z1 - .05, y1);
+  opening.lineTo(-z1 + .05, y1);
+  opening.quadraticCurveTo(-z1 + .01, y1, -z1, y1 - .035);
+  opening.lineTo(-z0 + .005, y0 + .05);
+  opening.quadraticCurveTo(-z0, y0, -z0 + .035, y0);
+  opening.closePath();
+  const outer = new THREE.Shape(sectionAngles(shell, detail).map(angle => {
+    const point = sectionPoint(front, angle);
+    return new THREE.Vector2(-point.z, point.y);
+  }));
+  outer.holes.push(opening);
+  const place = (geometry: THREE.BufferGeometry, offset: number) => {
+    geometry.rotateY(Math.PI / 2);
+    const vertices = geometry.getAttribute('position');
+    for (let i = 0; i < vertices.count; i++) vertices.setX(i, vertices.getX(i) + planeX(vertices.getY(i)) + offset);
+    geometry.computeVertexNormals();
+    return geometry;
+  };
+  const segments = detail === 'high' ? 4 : 2;
+  parts.push({ geometry: place(new THREE.ExtrudeGeometry(outer, { depth: .036, bevelEnabled: false, curveSegments: segments }), -.036), color, paint });
+  parts.push({ geometry: place(new THREE.ShapeGeometry(new THREE.Shape(opening.getPoints(segments)), segments), -.034), color: SMOKED_GLASS, finish: FINISH.glass });
+  const brow = new THREE.BoxGeometry(.10, .024, z1 * 2 + .07).translate(planeX(y1) + .018, y1 + .020, 0);
+  parts.push({ geometry: brow, color: visorColor, paint: paint && visorColor === color });
+  const center = coachRod([new THREE.Vector3(planeX(y0) - .025, y0, 0), new THREE.Vector3(planeX(y1) - .025, y1, 0)], .009, 'lod');
+  parts.push({ geometry: center, color: CHROME, finish: FINISH.chrome });
+}
+
+/** A rear-facing pressed panel, optionally cut out to leave a narrow seam. */
+export function rearPanel(
+  x: number, y: number, z: number, width: number, height: number, radius: number, detail: Detail, border = 0,
+): THREE.BufferGeometry {
+  const round = (path: THREE.Path, w: number, h: number, r: number) => {
+    const a = w / 2, b = h / 2;
+    path.moveTo(-a + r, -b);
+    path.lineTo(a - r, -b);
+    path.quadraticCurveTo(a, -b, a, -b + r);
+    path.lineTo(a, b - r);
+    path.quadraticCurveTo(a, b, a - r, b);
+    path.lineTo(-a + r, b);
+    path.quadraticCurveTo(-a, b, -a, b - r);
+    path.lineTo(-a, -b + r);
+    path.quadraticCurveTo(-a, -b, -a + r, -b);
+  };
+  const face = new THREE.Shape();
+  round(face, width, height, radius);
+  if (border > 0) {
+    const hole = new THREE.Path();
+    round(hole, width - border * 2, height - border * 2, Math.max(.002, radius - border));
+    face.holes.push(hole);
+  }
+  return new THREE.ShapeGeometry(face, detail === 'high' ? 5 : 2).rotateY(-Math.PI / 2).translate(x, y, z);
+}
+
+interface RearDoor {
+  x: number;
+  width: number;
+  bottom: number;
+  top: number;
+  split?: boolean;
+  glass?: number;
+  seam?: number;
+}
+
+/** Tailgate or upright coach doors with a pressed reveal and fitted pulls. */
+export function addRearDoor(parts: CoachPart[], door: RearDoor, detail: Detail): void {
+  const { x, width, bottom, top, split = false, glass, seam = 0x343439 } = door;
+  const height = top - bottom, y = (top + bottom) / 2;
+  const leaves = split ? [-1, 1] : [0];
+  for (const side of leaves) {
+    const z = side * width * .252;
+    const span = split ? width * .484 : width;
+    parts.push({ geometry: rearPanel(x - .008, y, z, span, height, .048, detail, .013), color: seam, finish: FINISH.matte });
+    if (glass !== undefined) {
+      const paneY = top - height * .27, paneH = height * .31;
+      parts.push(
+        { geometry: rearPanel(x - .014, paneY, z, span * .82, paneH, .036, detail), color: seam, finish: FINISH.matte },
+        { geometry: rearPanel(x - .018, paneY, z, span * .74, paneH - .042, .022, detail), color: glass, finish: FINISH.glass },
+      );
+    }
+    const pullZ = split ? side * .075 : 0;
+    const pullY = y - height * .11;
+    parts.push({
+      geometry: coachRod([new THREE.Vector3(x - .012, pullY, pullZ - .054),
+        new THREE.Vector3(x - .032, pullY, pullZ - .043), new THREE.Vector3(x - .032, pullY, pullZ + .042)], .013, 'lod'),
+      color: CHROME, finish: FINISH.chrome,
+    });
+  }
+}
+
+export function addDoorHardware(parts: CoachPart[], shell: readonly CoachStation[], x: number, detail: Detail): void {
+  for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
+    const line = [[x, .065], [x, -.22], [x + .035, -.69]].map(([at, a]) => coachPoint(shell, at, angle + side * a, .009));
+    const handle = [[x - .18, -.17], [x - .09, -.17], [x - .077, -.22]].map(([at, a]) => coachPoint(shell, at, angle + side * a, .025));
+    parts.push({ geometry: coachRod(line, .006, detail), color: 0x292829, finish: FINISH.matte });
+    parts.push({ geometry: coachRod(handle, .010, detail), color: CHROME, finish: FINISH.chrome });
+  }
+}
+
+export function addBonnetTrim(parts: CoachPart[], bonnet: readonly CoachStation[], detail: Detail, bright = CHROME): void {
+  const start = bonnet[0][0], end = bonnet[bonnet.length - 1][0];
+  const line = (angle: number) => bonnet.map(([x], i) =>
+    coachPoint(bonnet, i === 0 ? x + .008 : i === bonnet.length - 1 ? x - .012 : x, angle, .015));
+  parts.push({ geometry: coachRod(line(Math.PI / 2), .010, 'lod'), color: bright, finish: FINISH.chrome });
+  for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
+    parts.push({ geometry: coachRod(line(angle + side * .055), .010, 'lod'), color: bright, finish: FINISH.chrome });
+    const n = detail === 'high' ? 9 : 4;
+    for (let i = 0; i < n; i++) {
+      const x = THREE.MathUtils.lerp(start, end, .23 + .56 * i / (n - 1));
+      const bottom = coachPoint(bonnet, x, angle - side * .36, .010);
+      const top = coachPoint(bonnet, x - .020, angle + side * .025, .012);
+      parts.push({ geometry: coachRod([bottom, top], .009, 'lod'), color: 0x202429, finish: FINISH.matte });
+    }
+  }
 }
 
 /** A rounded-corner patch on the same analytic surface as the underlying shell. */
@@ -108,7 +323,10 @@ export function coachPatch(
   stations: readonly CoachStation[], x0: number, x1: number, angle0: number, angle1: number,
   detail: Detail, offset = 0.004, round = 0,
 ): THREE.BufferGeometry {
-  const columns = detail === 'high' ? 14 : 6, rows = detail === 'high' ? 10 : 4;
+  const columns = detail === 'high' ? 14 : 4;
+  // Keep a vertex at the crown even for low-detail patches spanning both sides of a roof.
+  const crossesCrown = (angle0 - Math.PI / 2) * (angle1 - Math.PI / 2) < 0;
+  const rows = detail === 'high' ? 10 : crossesCrown ? 4 : 3;
   const positions: number[] = [], indices: number[] = [];
   const reverse = (x1 - x0) * (angle1 - angle0) < 0;
   const radius = THREE.MathUtils.clamp(round, 0, 0.48);
@@ -129,6 +347,14 @@ export function coachPatch(
   return indexedSurface(positions, indices);
 }
 
+/** Leave room for the coarser body triangles underneath a distant roof insert. */
+export function coachRoofInsert(
+  stations: readonly CoachStation[], x0: number, x1: number, edge: number, detail: Detail, rounding: number, offset = .004,
+): THREE.BufferGeometry {
+  const clearance = detail === 'lod' ? .032 : 0;
+  return coachPatch(stations, x0, x1, edge, Math.PI - edge, detail, offset + clearance, rounding);
+}
+
 export function coachRod(points: THREE.Vector3[], radius: number, detail: Detail): THREE.BufferGeometry {
   const line = new THREE.CatmullRomCurve3(points);
   return new THREE.TubeGeometry(line, (points.length - 1) * (detail === 'high' ? 4 : 2), radius, detail === 'high' ? 6 : 4);
@@ -136,7 +362,7 @@ export function coachRod(points: THREE.Vector3[], radius: number, detail: Detail
 
 /** A crowned fender closes beneath its upper skin and drops into an inboard splash apron. */
 function clamshell(
-  x: number, side: number, radius: number, outer: number, inward: number, low: number, high: number, detail: Detail,
+  x: number, side: number, radius: number, outer: number, inward: number, low: number, high: number, detail: Detail, tuck = 0,
 ): THREE.BufferGeometry {
   const steps = detail === 'high' ? 22 : 11;
   const positions: number[] = [], indices: number[] = [];
@@ -147,7 +373,9 @@ function clamshell(
     const arch = Math.sin(angle);
     const end = Math.abs(along) ** 4;
     const y = 0.34 + (radius * 2 + 0.11 - 0.34) * arch ** 0.92;
-    const fx = THREE.MathUtils.clamp(x + along * (radius + 0.24) + 0.24 * inward * Math.max(0, along * inward) ** 3, low, high);
+    const branch = Math.max(0, along * inward);
+    const fx = THREE.MathUtils.clamp(x + along * (radius + 0.24) +
+      inward * (.24 - tuck) * branch ** 3, low, high);
     const edge = outer - 0.13 * end;
     const inner = outer - 0.43 + 0.036 * end;
     const width = edge - inner;
@@ -182,6 +410,7 @@ interface RunningGear {
   fenderColor: number;
   rimColor: number;
   whitewall?: boolean;
+  frontFenderTuck?: number;
   wheelStyle?: 'wire' | 'artillery' | 'disc';
 }
 const RUBBER = 0x1d1c1d, STEEL = 0x25282a, CHROME = 0xc1bfb5, LENS = 0xf1dfaa;
@@ -195,7 +424,7 @@ export function addCoachWheel(
   parts: CoachPart[], x: number, y: number, z: number, side: number, radius: number, rimColor: number,
   style: 'wire' | 'artillery' | 'disc', whitewall: boolean, detail: Detail,
 ): void {
-  const segments = detail === 'high' ? 24 : 12;
+  const segments = detail === 'high' ? 24 : 8;
   const tyre = [[0.57 * radius, -0.085], [0.86 * radius, -0.095], [0.97 * radius, -0.064],
     [radius, -0.038], [radius, 0.044], [0.97 * radius, 0.077], [0.89 * radius, 0.093], [0.58 * radius, 0.09]];
   parts.push({ geometry: axleProfile(tyre, x, y, z, side, segments), color: RUBBER, finish: FINISH.matte });
@@ -203,18 +432,21 @@ export function addCoachWheel(
     parts.push({ geometry: axleProfile([[radius * 0.88, 0.094], [radius * 0.79, 0.097], [radius * 0.60, 0.092]],
       x, y, z, side, segments), color: 0xf1e5c9, finish: FINISH.matte });
   }
-  parts.push({ geometry: axleProfile([[0, 0.086], [radius * 0.56, 0.084], [radius * 0.62, 0.09], [radius * 0.63, 0.105],
+  // The recessed well is darker than the spokes, so the rim reads under flat city light.
+  const wellColor = style === 'disc' ? rimColor : new THREE.Color(rimColor).multiplyScalar(.45).getHex();
+  parts.push({ geometry: axleProfile([[0, 0.073], [radius * 0.56, 0.077], [radius * 0.62, 0.09], [radius * 0.63, 0.105],
     [radius * 0.59, 0.106], [radius * 0.54, 0.09], [0, 0.09]], x, y, z, side, segments),
-    color: style === 'wire' ? CHROME : rimColor, finish: style === 'wire' ? FINISH.chrome : FINISH.neutral });
+    color: wellColor, finish: FINISH.neutral });
   const hub = [[0, 0.147], [radius * 0.10, 0.148], [radius * 0.20, 0.138], [radius * 0.235, 0.106], [radius * 0.235, 0.092]];
   parts.push({ geometry: axleProfile(hub.reverse(), x, y, z, side, detail === 'high' ? 16 : 8),
-    color: style === 'disc' ? rimColor : CHROME, finish: style === 'disc' ? FINISH.neutral : FINISH.chrome });
-  if (detail === 'lod' || style === 'disc') return;
-  const count = style === 'wire' ? 16 : 8;
+    color: CHROME, finish: FINISH.chrome });
+  parts.push({ geometry: axleProfile([[radius * .65, .104], [radius * .635, .112], [radius * .611, .104]],
+    x, y, z, side, segments), color: CHROME, finish: FINISH.chrome });
+  const count = detail === 'lod' ? 6 : style === 'wire' ? 16 : 8;
   const positions: number[] = [], triangles: number[] = [];
   for (let i = 0; i < count; i++) {
     const a = i * 2 * Math.PI / count;
-    const width = style === 'wire' ? 0.027 : 0.11;
+    const width = style === 'wire' ? .034 : .14;
     const crossing = style === 'wire' ? (i % 2 === 0 ? -0.24 : 0.24) : 0;
     for (const [angle, r, depth] of [[a + crossing - width, 0.19, 0.135], [a - width, 0.58, 0.106],
       [a + width, 0.58, 0.106], [a + crossing + width, 0.19, 0.135]]) {
@@ -232,10 +464,13 @@ export function addRunningGear(parts: CoachPart[], spec: RunningGear, detail: De
     for (const x of [rear, front]) {
       addCoachWheel(parts, x, radius, side * (halfWidth - 0.148), side, radius, spec.rimColor,
         spec.wheelStyle ?? 'artillery', !!spec.whitewall, detail);
-      parts.push({ geometry: clamshell(x, side, radius, halfWidth, x === rear ? 1 : -1, spec.rear, spec.front, detail),
-        color: spec.fenderColor });
+      const tuck = x === front ? spec.frontFenderTuck : undefined;
+      parts.push({
+        geometry: clamshell(x, side, radius, halfWidth, x === rear ? 1 : -1, spec.rear, spec.front, detail, tuck),
+        color: spec.fenderColor,
+      });
     }
-    const boardRear = rear + radius + 0.27, boardFront = front - radius - 0.27;
+    const boardRear = rear + radius + 0.27, boardFront = front - radius - 0.27 + (spec.frontFenderTuck ?? 0);
     // The steel step and raised inner sill form a single running-board extrusion.
     // The low outer lip stays below the doors while the apron rises into the body shell.
     const boardStations: CoachStation[] = [
@@ -269,13 +504,15 @@ interface Radiator {
 }
 
 export function bulletLamp(x: number, y: number, z: number, radius: number, color: number, detail: Detail, direction = 1): CoachPart[] {
-  const segments = detail === 'high' ? 16 : 8;
-  const lathe = new THREE.LatheGeometry([
+  const segments = detail === 'high' ? 16 : 6;
+  const contour = [
     new THREE.Vector2(0, -radius * 1.2), new THREE.Vector2(radius * 0.5, -radius * 1.04),
     new THREE.Vector2(radius * 0.87, -radius * 0.61), new THREE.Vector2(radius, 0),
     new THREE.Vector2(radius * 0.95, 0.12 * radius), new THREE.Vector2(radius * 0.82, radius * 0.12),
-  ], segments).rotateZ(-direction * Math.PI / 2).translate(x, y, z);
-  const lens = new THREE.SphereGeometry(radius * 0.85, segments, 5).scale(0.16, 1, 1)
+  ];
+  if (detail === 'lod') contour.splice(1, 1);
+  const lathe = new THREE.LatheGeometry(contour, segments).rotateZ(-direction * Math.PI / 2).translate(x, y, z);
+  const lens = new THREE.SphereGeometry(radius * 0.85, segments, detail === 'high' ? 5 : 3).scale(0.16, 1, 1)
     .translate(x + direction * 0.11 * radius, y, z);
   return [{ geometry: lathe, color, finish: FINISH.chrome }, { geometry: lens, color: LENS, finish: FINISH.glass }];
 }
@@ -318,22 +555,30 @@ export function addRadiator(parts: CoachPart[], spec: Radiator, detail: Detail):
     { geometry: radiatorFace(x, y, width, height, rake, guard), color, finish: FINISH.chrome },
     { geometry: radiatorFace(x + 0.018, y, width * 0.87, height * 0.86, rake, guard), color: 0x191c1f, finish: FINISH.matte },
   );
-  const count = detail === 'high' ? 7 : 4;
+  const count = detail === 'high' ? 5 : 3;
   const lampY = spec.lampY ?? y + 0.045;
   const bar = new THREE.CylinderGeometry(0.018, 0.018, halfWidth * 1.56, 6).rotateX(Math.PI / 2)
-    .translate(x - 0.12, lampY - 0.12, 0);
+    .translate(x - 0.055, lampY - 0.096, 0);
   parts.push({ geometry: bar, color, finish: FINISH.chrome });
-  for (const side of [-1, 1]) parts.push(...bulletLamp(x - 0.06, lampY, side * halfWidth * 0.68, 0.12, color, detail));
-  for (let i = -count; i <= count; i += 1) {
+  for (const side of [-1, 1]) parts.push(...bulletLamp(x - 0.045, lampY, side * halfWidth * 0.68, .143, color, detail));
+  const faceX = (z: number, h: number) => x + .050 - rake * h + .058 * (1 - Math.abs(z) * 2 / width);
+  for (let i = -count; i <= count; i++) {
     const k = i / (count + 1);
-    const blade = guard
-      ? coachRod([new THREE.Vector3(x + 0.06 - rake * height * k * 0.42, y + height * k * 0.42, -width * 0.42),
-        new THREE.Vector3(x + 0.10 - rake * height * k * 0.42, y + height * k * 0.42, 0),
-        new THREE.Vector3(x + 0.06 - rake * height * k * 0.42, y + height * k * 0.42, width * 0.42)], 0.012, 'lod')
-      : coachRod([new THREE.Vector3(x + 0.047 + 0.052 * (1 - Math.abs(k)) + rake * height * 0.36, y - height * 0.36, k * width * 0.42),
-        new THREE.Vector3(x + 0.047 + 0.052 * (1 - Math.abs(k)) - rake * height * 0.36, y + height * (0.37 - 0.10 * k * k), k * width * 0.42)], 0.005, 'lod');
-    parts.push({ geometry: blade, color: guard ? color : 0x777574, finish: FINISH.chrome });
+    const z = k * width * .40, low = -height * .40, high = height * (.40 - .115 * k * k);
+    const blade = coachRod([
+      new THREE.Vector3(faceX(z, low), y + low, z),
+      new THREE.Vector3(faceX(z, high), y + high, z),
+    ], .010, 'lod');
+    parts.push({ geometry: blade, color, finish: FINISH.chrome });
   }
+  if (guard) for (const h of [-.25, .02, .27]) {
+    const blade = coachRod([-width * .45, 0, width * .45].map(z =>
+      new THREE.Vector3(faceX(z, h * height) + .020, y + h * height, z)), .018, 'lod');
+    parts.push({ geometry: blade, color, finish: FINISH.chrome });
+  }
+  const cap = new THREE.CylinderGeometry(.038, .042, .041, detail === 'high' ? 12 : 6);
+  cap.translate(x - rake * height / 2 + .050, y + height / 2 + .018, 0);
+  parts.push({ geometry: cap, color, finish: FINISH.chrome });
   addBumper(parts, bumperX, halfWidth * 0.95, detail, false, color);
 }
 
