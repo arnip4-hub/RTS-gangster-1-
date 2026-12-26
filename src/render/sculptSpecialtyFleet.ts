@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   addBonnetTrim, addBumper, addCoachWheel, addCoachWindow, addDoorHardware, addRadiator, addRakedWindshield, addRearDoor,
-  addRunningGear, coachPatch, coachPoint, coachRod, coachRoofInsert, loftCoachwork, sideWindowPair, SMOKED_GLASS,
+  addRunningGear, coachPatch, coachPoint, coachRod, loftCoachwork, sideWindowPair, SMOKED_GLASS,
   bonnetFirewallX, coachworkStretch, rearPanel, shiftCoachStations,
   type CoachPart, type CoachStation, type Detail, type WindowOpening,
 } from './sculptCoachwork';
@@ -13,7 +13,6 @@ const BRASS = 0xc99e54;
 const BLACK = 0x171a20;
 const IVORY = 0xf0e7cd;
 const GREEN = 0x203d38;
-const PADDED_ROOF = 0x292d34;
 const RED = 0xb92d30;
 const ARMOR = 0x454840;
 const ARMOR_TRIM = 0x353933;
@@ -167,8 +166,6 @@ function buildAmbulance(detail: Detail): CoachPart[] {
       { geometry: rearPanel(-2.533, 1.515, z, .161, .067, .004, 'lod'), color: RED },
     );
   }
-  parts.push({ geometry: coachRoofInsert(AMBULANCE, -2.08, .36, .91, detail, .22),
-    color: PADDED_ROOF, finish: matte });
   for (const side of [-1, 1]) {
     for (const [x0, x1] of rearPanes) {
       sideCross(parts, AMBULANCE, (x0 + x1) / 2, .355, side, detail, -.025);

@@ -12,7 +12,6 @@ import {
   addRunningGear,
   coachPoint,
   coachRod,
-  coachRoofInsert,
   loftCoachwork,
   rearPanel,
   bonnetFirewallX,
@@ -179,17 +178,11 @@ function spareWheel(
 
 function buildCoupe(detail: Detail): CoachPart[] {
   const backlight: WindowOpening = [coupeCabX(-1.77), coupeCabX(-1.522), .99, Math.PI - .99];
-  const openings = [backlight, ...sideWindowPair(coupeCabX(-1.37), coupeCabX(-.93), .092, .69),
-    ...sideWindowPair(coupeCabX(-.84), coupeCabX(.287), .092, .69)];
+  const openings = [backlight, ...sideWindowPair(coupeCabX(-.98), coupeCabX(.26), .092, .69)];
   const parts: CoachPart[] = [
     { geometry: loftCoachwork(COUPE_BODY, detail), color: BODY, paint: true },
     { geometry: loftCoachwork(COUPE_CAB, detail, openings, true), color: BODY, paint: true },
     { geometry: loftCoachwork(COUPE_HOOD, detail), color: BODY, paint: true },
-    {
-      geometry: coachRoofInsert(COUPE_CAB, coupeCabX(-1.40), coupeCabX(.281), 1.00, detail, .19),
-      color: 0x212427,
-      finish: matte,
-    },
   ];
   addRunningGear(parts, {
     axles: [-1.42, 1.47], radius: .35, halfWidth: .93,
@@ -201,7 +194,7 @@ function buildCoupe(detail: Detail): CoachPart[] {
     rake: .083,
   }, detail);
   for (const opening of openings) addCoachWindow(parts, COUPE_CAB, opening, detail);
-  addRakedWindshield(parts, COUPE_CAB, detail, BODY, true, RUBBER);
+  addRakedWindshield(parts, COUPE_CAB, detail, BODY, true, BODY);
   addBonnetTrim(parts, COUPE_HOOD, detail);
   addDoorHardware(parts, COUPE_BODY, coupeCabX(.21), 'lod');
   rearTrim(parts, -2.24, 1.56, .66, detail);
