@@ -3,7 +3,6 @@ import { streetSound } from '../audio/streetSound';
 import { campaignMinute } from '../sim/calendar';
 import { BLOCK_SIZE } from '../sim/constants';
 import { cityStreetInset } from '../sim/cityLayout';
-import { peopleList } from '../sim/entityLists';
 import type { Building, ID, Person, VehicleTypeId, WorldState } from '../sim/types';
 import { roadHeading } from '../sim/vehicleNavigation';
 import { yieldForInput } from '../yieldForInput';
@@ -40,7 +39,7 @@ import { prepareScene } from './prepareScene';
 import { previewStreetPosition, type PreviewActorMotion } from './previewActorMotion';
 import { makeGritTile } from './roadGrit';
 import { RoadSurfaceMaterial } from './roadSurface';
-import { buildSceneAgents, refreshSceneAgents, type SceneActorsHost } from './scene/sceneActors';
+import { activeBodyRecoveryPeople, buildSceneAgents, refreshSceneAgents, type SceneActorsHost } from './scene/sceneActors';
 import {
   buildSceneBuildings,
   buildSceneStreet,
@@ -94,7 +93,8 @@ import {
   type TerritoryOutline,
 } from './scene/sceneTypes';
 import {
-  buildSceneTraffic,
+  buildSceneTrafficBase,
+  buildSceneTrafficFleetBatch,
   createTaxiSignTexture,
   pullInVehicle,
   refreshSceneTraffic,
@@ -102,7 +102,7 @@ import {
   type SceneVehiclesHost,
 } from './scene/sceneVehicles';
 import type { SeatedOccupantInstances } from './scene/sceneCockpits';
-import { PERIOD_FLEET_PROFILES } from './sculptPeriodFleet';
+import { ALL_PERIOD_ROAD_VEHICLES, PERIOD_FLEET_PROFILES } from './sculptPeriodFleet';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SculptRubble } from './sculptRubble';
 import { SculptTrees } from './sculptTrees';
@@ -448,6 +448,14 @@ export class CityRenderer implements
   }
 
   private constructionSteps(): (() => void)[] {
+    let fleetMaterial: THREE.MeshStandardMaterial | null = null;
+    const fleetChunks: (() => void)[] = [];
+    for (let i = 0; i < ALL_PERIOD_ROAD_VEHICLES.length; i += 4) {
+      const batch = ALL_PERIOD_ROAD_VEHICLES.slice(i, i + 4);
+      fleetChunks.push(() => {
+        if (fleetMaterial) buildSceneTrafficFleetBatch(this.scene, fleetMaterial, this.periodFleet, batch);
+      });
+    }
     return [
       () => this.buildLights(),
       () => this.buildGround(),
@@ -455,7 +463,9 @@ export class CityRenderer implements
       () => this.buildBuildings(),
       () => this.buildStreet(),
       () => this.buildAgents(),
-      () => this.buildTraffic(),
+      () => { fleetMaterial = this.buildTrafficBase(); },
+      ...fleetChunks,
+      () => this.finishTrafficSetup(),
       () => this.buildSelection(),
       () => {
         this.cityEffects = new CityEffects(this.world, this.scene);
@@ -641,8 +651,8 @@ export class CityRenderer implements
     this.arrestMarks = built.arrestMarks;
   }
 
-  private buildTraffic(): void {
-    const built = buildSceneTraffic(this.scene, this.headlampMat, this.taillightMat, this.taxiSignMat, this.beaconMat);
+  private buildTrafficBase(): THREE.MeshStandardMaterial {
+    const built = buildSceneTrafficBase(this.scene, this.headlampMat, this.taillightMat, this.taxiSignMat, this.beaconMat);
     this.fireEnginesHigh = built.fireEnginesHigh;
     this.fireEnginesLod = built.fireEnginesLod;
     this.periodFleet = built.periodFleet;
@@ -655,6 +665,10 @@ export class CityRenderer implements
     this.openCarDrivers = built.openCarDrivers;
     this.openCarPassengers = built.openCarPassengers;
     this.fireCabCrew = built.fireCabCrew;
+    return built.fleetMaterial;
+  }
+
+  private finishTrafficSetup(): void {
     this.preferSculptModels = useDetailedModels(window.location.search);
     if (this.preferSculptModels) this.ensureSculptModels();
     this.syncVehiclePresentation();
@@ -1081,9 +1095,8 @@ export class CityRenderer implements
     this.simClock += dt * this.timeScale;
     this.landscape?.updateTrains(this.simClock);
     const bodyNow = campaignMinute(this.world, this.world.minute + this.subMinute);
-    const activeHearsePickup = peopleList(this.world).some(
+    const activeHearsePickup = activeBodyRecoveryPeople(this.world).some(
       (p) =>
-        p.status === 'dead' &&
         p.bodyRecovery?.hearseArriveAt != null &&
         p.bodyRecovery.collectedAt != null &&
         bodyNow >= p.bodyRecovery.hearseArriveAt &&
@@ -1115,15 +1128,20 @@ export class CityRenderer implements
       (x, y) => visualStreetSurfaceHeight(this.world, x, y),
     );
     const effectRevision = this.cityEffects?.revision;
-    this.cityEffects?.setFocusPoints([
-      { x: this.target.x, z: this.target.z },
-      ...Array.from(this.tagged.views.values()).filter(t => t.visible).map(t => ({ x: t.target.x, z: t.target.z })),
-    ]);
-    this.cityEffects?.update(this.world, dt * Math.min(2, this.timeScale), this.streetsOpen && !this.buildingsRemoved, this.subMinute);
+    if (this.cityEffects) {
+      const focusPoints: { x: number; z: number }[] = [{ x: this.target.x, z: this.target.z }];
+      if (this.tagged.views.size > 0) {
+        for (const t of this.tagged.views.values()) {
+          if (t.visible) focusPoints.push({ x: t.target.x, z: t.target.z });
+        }
+      }
+      this.cityEffects.setFocusPoints(focusPoints);
+      this.cityEffects.update(this.world, dt * Math.min(2, this.timeScale), this.streetsOpen && !this.buildingsRemoved, this.subMinute);
+    }
     if (effectRevision !== this.cityEffects?.revision) { this.buildingsDirty = true; this.buildingsUrgent = true; }
 
     const groundNow = performance.now();
-    if (this.groundDirty && (this.groundUrgent || !(groundNow - this.groundCheckedAt < 500))) {
+    if (this.groundDirty && (this.groundUrgent || !(groundNow - this.groundCheckedAt < 1500))) {
       this.groundUrgent = false; this.groundCheckedAt = groundNow;
       const sig = this.groundSignature();
       if (sig !== this.groundSig) {
@@ -1136,7 +1154,7 @@ export class CityRenderer implements
     if (this.hiddenRoofs && this.furnishedAt) this.furnishNear(false);
     if (this.territorySegments?.length) this.layTerritoryLines();
     if (this.streetFurniture?.length) this.cullStreetFurniture();
-    if (this.buildingsDirty && (this.buildingsUrgent || !(groundNow - this.buildingsCheckedAt < 500))) {
+    if (this.buildingsDirty && (this.buildingsUrgent || !(groundNow - this.buildingsCheckedAt < 1500))) {
       this.buildingsUrgent = false; this.buildingsCheckedAt = groundNow;
       const sig = this.signature();
       if (sig !== this.buildingSig) {

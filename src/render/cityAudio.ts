@@ -223,15 +223,20 @@ function nightlifeDoorPosition(world: WorldState, b: Building): { x: number; y: 
   return fallback ? { x: fallback.x, y: fallback.y } : null;
 }
 
+interface CachedNightlifeVenue {
+  building: Building;
+  staticDoor: { x: number; y: number } | null;
+}
+
 interface CachedNightlifeList {
   buildingsRef: WorldState['buildings'];
   week: number;
   minute: number;
-  venues: Building[];
+  venues: CachedNightlifeVenue[];
 }
 const nightlifeVenueCache = new WeakMap<WorldState, CachedNightlifeList>();
 
-function getCandidateNightlifeVenues(world: WorldState): Building[] {
+function getCandidateNightlifeVenues(world: WorldState): CachedNightlifeVenue[] {
   const buildings = world.buildings;
   const week = world.week ?? 0;
   const minute = world.minute ?? 0;
@@ -239,10 +244,16 @@ function getCandidateNightlifeVenues(world: WorldState): Building[] {
   if (cached && cached.buildingsRef === buildings && cached.week === week && cached.minute === minute) {
     return cached.venues;
   }
-  const venues: Building[] = [];
+  const venues: CachedNightlifeVenue[] = [];
   for (const key in buildings) {
     const b = buildings[key as unknown as number];
-    if (b && NIGHTLIFE_VENUE_TYPES.has(b.typeId as string)) venues.push(b);
+    if (!b || !NIGHTLIFE_VENUE_TYPES.has(b.typeId as string)) continue;
+    const entrance = b.frontId != null ? buildings[b.frontId] ?? b : b;
+    const staticDoor =
+      entrance.lotId != null && world.lots?.[entrance.lotId] && world.blocks?.[entrance.blockId]
+        ? buildingDoor(world, b)
+        : null;
+    venues.push({ building: b, staticDoor });
   }
   nightlifeVenueCache.set(world, { buildingsRef: buildings, week, minute, venues });
   return venues;
@@ -266,18 +277,21 @@ export function findNearestNightlifeSpillover(
   if (!isNightlifeHour(hourOfDay(world.minute ?? 480))) return null;
 
   let bestBuildingId = -1;
-  let bestDist = MAX_NIGHTLIFE_EARSHOT;
+  let bestDistSq = MAX_NIGHTLIFE_EARSHOT * MAX_NIGHTLIFE_EARSHOT;
   let bestDoor: { x: number; y: number } | null = null;
 
   const venues = getCandidateNightlifeVenues(world);
   for (let i = 0; i < venues.length; i++) {
-    const b = venues[i];
+    const entry = venues[i];
+    const b = entry.building;
     if (!b || !NIGHTLIFE_VENUE_TYPES.has(b.typeId as string) || !isOpenNightlifeVenue(world, b)) continue;
-    const door = nightlifeDoorPosition(world, b);
+    const door = entry.staticDoor ?? nightlifeDoorPosition(world, b);
     if (!door) continue;
-    const d = Math.hypot(door.x - target.x, door.y - target.z);
-    if (d < bestDist) {
-      bestDist = d;
+    const dx = door.x - target.x;
+    const dz = door.y - target.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
       bestBuildingId = b.id;
       bestDoor = door;
     }
@@ -285,6 +299,7 @@ export function findNearestNightlifeSpillover(
 
   if (!bestDoor || bestBuildingId < 0) return null;
 
+  const bestDist = Math.sqrt(bestDistSq);
   const linear = Math.max(0, Math.min(1, 1 - Math.max(0, bestDist - 3) / (MAX_NIGHTLIFE_EARSHOT - 3)));
   const smoothDist = linear * linear * (3 - 2 * linear);
   const zoomFactor = Math.min(1, 0.5 + ((zoom - MIN_NIGHTLIFE_AUDIO_ZOOM) / (1 - MIN_NIGHTLIFE_AUDIO_ZOOM)) * 0.5);
@@ -327,6 +342,14 @@ export class CityAudio {
   private whistledOfficers = new Map<number, number>();
   private nextWhistleAt = 0;
   private scratch = new THREE.Vector3();
+  private vehicleVoices: VehicleVoiceInput[] = [];
+  private ambienceCache: {
+    cx: number;
+    cy: number;
+    minute: number;
+    indoors: boolean;
+    weights: DistrictAmbienceWeights;
+  } | null = null;
 
   /**
    * `reach` is the ground distance from the view centre to its edge, `zoom`
@@ -357,6 +380,7 @@ export class CityAudio {
       this.tramLastJunction.clear();
       this.whistledOfficers.clear();
       this.nextWhistleAt = 0;
+      this.ambienceCache = null;
     }
     this.clock += delta;
     if (this.clock - this.window > 0.1) {
@@ -400,7 +424,23 @@ export class CityAudio {
     this.sequence = stream.sequence;
 
     // District & time-of-day continuous ambience beds + fire roar/crackle.
-    const weights = computeCameraAmbienceWeights(world, target.x, target.z, !!sceneDetails?.indoors);
+    const indoors = !!sceneDetails?.indoors;
+    const ambCx = Math.floor(target.x / CELL);
+    const ambCy = Math.floor(target.z / CELL);
+    const ambMinute = world.minute ?? 480;
+    let weights: DistrictAmbienceWeights;
+    if (
+      this.ambienceCache &&
+      this.ambienceCache.cx === ambCx &&
+      this.ambienceCache.cy === ambCy &&
+      this.ambienceCache.minute === ambMinute &&
+      this.ambienceCache.indoors === indoors
+    ) {
+      weights = this.ambienceCache.weights;
+    } else {
+      weights = computeCameraAmbienceWeights(world, target.x, target.z, indoors);
+      this.ambienceCache = { cx: ambCx, cy: ambCy, minute: ambMinute, indoors, weights };
+    }
     let fire = 0;
     for (const f of fires) fire = Math.max(fire, place(f.x, f.z).gain);
     const trafficBed = running ? 0.25 + 0.75 * zoom : zoom * 0.3;
@@ -414,13 +454,14 @@ export class CityAudio {
       zoom,
       running,
       fast,
-      !!sceneDetails?.indoors,
+      indoors,
       this.scratch,
     );
     streetSound.updateNightlife?.(nightlife, delta, running, fast);
 
     // Pooled 1920s vehicle engines (strictly capped at 4 nearest moving vehicles; silent on fast/pause/high plan zoom).
-    const vehicleVoices: VehicleVoiceInput[] = [];
+    const vehicleVoices = this.vehicleVoices;
+    vehicleVoices.length = 0;
     const audibleStreet = running && !fast && zoom >= MIN_STREET_AUDIO_ZOOM;
     if (audibleStreet && sceneDetails?.vehicles?.length) {
       for (const v of sceneDetails.vehicles) {

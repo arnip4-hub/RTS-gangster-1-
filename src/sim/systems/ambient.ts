@@ -16,7 +16,7 @@ import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { findNearestFireStation } from './buildingEmergency';
 import { Rng } from '../rng';
 import type { Block, Building, ID, Person, PersonRole, Vec2, WorldState } from '../types';
-import { allBuildings, buildingDoor, dist } from '../world';
+import { allBuildings, buildingDoor, buildingDoorRef, dist } from '../world';
 import { policeFleetOfficer } from '../policeFleet';
 import { picketAssignmentForCitizen } from '../laborUnions';
 import { isEliteVipOwner, syncVipFleet, vipCurbParkingSpot } from '../vipFleet';
@@ -284,9 +284,10 @@ interface CitizenDailyPlan {
   nightStart: number;
   nightEnd: number;
   nightVenueId: number | null;
+  plannedDoors: Readonly<Vec2>[];
 }
 const residentialCache = new WeakMap<WorldState, ResidentialIndex>();
-const nightlifeCache = new WeakMap<WorldState, {day: number; venues: Building[]}>();
+const nightlifeCache = new WeakMap<WorldState, { day: number; venues: Building[]; grid: Map<number, Building[]> }>();
 const citizenPlaceCache = new WeakMap<WorldState, CitizenPlaceIndex>();
 const citizenPlanCache = new WeakMap<WorldState, Map<number, CitizenDailyPlan>>();
 const policeStationCache = new WeakMap<WorldState, Building | null>();
@@ -504,10 +505,13 @@ function pickLocalPool(
  *   `tenementRich` / upper-quartile-land-value residences within 3..12 blocks of their civic office.
  */
 export function homeFor(w: WorldState, p: Person, forceLocalCheck = false): Building | undefined {
+  const saved = p.homeBuildingId == null ? undefined : w.buildings[p.homeBuildingId];
+  if (!forceLocalCheck && saved && residential(saved) && p.role !== 'owner' && !isOfficialRole(p.role)) {
+    return saved;
+  }
   let index = getResidentialIndex(w);
   if (!index.homes.length) return undefined;
   const anchor = personNeighborhoodAnchor(w, p);
-  const saved = p.homeBuildingId == null ? undefined : w.buildings[p.homeBuildingId];
   if (p.homeBuildingId != null && (!saved || !residential(saved))) {
     index = buildResidentialIndex(w);
   }
@@ -573,12 +577,18 @@ function leisureProfile(p: Person): NonNullable<Person['leisureProfile']> {
   return p.leisureProfile;
 }
 
-function nightVenue(w: WorldState, p: Person, day: number, maxRadiusBlocks?: number): Building | undefined {
+function getNightlifeCache(w: WorldState, day: number): { day: number; venues: Building[]; grid: Map<number, Building[]> } {
   let cached = nightlifeCache.get(w);
   if (!cached || cached.day !== day) {
-    cached = { day, venues: allBuildings(w).filter(b => NIGHTLIFE_TYPES.has(b.typeId)).sort((a, b) => a.id - b.id) };
+    const venues = allBuildings(w).filter(b => NIGHTLIFE_TYPES.has(b.typeId)).sort((a, b) => a.id - b.id);
+    cached = { day, venues, grid: buildSpatialGrid(w, venues) };
     nightlifeCache.set(w, cached);
   }
+  return cached;
+}
+
+function nightVenue(w: WorldState, p: Person, day: number, maxRadiusBlocks?: number): Building | undefined {
+  const cached = getNightlifeCache(w, day);
   const tradingVenues = cached.venues.filter((v) => v.state === 'trading');
   if (!tradingVenues.length) return undefined;
   const home = homeFor(w, p);
@@ -646,39 +656,90 @@ function citizenPlaces(w: WorldState): CitizenPlaceIndex {
   return index;
 }
 
-function localCitizenPlaces(w: WorldState, grid: Map<number, Building[]>, center: { x: number; y: number },
-  minBlocks: number, maxBlocks: number): Building[] {
+function localCitizenPlacesByDist(
+  w: WorldState,
+  grid: Map<number, Building[]>,
+  center: { x: number; y: number },
+  minBlocks: number,
+  maxBlocks: number,
+  predicate?: (b: Building) => boolean,
+): Building[] {
   const stride = Math.max(64, w.gridW + 8);
   const gx = Math.floor(center.x / CELL), gy = Math.floor(center.y / CELL);
-  const places: Building[] = [];
-  for (let y = Math.max(0, gy - maxBlocks); y <= Math.min(w.gridH - 1, gy + maxBlocks); y++) {
-    for (let x = Math.max(0, gx - maxBlocks); x <= Math.min(w.gridW - 1, gx + maxBlocks); x++) {
-      for (const building of grid.get(y * stride + x) ?? []) {
-        const distance = dist(center, w.lots[building.lotId].center);
-        if (distance >= minBlocks * CELL && distance <= maxBlocks * CELL) places.push(building);
+  const span = Math.ceil(maxBlocks);
+  const minR2 = (minBlocks * CELL) ** 2;
+  const maxR2 = (maxBlocks * CELL) ** 2;
+  const cx = center.x, cy = center.y;
+  const hits: { b: Building; d2: number }[] = [];
+  const y0 = Math.max(0, gy - span), y1 = Math.min(w.gridH - 1, gy + span);
+  const x0 = Math.max(0, gx - span), x1 = Math.min(w.gridW - 1, gx + span);
+  for (let y = y0; y <= y1; y++) {
+    const rowBase = y * stride;
+    for (let x = x0; x <= x1; x++) {
+      const bucket = grid.get(rowBase + x);
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const building = bucket[i];
+        const c = w.lots[building.lotId].center;
+        const dx = c.x - cx;
+        const dy = c.y - cy;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minR2 && d2 <= maxR2 && (!predicate || predicate(building))) {
+          hits.push({ b: building, d2 });
+        }
       }
     }
   }
-  return places.sort((a, b) => a.id - b.id);
+  hits.sort((a, b) => a.d2 - b.d2 || a.b.id - b.b.id);
+  return hits.map((h) => h.b);
 }
 
 function stableCitizenChoice<T>(items: T[], seed: number): T | undefined {
   return items.length ? items[hash32(seed) % items.length] : undefined;
 }
 
-function citizenNightVenue(w: WorldState, p: Person, home: Building, day: number, start: number, end: number): Building | undefined {
-  let cached = nightlifeCache.get(w);
-  if (!cached || cached.day !== day) {
-    cached = { day, venues: allBuildings(w).filter((b) => NIGHTLIFE_TYPES.has(b.typeId)).sort((a, b) => a.id - b.id) };
-    nightlifeCache.set(w, cached);
+function queryNightlifeRadius(
+  w: WorldState,
+  grid: Map<number, Building[]>,
+  center: { x: number; y: number },
+  maxBlocks: number,
+  openAt: number,
+): Building[] {
+  const stride = Math.max(64, w.gridW + 8);
+  const gx = Math.floor(center.x / CELL), gy = Math.floor(center.y / CELL);
+  const maxR2 = (maxBlocks * CELL) ** 2;
+  const cx = center.x, cy = center.y;
+  const out: Building[] = [];
+  const y0 = Math.max(0, gy - maxBlocks), y1 = Math.min(w.gridH - 1, gy + maxBlocks);
+  const x0 = Math.max(0, gx - maxBlocks), x1 = Math.min(w.gridW - 1, gx + maxBlocks);
+  for (let y = y0; y <= y1; y++) {
+    const rowBase = y * stride;
+    for (let x = x0; x <= x1; x++) {
+      const bucket = grid.get(rowBase + x);
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const venue = bucket[i];
+        if (venue.state !== 'trading') continue;
+        const c = w.lots[venue.lotId].center;
+        const dx = c.x - cx;
+        const dy = c.y - cy;
+        if (dx * dx + dy * dy <= maxR2 && isBusinessOpen(w, venue, openAt)) out.push(venue);
+      }
+    }
   }
-  const open = cached.venues.filter((venue) => venue.state === 'trading' &&
-    isBusinessOpen(w, venue, day * FULL_DAY_MINUTES + start));
+  if (out.length > 1) out.sort((a, b) => a.id - b.id);
+  return out;
+}
+
+function citizenNightVenue(w: WorldState, p: Person, home: Building, day: number, start: number, end: number): Building | undefined {
+  const cached = getNightlifeCache(w, day);
+  const openAt = day * FULL_DAY_MINUTES + start;
   const homePos = w.lots[home.lotId].center;
-  const nearby = open.filter((venue) => dist(homePos, w.lots[venue.lotId].center) <= 3 * CELL);
-  const local = nearby.length ? nearby : open.filter((venue) =>
-    dist(homePos, w.lots[venue.lotId].center) <= 5 * CELL);
-  let candidates = local.length ? local : open;
+  let candidates = queryNightlifeRadius(w, cached.grid, homePos, 3, openAt);
+  if (!candidates.length) candidates = queryNightlifeRadius(w, cached.grid, homePos, 5, openAt);
+  if (!candidates.length) {
+    candidates = cached.venues.filter((venue) => venue.state === 'trading' && isBusinessOpen(w, venue, openAt));
+  }
   if (end > 23 * 60 + 30) {
     const lateVenues = candidates.filter((venue) => ['speakeasy', 'jazzClub', 'gamblingDen', 'casino',
       'brothel', 'whorehouse', 'cardGames', 'diceGame', 'bookmaker', 'prizeFight'].includes(venue.typeId));
@@ -714,15 +775,13 @@ function citizenDailyPlan(w: WorldState, p: Person, home: Building, t: AmbientTi
   const homePos = w.lots[home.lotId].center;
   let workplace: Building | undefined;
   if (wantsShiftWork) {
-    const openMorning = (list: Building[]) =>
-      list.filter((b) => isBusinessOpen(w, b, day * FULL_DAY_MINUTES + 8 * 60 + 30));
-    let candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 2.5));
-    if (!candidates.length) candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 3));
-    if (!candidates.length) candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 5));
-    if (!candidates.length) candidates = openMorning(localCitizenPlaces(w, places.workplaces, homePos, 2, 12));
-    if (!candidates.length) candidates = localCitizenPlaces(w, places.workplaces, homePos, 2, 12);
-    candidates.sort((a, b) =>
-      dist(w.lots[a.lotId].center, homePos) - dist(w.lots[b.lotId].center, homePos) || a.id - b.id);
+    const morningTime = day * FULL_DAY_MINUTES + 8 * 60 + 30;
+    const isMorningOpen = (b: Building) => isBusinessOpen(w, b, morningTime);
+    let candidates = localCitizenPlacesByDist(w, places.workplaces, homePos, 2, 2.5, isMorningOpen);
+    if (!candidates.length) candidates = localCitizenPlacesByDist(w, places.workplaces, homePos, 2, 3, isMorningOpen);
+    if (!candidates.length) candidates = localCitizenPlacesByDist(w, places.workplaces, homePos, 2, 5, isMorningOpen);
+    if (!candidates.length) candidates = localCitizenPlacesByDist(w, places.workplaces, homePos, 2, 12, isMorningOpen);
+    if (!candidates.length) candidates = localCitizenPlacesByDist(w, places.workplaces, homePos, 2, 12);
     workplace = stableCitizenChoice(
       candidates.slice(0, Math.min(8, candidates.length)),
       p.id * 1597334677 + day * 40503 + 19,
@@ -732,10 +791,8 @@ function citizenDailyPlan(w: WorldState, p: Person, home: Building, t: AmbientTi
 
   const shopStops: CitizenStop[] = [];
   if (!shiftWorker) {
-    let shops = localCitizenPlaces(w, places.shops, homePos, 0, 5);
-    if (!shops.length) shops = localCitizenPlaces(w, places.shops, homePos, 0, 12);
-    shops.sort((a, b) =>
-      dist(w.lots[a.lotId].center, homePos) - dist(w.lots[b.lotId].center, homePos) || a.id - b.id);
+    let shops = localCitizenPlacesByDist(w, places.shops, homePos, 0, 5);
+    if (!shops.length) shops = localCitizenPlacesByDist(w, places.shops, homePos, 0, 12);
     shops = shops.slice(0, 12);
     const stopCount = hash32(p.id * 668265263 + day * 2246822519) % 100 < 70 ? 2 : 1;
     for (let i = 0; i < stopCount; i++) {
@@ -752,8 +809,12 @@ function citizenDailyPlan(w: WorldState, p: Person, home: Building, t: AmbientTi
 
   let churchStop: CitizenStop | null = null;
   if (day % 7 === 6 && hash32(p.id * 1013904223 + day * 1664525) % 100 < 24) {
-    const churches = places.churches.filter((church) =>
-      dist(homePos, w.lots[church.lotId].center) <= 12 * CELL);
+    const maxChurchR2 = (12 * CELL) ** 2;
+    const churches = places.churches.filter((church) => {
+      const c = w.lots[church.lotId].center;
+      const dx = c.x - homePos.x, dy = c.y - homePos.y;
+      return dx * dx + dy * dy <= maxChurchR2;
+    });
     const church = stableCitizenChoice(churches, p.id * 747796405 + day * 2891336453);
     if (church) {
       const start = 9 * 60 + hash32(p.id * 69069 + day * 362437) % 151;
@@ -769,10 +830,20 @@ function citizenDailyPlan(w: WorldState, p: Person, home: Building, t: AmbientTi
   const lunchEnd = lunchStart + 45 + hash32(p.id * 40503 + day * 1597334677) % 31;
   const workStart = Math.max(7 * 60, wakeAt + 30);
   const workEnd = Math.min(homeAt - 10, 15 * 60 + 30 + hash32(p.id * 374761393 + day * 668265263) % 121);
+  const plannedDoors: Readonly<Vec2>[] = [buildingDoorRef(w, home)];
+  if (workplace) plannedDoors.push(buildingDoorRef(w, workplace));
+  if (nightVenue) plannedDoors.push(buildingDoorRef(w, nightVenue));
+  if (churchStop && w.buildings[churchStop.buildingId]) {
+    plannedDoors.push(buildingDoorRef(w, w.buildings[churchStop.buildingId]));
+  }
+  for (let i = 0; i < shopStops.length; i++) {
+    const sb = w.buildings[shopStops[i].buildingId];
+    if (sb) plannedDoors.push(buildingDoorRef(w, sb));
+  }
   const plan: CitizenDailyPlan = {
     day, wakeAt, homeAt, shiftWorker, workplaceId: workplace?.id ?? null,
     workStart, lunchStart, lunchEnd, workEnd, shopStops, churchStop,
-    nightStart, nightEnd, nightVenueId: nightVenue?.id ?? null,
+    nightStart, nightEnd, nightVenueId: nightVenue?.id ?? null, plannedDoors,
   };
   plans.set(p.id, plan);
   return plan;
@@ -944,7 +1015,7 @@ function goHome(w: WorldState, p: Person, home: Building, minutes: number, traff
     return true;
   }
   if (p.buildingId != null) leaveBuilding(w, p);
-  const target = buildingDoor(w, home);
+  const target = buildingDoorRef(w, home);
   if (p.inVehicle) {
     alight(w, p);
     p.inVehicle = false;
@@ -952,7 +1023,7 @@ function goHome(w: WorldState, p: Person, home: Building, minutes: number, traff
   const homeGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
   if (!homeGoal || dist(homeGoal, target) > 1) {
     clearDestination(p);
-    setDestination(w, p, target);
+    setDestination(w, p, { x: target.x, y: target.y });
   }
   const stepped = stepPerson(p, minutes, traffic);
   if (p.tramTrip) {
@@ -977,11 +1048,11 @@ function commuteToCitizenPlace(w: WorldState, p: Person, building: Building, min
   if (p.buildingId === building.id) return;
   if (p.buildingId != null) leaveBuilding(w, p);
   if (p.inVehicle) { alight(w, p); p.inVehicle = false; }
-  const target = buildingDoor(w, building);
+  const target = buildingDoorRef(w, building);
   const currentGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
   if (!currentGoal || dist(currentGoal, target) > 1) {
     clearDestination(p);
-    setDestination(w, p, target);
+    setDestination(w, p, { x: target.x, y: target.y });
   }
   if (p.tramTrip) {
     arriveAtTramPlatformIfClose(w, p);
@@ -1134,7 +1205,7 @@ function citizenRoutine(w: WorldState, p: Person, minutes: number,
       if (p.buildingId === home.id && !p.dest && p.path.length === 0 && !p.inVehicle && !p.halted &&
         p.pos.x === center.x && p.pos.y === center.y) return;
       if (p.buildingId != null && p.buildingId !== home.id) leaveBuilding(w, p);
-      if (dist(p.pos, buildingDoor(w, home)) <= 3.5) enterHome(w, p, home);
+      if (dist(p.pos, buildingDoorRef(w, home)) <= 3.5) enterHome(w, p, home);
       else goHome(w, p, home, minutes, traffic);
     } else {
       commuteToCitizenPlace(w, p, target, minutes, traffic);
@@ -1144,19 +1215,18 @@ function citizenRoutine(w: WorldState, p: Person, minutes: number,
 
   if (p.buildingId != null) leaveBuilding(w, p);
   if (p.dest) {
-    const plannedIds = [
-      home.id,
-      plan.workplaceId,
-      plan.nightVenueId,
-      plan.churchStop?.buildingId,
-      ...plan.shopStops.map((stop) => stop.buildingId),
-    ];
-    const staleTarget = plannedIds.some((id) => {
-      if (id == null) return false;
-      const building = w.buildings[id];
-      return !!building && dist(p.dest!, buildingDoor(w, building)) <= 2;
-    });
-    if (staleTarget) clearDestination(p);
+    const dxDest = p.dest.x;
+    const dyDest = p.dest.y;
+    const doors = plan.plannedDoors;
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      const dx = dxDest - d.x;
+      const dy = dyDest - d.y;
+      if (dx * dx + dy * dy <= 4) {
+        clearDestination(p);
+        break;
+      }
+    }
   }
   continueCitizenWalk(w, p, minutes, traffic, 4, t.now);
 }
@@ -1623,6 +1693,9 @@ function ownerRoutine(w: WorldState, p: Person, minutes: number, traffic: Return
   const work = ownerWorkplace(w, p, t.now);
   const vipCar = w.vipFleet?.[`vip:${p.id}`];
   if (work?.state === 'trading') {
+    if (!vipCar && p.buildingId === work.id && !p.dest && !p.tramTrip && isBusinessOpen(w, work, w.minute)) {
+      return;
+    }
     const home = homeFor(w, p);
     const travelSpeed = vipCar
       ? Math.max(1, DRIVE_SPEED * movementScale() * 0.75)
@@ -1662,10 +1735,10 @@ function commuteToWork(w: WorldState, p: Person, workplace: Building, minutes: n
     p.buildingId = null;
   }
   if (p.inVehicle) { alight(w, p); p.inVehicle = false; }
-  const target = buildingDoor(w, workplace);
+  const target = buildingDoorRef(w, workplace);
   if (!p.dest || dist(p.dest, target) > 1) {
     clearDestination(p);
-    setDestination(w, p, target);
+    setDestination(w, p, { x: target.x, y: target.y });
   }
   const stepped = stepPerson(p, minutes, traffic);
   if (p.tramTrip) {

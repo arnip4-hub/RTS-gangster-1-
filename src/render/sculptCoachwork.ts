@@ -306,9 +306,10 @@ export function addBonnetTrim(parts: CoachPart[], bonnet: readonly CoachStation[
   const line = (angle: number) => bonnet.map(([x], i) =>
     coachPoint(bonnet, i === 0 ? x + .008 : i === bonnet.length - 1 ? x - .012 : x, angle, .015));
   parts.push({ geometry: coachRod(line(Math.PI / 2), .010, 'lod'), color: bright, finish: FINISH.chrome });
+  if (detail === 'lod') return;
   for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
     parts.push({ geometry: coachRod(line(angle + side * .055), .010, 'lod'), color: bright, finish: FINISH.chrome });
-    const n = detail === 'high' ? 9 : 4;
+    const n = 9;
     for (let i = 0; i < n; i++) {
       const x = THREE.MathUtils.lerp(start, end, .23 + .56 * i / (n - 1));
       const bottom = coachPoint(bonnet, x, angle - side * .36, .010);
@@ -323,10 +324,13 @@ export function coachPatch(
   stations: readonly CoachStation[], x0: number, x1: number, angle0: number, angle1: number,
   detail: Detail, offset = 0.004, round = 0,
 ): THREE.BufferGeometry {
-  const columns = detail === 'high' ? 14 : 4;
+  const rounded = round > 0;
+  const columns = detail === 'high' ? (rounded ? 8 : 4) : (rounded ? 4 : 2);
   // Keep a vertex at the crown even for low-detail patches spanning both sides of a roof.
   const crossesCrown = (angle0 - Math.PI / 2) * (angle1 - Math.PI / 2) < 0;
-  const rows = detail === 'high' ? 10 : crossesCrown ? 4 : 3;
+  const rows = detail === 'high'
+    ? (rounded ? 6 : crossesCrown ? 4 : 2)
+    : crossesCrown ? 4 : (rounded ? 3 : 1);
   const positions: number[] = [], indices: number[] = [];
   const reverse = (x1 - x0) * (angle1 - angle0) < 0;
   const radius = THREE.MathUtils.clamp(round, 0, 0.48);
@@ -424,7 +428,21 @@ export function addCoachWheel(
   parts: CoachPart[], x: number, y: number, z: number, side: number, radius: number, rimColor: number,
   style: 'wire' | 'artillery' | 'disc', whitewall: boolean, detail: Detail,
 ): void {
-  const segments = detail === 'high' ? 24 : 8;
+  if (detail === 'lod') {
+    // Simplified 2-cylinder distant wheel preserving exact ground contact (radius) and outer hub depth (0.148).
+    const tyre = new THREE.CylinderGeometry(radius, radius, 0.185, 8)
+      .rotateX(side * Math.PI / 2)
+      .translate(x, y, z);
+    const hub = new THREE.CylinderGeometry(radius * 0.24, radius * 0.58, 0.056, 8)
+      .rotateX(side * Math.PI / 2)
+      .translate(x, y, z + side * 0.120);
+    parts.push(
+      { geometry: tyre, color: RUBBER, finish: FINISH.matte },
+      { geometry: hub, color: style === 'wire' ? CHROME : rimColor, finish: FINISH.chrome },
+    );
+    return;
+  }
+  const segments = 24;
   const tyre = [[0.57 * radius, -0.085], [0.86 * radius, -0.095], [0.97 * radius, -0.064],
     [radius, -0.038], [radius, 0.044], [0.97 * radius, 0.077], [0.89 * radius, 0.093], [0.58 * radius, 0.09]];
   parts.push({ geometry: axleProfile(tyre, x, y, z, side, segments), color: RUBBER, finish: FINISH.matte });
@@ -438,11 +456,11 @@ export function addCoachWheel(
     [radius * 0.59, 0.106], [radius * 0.54, 0.09], [0, 0.09]], x, y, z, side, segments),
     color: wellColor, finish: FINISH.neutral });
   const hub = [[0, 0.147], [radius * 0.10, 0.148], [radius * 0.20, 0.138], [radius * 0.235, 0.106], [radius * 0.235, 0.092]];
-  parts.push({ geometry: axleProfile(hub.reverse(), x, y, z, side, detail === 'high' ? 16 : 8),
+  parts.push({ geometry: axleProfile(hub.reverse(), x, y, z, side, 16),
     color: CHROME, finish: FINISH.chrome });
   parts.push({ geometry: axleProfile([[radius * .65, .104], [radius * .635, .112], [radius * .611, .104]],
     x, y, z, side, segments), color: CHROME, finish: FINISH.chrome });
-  const count = detail === 'lod' ? 6 : style === 'wire' ? 16 : 8;
+  const count = style === 'wire' ? 16 : 8;
   const positions: number[] = [], triangles: number[] = [];
   for (let i = 0; i < count; i++) {
     const a = i * 2 * Math.PI / count;

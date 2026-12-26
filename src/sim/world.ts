@@ -156,11 +156,11 @@ export function lotFacing(lot: Lot, blockCenter: Vec2 | undefined, id: number): 
 
 const doorCache = new WeakMap<
   Building,
-  { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; x: number; y: number }
+  { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; pt: Vec2 }
 >();
 
-/** A point on the pavement just outside a building's door, where hoods actually stand. */
-export function buildingDoor(w: WorldState, b: Building): Vec2 {
+/** Cached read-only door point (zero allocation on hot simulation paths). */
+export function buildingDoorRef(w: WorldState, b: Building): Readonly<Vec2> {
   // Hidden offices/businesses are reached through their legal street front.
   const entrance = b.frontId != null ? w.buildings[b.frontId] ?? b : b;
   const lot = w.lots[entrance.lotId];
@@ -173,7 +173,7 @@ export function buildingDoor(w: WorldState, b: Building): Vec2 {
     cached.lx === lot.center.x &&
     cached.ly === lot.center.y
   ) {
-    return { x: cached.x, y: cached.y };
+    return cached.pt;
   }
   const blk = w.blocks[entrance.blockId];
   const r = blockRect(blk);
@@ -187,16 +187,22 @@ export function buildingDoor(w: WorldState, b: Building): Vec2 {
     case 'west': x = r.x - 1.6; y = lot.center.y; break;
     case 'east': x = r.x + r.w + 1.6; y = lot.center.y; break;
   }
+  const pt: Vec2 = { x, y };
   doorCache.set(entrance, {
     lotId: entrance.lotId,
     blockId: entrance.blockId,
     facing: lot.facing,
     lx: lot.center.x,
     ly: lot.center.y,
-    x,
-    y,
+    pt,
   });
-  return { x, y };
+  return pt;
+}
+
+/** A point on the pavement just outside a building's door, where hoods actually stand. */
+export function buildingDoor(w: WorldState, b: Building): Vec2 {
+  const pt = buildingDoorRef(w, b);
+  return { x: pt.x, y: pt.y };
 }
 
 /** A building's name with the street its door is on: 'Pool Hall on Clark Ave'. */

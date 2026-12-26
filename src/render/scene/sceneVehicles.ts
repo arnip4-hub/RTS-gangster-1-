@@ -32,7 +32,7 @@ import {
 } from '../vehicleLivery';
 import { vehicleLightGeometry } from '../vehicles';
 import { buildCockpitOccupants, type SeatedOccupantInstances } from './sceneCockpits';
-import { MAX_AGENTS, VEHICLE_GROUND_CLEARANCE, type DriverEntry } from './sceneTypes';
+import { VEHICLE_GROUND_CLEARANCE, type DriverEntry } from './sceneTypes';
 
 export type PeriodFleetPools = Record<
   PeriodSculptVehicleKind,
@@ -129,13 +129,46 @@ function buildVehicleGroundPool(capacity: number, headlights: boolean): Instance
   return pool;
 }
 
-export function buildSceneTraffic(
+const TRAFFIC_VEHICLE_CAPACITY = MAX_CARS + 384;
+const TRAFFIC_SERVICE_CAPACITY = 384;
+
+export function buildSceneTrafficFleetBatch(
+  scene: THREE.Scene,
+  fleetMaterial: THREE.MeshStandardMaterial,
+  periodFleet: PeriodFleetPools,
+  kinds: readonly PeriodSculptVehicleKind[],
+): void {
+  for (const kind of kinds) {
+    const cap = kind === 'checkerCab' || kind === 'ambulance' || kind === 'armoredBankTruck' || kind === 'openStakeTruck'
+      ? MAX_CARS
+      : kind === 'policeCruiser' || kind === 'paddyWagon' ? TRAFFIC_SERVICE_CAPACITY : kind === 'hearse' ? 256 : TRAFFIC_VEHICLE_CAPACITY;
+    const high = new InstancePool(sculptPeriodVehicleGeometry(kind, 'high'), fleetMaterial, cap, {
+      color: true,
+      castShadow: true,
+      dynamic: true,
+    });
+    const lod = new InstancePool(sculptPeriodVehicleGeometry(kind, 'lod'), fleetMaterial, cap, {
+      color: true,
+      castShadow: false,
+      dynamic: true,
+    });
+    high.mesh.name = `vehicle-${kind}`;
+    lod.mesh.name = `vehicle-${kind}-lod`;
+    high.mesh.visible = lod.mesh.visible = false;
+    periodFleet[kind] = { high, lod };
+    scene.add(high.mesh);
+    scene.add(lod.mesh);
+  }
+}
+
+export function buildSceneTrafficBase(
   scene: THREE.Scene,
   headlampMat: THREE.MeshBasicMaterial,
   taillightMat: THREE.MeshBasicMaterial,
   taxiSignMat: THREE.MeshBasicMaterial,
   beaconMat: THREE.MeshBasicMaterial,
 ): ReturnType<typeof buildCockpitOccupants> & {
+  fleetMaterial: THREE.MeshStandardMaterial;
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   periodFleet: PeriodFleetPools;
@@ -147,7 +180,7 @@ export function buildSceneTraffic(
   headlampRoadPools: InstancePool;
 } {
   const fleetMaterial = createFireEngineMaterial();
-  const capacity = MAX_CARS + MAX_AGENTS;
+  const capacity = TRAFFIC_VEHICLE_CAPACITY;
   const fireEnginesHigh = new InstancePool(sculptFireEngineGeometry('high'), fleetMaterial, 32, {
     color: true,
     castShadow: true,
@@ -155,29 +188,10 @@ export function buildSceneTraffic(
   });
   const fireEnginesLod = new InstancePool(sculptFireEngineGeometry('lod'), fleetMaterial, 64, {
     color: true,
-    castShadow: true,
+    castShadow: false,
     dynamic: true,
   });
   const periodFleet = {} as PeriodFleetPools;
-  for (const kind of ALL_PERIOD_ROAD_VEHICLES) {
-    const cap = kind === 'checkerCab' || kind === 'ambulance' || kind === 'armoredBankTruck' || kind === 'openStakeTruck'
-      ? MAX_CARS
-      : kind === 'policeCruiser' || kind === 'paddyWagon' ? MAX_AGENTS : kind === 'hearse' ? 256 : capacity;
-    const high = new InstancePool(sculptPeriodVehicleGeometry(kind, 'high'), fleetMaterial, cap, {
-      color: true,
-      castShadow: true,
-      dynamic: true,
-    });
-    const lod = new InstancePool(sculptPeriodVehicleGeometry(kind, 'lod'), fleetMaterial, cap, {
-      color: true,
-      castShadow: true,
-      dynamic: true,
-    });
-    high.mesh.name = `vehicle-${kind}`;
-    lod.mesh.name = `vehicle-${kind}-lod`;
-    high.mesh.visible = lod.mesh.visible = false;
-    periodFleet[kind] = { high, lod };
-  }
   fireEnginesHigh.mesh.name = 'vehicle-fire-engine';
   fireEnginesLod.mesh.name = 'vehicle-fire-engine-lod';
   const headlamps = new InstancePool(vehicleLightGeometry(), headlampMat, capacity, { dynamic: true });
@@ -197,11 +211,8 @@ export function buildSceneTraffic(
     taxiSigns, policeBeacons, contactShadows, headlampRoadPools]) {
     scene.add(p.mesh);
   }
-  for (const pair of Object.values(periodFleet)) {
-    scene.add(pair.high.mesh);
-    scene.add(pair.lod.mesh);
-  }
   return {
+    fleetMaterial,
     fireEnginesHigh,
     fireEnginesLod,
     periodFleet,
@@ -213,6 +224,28 @@ export function buildSceneTraffic(
     headlampRoadPools,
     ...cockpits,
   };
+}
+
+export function buildSceneTraffic(
+  scene: THREE.Scene,
+  headlampMat: THREE.MeshBasicMaterial,
+  taillightMat: THREE.MeshBasicMaterial,
+  taxiSignMat: THREE.MeshBasicMaterial,
+  beaconMat: THREE.MeshBasicMaterial,
+): ReturnType<typeof buildCockpitOccupants> & {
+  fireEnginesHigh: InstancePool;
+  fireEnginesLod: InstancePool;
+  periodFleet: PeriodFleetPools;
+  headlamps: InstancePool;
+  taillights: InstancePool;
+  taxiSigns: InstancePool;
+  policeBeacons: InstancePool;
+  contactShadows: InstancePool;
+  headlampRoadPools: InstancePool;
+} {
+  const { fleetMaterial, ...built } = buildSceneTrafficBase(scene, headlampMat, taillightMat, taxiSignMat, beaconMat);
+  buildSceneTrafficFleetBatch(scene, fleetMaterial, built.periodFleet, ALL_PERIOD_ROAD_VEHICLES);
+  return built;
 }
 
 export interface SceneVehiclesHost {
@@ -707,7 +740,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   const mainView = camera === host.camera;
   const isInView = (x: number, z: number) => !mainView ||
     (Math.abs(x - carCx) <= carReach && Math.abs(z - carCz) <= carReach) || host.tagged.contains(x, z);
-  const detailedReachSq = (BLOCK_SIZE * 2.6) ** 2;
+  const detailedReachSq = (BLOCK_SIZE * 1.8) ** 2;
   const isNear = (x: number, z: number) =>
     (x - carCx) ** 2 + (z - carCz) ** 2 <= detailedReachSq || host.tagged.contains(x, z);
   const detailedBodies = host.graphicsQuality !== 'light';

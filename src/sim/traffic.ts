@@ -146,12 +146,17 @@ function byStreet<T extends { axisX: boolean; line: number }>(items: T[]): Map<n
  */
 const CARS_PER_STREET = 0.06;
 
+const carCountCache = new WeakMap<object, number>();
+
 export function carCount(w: WorldState): number {
   const graph = streetGraph(w);
+  const cached = carCountCache.get(graph);
+  if (cached !== undefined) return cached;
   let ends = 0;
-  for (const n of graph.neighbours) ends += n.length;
-  if (!ends) return 0;
-  return Math.min(MAX_CARS, Math.max(12, Math.round(ends / 2 * CARS_PER_STREET)));
+  for (let i = 0; i < graph.neighbours.length; i++) ends += graph.neighbours[i].length;
+  const count = !ends ? 0 : Math.min(MAX_CARS, Math.max(12, Math.round(ends / 2 * CARS_PER_STREET)));
+  carCountCache.set(graph, count);
+  return count;
 }
 
 function trafficState(w: WorldState): TrafficState {
@@ -621,17 +626,31 @@ const CROSSING_LATERAL_HALF_M = 3.2;
 const MAX_TRAM_CROSSING_WAIT = 20;
 const tramWaited = new WeakMap<WorldState, number[]>();
 
-function nearAvenueTrackbed(
+const avenueSetCache = new WeakMap<object, { cols: Set<number>; rows: Set<number> }>();
+
+function getAvenueSets(
   avenues: NonNullable<NonNullable<WorldState['cityLayout']>['original']>['avenues'] | undefined,
+): { cols: Set<number>; rows: Set<number> } | null {
+  if (!avenues) return null;
+  let sets = avenueSetCache.get(avenues);
+  if (!sets) {
+    sets = { cols: new Set(avenues.cols), rows: new Set(avenues.rows) };
+    avenueSetCache.set(avenues, sets);
+  }
+  return sets;
+}
+
+function nearAvenueTrackbed(
+  avenueSets: { cols: Set<number>; rows: Set<number> } | null,
   pos: Vec2,
+  colFloor: number,
+  rowFloor: number,
 ): boolean {
-  if (!avenues) return false;
-  const colFloor = Math.floor(pos.x / CELL);
-  if (avenues.cols.includes(colFloor) && Math.abs(pos.x - (colFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) {
+  if (!avenueSets) return false;
+  if (avenueSets.cols.has(colFloor) && Math.abs(pos.x - (colFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) {
     return true;
   }
-  const rowFloor = Math.floor(pos.y / CELL);
-  if (avenues.rows.includes(rowFloor) && Math.abs(pos.y - (rowFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) {
+  if (avenueSets.rows.has(rowFloor) && Math.abs(pos.y - (rowFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) {
     return true;
   }
   return false;
@@ -656,10 +675,12 @@ function scanStreets(
   const drivers: Driver[] = [];
   const tramPedestrians: TramPedestrian[] = [];
   let hasLegacyTramRider = false;
-  const avenues = w.cityLayout?.original?.avenues;
+  const avenueSets = getAvenueSets(w.cityLayout?.original?.avenues);
 
   let passengers: Set<ID> | undefined;
-  for (const p of count > 1 ? peopleSlice(w, index, count) : peopleList(w)) {
+  const list = count > 1 ? peopleSlice(w, index, count) : peopleList(w);
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
     if (p.buildingId != null) continue;
     if (p.tram != null) hasLegacyTramRider = true;
     if (p.status === 'dead' || p.status === 'jailed' || p.status === 'kidnapped') continue;
@@ -676,9 +697,9 @@ function scanStreets(
     if (next?.cross) {
       const dx = next.x - p.pos.x;
       const dy = next.y - p.pos.y;
-      const d = Math.hypot(dx, dy);
+      const d = Math.sqrt(dx * dx + dy * dy);
       if (d > 1e-4 && d < next.cross - 0.75) {
-        if (nearAvenueTrackbed(avenues, p.pos)) {
+        if (avenueSets && nearAvenueTrackbed(avenueSets, p.pos, Math.floor(p.pos.x / CELL), Math.floor(p.pos.y / CELL))) {
           tramPedestrians.push({ x: p.pos.x, y: p.pos.y, ux: dx / d, uy: dy / d });
         }
         if (next.cross > CELL) {
@@ -704,42 +725,41 @@ function scanStreets(
     // Outdoor on-foot person physically standing/walking inside an active roadway or avenue trackbed
     // (skip commuters waiting at a tram platform so their approaching tram can reach and board them).
     if (p.tramTrip != null) continue;
-    const row = Math.round(p.pos.y / CELL);
-    const col = Math.round(p.pos.x / CELL);
+    const px = p.pos.x;
+    const py = p.pos.y;
+    const row = Math.round(py / CELL);
+    const col = Math.round(px / CELL);
     let onCarriageway = false;
-    if (Math.abs(p.pos.y - row * CELL) < CARRIAGEWAY_HALF) {
-      crossings.push({ axisX: true, line: row, s: p.pos.x, mx: p.pos.x, my: row * CELL, wx: p.pos.x, wy: p.pos.y });
+    if (Math.abs(py - row * CELL) < CARRIAGEWAY_HALF) {
+      crossings.push({ axisX: true, line: row, s: px, mx: px, my: row * CELL, wx: px, wy: py });
       onCarriageway = true;
     }
-    if (Math.abs(p.pos.x - col * CELL) < CARRIAGEWAY_HALF) {
-      crossings.push({ axisX: false, line: col, s: p.pos.y, mx: col * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+    if (Math.abs(px - col * CELL) < CARRIAGEWAY_HALF) {
+      crossings.push({ axisX: false, line: col, s: py, mx: col * CELL, my: py, wx: px, wy: py });
       onCarriageway = true;
     }
-    if (avenues) {
-      const colFloor = Math.floor(p.pos.x / CELL);
-      if (
-        avenues.cols.includes(colFloor) &&
-        p.pos.x > colFloor * CELL - CARRIAGEWAY_HALF &&
-        p.pos.x < (colFloor + 1) * CELL + CARRIAGEWAY_HALF
-      ) {
+    if (avenueSets) {
+      const colFloor = Math.floor(px / CELL);
+      const inColAve = avenueSets.cols.has(colFloor);
+      if (inColAve && px > colFloor * CELL - CARRIAGEWAY_HALF && px < (colFloor + 1) * CELL + CARRIAGEWAY_HALF) {
         if (!onCarriageway) {
-          crossings.push({ axisX: false, line: colFloor, s: p.pos.y, mx: colFloor * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
-          crossings.push({ axisX: false, line: colFloor + 1, s: p.pos.y, mx: (colFloor + 1) * CELL, my: p.pos.y, wx: p.pos.x, wy: p.pos.y });
+          crossings.push({ axisX: false, line: colFloor, s: py, mx: colFloor * CELL, my: py, wx: px, wy: py });
+          crossings.push({ axisX: false, line: colFloor + 1, s: py, mx: (colFloor + 1) * CELL, my: py, wx: px, wy: py });
         }
       }
-      const rowFloor = Math.floor(p.pos.y / CELL);
-      if (
-        avenues.rows.includes(rowFloor) &&
-        p.pos.y > rowFloor * CELL - CARRIAGEWAY_HALF &&
-        p.pos.y < (rowFloor + 1) * CELL + CARRIAGEWAY_HALF
-      ) {
+      const rowFloor = Math.floor(py / CELL);
+      const inRowAve = avenueSets.rows.has(rowFloor);
+      if (inRowAve && py > rowFloor * CELL - CARRIAGEWAY_HALF && py < (rowFloor + 1) * CELL + CARRIAGEWAY_HALF) {
         if (!onCarriageway) {
-          crossings.push({ axisX: true, line: rowFloor, s: p.pos.x, mx: p.pos.x, my: rowFloor * CELL, wx: p.pos.x, wy: p.pos.y });
-          crossings.push({ axisX: true, line: rowFloor + 1, s: p.pos.x, mx: p.pos.x, my: (rowFloor + 1) * CELL, wx: p.pos.x, wy: p.pos.y });
+          crossings.push({ axisX: true, line: rowFloor, s: px, mx: px, my: rowFloor * CELL, wx: px, wy: py });
+          crossings.push({ axisX: true, line: rowFloor + 1, s: px, mx: px, my: (rowFloor + 1) * CELL, wx: px, wy: py });
         }
       }
-      if (nearAvenueTrackbed(avenues, p.pos)) {
-        tramPedestrians.push({ x: p.pos.x, y: p.pos.y, ux: 0, uy: 0 });
+      if (
+        (inColAve && Math.abs(px - (colFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF) ||
+        (inRowAve && Math.abs(py - (rowFloor + 0.5) * CELL) <= TRAM_TRACKBED_HALF)
+      ) {
+        tramPedestrians.push({ x: px, y: py, ux: 0, uy: 0 });
       }
     }
   }
@@ -944,14 +964,16 @@ export function tickTraffic(w: WorldState): void {
         }
       }
 
-      const avenues = w.cityLayout?.original?.avenues;
+      const avenueSets = getAvenueSets(w.cityLayout?.original?.avenues);
       const tramObstacles: { x: number; y: number; ux: number; uy: number }[] = [];
       for (const tp of scan.tramPedestrians) {
         tramObstacles.push({ x: tp.x, y: tp.y, ux: tp.ux, uy: tp.uy });
       }
-      for (const vehPos of ahead) {
-        if (nearAvenueTrackbed(avenues, vehPos)) {
-          tramObstacles.push({ x: vehPos.x, y: vehPos.y, ux: 0, uy: 0 });
+      if (avenueSets) {
+        for (const vehPos of ahead) {
+          if (nearAvenueTrackbed(avenueSets, vehPos, Math.floor(vehPos.x / CELL), Math.floor(vehPos.y / CELL))) {
+            tramObstacles.push({ x: vehPos.x, y: vehPos.y, ux: 0, uy: 0 });
+          }
         }
       }
 

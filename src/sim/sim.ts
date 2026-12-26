@@ -422,6 +422,8 @@ export class Sim {
       ) {
         gang.aiLastAdminDay = campaignDay;
         planGang(w, this.rng, gang, this.autopilot);
+        // Spread daily gang administration across ticks so rival syndicates never stack in one frame.
+        break;
       }
     }
     // The minute's score peaks read only its closing state, which nothing but
@@ -1004,8 +1006,10 @@ export class Sim {
   // ------------------------------------------------------------ ai
 
   private planAi(): void {
+    const campaignDay = Math.floor(campaignMinute(this.world) / FULL_DAY_MINUTES);
     for (const gang of Object.values(this.world.gangs)) {
       if (gang.isPlayer || gang.eliminated) continue;
+      gang.aiLastAdminDay = campaignDay;
       planGang(this.world, this.rng, gang, false);
     }
   }

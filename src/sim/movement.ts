@@ -539,7 +539,7 @@ function stepRoute(p: Person, minutes: number, traffic?: TrafficContext, world?:
     const next = p.path[0];
     const dx = next.x - p.pos.x;
     const dy = next.y - p.pos.y;
-    const d = Math.hypot(dx, dy);
+    const d = Math.sqrt(dx * dx + dy * dy);
     // Still on the kerb at the start of a crossing: look before stepping off.
     if (traffic && next.cross && !p.inVehicle && d >= next.cross - 0.75 && crossingHasTraffic(traffic, p.pos, next)) {
       p.halted = true;

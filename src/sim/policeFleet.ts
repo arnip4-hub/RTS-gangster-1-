@@ -6,7 +6,7 @@ import { policeFacilities } from './policeStations';
 import { specialistParticipants, specialistVisitTargets } from './specialistJobs';
 import { trafficContext } from './traffic';
 import { parkedSpots } from './transport';
-import type { Building, Person, PoliceSquadCar, Vec2, WorldState } from './types';
+import type { Block, Building, Person, PoliceSquadCar, Vec2, WorldState } from './types';
 import { buildingDoor, dist } from './world';
 import { onRoad, parkingSpot, pavementBeside, roadHeading } from './vehicleNavigation';
 
@@ -104,8 +104,25 @@ export function ensurePoliceFleet(w: WorldState, placeCrewsAtStations = false): 
   return fleet;
 }
 
+const policeFleetCrewCache = new WeakMap<
+  WorldState,
+  { fleetRef: Record<string, PoliceSquadCar> | undefined; week: number; minute: number; ids: Set<number> }
+>();
+
 export function policeFleetOfficer(w: WorldState, officerId: number): boolean {
-  return Object.values(w.policeFleet ?? {}).some((car) => car.crewIds.includes(officerId));
+  const fleet = w.policeFleet;
+  if (!fleet) return false;
+  let cached = policeFleetCrewCache.get(w);
+  if (!cached || cached.fleetRef !== fleet || cached.week !== w.week || cached.minute !== w.minute) {
+    const ids = new Set<number>();
+    for (const car of Object.values(fleet)) {
+      ids.add(car.crewIds[0]);
+      ids.add(car.crewIds[1]);
+    }
+    cached = { fleetRef: fleet, week: w.week, minute: w.minute, ids };
+    policeFleetCrewCache.set(w, cached);
+  }
+  return cached.ids.has(officerId);
 }
 
 function activeCrew(w: WorldState, car: PoliceSquadCar): [Person, Person] | undefined {
@@ -279,13 +296,23 @@ function startStationDeparture(w: WorldState, car: PoliceSquadCar, crew: [Person
   }
 }
 
+const footwayBlocksCache = new WeakMap<WorldState, Block[]>();
+
+function getFootwayBlocks(w: WorldState): Block[] {
+  let cached = footwayBlocksCache.get(w);
+  if (!cached) {
+    cached = activeBlocks(w).filter(hasFootway).sort((a, b) => a.id - b.id);
+    footwayBlocksCache.set(w, cached);
+  }
+  return cached;
+}
+
 function patrolDestination(w: WorldState, car: PoliceSquadCar, stepBias = 0): Vec2 | undefined {
   const station = w.buildings[car.homeStationId];
   if (!station) return undefined;
   const origin = w.lots[station.lotId].center;
-  const blocks = activeBlocks(w).filter(hasFootway)
-    .filter((block) => Math.abs(block.center.x - origin.x) + Math.abs(block.center.y - origin.y) <= BLOCK_SIZE * 9)
-    .sort((a, b) => a.id - b.id);
+  const blocks = getFootwayBlocks(w)
+    .filter((block) => Math.abs(block.center.x - origin.x) + Math.abs(block.center.y - origin.y) <= BLOCK_SIZE * 9);
   if (!blocks.length) return undefined;
   const minSep = BLOCK_SIZE * 1.25;
   const maxStep = BLOCK_SIZE * 3.0;

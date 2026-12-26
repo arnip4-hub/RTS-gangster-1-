@@ -158,6 +158,8 @@ export function CityView() {
       let uiAccum = 0;
       let lastWeek = sim.world.week;
       let lastPhase = sim.world.phase;
+      let hadTaggedViews = false;
+      let lastHudSig = '';
 
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
@@ -239,22 +241,29 @@ export function CityView() {
         const selP = selectedPersonId != null ? s.world.people[selectedPersonId] : null;
         renderer.setSelectedPeople(state.specialistCard ? [] : state.selectedPersonIds);
         renderer.select(state.specialistCard ? null : sel ?? null, state.specialistCard ? null : selP ?? null);
-        const tagged = s.world.phase === 'week' ? [...taggedViewApi.views.values()] : [];
-        const host = canvas.getBoundingClientRect();
-        renderer.setTaggedViews(tagged.map(view => {
-          const r = view.element.getBoundingClientRect();
-          const floating = !!view.element.closest('.tagged-window.is-floating');
-          const container = floating ? null : view.element.closest('.week-windows');
-          const hud = container?.getBoundingClientRect() ?? host;
-          return {
-            personId: view.personId, mode: view.mode,
-            x: r.left - host.left, y: r.top - host.top, width: r.width, height: r.height,
-            clipTop: Math.max(r.top, hud.top, host.top) - host.top,
-            clipBottom: Math.min(r.bottom, hud.top + (container?.clientHeight ?? hud.height), host.bottom) - host.top,
-            clipLeft: Math.max(r.left, hud.left, host.left) - host.left,
-            clipRight: Math.min(r.right, hud.left + (container?.clientWidth ?? hud.width), host.right) - host.left,
-          };
-        }));
+        const tagged = s.world.phase === 'week' && taggedViewApi.views.size > 0
+          ? [...taggedViewApi.views.values()]
+          : [];
+        if (tagged.length > 0) {
+          const host = canvas.getBoundingClientRect();
+          renderer.setTaggedViews(tagged.map(view => {
+            const r = view.element.getBoundingClientRect();
+            const floating = !!view.element.closest('.tagged-window.is-floating');
+            const container = floating ? null : view.element.closest('.week-windows');
+            const hud = container?.getBoundingClientRect() ?? host;
+            return {
+              personId: view.personId, mode: view.mode,
+              x: r.left - host.left, y: r.top - host.top, width: r.width, height: r.height,
+              clipTop: Math.max(r.top, hud.top, host.top) - host.top,
+              clipBottom: Math.min(r.bottom, hud.top + (container?.clientHeight ?? hud.height), host.bottom) - host.top,
+              clipLeft: Math.max(r.left, hud.left, host.left) - host.left,
+              clipRight: Math.min(r.right, hud.left + (container?.clientWidth ?? hud.width), host.right) - host.left,
+            };
+          }));
+        } else if (hadTaggedViews) {
+          renderer.setTaggedViews([]);
+        }
+        hadTaggedViews = tagged.length > 0;
 
         if (state.cameraRequest) {
           renderer.centerOn(state.cameraRequest.x, state.cameraRequest.y);
@@ -327,11 +336,18 @@ export function CityView() {
           if (s.world.phase === 'week') useGame.getState().setStreetLoading(false);
         }
 
-        // Refresh the interface a few times a second while the week runs.
+        // Refresh the interface when the live week state actually changes (capped at ~5 Hz).
         uiAccum += dt;
         if (uiAccum > 0.2) {
           uiAccum = 0;
-          if (s.world.phase === 'week' && !state.paused) state.bump();
+          if (s.world.phase === 'week' && !state.paused) {
+            const msgs = s.world.messages;
+            const hudSig = `${s.world.week}:${s.world.minute}:${msgs.length}:${msgs.length ? msgs[msgs.length - 1].id : 0}:${s.playerGang.cash}:${s.world.settlementStage ?? -1}`;
+            if (hudSig !== lastHudSig) {
+              lastHudSig = hudSig;
+              state.bump();
+            }
+          }
         }
       };
       raf = requestAnimationFrame(loop);

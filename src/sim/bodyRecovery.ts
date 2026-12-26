@@ -42,13 +42,16 @@ function routeLength(points: Vec2[]): number {
 export function tickBodyRecovery(w: WorldState): void {
   if (w.phase !== 'week') return;
   const now = campaignMinute(w);
-  const officers = w.policeIds.map(id => w.people[id]).filter((p): p is Person =>
-    !!p && p.status === 'active' && p.role === 'police' && !p.inVehicle);
+  let officers: Person[] | undefined;
   let civilianReportsLeft = w.minute % 5 === 0 ? 8 : 0;
   let civilians: Person[] | undefined;
   let station: Vec2 | undefined;
-  for (const p of peopleList(w)) {
+  const people = peopleList(w);
+  for (let i = 0; i < people.length; i++) {
+    const p = people[i];
     if (p.status !== 'dead' || !p.bodyRecovery || p.bodyRecovery.coveredAt != null) continue;
+    officers ??= w.policeIds.map(id => w.people[id]).filter((q): q is Person =>
+      !!q && q.status === 'active' && q.role === 'police' && !q.inVehicle);
     const officer = officers.find(officer => officer.buildingId == null && dist(officer.pos, p.pos) <= COVER_RADIUS);
     if (!officer) {
       if (civilianReportsLeft <= 0) continue;

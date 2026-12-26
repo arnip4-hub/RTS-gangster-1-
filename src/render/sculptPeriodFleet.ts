@@ -344,21 +344,30 @@ function decorateCabin(
     }
     case 'checkerCab': {
       parts.push({ geometry: coachRoofInsert(shell, -1.60, firewall - .025, .76, detail, .105, .017), color: NAVY });
+      const checkerPositions: number[] = [];
+      const checkerIndices: number[] = [];
+      const cells = detail === 'high' ? 40 : 20, start = -1.63, end = firewall - .025;
       for (const [angle, side] of [[0, 1], [Math.PI, -1]]) {
-        const cells = 40, start = -1.63, end = firewall - .025;
         parts.push({ geometry: coachPatch(shell, start, end, angle - side * .024, angle + side * .055, detail, .019), color: IVORY });
+        const lower = angle - side * .024, middle = angle - side * .002, upper = angle + side * .055;
         for (let i = 0; i < cells; i++) {
           const x0 = THREE.MathUtils.lerp(start, end, i / cells), x1 = THREE.MathUtils.lerp(start, end, (i + 1) / cells);
-          const lower = angle - side * .024, middle = angle - side * .002, upper = angle + side * .055;
           const a0 = i % 2 ? middle : lower, a1 = i % 2 ? upper : middle;
-          const points = [[x0, a0], [x1, a0], [x1, a1], [x0, a1]]
-            .map(([x, a]) => coachPoint(shell, x, a, .023));
-          const geometry = new THREE.BufferGeometry().setFromPoints([points[0], points[1], points[2], points[3]]);
-          geometry.setIndex(side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
-          geometry.computeVertexNormals();
-          parts.push({ geometry, color: BLACK, finish: FINISH.matte });
+          const base = checkerPositions.length / 3;
+          const p0 = coachPoint(shell, x0, a0, .023);
+          const p1 = coachPoint(shell, x1, a0, .023);
+          const p2 = coachPoint(shell, x1, a1, .023);
+          const p3 = coachPoint(shell, x0, a1, .023);
+          checkerPositions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z);
+          if (side > 0) checkerIndices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+          else checkerIndices.push(base, base + 2, base + 1, base, base + 3, base + 2);
         }
       }
+      const checkerGeo = new THREE.BufferGeometry();
+      checkerGeo.setAttribute('position', new THREE.Float32BufferAttribute(checkerPositions, 3));
+      checkerGeo.setIndex(checkerIndices);
+      checkerGeo.computeVertexNormals();
+      parts.push({ geometry: checkerGeo, color: BLACK, finish: FINISH.matte });
       // Exact anchor shared with the illuminated insert in sceneVehicles.
       parts.push(
         { geometry: new THREE.BoxGeometry(0.24, 0.12, 0.56).translate(0.28, 1.89, 0), color: BLACK },

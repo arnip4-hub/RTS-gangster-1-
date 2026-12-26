@@ -26,7 +26,7 @@ import { GANG_COLORS } from '../sim/constants';
 import { buildingList, peopleList } from '../sim/entityLists';
 import { buildingMapIntel, knownBlockOwners } from '../sim/mapIntel';
 import { cityTramLines } from '../sim/trams';
-import type { ID, SimMessage, Vec2, WorldState } from '../sim/types';
+import type { Block, Building, ID, Person, SimMessage, Vec2, WorldState } from '../sim/types';
 import { pavementBeside, roadPosition } from '../sim/vehicleNavigation';
 import { buildingDoor } from '../sim/world';
 import { cameraApi } from './CityView';
@@ -350,29 +350,35 @@ export function Minimap({
     const { width: cityW, height: cityH } = projectedCitySize(w);
     const baseScale = Math.min(mapW / Math.max(1, cityW), mapH / Math.max(1, cityH));
     const cacheScale = baseScale * 2 * dpr;
+    const cacheW = Math.max(1, Math.ceil(cityW * cacheScale));
+    const cacheH = Math.max(1, Math.ceil(cityH * cacheScale));
+    const terrain = document.createElement('canvas');
+    terrain.width = cacheW;
+    terrain.height = cacheH;
+    const terrainCtx = terrain.getContext('2d');
     const base = document.createElement('canvas');
-    base.width = Math.max(1, Math.ceil(cityW * cacheScale));
-    base.height = Math.max(1, Math.ceil(cityH * cacheScale));
+    base.width = cacheW;
+    base.height = cacheH;
     const baseCtx = base.getContext('2d');
-    let baseKey = '';
 
-    const drawStaticCity = (bctx: CanvasRenderingContext2D) => {
+    // Pre-compute immutable terrain, tram lines, and claimable block rects once per world/size.
+    const claimableBlocks: { blk: Block; rx: number; ry: number; rw: number; rh: number }[] = [];
+    if (terrainCtx) {
       const s = cacheScale;
-      bctx.setTransform(1, 0, 0, 1, 0, 0);
-      bctx.fillStyle = '#1b2027';
-      bctx.fillRect(0, 0, base.width, base.height);
+      terrainCtx.setTransform(1, 0, 0, 1, 0, 0);
+      terrainCtx.fillStyle = '#1b2027';
+      terrainCtx.fillRect(0, 0, cacheW, cacheH);
 
-      const player = sim.playerGang;
       for (const blk of activeBlocks(w)) {
         const r = projectRect(w, blockRect(blk));
         const use = blk.layout?.use;
         const isBridge = blk.original?.content === 37;
         if (use === 'water') {
-          bctx.fillStyle = '#20455a';
-          bctx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
-          bctx.strokeStyle = 'rgba(126, 189, 217, 0.25)';
-          bctx.lineWidth = 1;
-          bctx.strokeRect(
+          terrainCtx.fillStyle = '#20455a';
+          terrainCtx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
+          terrainCtx.strokeStyle = 'rgba(126, 189, 217, 0.25)';
+          terrainCtx.lineWidth = 1;
+          terrainCtx.strokeRect(
             r.x * s + 0.5,
             r.y * s + 0.5,
             Math.max(0, r.w * s - 1),
@@ -381,63 +387,111 @@ export function Minimap({
           continue;
         }
         if (isBridge) {
-          bctx.fillStyle = '#7e735f';
-          bctx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
+          terrainCtx.fillStyle = '#7e735f';
+          terrainCtx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
           continue;
         }
         if (use === 'avenue') {
-          bctx.fillStyle = '#282f38';
-          bctx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
+          terrainCtx.fillStyle = '#282f38';
+          terrainCtx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
           continue;
         }
-        bctx.fillStyle =
+        terrainCtx.fillStyle =
           use === 'park' ? '#58784e' : DISTRICT_INK[blk.district] ?? '#ac987b';
-        bctx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
-
-        const owners = knownBlockOwners(w, blk, player.id);
-        if (owners.length > 0) {
-          owners.forEach((gid, idx) => {
-            const g = w.gangs[gid];
-            if (!g) return;
-            const hex = GANG_COLORS[g.color]?.hex ?? '#c0392b';
-            const sliceX = (r.x + (r.w * idx) / owners.length) * s;
-            const sliceW = (r.w * s) / owners.length;
-            bctx.globalAlpha = gid === player.id ? 0.52 : 0.44;
-            bctx.fillStyle = hex;
-            bctx.fillRect(sliceX, r.y * s, sliceW, r.h * s);
-          });
-          bctx.globalAlpha = 0.85;
-          bctx.strokeStyle = GANG_COLORS[w.gangs[owners[0]]?.color]?.light ?? '#f0d489';
-          bctx.lineWidth = Math.max(1, 0.9 * dpr);
-          bctx.strokeRect(
-            r.x * s + 0.5,
-            r.y * s + 0.5,
-            Math.max(0, r.w * s - 1),
-            Math.max(0, r.h * s - 1),
-          );
-          bctx.globalAlpha = 1;
-        }
+        terrainCtx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s);
+        claimableBlocks.push({ blk, rx: r.x, ry: r.y, rw: r.w, rh: r.h });
       }
 
       for (const line of cityTramLines(w)) {
-        bctx.strokeStyle = 'rgba(222, 189, 118, 0.42)';
-        bctx.lineWidth = Math.max(1, 0.9 * dpr);
-        bctx.beginPath();
+        terrainCtx.strokeStyle = 'rgba(222, 189, 118, 0.42)';
+        terrainCtx.lineWidth = Math.max(1, 0.9 * dpr);
+        terrainCtx.beginPath();
         line.points.forEach((p, i) => {
           const vp = projectPoint(w, p);
-          if (i) bctx.lineTo(vp.x * s, vp.y * s);
-          else bctx.moveTo(vp.x * s, vp.y * s);
+          if (i) terrainCtx.lineTo(vp.x * s, vp.y * s);
+          else terrainCtx.moveTo(vp.x * s, vp.y * s);
         });
-        bctx.stroke();
+        terrainCtx.stroke();
       }
+    }
+
+    let landmarkBuildings: Building[] = [];
+    let baseBuilt = false;
+    let lastBaseWeek = -1;
+    let lastBasePhase = '';
+    let lastBaseVersion = -1;
+    let lastBaseAt = 0;
+
+    const refreshTerritoryAndLandmarks = (bctx: CanvasRenderingContext2D) => {
+      const s = cacheScale;
+      bctx.setTransform(1, 0, 0, 1, 0, 0);
+      bctx.drawImage(terrain, 0, 0);
+
+      const player = sim.playerGang;
+      for (let i = 0; i < claimableBlocks.length; i++) {
+        const { blk, rx, ry, rw, rh } = claimableBlocks[i];
+        const owners = knownBlockOwners(w, blk, player.id);
+        if (owners.length === 0) continue;
+        owners.forEach((gid, idx) => {
+          const g = w.gangs[gid];
+          if (!g) return;
+          const hex = GANG_COLORS[g.color]?.hex ?? '#c0392b';
+          const sliceX = (rx + (rw * idx) / owners.length) * s;
+          const sliceW = (rw * s) / owners.length;
+          bctx.globalAlpha = gid === player.id ? 0.52 : 0.44;
+          bctx.fillStyle = hex;
+          bctx.fillRect(sliceX, ry * s, sliceW, rh * s);
+        });
+        bctx.globalAlpha = 0.85;
+        bctx.strokeStyle = GANG_COLORS[w.gangs[owners[0]]?.color]?.light ?? '#f0d489';
+        bctx.lineWidth = Math.max(1, 0.9 * dpr);
+        bctx.strokeRect(
+          rx * s + 0.5,
+          ry * s + 0.5,
+          Math.max(0, rw * s - 1),
+          Math.max(0, rh * s - 1),
+        );
+        bctx.globalAlpha = 1;
+      }
+
+      const nextLandmarks: Building[] = [];
+      for (const b of buildingList(w)) {
+        if (b.state === 'destroyed') continue;
+        if (
+          b.typeId === 'policeHQ' ||
+          b.typeId === 'policeStation' ||
+          b.typeId === 'courthouse' ||
+          b.typeId === 'cityHall' ||
+          b.typeId === 'docks' ||
+          b.typeId === 'railroad' ||
+          b.isHQ
+        ) {
+          nextLandmarks.push(b);
+        }
+      }
+      landmarkBuildings = nextLandmarks;
     };
+
+    const previewScratch: Vec2 = { x: 0, y: 0 };
+    const seenNearSq = SEEN_NEAR_OWN_METRES * SEEN_NEAR_OWN_METRES;
+    const policeSeenSq = 130 * 130;
 
     const draw = () => {
       const state = useGame.getState();
-      const key = `${state.version}|${w.week}|${w.phase}|${Math.floor(w.minute / 30)}`;
-      if (baseCtx && key !== baseKey) {
-        baseKey = key;
-        drawStaticCity(baseCtx);
+      const nowMs = Date.now();
+      const staticDirty =
+        !baseBuilt ||
+        w.week !== lastBaseWeek ||
+        w.phase !== lastBasePhase ||
+        ((state.paused || w.phase !== 'week') && state.version !== lastBaseVersion) ||
+        nowMs - lastBaseAt >= 1200;
+      if (baseCtx && staticDirty) {
+        baseBuilt = true;
+        lastBaseWeek = w.week;
+        lastBasePhase = w.phase;
+        lastBaseVersion = state.version;
+        lastBaseAt = nowMs;
+        refreshTerritoryAndLandmarks(baseCtx);
       }
 
       const cam = cameraApi.ref;
@@ -493,8 +547,8 @@ export function Minimap({
         projectToCanvasWithTransform(projectPoint(w, simPt), tf);
 
       const player = sim.playerGang;
-      // Landmarks
-      for (const b of buildingList(w)) {
+      // Landmarks (pre-filtered from ~2,000 buildings down to ~15–20 civic/HQ sites)
+      for (const b of landmarkBuildings) {
         if (b.state === 'destroyed') continue;
         const intel = buildingMapIntel(b, player.id);
         const lot = w.lots[b.lotId];
@@ -555,12 +609,11 @@ export function Minimap({
       if (w.phase === 'week') {
         const sub = sim.subMinute ?? 0;
         const people = peopleList(w);
-        const onStreet = (p: (typeof people)[number]) =>
+        const onStreet = (p: Person) =>
           p.status === 'active' &&
           streetPersonVisible(p, null) &&
           !bossInsideOffice(p) &&
           !workingInside(w, p);
-        const ownOutdoor = people.filter((p) => p.gangId === player.id && onStreet(p));
         const knownSet = new Set(player.knownPeople ?? []);
         const selectedSet = new Set(
           state.selectedPersonIds.length
@@ -569,17 +622,35 @@ export function Minimap({
               ? [state.selectedPersonId]
               : [],
         );
+        const ownOutdoor: Person[] = [];
+        const ownActive: Person[] = [];
+        const rivalOutdoor: Person[] = [];
+        for (let i = 0; i < people.length; i++) {
+          const p = people[i];
+          if (p.gangId == null || p.status !== 'active') continue;
+          if (p.gangId === player.id) {
+            ownActive.push(p);
+            if (onStreet(p)) ownOutdoor.push(p);
+          } else if (knownSet.has(p.id) && onStreet(p)) {
+            rivalOutdoor.push(p);
+          }
+        }
+        const nearOwn = (x: number, y: number, radiusSq: number) => {
+          for (let i = 0; i < ownOutdoor.length; i++) {
+            const dx = ownOutdoor[i].pos.x - x;
+            const dy = ownOutdoor[i].pos.y - y;
+            if (dx * dx + dy * dy <= radiusSq) return true;
+          }
+          return false;
+        };
 
         for (const car of Object.values(w.policeFleet ?? {})) {
           const driver = car.driverId == null ? undefined : w.people[car.driverId];
           const moving = driver != null && driver.status === 'active' && driver.inVehicle;
           const worldPos = moving
-            ? previewStreetPosition(driver, w, sub, { x: 0, y: 0 })
+            ? previewStreetPosition(driver, w, sub, previewScratch)
             : car.pos;
-          if (
-            !moving &&
-            !ownOutdoor.some((o) => Math.hypot(o.pos.x - worldPos.x, o.pos.y - worldPos.y) <= 130)
-          ) {
+          if (!moving && !nearOwn(worldPos.x, worldPos.y, policeSeenSq)) {
             continue;
           }
           const pt = toCv(worldPos);
@@ -589,12 +660,7 @@ export function Minimap({
 
         for (const d of Object.values(w.goodsDeliveries ?? {})) {
           const isOwn = d.gangId === player.id;
-          if (
-            !isOwn &&
-            !ownOutdoor.some(
-              (o) => Math.hypot(o.pos.x - d.pos.x, o.pos.y - d.pos.y) <= SEEN_NEAR_OWN_METRES,
-            )
-          ) {
+          if (!isOwn && !nearOwn(d.pos.x, d.pos.y, seenNearSq)) {
             continue;
           }
           const g = w.gangs[d.gangId];
@@ -607,17 +673,12 @@ export function Minimap({
           ctx.strokeRect(pt.x - 2.3, pt.y - 2.3, 4.6, 4.6);
         }
 
-        for (const p of people) {
-          if (p.gangId == null || p.gangId === player.id || !onStreet(p)) continue;
-          const spotted =
-            knownSet.has(p.id) &&
-            ownOutdoor.some(
-              (o) => Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y) <= SEEN_NEAR_OWN_METRES,
-            );
-          if (!spotted) continue;
-          const g = w.gangs[p.gangId];
+        for (let i = 0; i < rivalOutdoor.length; i++) {
+          const p = rivalOutdoor[i];
+          if (!nearOwn(p.pos.x, p.pos.y, seenNearSq)) continue;
+          const g = w.gangs[p.gangId!];
           if (!g) continue;
-          const worldPos = previewStreetPosition(p, w, sub, { x: 0, y: 0 });
+          const worldPos = previewStreetPosition(p, w, sub, previewScratch);
           const pt = toCv(worldPos);
           ctx.fillStyle = GANG_COLORS[g.color]?.light ?? '#ef4444';
           ctx.strokeStyle = '#0f172a';
@@ -642,8 +703,8 @@ export function Minimap({
         }
 
         const drawnCars = new Set<string>();
-        for (const p of people) {
-          if (p.gangId !== player.id || p.status !== 'active') continue;
+        for (let i = 0; i < ownActive.length; i++) {
+          const p = ownActive[i];
           const isSel = selectedSet.has(p.id);
           const visibleOutdoors = onStreet(p);
           if (!visibleOutdoors && !isSel) continue;
@@ -652,7 +713,7 @@ export function Minimap({
             drawnCars.add(p.vehicleKey);
           }
           const worldPos = visibleOutdoors
-            ? previewStreetPosition(p, w, sub, { x: 0, y: 0 })
+            ? previewStreetPosition(p, w, sub, previewScratch)
             : p.buildingId != null && w.buildings[p.buildingId]
               ? w.lots[w.buildings[p.buildingId].lotId]?.center ?? p.pos
               : p.pos;
@@ -675,7 +736,6 @@ export function Minimap({
       }
 
       // Radar Incident Pulses
-      const nowMs = Date.now();
       const latestMsgId = w.messages.at(-1)?.id ?? 0;
       if (latestMsgId < bootMessageIdRef.current) {
         bootMessageIdRef.current = 0;
@@ -814,7 +874,13 @@ export function Minimap({
 
     draw();
     const timer = window.setInterval(draw, 140);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      terrain.width = 0;
+      terrain.height = 0;
+      base.width = 0;
+      base.height = 0;
+    };
   }, [sim, mapW, mapH, zoom, minimapRotated]);
 
   const localCoords = (

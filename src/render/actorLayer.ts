@@ -163,15 +163,21 @@ export class ActorLayer {
     batch.skin.setXYZ(i, this.skinColor.r, this.skinColor.g, this.skinColor.b);
   }
 
+  private upload(attribute: THREE.InstancedBufferAttribute, count: number): void {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+
   commit(): void {
     for (const batch of this.batches.values()) {
       batch.mesh.count = batch.count;
       if (!batch.count) continue;
-      batch.mesh.instanceMatrix.needsUpdate = true;
-      batch.mesh.instanceColor!.needsUpdate = true;
-      batch.walk.needsUpdate = true;
-      batch.skin.needsUpdate = true;
-      batch.gait.needsUpdate = true;
+      this.upload(batch.mesh.instanceMatrix, batch.count);
+      this.upload(batch.mesh.instanceColor!, batch.count);
+      this.upload(batch.walk, batch.count);
+      this.upload(batch.skin, batch.count);
+      this.upload(batch.gait, batch.count);
     }
   }
 

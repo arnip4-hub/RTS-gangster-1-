@@ -76,6 +76,14 @@ function sameSquadKey(p: Person): string | null {
  */
 export class PedestrianFlow {
   private smoothed = new Map<ID, { ox: number; oz: number }>();
+  private grid = new Map<number, AgentWork[]>();
+  private bucketPool: AgentWork[][] = [];
+  private activeBuf: AgentWork[] = [];
+  private clustered = new Set<ID>();
+  private haltedVisited = new Set<ID>();
+  private neighborBuf: AgentWork[] = [];
+  private vehiclePrep: { x: number; z: number; fx: number; fz: number; rx: number; rz: number; padL: number; padW: number }[] = [];
+  private clampOut = { x: 0, z: 0 };
 
   clear(): void {
     this.smoothed.clear();
@@ -100,10 +108,11 @@ export class PedestrianFlow {
     const out = new Map<ID, FlowPosition>();
     if (inputs.length === 0) return out;
 
-    const active: AgentWork[] = [];
-    const byId = new Map<ID, AgentWork>();
+    const active = this.activeBuf;
+    active.length = 0;
 
-    for (const inp of inputs) {
+    for (let i = 0; i < inputs.length; i++) {
+      const inp = inputs[i];
       if (inp.exempt) {
         this.smoothed.delete(inp.id);
         out.set(inp.id, { x: inp.x, z: inp.z, offsetX: 0, offsetZ: 0 });
@@ -111,57 +120,67 @@ export class PedestrianFlow {
       }
       const rank = roleRank(inp.person);
       const priority = !inp.moving ? 0.72 : rank <= 1 ? 0.65 : 0.45;
-      const work: AgentWork = {
+      active.push({
         input: inp,
         tx: 0,
         tz: 0,
         inFormation: false,
         priority,
-      };
-      active.push(work);
-      byId.set(inp.id, work);
+      });
     }
 
     if (active.length === 0) return out;
 
-    // Build 2.0m spatial hash grid over base positions
-    const grid = new Map<number, AgentWork[]>();
+    // Build 2.0m spatial hash grid over base positions, reusing buckets across frames
+    const grid = this.grid;
+    for (const bucket of grid.values()) {
+      bucket.length = 0;
+      this.bucketPool.push(bucket);
+    }
+    grid.clear();
     const cellKey = (cx: number, cz: number) => ((cx + 32768) << 16) ^ ((cz + 32768) & 0xffff);
-    for (const w of active) {
+    for (let i = 0; i < active.length; i++) {
+      const w = active[i];
       const gx = Math.floor(w.input.x / GRID_CELL);
       const gz = Math.floor(w.input.z / GRID_CELL);
       const key = cellKey(gx, gz);
-      const bucket = grid.get(key);
-      if (bucket) bucket.push(w);
-      else grid.set(key, [w]);
+      let bucket = grid.get(key);
+      if (!bucket) {
+        bucket = this.bucketPool.pop() ?? [];
+        grid.set(key, bucket);
+      }
+      bucket.push(w);
     }
 
+    const neighborBuf = this.neighborBuf;
     const gatherNeighbors = (x: number, z: number, radius: number, excludeId: ID): AgentWork[] => {
       const r2 = radius * radius;
       const gx0 = Math.floor((x - radius) / GRID_CELL);
       const gx1 = Math.floor((x + radius) / GRID_CELL);
       const gz0 = Math.floor((z - radius) / GRID_CELL);
       const gz1 = Math.floor((z + radius) / GRID_CELL);
-      const res: AgentWork[] = [];
+      neighborBuf.length = 0;
       for (let gx = gx0; gx <= gx1; gx++) {
         for (let gz = gz0; gz <= gz1; gz++) {
           const bucket = grid.get(cellKey(gx, gz));
           if (!bucket) continue;
-          for (const other of bucket) {
+          for (let j = 0; j < bucket.length; j++) {
+            const other = bucket[j];
             if (other.input.id === excludeId) continue;
             const dx = other.input.x - x;
             const dz = other.input.z - z;
-            if (dx * dx + dz * dz <= r2) res.push(other);
+            if (dx * dx + dz * dz <= r2) neighborBuf.push(other);
           }
         }
       }
-      return res;
+      return neighborBuf;
     };
 
     // -------------------------------------------------------------------------
     // A. 1930s Gang Crew Two-Abreast / Bodyguard Formation Unstacking
     // -------------------------------------------------------------------------
-    const clustered = new Set<ID>();
+    const clustered = this.clustered;
+    clustered.clear();
     for (const w of active) {
       if (clustered.has(w.input.id)) continue;
       const key = sameSquadKey(w.input.person);
@@ -229,7 +248,8 @@ export class PedestrianFlow {
     // -------------------------------------------------------------------------
     // B. Halted Kerb-Crossing Queue Staggering
     // -------------------------------------------------------------------------
-    const haltedVisited = new Set<ID>();
+    const haltedVisited = this.haltedVisited;
+    haltedVisited.clear();
     for (const w of active) {
       if (w.input.moving || !w.input.person.halted || haltedVisited.has(w.input.id) || w.inFormation) continue;
       const haltedGroup = [
@@ -363,32 +383,45 @@ export class PedestrianFlow {
     // D2. Vehicle Body Anti-Clipping (walkers step clear of parked/standing cars)
     // -------------------------------------------------------------------------
     if (vehicles && vehicles.length > 0) {
-      for (const a of active) {
+      const prep = this.vehiclePrep;
+      prep.length = 0;
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles[i];
+        const fx = Math.sin(v.facing);
+        const fz = Math.cos(v.facing);
+        prep.push({
+          x: v.x,
+          z: v.z,
+          fx,
+          fz,
+          rx: fz,
+          rz: -fx,
+          padL: v.halfL + 0.36,
+          padW: v.halfW + 0.38,
+        });
+      }
+      for (let i = 0; i < active.length; i++) {
+        const a = active[i];
         const ax = a.input.x + a.tx;
         const az = a.input.z + a.tz;
-        for (const v of vehicles) {
+        for (let j = 0; j < prep.length; j++) {
+          const v = prep[j];
           const dx = ax - v.x;
           const dz = az - v.z;
           if (Math.abs(dx) > 5.0 || Math.abs(dz) > 5.0) continue;
-          const fx = Math.sin(v.facing);
-          const fz = Math.cos(v.facing);
-          const rx = fz;
-          const rz = -fx;
-          const along = dx * fx + dz * fz;
-          const across = dx * rx + dz * rz;
-          const padL = v.halfL + 0.36;
-          const padW = v.halfW + 0.38;
-          if (Math.abs(along) >= padL || Math.abs(across) >= padW) continue;
-          const pushLat = padW - Math.abs(across);
-          const pushFwd = padL - Math.abs(along);
+          const along = dx * v.fx + dz * v.fz;
+          const across = dx * v.rx + dz * v.rz;
+          if (Math.abs(along) >= v.padL || Math.abs(across) >= v.padW) continue;
+          const pushLat = v.padW - Math.abs(across);
+          const pushFwd = v.padL - Math.abs(along);
           if (pushLat <= pushFwd + 0.35) {
             const sign = across >= 0 ? 1 : -1;
-            a.tx += rx * sign * pushLat;
-            a.tz += rz * sign * pushLat;
+            a.tx += v.rx * sign * pushLat;
+            a.tz += v.rz * sign * pushLat;
           } else {
             const sign = along >= 0 ? 1 : -1;
-            a.tx += fx * sign * pushFwd;
-            a.tz += fz * sign * pushFwd;
+            a.tx += v.fx * sign * pushFwd;
+            a.tz += v.fz * sign * pushFwd;
           }
         }
       }
@@ -399,7 +432,8 @@ export class PedestrianFlow {
     // -------------------------------------------------------------------------
     const dampAlpha = dt > 0 ? 1 - Math.exp(-dt * 9.0) : 0;
 
-    for (const w of active) {
+    for (let i = 0; i < active.length; i++) {
+      const w = active[i];
       const maxMag = w.inFormation ? MAX_SQUAD_OFFSET : MAX_NORMAL_OFFSET;
       const mag = Math.hypot(w.tx, w.tz);
       if (mag > maxMag) {
@@ -408,16 +442,17 @@ export class PedestrianFlow {
         w.tz *= s;
       }
 
-      const [clampedX, clampedZ] = this.clampToSafeWalkway(
+      this.clampToSafeWalkway(
         world,
         w.input.x,
         w.input.z,
         w.input.x + w.tx,
         w.input.z + w.tz,
         pave,
+        this.clampOut,
       );
-      const targetOx = clampedX - w.input.x;
-      const targetOz = clampedZ - w.input.z;
+      const targetOx = this.clampOut.x - w.input.x;
+      const targetOz = this.clampOut.z - w.input.z;
 
       let state = this.smoothed.get(w.input.id);
       if (!state) {
@@ -467,8 +502,8 @@ export class PedestrianFlow {
     for (const d of [0.75, 0.55, 0.38, 0.22]) {
       const tx = x + dirX * d;
       const tz = z + dirZ * d;
-      const [cx, cz] = this.clampToSafeWalkway(world, x, z, tx, tz, pave);
-      if (Math.hypot(cx - tx, cz - tz) < 0.04) return d;
+      this.clampToSafeWalkway(world, x, z, tx, tz, pave, this.clampOut);
+      if (Math.hypot(this.clampOut.x - tx, this.clampOut.z - tz) < 0.04) return d;
     }
     return 0.1;
   }
@@ -507,16 +542,20 @@ export class PedestrianFlow {
     nx: number,
     nz: number,
     pave: number,
-  ): [number, number] {
-    if (!world.cityLayout) return [nx, nz];
+    out: { x: number; z: number },
+  ): void {
+    if (!world.cityLayout) {
+      out.x = nx;
+      out.z = nz;
+      return;
+    }
     const sBaseX = unprojectX(world, baseX);
     const sBaseZ = unprojectY(world, baseZ);
     const blk = cityBlockAt(world, Math.floor(sBaseX / CELL), Math.floor(sBaseZ / CELL));
     if (!blk || blk.layout?.use === 'water' || blk.layout?.use === 'avenue') {
-      return [
-        clamp(nx, baseX - 0.42, baseX + 0.42),
-        clamp(nz, baseZ - 0.42, baseZ + 0.42),
-      ];
+      out.x = clamp(nx, baseX - 0.42, baseX + 0.42);
+      out.z = clamp(nz, baseZ - 0.42, baseZ + 0.42);
+      return;
     }
 
     const r = projectRect(world, blockRect(blk));
@@ -575,6 +614,7 @@ export class PedestrianFlow {
       }
     }
 
-    return [nx, nz];
+    out.x = nx;
+    out.z = nz;
   }
 }

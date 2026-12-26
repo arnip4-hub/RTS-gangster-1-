@@ -289,6 +289,26 @@ const cachedOfficeDoors = new WeakMap<
   { week: number; minute: number; byGang: Map<ID, Vec2[]> }
 >();
 
+type BodyRecoveryPerson = Person & { bodyRecovery: NonNullable<Person['bodyRecovery']> };
+
+const cachedBodyRecovery = new WeakMap<
+  WorldState,
+  { key: string; list: BodyRecoveryPerson[] }
+>();
+
+/** Dead people with an active coroner/hearse recovery record, cached once per sim minute. */
+export function activeBodyRecoveryPeople(w: WorldState): readonly BodyRecoveryPerson[] {
+  const key = `${w.week}:${w.minute}:${w.nextId}:${w.crimes?.length ?? 0}`;
+  const cached = cachedBodyRecovery.get(w);
+  if (cached && cached.key === key) return cached.list;
+  const list: BodyRecoveryPerson[] = [];
+  for (const p of peopleList(w)) {
+    if (p.status === 'dead' && p.bodyRecovery) list.push(p as BodyRecoveryPerson);
+  }
+  cachedBodyRecovery.set(w, { key, list });
+  return list;
+}
+
 function getCachedOfficeDoors(w: WorldState, gangId: ID): Vec2[] {
   let entry = cachedOfficeDoors.get(w);
   if (!entry || entry.week !== w.week || entry.minute !== w.minute) {
@@ -1133,8 +1153,7 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
     });
   }
   const bodyTime = campaignMinute(w, w.minute + host.subMinute);
-  for (const p of peopleList(w)) {
-    if (p.status !== 'dead' || !p.bodyRecovery) continue;
+  for (const p of activeBodyRecoveryPeople(w)) {
     const hearse = hearseAt(p, bodyTime);
     if (!hearse) continue;
     const vh = projectVehiclePose(w, hearse.pos.x, hearse.pos.y, hearse.facing);
@@ -1210,10 +1229,14 @@ export function refreshSceneAgents(host: SceneActorsHost): void {
   host.actorMotion.retain(retainedAgents);
   host.pedestrianFlow?.retain(retainedAgents);
   host.personHalo.visible = haloShown;
-  host.footRings.commit();
-  host.waitMarks.commit();
-  host.arrestMarks.commit();
-  host.agentMesh.instanceMatrix.needsUpdate = true;
+  host.footRings.commit(true);
+  host.waitMarks.commit(true);
+  host.arrestMarks.commit(true);
+  if (i > 0) {
+    host.agentMesh.instanceMatrix.clearUpdateRanges?.();
+    host.agentMesh.instanceMatrix.addUpdateRange?.(0, i * 16);
+    host.agentMesh.instanceMatrix.needsUpdate = true;
+  }
   host.agentMesh.boundingSphere = null;
 }
 

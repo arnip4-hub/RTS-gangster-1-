@@ -51,7 +51,7 @@ export class StreetTrams {
     return sculptStreetcar(detail).map(({ geometry, material }, i) => {
       const mesh = new THREE.InstancedMesh(geometry, material, capacity);
       mesh.name = `streetcar-${detail}-${i}`;
-      mesh.castShadow = i <= 1;
+      mesh.castShadow = detail === 'high' && i <= 1;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       mesh.raycast = () => {};
@@ -117,8 +117,14 @@ export class StreetTrams {
     for (const mesh of this.visibleLayers) {
       mesh.visible = mesh.count > 0;
       if (!mesh.visible) continue;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
       mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.clearUpdateRanges();
+        mesh.instanceColor.addUpdateRange(0, mesh.count * 3);
+        mesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 
