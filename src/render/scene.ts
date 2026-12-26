@@ -98,10 +98,12 @@ import {
   createTaxiSignTexture,
   pullInVehicle,
   refreshSceneTraffic,
+  replacePeriodFleetHighPool,
   type PeriodFleetPools,
   type SceneVehiclesHost,
 } from './scene/sceneVehicles';
 import type { SeatedOccupantInstances } from './scene/sceneCockpits';
+import { CHECKER_CAB_MODEL_URL, loadGlbVehicleModel, type GlbVehicleModel } from './sculptGlbVehicle';
 import { ALL_PERIOD_ROAD_VEHICLES, PERIOD_FLEET_PROFILES } from './sculptPeriodFleet';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SculptRubble } from './sculptRubble';
@@ -300,6 +302,7 @@ export class CityRenderer implements
   activeVehicleYaw = new Set<string>();
   sculptModels: SculptReviewLayer | null = null;
   private sculptLoad: Promise<void> | null = null;
+  private glbVehicles: GlbVehicleModel[] = [];
   private preferSculptModels = false;
   sculptModelsActive = false;
   characterDetailStats = { bodyPixels: 0, inView: 0, eligible: 0, detailed: 0, simplified: 0 };
@@ -671,7 +674,25 @@ export class CityRenderer implements
   private finishTrafficSetup(): void {
     this.preferSculptModels = useDetailedModels(window.location.search);
     if (this.preferSculptModels) this.ensureSculptModels();
+    this.loadGlbVehicles();
     this.syncVehiclePresentation();
+  }
+
+  private loadGlbVehicles(): void {
+    void loadGlbVehicleModel(CHECKER_CAB_MODEL_URL, PERIOD_FLEET_PROFILES.checkerCab).then((model) => {
+      if (!model) return;
+      if (this.disposed) {
+        model.release();
+        return;
+      }
+      if (!replacePeriodFleetHighPool(this.scene, this.periodFleet, 'checkerCab', model.geometry, model.material)) {
+        model.release();
+        return;
+      }
+      this.glbVehicles.push(model);
+      this.preparationRevision++;
+      this.syncVehiclePresentation();
+    });
   }
 
   private ensureSculptModels(): void {
@@ -1425,6 +1446,8 @@ export class CityRenderer implements
     ]) {
       p?.dispose();
     }
+    for (const model of this.glbVehicles) model.release();
+    this.glbVehicles.length = 0;
     this.agentMesh?.dispose();
     this.actors?.dispose();
     this.actorMotion.clear();

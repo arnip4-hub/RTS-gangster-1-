@@ -1,0 +1,161 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { limitTextureSize, textureLimit } from './textureQuality';
+
+export const CHECKER_CAB_MODEL_URL = `${import.meta.env.BASE_URL}art/city/sculpt/checkerCab.glb`;
+
+export interface GlbVehicleDimensions {
+  length: number;
+  width: number;
+  height: number;
+}
+
+export interface GlbVehicleModel {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+  /** Release geometry, material, and cloned textures owned by this instance. */
+  release(): void;
+}
+
+function buildVehicleMaterial(
+  source: THREE.Material | undefined,
+  textures: Set<THREE.Texture>,
+  maxTexture: number | null,
+): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.08 });
+  if (source instanceof THREE.MeshStandardMaterial) {
+    material.color.copy(source.color);
+    material.map = source.map;
+    material.normalMap = source.normalMap;
+    material.roughnessMap = source.roughnessMap;
+    material.metalnessMap = source.metalnessMap;
+    material.side = source.side;
+  }
+  for (const map of [material.map, material.normalMap, material.roughnessMap, material.metalnessMap]) {
+    if (!map) continue;
+    textures.add(map);
+    limitTextureSize(map, maxTexture);
+    map.generateMipmaps = false;
+    map.minFilter = THREE.LinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+  }
+  return material;
+}
+
+/**
+ * Bake the GLB's node transforms and normalize the vehicle mesh so its long
+ * horizontal axis runs along +X (matching `sceneVehicles`), centered in X/Z,
+ * tyres grounded at y = 0, and scaled to the target profile dimensions.
+ */
+export function prepareGlbVehicleModel(
+  root: THREE.Object3D,
+  dimensions: GlbVehicleDimensions,
+): GlbVehicleModel {
+  root.updateMatrixWorld(true);
+  const sources: THREE.Mesh[] = [];
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh) sources.push(child);
+  });
+  if (!sources.length) throw new Error('GLB vehicle model has no mesh');
+
+  const parts = sources.map((mesh) => {
+    const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+    return geo;
+  });
+
+  const geometry = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+  if (parts.length > 1) parts.forEach((p) => p.dispose());
+  if (!geometry) throw new Error('GLB vehicle model failed to merge geometry');
+
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox!;
+  const initialSize = bounds.getSize(new THREE.Vector3());
+  if (initialSize.z > initialSize.x) {
+    geometry.rotateY(Math.PI / 2);
+    geometry.computeBoundingBox();
+  }
+
+  const size = geometry.boundingBox!.getSize(new THREE.Vector3());
+  const center = geometry.boundingBox!.getCenter(new THREE.Vector3());
+  if (![size.x, size.y, size.z].every((v) => Number.isFinite(v) && v > 0)) {
+    geometry.dispose();
+    throw new Error('GLB vehicle model has invalid bounds');
+  }
+
+  geometry
+    .translate(-center.x, -geometry.boundingBox!.min.y, -center.z)
+    .scale(dimensions.length / size.x, dimensions.height / size.y, dimensions.width / size.z);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  const textures = new Set<THREE.Texture>();
+  const primaryMat = Array.isArray(sources[0].material) ? sources[0].material[0] : sources[0].material;
+  const material = buildVehicleMaterial(primaryMat, textures, textureLimit());
+
+  root.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.dispose();
+    for (const m of Array.isArray(child.material) ? child.material : [child.material]) m.dispose();
+  });
+
+  return {
+    geometry,
+    material,
+    release() {
+      geometry.dispose();
+      material.dispose();
+      textures.forEach((t) => t.dispose());
+    },
+  };
+}
+
+const cachedTemplates = new Map<string, Promise<GlbVehicleModel | null>>();
+
+function cloneGlbVehicleModel(template: GlbVehicleModel): GlbVehicleModel {
+  const geometry = template.geometry.clone();
+  const material = template.material.clone();
+  const textures = new Set<THREE.Texture>();
+  const cloneTex = (tex: THREE.Texture | null): THREE.Texture | null => {
+    if (!tex) return null;
+    const cloned = tex.clone();
+    cloned.needsUpdate = true;
+    textures.add(cloned);
+    return cloned;
+  };
+  material.map = cloneTex(template.material.map);
+  material.normalMap = cloneTex(template.material.normalMap);
+  material.roughnessMap = cloneTex(template.material.roughnessMap);
+  material.metalnessMap = cloneTex(template.material.metalnessMap);
+  return {
+    geometry,
+    material,
+    release() {
+      geometry.dispose();
+      material.dispose();
+      textures.forEach((t) => t.dispose());
+    },
+  };
+}
+
+/** Load and normalize a GLB vehicle once per session, returning an independently releasable clone. */
+export async function loadGlbVehicleModel(
+  url: string,
+  dimensions: GlbVehicleDimensions,
+): Promise<GlbVehicleModel | null> {
+  let pending = cachedTemplates.get(url);
+  if (!pending) {
+    pending = new GLTFLoader()
+      .loadAsync(url)
+      .then((gltf) => prepareGlbVehicleModel(gltf.scene, dimensions))
+      .catch(() => {
+        cachedTemplates.delete(url);
+        return null;
+      });
+    cachedTemplates.set(url, pending);
+  }
+  const template = await pending;
+  return template ? cloneGlbVehicleModel(template) : null;
+}

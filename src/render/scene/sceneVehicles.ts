@@ -161,6 +161,32 @@ export function buildSceneTrafficFleetBatch(
   }
 }
 
+/** Swap a single period-fleet high-detail pool to a loaded GLB model without disposing shared fleetMaterial. */
+export function replacePeriodFleetHighPool(
+  scene: THREE.Scene,
+  periodFleet: PeriodFleetPools,
+  kind: PeriodSculptVehicleKind,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+): InstancePool | null {
+  const pair = periodFleet[kind];
+  if (!pair) return null;
+  const previous = pair.high;
+  previous.mesh.removeFromParent();
+  previous.mesh.dispose();
+  previous.mesh.geometry.dispose();
+  const next = new InstancePool(geometry, material, previous.capacity, {
+    color: false,
+    castShadow: true,
+    dynamic: true,
+  });
+  next.mesh.name = `vehicle-${kind}`;
+  next.mesh.visible = false;
+  pair.high = next;
+  scene.add(next.mesh);
+  return next;
+}
+
 export function buildSceneTrafficBase(
   scene: THREE.Scene,
   headlampMat: THREE.MeshBasicMaterial,

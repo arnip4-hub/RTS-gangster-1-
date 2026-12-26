@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { newCampaignOptions } from '../src/app/newGame';
@@ -6,8 +8,10 @@ import {
   buildSceneTraffic,
   createTaxiSignTexture,
   refreshSceneTraffic,
+  replacePeriodFleetHighPool,
   type SceneVehiclesHost,
 } from '../src/render/scene/sceneVehicles';
+import { prepareGlbVehicleModel } from '../src/render/sculptGlbVehicle';
 import { PERIOD_FLEET_PROFILES } from '../src/render/sculptPeriodFleet';
 import { visualStreetSurfaceHeight } from '../src/render/streetSurface';
 import { TaggedViews } from '../src/render/taggedView';
@@ -181,5 +185,56 @@ describe('checker cab timetable and roof lantern', () => {
       texture.dispose();
     }
     expect(disposedOverlays).toBe(2);
+  });
+
+  it('normalizes the checkerCab GLB asset to the checkerCab profile and swaps its high pool cleanly', () => {
+    const glbPath = path.resolve(process.cwd(), 'public/art/city/sculpt/checkerCab.glb');
+    expect(fs.existsSync(glbPath)).toBe(true);
+    const bytes = fs.readFileSync(glbPath);
+    expect(bytes.toString('utf8', 0, 4)).toBe('glTF');
+    const jsonLen = bytes.readUInt32LE(12);
+    const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + jsonLen)) as {
+      meshes: { primitives: { attributes: Record<string, number> }[] }[];
+      accessors: { min?: number[]; max?: number[] }[];
+    };
+    const pos = gltf.accessors[gltf.meshes[0].primitives[0].attributes.POSITION];
+    expect(pos.min).toBeDefined();
+    expect(pos.max).toBeDefined();
+    const rawSize = [pos.max![0] - pos.min![0], pos.max![1] - pos.min![1], pos.max![2] - pos.min![2]];
+    expect(rawSize[0]).toBeGreaterThan(rawSize[2]);
+
+    const root = new THREE.Group();
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(rawSize[0], rawSize[1], rawSize[2]).translate(0, rawSize[1] / 2, 0),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
+    );
+    root.add(mesh);
+
+    const profile = PERIOD_FLEET_PROFILES.checkerCab;
+    const model = prepareGlbVehicleModel(root, profile);
+    const box = model.geometry.boundingBox!;
+    const size = box.getSize(new THREE.Vector3());
+    expect(box.min.y).toBeCloseTo(0, 4);
+    expect(size.x).toBeCloseTo(profile.length, 4);
+    expect(size.y).toBeCloseTo(profile.height, 4);
+    expect(size.z).toBeCloseTo(profile.width, 4);
+
+    const scene = new THREE.Scene();
+    const dummyMat = new THREE.MeshBasicMaterial();
+    const pools = buildSceneTraffic(scene, dummyMat, dummyMat, dummyMat, dummyMat);
+    const sharedMat = pools.periodFleet.touringSedan.high.mesh.material;
+    const swapped = replacePeriodFleetHighPool(scene, pools.periodFleet, 'checkerCab', model.geometry, model.material);
+    expect(swapped).not.toBeNull();
+    expect(pools.periodFleet.checkerCab.high).toBe(swapped);
+    expect(swapped!.mesh.material).toBe(model.material);
+    expect(swapped!.mesh.instanceColor).toBeNull();
+    expect(pools.periodFleet.touringSedan.high.mesh.material).toBe(sharedMat);
+
+    for (const pool of Object.values(pools)) {
+      if ('dispose' in pool) pool.dispose();
+      else for (const { high, lod } of Object.values(pool)) { high.dispose(); lod.dispose(); }
+    }
+    model.release();
+    dummyMat.dispose();
   });
 });
