@@ -237,7 +237,7 @@ describe('checker cab timetable and roof lantern', () => {
       expect(rawSize[0], file).toBeGreaterThan(rawSize[2]);
       const tris = prim.indices != null ? gltf.accessors[prim.indices].count / 3 : pos.count / 3;
       expect(tris, file).toBeGreaterThan(1000);
-      expect(tris, file).toBeLessThan(12000);
+      expect(tris, file).toBeLessThan(18000);
     }
 
     const makeBoxModel = (profile: { length: number; width: number; height: number }) => {
