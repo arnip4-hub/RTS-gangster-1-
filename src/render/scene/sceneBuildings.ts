@@ -72,6 +72,7 @@ import { FACING_YAW, lotFacing, profileFor, profileForLot, storefrontStyle, type
 import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from '../roadSurface';
 import { createPitchedRoofMaterials } from '../roofMaterials';
 import { rubbleGeometry, ruinRubble } from '../rubble';
+import { apartmentGlbVariantFor, type ApartmentGlbVariant } from '../sculptGlbBuilding';
 import { rubblePiles, SculptRubble, type RubblePlacement } from '../sculptRubble';
 import { SculptTrees, type TreePlacement } from '../sculptTrees';
 import { visualBlockSidewalkBounds, visualRiverBanks } from '../streetSurface';
@@ -116,6 +117,8 @@ export interface SceneBuildingsHost {
   landscape?: CityLandscape;
   wallPools: InstancePool[];
   cutawayWalls: InstancePool[];
+  glbBuildings?: Partial<Record<ApartmentGlbVariant, InstancePool>>;
+  glbBuildingMats?: THREE.MeshStandardMaterial[];
   interiorRooms: InstancePool;
   interiorWorks: InstancePool;
   interiorMachines: InstancePool;
@@ -847,20 +850,23 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   const rubblePlacements: RubblePlacement[] = [];
   if (host.rubbleModels) host.rubbleModels.group.visible = !host.buildingsRemoved;
 
-  for (const p of [...host.wallPools, ...host.cutawayWalls]) p.reset();
+  const glbPools = Object.values(host.glbBuildings ?? {}).filter((p): p is InstancePool => !!p);
+  for (const p of [...host.wallPools, ...host.cutawayWalls, ...glbPools]) p.reset();
   for (const p of host.decor) p.reset();
   if (!host.makingBuildingView) host.roomCache = [];
   host.footprints.clear();
   const outline = host.makingBuildingView ? null : host.buildingOutline;
   outline?.clear();
-  const outlinePools = outline ? [...host.wallPools, ...host.cutawayWalls, ...host.decor].filter(p => p !== host.picks && p !== host.sightProxies) : [];
+  const outlinePools = outline
+    ? [...host.wallPools, ...host.cutawayWalls, ...glbPools, ...host.decor].filter(p => p !== host.picks && p !== host.sightProxies)
+    : [];
   const outlineRanges: { mesh: THREE.InstancedMesh; start: number; count: number }[] = [];
-  const targetPools = [...host.wallPools, ...host.cutawayWalls, ...host.decor].filter(
+  const targetPools = [...host.wallPools, ...host.cutawayWalls, ...glbPools, ...host.decor].filter(
     p => p !== host.picks && p !== host.sightProxies && p.mesh.instanceColor,
   );
 
   if (host.buildingsRemoved) {
-    for (const p of [...host.wallPools, ...host.cutawayWalls, ...host.decor]) p.commit();
+    for (const p of [...host.wallPools, ...host.cutawayWalls, ...glbPools, ...host.decor]) p.commit();
     if (!host.makingBuildingView) furnishSceneNear(host, true);
     host.picks.mesh.boundingSphere = null;
     host.picks.mesh.boundingBox = null;
@@ -976,6 +982,40 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       host.fireDamageDecor.addRuinScorch(prof.width, prof.depth, px, pz, yaw);
     }
     const placed: PlacedMass[] = [];
+    const glbVariant = !prof.ruin && host.glbBuildings ? apartmentGlbVariantFor(b) : null;
+    const glbPool = glbVariant ? host.glbBuildings![glbVariant] : undefined;
+    if (glbPool) {
+      const baseMass = intactMasses[0];
+      const [gx, gz] = baseMass ? local(baseMass.dx, baseMass.dz) : [px, pz];
+      const gw = baseMass ? baseMass.w : prof.width;
+      const gd = baseMass ? baseMass.d : prof.depth;
+      const gh = Math.max(4, prof.height);
+      const cutHeight = groundCutaway ? 2.1 : lowered ? 3.2 : Infinity;
+      const cutFrac = Number.isFinite(cutHeight) ? Math.min(0.45, cutHeight / gh) : 2.0;
+      const visibleH = Number.isFinite(cutHeight) ? Math.min(gh, cutHeight) : gh;
+      host.dummy.position.set(gx, KERB_H, gz);
+      host.dummy.rotation.set(0, yaw, 0);
+      host.dummy.scale.set(gw, gh, gd);
+      host.dummy.updateMatrix();
+      host.uvScratch.set(cutFrac, 0, 0, 0);
+      glbPool.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+      placed.push({ x: gx, y: KERB_H, z: gz, w: gw + 0.5, h: visibleH, d: gd + 0.5, yaw });
+      top = visibleH;
+      if (lowered && masses.length > 0) {
+        const m0 = masses[0];
+        const insetMass = { ...m0, w: m0.w * 0.86, d: m0.d * 0.86, h: Math.max(0.8, Math.min(m0.h, visibleH - 0.15)) };
+        host.dummy.position.set(gx, KERB_H + (m0.floorY ?? 0), gz);
+        host.dummy.rotation.set(0, yaw, 0);
+        host.dummy.scale.set(insetMass.w, 1, insetMass.d);
+        host.dummy.updateMatrix();
+        host.tintScratch.setRGB(fireStage ? 0.22 : 0.62, fireStage ? 0.2 : 0.6, fireStage ? 0.18 : 0.6);
+        host.interiorRooms.push(host.dummy.matrix, host.tintScratch);
+        if (!host.makingBuildingView && host.cutawayCaps) {
+          addCutawayRooms(host, b, insetMass, 0, yaw, intactMasses, fireStage ? 0.3 : 1, px, pz);
+        }
+      }
+      host.footprints.set(b.id, placed);
+    } else {
     for (let mi = 0; mi < masses.length; mi++) {
       const m = masses[mi];
       const mh = m.h;
@@ -1537,6 +1577,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         }
       }
     }
+    }
 
     const pw = Math.max(prof.width, prof.spire ? 4.5 : 0) + 1.2;
     const ph = lowered ? Math.max(top, 1.35) : Math.max(top, prof.height);
@@ -1569,7 +1610,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     }
   }
 
-  for (const p of [...host.wallPools, ...host.cutawayWalls]) p.commit();
+  for (const p of [...host.wallPools, ...host.cutawayWalls, ...glbPools]) p.commit();
   for (const p of host.decor) p.commit();
   if (!host.makingBuildingView) furnishSceneNear(host, true);
   host.rubbleModels?.setPlacements(rubblePlacements);

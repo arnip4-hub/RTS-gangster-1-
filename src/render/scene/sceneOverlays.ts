@@ -472,6 +472,7 @@ export interface TimeOfDayHost {
   bounce: THREE.DirectionalLight;
   scene: THREE.Scene;
   facadeMats: THREE.MeshStandardMaterial[];
+  glbBuildingMats?: THREE.MeshStandardMaterial[];
   shopMats: Partial<Record<string, THREE.MeshStandardMaterial>>;
   bladeSignMat?: THREE.MeshStandardMaterial;
   skylightMat?: THREE.MeshStandardMaterial;
@@ -519,6 +520,9 @@ export function applySceneTimeOfDay(host: TimeOfDayHost): number {
 
   const lightUp = continuous ? dusk : smoothstep(0.66, 1.0, phase);
   for (const m of host.facadeMats) m.emissiveIntensity = lightUp * 1.1;
+  if (host.glbBuildingMats) {
+    for (const m of host.glbBuildingMats) m.emissiveIntensity = lightUp * 1.15;
+  }
   for (const mat of Object.values(host.shopMats)) if (mat) mat.emissiveIntensity = lightUp * 0.9;
   if (host.bladeSignMat) host.bladeSignMat.emissiveIntensity = 0.28 + lightUp * 1.15;
   if (host.skylightMat) host.skylightMat.emissiveIntensity = 0.05 + lightUp * 0.85;

@@ -159,6 +159,54 @@ const doorCache = new WeakMap<
   { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; pt: Vec2 }
 >();
 
+const multiDoorCache = new WeakMap<
+  Building,
+  { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; pts: Vec2[] }
+>();
+
+/** Street-facing stoop offsets (in lot-width fractions, -0.5..+0.5) for the 4 apartment GLB models. */
+const APARTMENT_DOOR_LAYOUTS: readonly { front: readonly number[]; side: readonly number[] }[] = [
+  { front: [-0.32, 0.32], side: [-0.32, 0.32] }, // apartmentbuilding1: dual stoops on all street sides
+  { front: [0], side: [0] },                      // apartmentbuilding2: centered awning entrance on street sides
+  { front: [-0.34, 0.18], side: [] },             // apartmentbuilding3: dual brownstone front stoops
+  { front: [-0.36, 0, 0.36], side: [] },          // apartmentbuilding4: triple grand front stoops
+];
+
+/** Deterministic 0..3 variant index for tenement/apartment buildings, shared by sim doors and 3D renderer. */
+export function apartmentBuildingVariantIndex(b: Pick<Building, 'id' | 'cls'>): 0 | 1 | 2 | 3 | null {
+  if (b.cls !== 'tenement') return null;
+  const h = Math.imul(b.id ^ 0x9e3779b9, 2654435761) >>> 0;
+  return ((h >>> 28) & 3) as 0 | 1 | 2 | 3;
+}
+
+function lotSidewalkDoor(
+  facing: Facing,
+  lot: Lot,
+  r: { x: number; y: number; w: number; h: number },
+  alongFrac: number,
+): Vec2 {
+  const lotW = lot.bounds?.w ?? LOT_SIZE;
+  const lotD = lot.bounds?.h ?? LOT_SIZE;
+  const span = facing === 'north' || facing === 'south' ? lotW : lotD;
+  const offset = alongFrac * span;
+  switch (facing) {
+    case 'north': return { x: Math.max(r.x + 1.5, Math.min(r.x + r.w - 1.5, lot.center.x - offset)), y: r.y - 1.6 };
+    case 'south': return { x: Math.max(r.x + 1.5, Math.min(r.x + r.w - 1.5, lot.center.x + offset)), y: r.y + r.h + 1.6 };
+    case 'west':  return { x: r.x - 1.6, y: Math.max(r.y + 1.5, Math.min(r.y + r.h - 1.5, lot.center.y + offset)) };
+    case 'east':  return { x: r.x + r.w + 1.6, y: Math.max(r.y + 1.5, Math.min(r.y + r.h - 1.5, lot.center.y - offset)) };
+  }
+}
+
+/** Secondary street-facing side for a corner lot (or null on mid-block / interior lots). */
+function cornerSideFacing(lot: Lot, primary: Facing): Facing | null {
+  const col = lot.index % 3;
+  const row = Math.floor(lot.index / 3);
+  if ((col !== 0 && col !== 2) || (row !== 0 && row !== 2)) return null;
+  const ns: Facing = row === 0 ? 'north' : 'south';
+  const ew: Facing = col === 0 ? 'west' : 'east';
+  return primary === ns ? ew : ns;
+}
+
 /** Cached read-only door point (zero allocation on hot simulation paths). */
 export function buildingDoorRef(w: WorldState, b: Building): Readonly<Vec2> {
   // Hidden offices/businesses are reached through their legal street front.
@@ -199,10 +247,87 @@ export function buildingDoorRef(w: WorldState, b: Building): Readonly<Vec2> {
   return pt;
 }
 
-/** A point on the pavement just outside a building's door, where hoods actually stand. */
+/** A point on the pavement just outside a building's primary door, where hoods actually stand. */
 export function buildingDoor(w: WorldState, b: Building): Vec2 {
   const pt = buildingDoorRef(w, b);
   return { x: pt.x, y: pt.y };
+}
+
+/**
+ * All street-facing entrance points for a building. Multi-entrance 3D apartment blocks
+ * expose each stoop on the front facade (plus street-facing side entrances on corner lots);
+ * all other buildings return their single primary door.
+ */
+export function buildingDoors(w: WorldState, b: Building): readonly Readonly<Vec2>[] {
+  const entrance = b.frontId != null ? w.buildings[b.frontId] ?? b : b;
+  const variant = apartmentBuildingVariantIndex(entrance);
+  if (variant == null) return [buildingDoorRef(w, b)];
+  const lot = w.lots[entrance.lotId];
+  if (!lot) return [buildingDoorRef(w, b)];
+  const cached = multiDoorCache.get(entrance);
+  if (
+    cached &&
+    cached.lotId === entrance.lotId &&
+    cached.blockId === entrance.blockId &&
+    cached.facing === lot.facing &&
+    cached.lx === lot.center.x &&
+    cached.ly === lot.center.y
+  ) {
+    return cached.pts;
+  }
+  const blk = w.blocks[entrance.blockId];
+  const r = blockRect(blk);
+  const primary = lotFacing(lot, blk?.center, entrance.id);
+  const layout = APARTMENT_DOOR_LAYOUTS[variant];
+  const pts: Vec2[] = layout.front.map((u) => lotSidewalkDoor(primary, lot, r, u));
+  if (layout.side.length > 0) {
+    const side = cornerSideFacing(lot, primary);
+    if (side) {
+      for (const u of layout.side) pts.push(lotSidewalkDoor(side, lot, r, u));
+    }
+  }
+  if (!pts.length) pts.push({ ...buildingDoorRef(w, b) });
+  multiDoorCache.set(entrance, {
+    lotId: entrance.lotId,
+    blockId: entrance.blockId,
+    facing: lot.facing,
+    lx: lot.center.x,
+    ly: lot.center.y,
+    pts,
+  });
+  return pts;
+}
+
+/** Pick the street entrance of `b` closest to `from`. */
+export function nearestBuildingDoor(w: WorldState, b: Building, from: Vec2): Vec2 {
+  const doors = buildingDoors(w, b);
+  let best = doors[0];
+  let bestD2 = dist2(from, best);
+  for (let i = 1; i < doors.length; i++) {
+    const d2 = dist2(from, doors[i]);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = doors[i];
+    }
+  }
+  return { x: best.x, y: best.y };
+}
+
+/** Deterministically spread people leaving a multi-door building across all of its stoops. */
+export function exitBuildingDoor(w: WorldState, b: Building, personId: number): Vec2 {
+  const doors = buildingDoors(w, b);
+  const picked = doors[Math.abs(personId) % doors.length];
+  return { x: picked.x, y: picked.y };
+}
+
+/** True when `pos` stands within `radius` metres of any entrance of `b`. */
+export function isAtBuildingDoor(w: WorldState, b: Building, pos: Vec2, radius: number): boolean {
+  const r2 = radius * radius;
+  const doors = buildingDoors(w, b);
+  for (let i = 0; i < doors.length; i++) {
+    if (dist2(pos, doors[i]) <= r2) return true;
+  }
+  return false;
 }
 
 /** A building's name with the street its door is on: 'Pool Hall on Clark Ave'. */
