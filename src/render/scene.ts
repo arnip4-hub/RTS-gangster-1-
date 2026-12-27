@@ -206,6 +206,7 @@ export class CityRenderer implements
   wallPools: InstancePool[] = [];
   cutawayWalls: InstancePool[] = [];
   glbBuildings: Partial<Record<ApartmentGlbVariant, InstancePool>> = {};
+  glbBuildingAspects: Partial<Record<ApartmentGlbVariant, number>> = {};
   glbBuildingMats: THREE.MeshStandardMaterial[] = [];
   private glbBuildingModels: GlbBuildingModel[] = [];
   interiorRooms!: InstancePool;
@@ -705,7 +706,7 @@ export class CityRenderer implements
   }
 
   private loadGlbBuildings(): void {
-    const cap = Math.max(128, Object.keys(this.world.buildings).length);
+    const cap = Math.max(256, Math.ceil(Object.keys(this.world.buildings).length * 0.75));
     for (const variant of APARTMENT_GLB_VARIANTS) {
       void loadGlbBuildingModel(APARTMENT_GLB_URLS[variant]).then((model) => {
         if (!model) return;
@@ -722,6 +723,7 @@ export class CityRenderer implements
         pool.mesh.name = `building-glb-${variant}`;
         this.scene.add(pool.mesh);
         this.glbBuildings[variant] = pool;
+        this.glbBuildingAspects[variant] = model.aspectY;
         this.glbBuildingMats.push(model.material);
         this.glbBuildingModels.push(model);
         this.clearBuildingViews();

@@ -164,19 +164,30 @@ const multiDoorCache = new WeakMap<
   { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; pts: Vec2[] }
 >();
 
-/** Street-facing stoop offsets (in lot-width fractions, -0.5..+0.5) for the 4 apartment GLB models. */
+/** Street-facing stoop offsets (in tile-width fractions, -0.5..+0.5) for the 5 apartment GLB models. */
 const APARTMENT_DOOR_LAYOUTS: readonly { front: readonly number[]; side: readonly number[] }[] = [
   { front: [-0.32, 0.32], side: [-0.32, 0.32] }, // apartmentbuilding1: dual stoops on all street sides
   { front: [0], side: [0] },                      // apartmentbuilding2: centered awning entrance on street sides
   { front: [-0.34, 0.18], side: [] },             // apartmentbuilding3: dual brownstone front stoops
   { front: [-0.36, 0, 0.36], side: [] },          // apartmentbuilding4: triple grand front stoops
+  { front: [0.05], side: [-0.25, 0.25] },         // apartmentbuilding5: courtyard stoop + side street stoops
 ];
 
-/** Deterministic 0..3 variant index for tenement/apartment buildings, shared by sim doors and 3D renderer. */
-export function apartmentBuildingVariantIndex(b: Pick<Building, 'id' | 'cls'>): 0 | 1 | 2 | 3 | null {
-  if (b.cls !== 'tenement') return null;
+/**
+ * Deterministic 0..4 variant index for apartment/residential buildings, shared by
+ * sim multi-door entrances and the 3D GLB renderer. On multi-tile strip lots,
+ * consecutive tiles step by a coprime stride so neighbours never duplicate.
+ */
+export function apartmentBuildingVariantIndex(
+  b: Pick<Building, 'id' | 'cls'>,
+  tileIndex = 0,
+): 0 | 1 | 2 | 3 | 4 | null {
+  if (b.cls !== 'tenement' && b.cls !== 'residential') return null;
   const h = Math.imul(b.id ^ 0x9e3779b9, 2654435761) >>> 0;
-  return ((h >>> 28) & 3) as 0 | 1 | 2 | 3;
+  const base = (h >>> 16) % 5;
+  if (tileIndex === 0) return base as 0 | 1 | 2 | 3 | 4;
+  const stride = 1 + ((h >>> 24) % 4);
+  return ((base + tileIndex * stride) % 5) as 0 | 1 | 2 | 3 | 4;
 }
 
 function lotSidewalkDoor(
@@ -278,12 +289,24 @@ export function buildingDoors(w: WorldState, b: Building): readonly Readonly<Vec
   const blk = w.blocks[entrance.blockId];
   const r = blockRect(blk);
   const primary = lotFacing(lot, blk?.center, entrance.id);
-  const layout = APARTMENT_DOOR_LAYOUTS[variant];
-  const pts: Vec2[] = layout.front.map((u) => lotSidewalkDoor(primary, lot, r, u));
-  if (layout.side.length > 0) {
+  const rotated = primary === 'east' || primary === 'west';
+  const rawW = lot.bounds ? (rotated ? lot.bounds.h : lot.bounds.w) : LOT_SIZE;
+  const rawD = lot.bounds ? (rotated ? lot.bounds.w : lot.bounds.h) : LOT_SIZE;
+  const tileCount = rawW > rawD * 1.5 ? Math.max(2, Math.round(rawW / rawD)) : 1;
+  const pts: Vec2[] = [];
+  for (let ti = 0; ti < tileCount; ti++) {
+    const tv = apartmentBuildingVariantIndex(entrance, ti) ?? variant;
+    const layout = APARTMENT_DOOR_LAYOUTS[tv];
+    for (const u of layout.front) {
+      const lotFrac = tileCount === 1 ? u : -0.5 + (ti + 0.5 + u) / tileCount;
+      pts.push(lotSidewalkDoor(primary, lot, r, lotFrac));
+    }
+  }
+  const primaryLayout = APARTMENT_DOOR_LAYOUTS[variant];
+  if (tileCount === 1 && primaryLayout.side.length > 0) {
     const side = cornerSideFacing(lot, primary);
     if (side) {
-      for (const u of layout.side) pts.push(lotSidewalkDoor(side, lot, r, u));
+      for (const u of primaryLayout.side) pts.push(lotSidewalkDoor(side, lot, r, u));
     }
   }
   if (!pts.length) pts.push({ ...buildingDoorRef(w, b) });

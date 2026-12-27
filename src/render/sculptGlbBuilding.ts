@@ -12,6 +12,7 @@ export const APARTMENT_GLB_VARIANTS = [
   'apartmentbuilding2',
   'apartmentbuilding3',
   'apartmentbuilding4',
+  'apartmentbuilding5',
 ] as const;
 export type ApartmentGlbVariant = typeof APARTMENT_GLB_VARIANTS[number];
 
@@ -20,10 +21,14 @@ export const APARTMENT_GLB_URLS: Record<ApartmentGlbVariant, string> = {
   apartmentbuilding2: `${BUILDING_BASE}apartmentbuilding2.glb`,
   apartmentbuilding3: `${BUILDING_BASE}apartmentbuilding3.glb`,
   apartmentbuilding4: `${BUILDING_BASE}apartmentbuilding4.glb`,
+  apartmentbuilding5: `${BUILDING_BASE}apartmentbuilding5.glb`,
 };
 
-export function apartmentGlbVariantFor(building: Pick<Building, 'id' | 'cls'>): ApartmentGlbVariant | null {
-  const index = apartmentBuildingVariantIndex(building);
+export function apartmentGlbVariantFor(
+  building: Pick<Building, 'id' | 'cls'>,
+  tileIndex = 0,
+): ApartmentGlbVariant | null {
+  const index = apartmentBuildingVariantIndex(building, tileIndex);
   return index == null ? null : APARTMENT_GLB_VARIANTS[index];
 }
 
@@ -74,24 +79,27 @@ function buildBuildingMaterial(
 ): THREE.MeshStandardMaterial {
   const srcStd = source instanceof THREE.MeshStandardMaterial ? source : null;
   const material = new THREE.MeshStandardMaterial({
-    roughness: srcStd?.roughnessMap ? 0.92 : 0.85,
-    metalness: srcStd?.metalnessMap ? 0.18 : 0.04,
+    roughness: srcStd?.roughnessMap ? 0.94 : 0.88,
+    // Masonry/brick/limestone apartments are non-metallic; omitting metalnessMap avoids
+    // dark mirror reflections in scenes without an IBL environment map.
+    metalness: 0.04,
+    normalScale: new THREE.Vector2(0.7, 0.7),
     emissive: new THREE.Color(0xffd28a),
     emissiveIntensity: 0,
   });
   if (srcStd) {
-    material.color.copy(srcStd.color);
+    material.color.copy(srcStd.color).multiplyScalar(1.3);
     material.map = srcStd.map;
     material.normalMap = srcStd.normalMap;
     material.roughnessMap = srcStd.roughnessMap;
-    material.metalnessMap = srcStd.metalnessMap;
     material.emissiveMap = srcStd.emissiveMap;
+  } else {
+    material.color.setRGB(1.3, 1.28, 1.25);
   }
   for (const map of [
     material.map,
     material.normalMap,
     material.roughnessMap,
-    material.metalnessMap,
     material.emissiveMap,
   ]) {
     if (!map) continue;
@@ -203,7 +211,8 @@ export async function loadGlbBuildingModel(url: string): Promise<GlbBuildingMode
     pending = new GLTFLoader()
       .loadAsync(url)
       .then((gltf) => prepareGlbBuildingModel(gltf.scene))
-      .catch(() => {
+      .catch((err) => {
+        console.warn('[sculptGlbBuilding] Failed to load', url, err);
         cachedTemplates.delete(url);
         return null;
       });

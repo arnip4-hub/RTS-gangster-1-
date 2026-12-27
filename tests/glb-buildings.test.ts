@@ -83,9 +83,10 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
     expect(glbModels.apartmentbuilding1.material.side).toBe(THREE.DoubleSide);
     expect(glbModels.apartmentbuilding1.material.customProgramCacheKey()).toBe('glb-building-cutaway-v1');
 
+    expect(APARTMENT_GLB_VARIANTS).toHaveLength(5);
     const glbBuildings = Object.fromEntries(
       APARTMENT_GLB_VARIANTS.map((variant) => {
-        const pool = new InstancePool(glbModels[variant].geometry, glbModels[variant].material, 256, {
+        const pool = new InstancePool(glbModels[variant].geometry, glbModels[variant].material, 2048, {
           color: true,
           uv: true,
           castShadow: true,
@@ -95,6 +96,9 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
         return [variant, pool];
       }),
     ) as Record<ApartmentGlbVariant, InstancePool>;
+    const glbBuildingAspects = Object.fromEntries(
+      APARTMENT_GLB_VARIANTS.map((v) => [v, glbModels[v].aspectY]),
+    ) as Record<ApartmentGlbVariant, number>;
     const glbBuildingMats = APARTMENT_GLB_VARIANTS.map((v) => glbModels[v].material);
 
     const outline = new BuildingOutline();
@@ -105,6 +109,7 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
       ownedTextures,
       facadeMats,
       glbBuildings,
+      glbBuildingAspects,
       glbBuildingMats,
       shopMat: new THREE.MeshStandardMaterial(),
       glowMat: new THREE.MeshBasicMaterial(),
@@ -172,6 +177,24 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
     const chosenVariant = apartmentGlbVariantFor(chosen)!;
     const chosenPool = glbBuildings[chosenVariant];
     expect(chosenPool.count).toBeGreaterThan(0);
+    // All 5 variants are populated across tenement and residential lots
+    for (const variant of APARTMENT_GLB_VARIANTS) {
+      expect(glbBuildings[variant].count, variant).toBeGreaterThan(100);
+    }
+    // Single-cell tenement keeps square proportions (never squashed to a 3.8m pencil)
+    const chosenFootprint = host.footprints.get(chosen.id)!;
+    expect(chosenFootprint).toHaveLength(1);
+    expect(chosenFootprint[0].w).toBeGreaterThan(9);
+    expect(chosenFootprint[0].d).toBeGreaterThan(9);
+    expect(chosenFootprint[0].h).toBeLessThan(17);
+    // Long 34m residential strip tiles cleanly into 3 adjacent square GLB apartment blocks
+    const stripRes = Object.values(world.buildings).find((b) => {
+      if (b.cls !== 'residential') return false;
+      const lb = world.lots[b.lotId]?.bounds;
+      return lb != null && Math.max(lb.w, lb.h) > 25;
+    })!;
+    expect(stripRes).toBeDefined();
+    expect(host.footprints.get(stripRes.id)?.length).toBe(3);
     // Intact pass sets cutFrac = 2.0 (> 1, no clipping)
     const intactCut = (chosenPool.mesh.geometry.getAttribute('aUvXform') as THREE.InstancedBufferAttribute).getX(0);
     expect(intactCut).toBeCloseTo(2.0, 3);
@@ -227,8 +250,17 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
     const tenements = Object.values(world.buildings).filter((b) => b.cls === 'tenement');
     const variant0 = tenements.find((b) => apartmentBuildingVariantIndex(b) === 0);
     const variant3 = tenements.find((b) => apartmentBuildingVariantIndex(b) === 3);
+    const variant4 = tenements.find((b) => apartmentBuildingVariantIndex(b) === 4);
     expect(variant0).toBeDefined();
     expect(variant3).toBeDefined();
+    expect(variant4).toBeDefined();
+
+    // Consecutive tiles on a multi-tile residential strip never duplicate adjacent variants
+    const res = Object.values(world.buildings).find((b) => b.cls === 'residential')!;
+    const v0 = apartmentBuildingVariantIndex(res, 0);
+    const v1 = apartmentBuildingVariantIndex(res, 1);
+    const v2 = apartmentBuildingVariantIndex(res, 2);
+    expect(new Set([v0, v1, v2]).size).toBe(3);
 
     const doors0 = buildingDoors(world, variant0!);
     expect(doors0.length).toBeGreaterThanOrEqual(2);
