@@ -21,7 +21,11 @@ import {
   FIRE_ENGINE_PROFILE,
   sculptFireEngineGeometry,
 } from '../sculptVehicles';
-import { FIRE_ENGINE_OCCUPANT_SEATS, SPEEDSTER_OCCUPANT_SEATS } from '../sculptSeatedOccupants';
+import {
+  CONVERTIBLE_OCCUPANT_SEATS,
+  FIRE_ENGINE_OCCUPANT_SEATS,
+  SPEEDSTER_OCCUPANT_SEATS,
+} from '../sculptSeatedOccupants';
 import { visualStreetSurfaceHeight } from '../streetSurface';
 import { TaggedViews } from '../taggedView';
 import {
@@ -326,7 +330,7 @@ export function buildSceneTrafficBase(
   const policeBeacons = new InstancePool(new THREE.SphereGeometry(0.09, 8, 6), beaconMat, capacity, { dynamic: true, color: true });
   const contactShadows = buildVehicleGroundPool(capacity, false);
   const headlampRoadPools = buildVehicleGroundPool(capacity, true);
-  const cockpits = buildCockpitOccupants(scene, 2 * capacity, 2 * (fireEnginesHigh.capacity + fireEnginesLod.capacity));
+  const cockpits = buildCockpitOccupants(scene, 3 * capacity, 2 * (fireEnginesHigh.capacity + fireEnginesLod.capacity));
   for (const p of [fireEnginesHigh, fireEnginesLod, headlamps, taillights,
     taxiSigns, policeBeacons, contactShadows, headlampRoadPools]) {
     scene.add(p.mesh);
@@ -913,11 +917,22 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const extraPool = extraKind ? host.extraGlbVehicles?.[extraKind] : undefined;
     if (extraPool) {
       extraPool.push(host.dummy.matrix);
+      if (extraKind === 'convertible' && host.streetsOpen) {
+        const woolIndex = (carIndex * 5) % WOOL_COATS.length;
+        host.colorScratch.setHex(WOOL_COATS[woolIndex]);
+        placeCockpitSeat(host, host.openCarDrivers, x, VEHICLE_GROUND_CLEARANCE, z, yaw, roll, CONVERTIBLE_OCCUPANT_SEATS.driver);
+        host.colorScratch.setHex(WOOL_COATS[(woolIndex + 3) % WOOL_COATS.length]);
+        placeCockpitSeat(host, host.openCarPassengers, x, VEHICLE_GROUND_CLEARANCE, z, yaw, roll, CONVERTIBLE_OCCUPANT_SEATS.passenger);
+        if ((carIndex * 11 + 5) % 7 < 3) {
+          host.colorScratch.setHex(WOOL_COATS[(woolIndex + 5) % WOOL_COATS.length]);
+          placeCockpitSeat(host, host.openCarPassengers, x, VEHICLE_GROUND_CLEARANCE, z, yaw, roll, CONVERTIBLE_OCCUPANT_SEATS.rearRight);
+        }
+      }
     } else {
       const pool = detailedBodies && nearCamera ? host.periodFleet[body].high : host.periodFleet[body].lod;
       pool.push(host.dummy.matrix, host.colorScratch.setHex(paint));
     }
-    if (body === 'speedster' && nearCamera && host.streetsOpen) {
+    if (!extraPool && body === 'speedster' && host.streetsOpen) {
       const woolIndex = (carIndex * 5) % WOOL_COATS.length;
       host.colorScratch.setHex(WOOL_COATS[woolIndex]);
       placeCockpitSeat(host, host.openCarDrivers, x, VEHICLE_GROUND_CLEARANCE, z, yaw, roll, SPEEDSTER_OCCUPANT_SEATS.driver);
@@ -1031,7 +1046,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
         host.colorScratch,
       );
     }
-    if (host.streetsOpen && nearCamera && kind === 'speedster') {
+    if (host.streetsOpen && kind === 'speedster') {
       const occupants = d.occupants ?? Number(!!(d.moving || d.pullingIn));
       if (occupants > 0) {
         host.colorScratch.setHex(d.driverHex ?? d.hex).lerp(CHARCOAL_COAT, 0.73);

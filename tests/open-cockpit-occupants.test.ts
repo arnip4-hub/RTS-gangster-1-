@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions, newCampaignOptions } from '../src/app/newGame';
 import {
   buildSceneTraffic,
+  createExtraGlbVehiclePool,
   refreshSceneTraffic,
   type SceneVehiclesHost,
 } from '../src/render/scene/sceneVehicles';
 import type { DriverEntry } from '../src/render/scene/sceneTypes';
 import { PERIOD_FLEET_PROFILES } from '../src/render/sculptPeriodFleet';
 import {
+  CONVERTIBLE_OCCUPANT_SEATS,
   FIRE_ENGINE_OCCUPANT_SEATS,
   SPEEDSTER_OCCUPANT_SEATS,
   sculptSeatedFirefighterGeometry,
@@ -241,6 +243,57 @@ describe('open-cockpit vehicle occupants', () => {
       expect(fireCabCrew.mesh.visible).toBe(false);
       expect(pools.openCarDrivers.mesh.visible).toBe(false);
     } finally {
+      dispose();
+    }
+  });
+
+  it('always renders both a driver and passenger(s) in every ambient convertible and keeps distant in-view speedsters occupied', () => {
+    const { host, pools, scene, dispose } = sceneFixture({ ...newCampaignOptions(), seed: 1928 });
+    const { openCarDrivers, openCarPassengers } = pools;
+    host.world.minute = 720;
+    const convGeo = new THREE.BoxGeometry(4.82, 1.50, 1.94);
+    const convMat = new THREE.MeshStandardMaterial();
+    const convPool = createExtraGlbVehiclePool(scene, 'convertible', convGeo, convMat);
+    host.extraGlbVehicles = { convertible: convPool };
+    try {
+      refreshSceneTraffic(host, 0);
+      const convertibleCount = convPool.mesh.count;
+      expect(convertibleCount).toBeGreaterThan(0);
+      const speedsters = traffic.activeCarSlots(host.world, host.world.minute)
+        .filter(({ car, slot }) => trafficBodyForSlot(slot, car.truck, !car.truck && isTrafficTaxi(slot),
+          host.world.minute) === 'speedster');
+      // Every convertible AND every speedster gets a driver; every convertible also gets at least 1 passenger.
+      expect(openCarDrivers.count).toBe(convertibleCount + speedsters.length);
+      expect(openCarPassengers.count).toBeGreaterThanOrEqual(convertibleCount);
+
+      // Verify first convertible's driver and front passenger align with CONVERTIBLE_OCCUPANT_SEATS.
+      const firstConvMatrix = new THREE.Matrix4();
+      convPool.mesh.getMatrixAt(0, firstConvMatrix);
+      const invConv = firstConvMatrix.clone().invert();
+      const seatMatrix = new THREE.Matrix4();
+      const hasSeatAt = (
+        seats: { count: number; getMatrixAt(index: number, target: THREE.Matrix4): void },
+        anchor: readonly [number, number, number],
+      ) => {
+        for (let i = 0; i < seats.count; i++) {
+          seats.getMatrixAt(i, seatMatrix);
+          const pos = new THREE.Vector3().setFromMatrixPosition(invConv.clone().multiply(seatMatrix));
+          if (pos.distanceTo(new THREE.Vector3(...anchor)) < 0.01) return true;
+        }
+        return false;
+      };
+      expect(hasSeatAt(openCarDrivers, CONVERTIBLE_OCCUPANT_SEATS.driver)).toBe(true);
+      expect(hasSeatAt(openCarPassengers, CONVERTIBLE_OCCUPANT_SEATS.passenger)).toBe(true);
+
+      // Even outside nearCamera reach, an in-view speedster still keeps its driver visible.
+      vi.restoreAllMocks();
+      vi.spyOn(traffic, 'activeCarSlots').mockReturnValue([]);
+      host.target.set(9999, 0, 9999);
+      host.drivers = [{ x: 62, z: 63, facing: 0, hex: 0x833625, kind: 'speedster', carKey: 'speedster:far', occupants: 1 }];
+      refreshSceneTraffic(host, 0);
+      expect(openCarDrivers.count).toBe(1);
+    } finally {
+      convPool.dispose();
       dispose();
     }
   });
