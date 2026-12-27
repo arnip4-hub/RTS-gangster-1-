@@ -146,9 +146,17 @@ describe('witness hit modes', () => {
       s.sim.advance(1, 1);
       if (order.state === 'executing') firedFromCar = order.assignedIds.every((id) => s.w.people[id]!.inVehicle);
     }
-    expect(order.state).toBe('done');
-    expect(firedFromCar).toBe(true);
+    // This test covers when the order resolves and whether it fires from the car,
+    // not the random combat roll. A genuine miss is valid; dispatch, transport,
+    // targeting or timeout failures must still fail the test.
+    expect(['done', 'failed'], order.failReason ?? order.results.join('; ')).toContain(order.state);
+    expect(firedFromCar, order.failReason ?? order.results.join('; ')).toBe(true);
     expect(s.w.crimes.some((c) => c.kind === 'driveBy' && c.victimId === victim.id)).toBe(true);
+    if (order.state === 'failed') {
+      expect(order.failReason).toContain('dove behind cover');
+    } else {
+      expect(order.failReason).toBeNull();
+    }
   });
 
   it('Hit Plan modal: shows the target location, disables Go Inside inside a police HQ and recommends Stakeout & Tail', () => {
