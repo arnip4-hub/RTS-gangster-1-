@@ -6,6 +6,7 @@ import { newCampaignOptions } from '../src/app/newGame';
 import { projectVehiclePoint, projectVehiclePose } from '../src/render/avenueProjection';
 import {
   buildSceneTraffic,
+  createExtraGlbVehiclePool,
   createFbiCarHighPool,
   createTaxiSignTexture,
   refreshSceneTraffic,
@@ -13,7 +14,7 @@ import {
   replacePeriodFleetHighPool,
   type SceneVehiclesHost,
 } from '../src/render/scene/sceneVehicles';
-import { prepareGlbVehicleModel } from '../src/render/sculptGlbVehicle';
+import { EXTRA_GLB_VEHICLE_KINDS, EXTRA_GLB_VEHICLE_SPECS, prepareGlbVehicleModel } from '../src/render/sculptGlbVehicle';
 import { PERIOD_FLEET_PROFILES } from '../src/render/sculptPeriodFleet';
 import { FIRE_ENGINE_PROFILE } from '../src/render/sculptVehicles';
 import { visualStreetSurfaceHeight } from '../src/render/streetSurface';
@@ -190,18 +191,32 @@ describe('checker cab timetable and roof lantern', () => {
     expect(disposedOverlays).toBe(2);
   });
 
-  it('keeps all 10 optimized vehicle GLBs under 1 MB with clean geometry and swaps high pools + FBI pool cleanly', () => {
+  it('keeps all 24 optimized vehicle GLBs under 1 MB with clean geometry and swaps high pools + extra/FBI pools cleanly', () => {
     const assets = [
-      'checkerCab.glb',
+      'ambulance.glb',
+      'armoredBankTruck.glb',
       'armoredLimo.glb',
+      'bus.glb',
+      'checkerCab.glb',
+      'convertible.glb',
       'coupe.glb',
+      'deliverytruck.glb',
+      'dumptruck.glb',
       'FBIcar.glb',
       'fireEngine.glb',
+      'firetruck.glb',
       'hearse.glb',
+      'openStakeTruck.glb',
+      'paddyWagon.glb',
       'panelVan.glb',
+      'pickuptruck.glb',
+      'policeCruiser.glb',
+      'speedster.glb',
       'touringSedan.glb',
+      'towtruck.glb',
       'tram.glb',
       'truck.glb',
+      'van.glb',
     ] as const;
     for (const file of assets) {
       const glbPath = path.resolve(process.cwd(), 'public/art/city/sculpt', file);
@@ -245,6 +260,10 @@ describe('checker cab timetable and roof lantern', () => {
     expect(size.z).toBeCloseTo(PERIOD_FLEET_PROFILES.checkerCab.width, 4);
 
     const { world } = createWorld({ ...newCampaignOptions(), seed: 1928 });
+    world.minute = 720;
+    const sampleCar = activeCarSlots(world, 720)[0]!.car;
+    const sampleVisual = projectVehiclePose(world, sampleCar.x, sampleCar.y, 0);
+    const middayCenter = new THREE.Vector3(sampleVisual.x, 0, sampleVisual.y);
     const scene = new THREE.Scene();
     const dummyMat = new THREE.MeshBasicMaterial();
     const pools = buildSceneTraffic(scene, dummyMat, dummyMat, dummyMat, dummyMat);
@@ -261,17 +280,25 @@ describe('checker cab timetable and roof lantern', () => {
     expect(pools.fireEnginesHigh.mesh.instanceColor).toBeNull();
 
     const fbiCarsHigh = createFbiCarHighPool(scene, fbiModel.geometry, fbiModel.material);
+    const extraModels = EXTRA_GLB_VEHICLE_KINDS.map((kind) => ({
+      kind,
+      model: makeBoxModel(EXTRA_GLB_VEHICLE_SPECS[kind]),
+    }));
+    const extraGlbVehicles = Object.fromEntries(
+      extraModels.map(({ kind, model }) => [kind, createExtraGlbVehiclePool(scene, kind, model.geometry, model.material)]),
+    );
     const host: SceneVehiclesHost = {
       ...pools,
       fbiCarsHigh,
+      extraGlbVehicles,
       world,
       camera: new THREE.OrthographicCamera(),
-      target: new THREE.Vector3(64, 0, 62),
+      target: middayCenter,
       subMinute: 0,
       simClock: 0,
       actionDelta: 0,
       streetsOpen: true,
-      drivers: [{ x: 64, z: 62, facing: 0, hex: 0x23272c, kind: 'touringSedan', role: 'fbi', carKey: 'fbi:1' }],
+      drivers: [{ x: sampleCar.x, z: sampleCar.y, facing: 0, hex: 0x23272c, kind: 'touringSedan', role: 'fbi', carKey: 'fbi:1' }],
       standingCars: [],
       pulledIn: new Map(),
       kerbScratch: { x: 0, y: 0 },
@@ -286,8 +313,12 @@ describe('checker cab timetable and roof lantern', () => {
     refreshSceneTraffic(host, 0);
     expect(fbiCarsHigh.mesh.count).toBe(1);
     expect(fbiCarsHigh.mesh.visible).toBe(true);
+    const extraTrafficTotal = Object.values(extraGlbVehicles).reduce((sum, pool) => sum + pool.mesh.count, 0);
+    expect(extraTrafficTotal).toBeGreaterThan(0);
 
     fbiCarsHigh.dispose();
+    for (const pool of Object.values(extraGlbVehicles)) pool.dispose();
+    for (const { model } of extraModels) model.release();
     for (const pool of Object.values(pools)) {
       if ('dispose' in pool) pool.dispose();
       else for (const { high, lod } of Object.values(pool)) { high.dispose(); lod.dispose(); }

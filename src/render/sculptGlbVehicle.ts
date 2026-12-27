@@ -10,14 +10,43 @@ export const CHECKER_CAB_MODEL_URL = `${SCULPT_BASE}checkerCab.glb`;
 export const FIRE_ENGINE_MODEL_URL = `${SCULPT_BASE}fireEngine.glb`;
 export const FBI_CAR_MODEL_URL = `${SCULPT_BASE}FBIcar.glb`;
 
-export const PERIOD_GLB_VEHICLE_URLS: Partial<Record<PeriodSculptVehicleKind, string>> = {
-  checkerCab: CHECKER_CAB_MODEL_URL,
+export const PERIOD_GLB_VEHICLE_URLS: Record<PeriodSculptVehicleKind, string> = {
+  ambulance: `${SCULPT_BASE}ambulance.glb`,
+  armoredBankTruck: `${SCULPT_BASE}armoredBankTruck.glb`,
   armoredLimo: `${SCULPT_BASE}armoredLimo.glb`,
+  checkerCab: CHECKER_CAB_MODEL_URL,
   coupe: `${SCULPT_BASE}coupe.glb`,
   hearse: `${SCULPT_BASE}hearse.glb`,
+  openStakeTruck: `${SCULPT_BASE}openStakeTruck.glb`,
+  paddyWagon: `${SCULPT_BASE}paddyWagon.glb`,
   panelVan: `${SCULPT_BASE}panelVan.glb`,
+  policeCruiser: `${SCULPT_BASE}policeCruiser.glb`,
+  speedster: `${SCULPT_BASE}speedster.glb`,
   touringSedan: `${SCULPT_BASE}touringSedan.glb`,
   truck: `${SCULPT_BASE}truck.glb`,
+};
+
+export const EXTRA_GLB_VEHICLE_KINDS = [
+  'bus',
+  'convertible',
+  'deliverytruck',
+  'dumptruck',
+  'firetruck',
+  'pickuptruck',
+  'towtruck',
+  'van',
+] as const;
+export type ExtraGlbVehicleKind = typeof EXTRA_GLB_VEHICLE_KINDS[number];
+
+export const EXTRA_GLB_VEHICLE_SPECS: Record<ExtraGlbVehicleKind, { url: string } & GlbVehicleDimensions> = {
+  bus: { url: `${SCULPT_BASE}bus.glb`, length: 6.40, width: 2.16, height: 2.71 },
+  convertible: { url: `${SCULPT_BASE}convertible.glb`, length: 4.82, width: 1.94, height: 1.50 },
+  deliverytruck: { url: `${SCULPT_BASE}deliverytruck.glb`, length: 5.54, width: 2.02, height: 2.50 },
+  dumptruck: { url: `${SCULPT_BASE}dumptruck.glb`, length: 5.60, width: 2.04, height: 2.36 },
+  firetruck: { url: `${SCULPT_BASE}firetruck.glb`, length: 6.20, width: 2.06, height: 2.56 },
+  pickuptruck: { url: `${SCULPT_BASE}pickuptruck.glb`, length: 4.92, width: 1.84, height: 2.01 },
+  towtruck: { url: `${SCULPT_BASE}towtruck.glb`, length: 5.36, width: 1.96, height: 2.76 },
+  van: { url: `${SCULPT_BASE}van.glb`, length: 4.72, width: 2.00, height: 2.32 },
 };
 
 export interface GlbVehicleDimensions {

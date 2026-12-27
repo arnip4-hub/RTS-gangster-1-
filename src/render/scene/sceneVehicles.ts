@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BLOCK_SIZE, CELL, LANE_OFFSET, STREET_WIDTH } from '../../sim/constants';
+import { r01 } from '../../sim/hash';
 import { activeCarSlots, MAX_CARS } from '../../sim/traffic';
 import type { Vec2, VehicleTypeId, WorldState } from '../../sim/types';
 import { kerbside, PARKED_OFFSET } from '../../sim/vehicleNavigation';
@@ -14,6 +15,7 @@ import {
   sculptPeriodVehicleGeometry,
   type PeriodSculptVehicleKind,
 } from '../sculptPeriodFleet';
+import type { ExtraGlbVehicleKind } from '../sculptGlbVehicle';
 import {
   createFireEngineMaterial,
   FIRE_ENGINE_PROFILE,
@@ -226,6 +228,57 @@ export function createFbiCarHighPool(
   return pool;
 }
 
+/** Create an extra GLB visual-variant traffic/service pool once its asset has loaded. */
+export function createExtraGlbVehiclePool(
+  scene: THREE.Scene,
+  kind: ExtraGlbVehicleKind,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  capacity = kind === 'firetruck' ? 32 : MAX_CARS,
+): InstancePool {
+  const pool = new InstancePool(geometry, material, capacity, {
+    color: false,
+    castShadow: true,
+    dynamic: true,
+  });
+  pool.mesh.name = `vehicle-${kind}`;
+  pool.mesh.visible = false;
+  scene.add(pool.mesh);
+  return pool;
+}
+
+function ambientExtraGlbVariant(
+  slot: number,
+  body: PeriodSculptVehicleKind,
+): ExtraGlbVehicleKind | null {
+  if (body === 'truck') {
+    const roll = r01(slot, 741);
+    if (roll < 0.24) return 'bus';
+    if (roll < 0.62) return 'deliverytruck';
+    return null;
+  }
+  if (body === 'openStakeTruck') {
+    const roll = r01(slot, 742);
+    if (roll < 0.32) return 'dumptruck';
+    if (roll < 0.64) return 'pickuptruck';
+    if (roll < 0.80) return 'towtruck';
+    return null;
+  }
+  if (body === 'panelVan') {
+    return r01(slot, 743) < 0.5 ? 'van' : null;
+  }
+  if (body === 'coupe' || body === 'touringSedan') {
+    return r01(slot, 744) < 0.28 ? 'convertible' : null;
+  }
+  return null;
+}
+
+function oddKeyHash(key: string): boolean {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  return ((h >>> 0) & 1) === 1;
+}
+
 export function buildSceneTrafficBase(
   scene: THREE.Scene,
   headlampMat: THREE.MeshBasicMaterial,
@@ -237,6 +290,7 @@ export function buildSceneTrafficBase(
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   fbiCarsHigh?: InstancePool;
+  extraGlbVehicles?: Partial<Record<ExtraGlbVehicleKind, InstancePool>>;
   periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
@@ -302,6 +356,7 @@ export function buildSceneTraffic(
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   fbiCarsHigh?: InstancePool;
+  extraGlbVehicles?: Partial<Record<ExtraGlbVehicleKind, InstancePool>>;
   periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
@@ -336,6 +391,7 @@ export interface SceneVehiclesHost {
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
   fbiCarsHigh?: InstancePool;
+  extraGlbVehicles?: Partial<Record<ExtraGlbVehicleKind, InstancePool>>;
   periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
@@ -789,6 +845,9 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.fireEnginesHigh.reset();
   host.fireEnginesLod.reset();
   host.fbiCarsHigh?.reset();
+  if (host.extraGlbVehicles) {
+    for (const pool of Object.values(host.extraGlbVehicles)) pool?.reset();
+  }
   for (const pair of Object.values(host.periodFleet)) {
     pair.high.reset();
     pair.lod.reset();
@@ -850,8 +909,14 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     const paint = taxi ? TAXI_VEHICLE_PAINT : body === 'ambulance' || body === 'armoredBankTruck' ? 0xffffff
       : periodTrafficPaint(c.color, carIndex);
     const nearCamera = (detailedBodies || body === 'speedster') && isNear(x, z);
-    const pool = detailedBodies && nearCamera ? host.periodFleet[body].high : host.periodFleet[body].lod;
-    pool.push(host.dummy.matrix, host.colorScratch.setHex(paint));
+    const extraKind = detailedBodies && nearCamera ? ambientExtraGlbVariant(carIndex, body) : null;
+    const extraPool = extraKind ? host.extraGlbVehicles?.[extraKind] : undefined;
+    if (extraPool) {
+      extraPool.push(host.dummy.matrix);
+    } else {
+      const pool = detailedBodies && nearCamera ? host.periodFleet[body].high : host.periodFleet[body].lod;
+      pool.push(host.dummy.matrix, host.colorScratch.setHex(paint));
+    }
     if (body === 'speedster' && nearCamera && host.streetsOpen) {
       const woolIndex = (carIndex * 5) % WOOL_COATS.length;
       host.colorScratch.setHex(WOOL_COATS[woolIndex]);
@@ -948,11 +1013,18 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     host.colorScratch.setHex(d.hex);
     const nearCamera = (detailedBodies || kind === 'speedster' || kind === 'fireEngine') && isNear(dx, dz);
     const detailed = detailedBodies && nearCamera;
+    const useExtraFiretruck = kind === 'fireEngine' && detailed && !!host.extraGlbVehicles?.firetruck && oddKeyHash(d.carKey);
     if (kind === 'fireEngine') {
-      (detailed ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
+      if (useExtraFiretruck) {
+        host.extraGlbVehicles!.firetruck!.push(host.dummy.matrix);
+      } else {
+        (detailed ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
+      }
       placeFireBeacon(host, dx, dz, yaw, roll, !!d.emergency, vehY);
     } else if (detailed && (d.role === 'fbi' || d.role === 'fbiHead') && host.fbiCarsHigh) {
       host.fbiCarsHigh.push(host.dummy.matrix);
+    } else if (detailed && d.delivery && host.extraGlbVehicles?.deliverytruck && oddKeyHash(d.carKey)) {
+      host.extraGlbVehicles.deliverytruck.push(host.dummy.matrix);
     } else {
       (detailed ? host.periodFleet[kind].high : host.periodFleet[kind].lod).push(
         host.dummy.matrix,
@@ -971,7 +1043,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
       }
     }
     // A parked engine can keep its warning beacon on after its crew has dismounted.
-    if (host.streetsOpen && nearCamera && kind === 'fireEngine' && (d.moving || (d.occupants ?? Number(!!d.emergency)) > 0)) {
+    if (host.streetsOpen && nearCamera && kind === 'fireEngine' && !useExtraFiretruck && (d.moving || (d.occupants ?? Number(!!d.emergency)) > 0)) {
       host.colorScratch.setHex(0xffffff);
       placeCockpitSeat(host, host.fireCabCrew, dx, vehY, dz, yaw, roll, FIRE_ENGINE_OCCUPANT_SEATS.driver, 0);
       placeCockpitSeat(host, host.fireCabCrew, dx, vehY, dz, yaw, roll, FIRE_ENGINE_OCCUPANT_SEATS.officer, 1);
@@ -994,6 +1066,13 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   if (host.fbiCarsHigh) {
     host.fbiCarsHigh.commit(true);
     host.fbiCarsHigh.mesh.visible = host.streetsOpen && host.fbiCarsHigh.mesh.count > 0;
+  }
+  if (host.extraGlbVehicles) {
+    for (const pool of Object.values(host.extraGlbVehicles)) {
+      if (!pool) continue;
+      pool.commit(true);
+      pool.mesh.visible = host.streetsOpen && pool.mesh.count > 0;
+    }
   }
   for (const pair of Object.values(host.periodFleet)) {
     pair.high.commit(true);
