@@ -1,6 +1,10 @@
 # RTS Gangster 1
 
-[GitHub Repository](https://github.com/arnip4-hub/RTS-gangster-1-) · [Active branch: `rts-development`](https://github.com/arnip4-hub/RTS-gangster-1-/tree/rts-development) · [Play in Browser](https://arnip4-hub.github.io/RTS-gangster-1-/) · [Releases & Downloads](https://github.com/arnip4-hub/RTS-gangster-1-/releases)
+## [▶ PLAY NOW — launch the game in your browser](https://arnip4-hub.github.io/RTS-gangster-1-/)
+
+**No download or installation required.**
+
+[GitHub Repository](https://github.com/arnip4-hub/RTS-gangster-1-) · [Active branch: `rts-development`](https://github.com/arnip4-hub/RTS-gangster-1-/tree/rts-development) · [Releases & Downloads](https://github.com/arnip4-hub/RTS-gangster-1-/releases)
 
 A standalone real-time strategy crime syndicate game based on the MIT-licensed
 [Original Gangster](https://github.com/daleeb/original-gangster-release),
@@ -16,25 +20,30 @@ wages, and tax filings close at weekly Sunday settlement, while investigations,
 court hearings, specialist tours, crews, vehicles, deliveries, and street orders
 run continuously on live clocks.
 
-## Windows release — v1.1.0
+## What's new in v1.2.0
 
-The v1.1.0 release brings the modern 1930s city, live day/night simulation,
-precinct-based policing, and three tactical hit approaches.
+- **New and expanded cities:** Port Calumet, distinct Lakehaven wards and an opening campaign brief.
+- **More depth:** expanded neighborhood and labor economics, HQ Armory and Garage, preferred weapons, guard rosters and persistent VIP cars.
+- **Refined RTS HUD:** improved tactical minimap, crew rosters, shared management panels, hotkeys, protection collection and live order feedback.
+- **Period fleet overhaul:** 23 optimized GLB vehicle models, expanded road and tram fleet, improved traffic, parking and occupants.
+- **Performance and stability:** optimized 3D rendering, minimap, HUD and simulation ticks, with numerous gameplay, save, traffic and law fixes.
 
-The city uses a unified **painted 3D 1920s/1930s visual style** with tailored
-character wardrobes, enamel-painted period vehicles, compound building masses
-and storefronts, procedural + recorded 1920s street and nightlife audio, and full
-live RTS crew controls.
+Read the [v1.2.0 release notes](docs/releases/v1.2.0.md) for the details.
 
-- [Windows installer: `RTS-Gangster-1-Setup-1.1.0.exe`](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.1.0/RTS-Gangster-1-Setup-1.1.0.exe)
-- [Portable Windows app: `RTS-Gangster-1-Portable-1.1.0.exe`](https://github.com/arnip4-hub/RTS-gangster-1-/releases/download/v1.1.0/RTS-Gangster-1-Portable-1.1.0.exe)
-- [v1.1.0 release notes](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.1.0) · [local release notes](docs/releases/v1.1.0.md)
+## Windows downloads
 
-Existing save data remains supported and automatically migrates to the continuous RTS state on load.
+Get the installer or portable Windows executable from the [latest GitHub release](https://github.com/arnip4-hub/RTS-gangster-1-/releases/latest). The release workflow publishes both after its verification checks pass.
 
-## GitHub Pages
+- [All Windows releases and downloads](https://github.com/arnip4-hub/RTS-gangster-1-/releases)
+- [Previous v1.1.0 release](https://github.com/arnip4-hub/RTS-gangster-1-/releases/tag/v1.1.0)
 
-**GitHub Pages is working and enabled** for this repository. The website is published through the project's GitHub Pages deployment workflow.
+The desktop app retains its existing save location and legacy-save migration.
+
+## Play in your browser
+
+**[Launch RTS Gangster 1 now](https://arnip4-hub.github.io/RTS-gangster-1-/)**
+
+No installation is required. GitHub Pages automatically publishes the active development branch.
 
 ## Where the project stands
 
