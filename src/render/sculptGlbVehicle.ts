@@ -1,9 +1,24 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { PeriodSculptVehicleKind } from './sculptPeriodFleet';
 import { limitTextureSize, textureLimit } from './textureQuality';
 
-export const CHECKER_CAB_MODEL_URL = `${import.meta.env.BASE_URL}art/city/sculpt/checkerCab.glb`;
+const SCULPT_BASE = `${import.meta.env.BASE_URL}art/city/sculpt/`;
+
+export const CHECKER_CAB_MODEL_URL = `${SCULPT_BASE}checkerCab.glb`;
+export const FIRE_ENGINE_MODEL_URL = `${SCULPT_BASE}fireEngine.glb`;
+export const FBI_CAR_MODEL_URL = `${SCULPT_BASE}FBIcar.glb`;
+
+export const PERIOD_GLB_VEHICLE_URLS: Partial<Record<PeriodSculptVehicleKind, string>> = {
+  checkerCab: CHECKER_CAB_MODEL_URL,
+  armoredLimo: `${SCULPT_BASE}armoredLimo.glb`,
+  coupe: `${SCULPT_BASE}coupe.glb`,
+  hearse: `${SCULPT_BASE}hearse.glb`,
+  panelVan: `${SCULPT_BASE}panelVan.glb`,
+  touringSedan: `${SCULPT_BASE}touringSedan.glb`,
+  truck: `${SCULPT_BASE}truck.glb`,
+};
 
 export interface GlbVehicleDimensions {
   length: number;
@@ -23,14 +38,18 @@ function buildVehicleMaterial(
   textures: Set<THREE.Texture>,
   maxTexture: number | null,
 ): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.08 });
-  if (source instanceof THREE.MeshStandardMaterial) {
-    material.color.copy(source.color);
-    material.map = source.map;
-    material.normalMap = source.normalMap;
-    material.roughnessMap = source.roughnessMap;
-    material.metalnessMap = source.metalnessMap;
-    material.side = source.side;
+  const srcStd = source instanceof THREE.MeshStandardMaterial ? source : null;
+  const material = new THREE.MeshStandardMaterial({
+    roughness: srcStd?.roughnessMap ? 0.85 : 0.55,
+    metalness: srcStd?.metalnessMap ? 0.42 : 0.08,
+  });
+  if (srcStd) {
+    material.color.copy(srcStd.color);
+    material.map = srcStd.map;
+    material.normalMap = srcStd.normalMap;
+    material.roughnessMap = srcStd.roughnessMap;
+    material.metalnessMap = srcStd.metalnessMap;
+    material.side = srcStd.side;
   }
   for (const map of [material.map, material.normalMap, material.roughnessMap, material.metalnessMap]) {
     if (!map) continue;

@@ -187,6 +187,45 @@ export function replacePeriodFleetHighPool(
   return next;
 }
 
+/** Swap the fire-engine high-detail pool to a loaded GLB model without disposing shared fleetMaterial. */
+export function replaceFireEngineHighPool(
+  scene: THREE.Scene,
+  previous: InstancePool,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+): InstancePool {
+  previous.mesh.removeFromParent();
+  previous.mesh.dispose();
+  previous.mesh.geometry.dispose();
+  const next = new InstancePool(geometry, material, previous.capacity, {
+    color: false,
+    castShadow: true,
+    dynamic: true,
+  });
+  next.mesh.name = 'vehicle-fire-engine';
+  next.mesh.visible = false;
+  scene.add(next.mesh);
+  return next;
+}
+
+/** Create the dedicated high-detail FBI car pool once `FBIcar.glb` has loaded. */
+export function createFbiCarHighPool(
+  scene: THREE.Scene,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  capacity = 64,
+): InstancePool {
+  const pool = new InstancePool(geometry, material, capacity, {
+    color: false,
+    castShadow: true,
+    dynamic: true,
+  });
+  pool.mesh.name = 'vehicle-fbi-car';
+  pool.mesh.visible = false;
+  scene.add(pool.mesh);
+  return pool;
+}
+
 export function buildSceneTrafficBase(
   scene: THREE.Scene,
   headlampMat: THREE.MeshBasicMaterial,
@@ -197,6 +236,7 @@ export function buildSceneTrafficBase(
   fleetMaterial: THREE.MeshStandardMaterial;
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
+  fbiCarsHigh?: InstancePool;
   periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
@@ -261,6 +301,7 @@ export function buildSceneTraffic(
 ): ReturnType<typeof buildCockpitOccupants> & {
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
+  fbiCarsHigh?: InstancePool;
   periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
@@ -294,6 +335,7 @@ export interface SceneVehiclesHost {
   activeVehicleYaw: Set<string>;
   fireEnginesHigh: InstancePool;
   fireEnginesLod: InstancePool;
+  fbiCarsHigh?: InstancePool;
   periodFleet: PeriodFleetPools;
   headlamps: InstancePool;
   taillights: InstancePool;
@@ -746,6 +788,7 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
 
   host.fireEnginesHigh.reset();
   host.fireEnginesLod.reset();
+  host.fbiCarsHigh?.reset();
   for (const pair of Object.values(host.periodFleet)) {
     pair.high.reset();
     pair.lod.reset();
@@ -908,6 +951,8 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
     if (kind === 'fireEngine') {
       (detailed ? host.fireEnginesHigh : host.fireEnginesLod).push(host.dummy.matrix, host.colorScratch);
       placeFireBeacon(host, dx, dz, yaw, roll, !!d.emergency, vehY);
+    } else if (detailed && (d.role === 'fbi' || d.role === 'fbiHead') && host.fbiCarsHigh) {
+      host.fbiCarsHigh.push(host.dummy.matrix);
     } else {
       (detailed ? host.periodFleet[kind].high : host.periodFleet[kind].lod).push(
         host.dummy.matrix,
@@ -944,6 +989,12 @@ export function refreshSceneTraffic(host: SceneVehiclesHost, dusk: number, camer
   host.fireCabCrew?.commit(host.streetsOpen);
   host.fireEnginesHigh.commit(true);
   host.fireEnginesLod.commit(true);
+  host.fireEnginesHigh.mesh.visible = host.streetsOpen && host.fireEnginesHigh.mesh.count > 0;
+  host.fireEnginesLod.mesh.visible = host.streetsOpen && host.fireEnginesLod.mesh.count > 0;
+  if (host.fbiCarsHigh) {
+    host.fbiCarsHigh.commit(true);
+    host.fbiCarsHigh.mesh.visible = host.streetsOpen && host.fbiCarsHigh.mesh.count > 0;
+  }
   for (const pair of Object.values(host.periodFleet)) {
     pair.high.commit(true);
     pair.lod.commit(true);

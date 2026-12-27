@@ -95,16 +95,25 @@ import {
 import {
   buildSceneTrafficBase,
   buildSceneTrafficFleetBatch,
+  createFbiCarHighPool,
   createTaxiSignTexture,
   pullInVehicle,
   refreshSceneTraffic,
+  replaceFireEngineHighPool,
   replacePeriodFleetHighPool,
   type PeriodFleetPools,
   type SceneVehiclesHost,
 } from './scene/sceneVehicles';
 import type { SeatedOccupantInstances } from './scene/sceneCockpits';
-import { CHECKER_CAB_MODEL_URL, loadGlbVehicleModel, type GlbVehicleModel } from './sculptGlbVehicle';
-import { ALL_PERIOD_ROAD_VEHICLES, PERIOD_FLEET_PROFILES } from './sculptPeriodFleet';
+import {
+  FBI_CAR_MODEL_URL,
+  FIRE_ENGINE_MODEL_URL,
+  loadGlbVehicleModel,
+  PERIOD_GLB_VEHICLE_URLS,
+  type GlbVehicleModel,
+} from './sculptGlbVehicle';
+import { ALL_PERIOD_ROAD_VEHICLES, PERIOD_FLEET_PROFILES, type PeriodSculptVehicleKind } from './sculptPeriodFleet';
+import { FIRE_ENGINE_PROFILE } from './sculptVehicles';
 import { SculptReviewLayer } from './sculptReviewLayer';
 import { SculptRubble } from './sculptRubble';
 import { SculptTrees } from './sculptTrees';
@@ -287,6 +296,7 @@ export class CityRenderer implements
   arrestMarks!: InstancePool;
   fireEnginesHigh!: InstancePool;
   fireEnginesLod!: InstancePool;
+  fbiCarsHigh?: InstancePool;
   periodFleet!: PeriodFleetPools;
   headlamps!: InstancePool;
   taillights!: InstancePool;
@@ -679,16 +689,40 @@ export class CityRenderer implements
   }
 
   private loadGlbVehicles(): void {
-    void loadGlbVehicleModel(CHECKER_CAB_MODEL_URL, PERIOD_FLEET_PROFILES.checkerCab).then((model) => {
+    for (const [kind, url] of Object.entries(PERIOD_GLB_VEHICLE_URLS) as [PeriodSculptVehicleKind, string][]) {
+      void loadGlbVehicleModel(url, PERIOD_FLEET_PROFILES[kind]).then((model) => {
+        if (!model) return;
+        if (this.disposed) {
+          model.release();
+          return;
+        }
+        if (!replacePeriodFleetHighPool(this.scene, this.periodFleet, kind, model.geometry, model.material)) {
+          model.release();
+          return;
+        }
+        this.glbVehicles.push(model);
+        this.preparationRevision++;
+        this.syncVehiclePresentation();
+      });
+    }
+    void loadGlbVehicleModel(FIRE_ENGINE_MODEL_URL, FIRE_ENGINE_PROFILE).then((model) => {
+      if (!model) return;
+      if (this.disposed || !this.fireEnginesHigh) {
+        model.release();
+        return;
+      }
+      this.fireEnginesHigh = replaceFireEngineHighPool(this.scene, this.fireEnginesHigh, model.geometry, model.material);
+      this.glbVehicles.push(model);
+      this.preparationRevision++;
+      this.syncVehiclePresentation();
+    });
+    void loadGlbVehicleModel(FBI_CAR_MODEL_URL, PERIOD_FLEET_PROFILES.touringSedan).then((model) => {
       if (!model) return;
       if (this.disposed) {
         model.release();
         return;
       }
-      if (!replacePeriodFleetHighPool(this.scene, this.periodFleet, 'checkerCab', model.geometry, model.material)) {
-        model.release();
-        return;
-      }
+      this.fbiCarsHigh = createFbiCarHighPool(this.scene, model.geometry, model.material);
       this.glbVehicles.push(model);
       this.preparationRevision++;
       this.syncVehiclePresentation();
@@ -716,8 +750,9 @@ export class CityRenderer implements
     this.sculptModelsActive = this.preferSculptModels && !!this.sculptModels?.ready && !this.disposed;
     if (previousModels !== this.sculptModelsActive) this.preparationRevision++;
     this.sculptModels?.setVisible(this.streetsOpen && this.sculptModelsActive);
-    if (this.fireEnginesHigh) this.fireEnginesHigh.mesh.visible = this.streetsOpen;
-    if (this.fireEnginesLod) this.fireEnginesLod.mesh.visible = this.streetsOpen;
+    if (this.fireEnginesHigh) this.fireEnginesHigh.mesh.visible = this.streetsOpen && this.fireEnginesHigh.mesh.count > 0;
+    if (this.fireEnginesLod) this.fireEnginesLod.mesh.visible = this.streetsOpen && this.fireEnginesLod.mesh.count > 0;
+    if (this.fbiCarsHigh) this.fbiCarsHigh.mesh.visible = this.streetsOpen && this.fbiCarsHigh.mesh.count > 0;
     if (this.periodFleet) {
       for (const pair of Object.values(this.periodFleet)) {
         pair.high.mesh.visible = this.streetsOpen && pair.high.mesh.count > 0;
@@ -1434,6 +1469,7 @@ export class CityRenderer implements
       this.arrestMarks,
       this.fireEnginesHigh,
       this.fireEnginesLod,
+      this.fbiCarsHigh,
       ...Object.values(this.periodFleet ?? {}).flatMap(pair => [pair.high, pair.lod]),
       this.headlamps,
       this.taillights,

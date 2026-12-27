@@ -6,13 +6,16 @@ import { newCampaignOptions } from '../src/app/newGame';
 import { projectVehiclePoint, projectVehiclePose } from '../src/render/avenueProjection';
 import {
   buildSceneTraffic,
+  createFbiCarHighPool,
   createTaxiSignTexture,
   refreshSceneTraffic,
+  replaceFireEngineHighPool,
   replacePeriodFleetHighPool,
   type SceneVehiclesHost,
 } from '../src/render/scene/sceneVehicles';
 import { prepareGlbVehicleModel } from '../src/render/sculptGlbVehicle';
 import { PERIOD_FLEET_PROFILES } from '../src/render/sculptPeriodFleet';
+import { FIRE_ENGINE_PROFILE } from '../src/render/sculptVehicles';
 import { visualStreetSurfaceHeight } from '../src/render/streetSurface';
 import { TaggedViews } from '../src/render/taggedView';
 import {
@@ -187,54 +190,111 @@ describe('checker cab timetable and roof lantern', () => {
     expect(disposedOverlays).toBe(2);
   });
 
-  it('normalizes the checkerCab GLB asset to the checkerCab profile and swaps its high pool cleanly', () => {
-    const glbPath = path.resolve(process.cwd(), 'public/art/city/sculpt/checkerCab.glb');
-    expect(fs.existsSync(glbPath)).toBe(true);
-    const bytes = fs.readFileSync(glbPath);
-    expect(bytes.toString('utf8', 0, 4)).toBe('glTF');
-    const jsonLen = bytes.readUInt32LE(12);
-    const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + jsonLen)) as {
-      meshes: { primitives: { attributes: Record<string, number> }[] }[];
-      accessors: { min?: number[]; max?: number[] }[];
+  it('keeps all 10 optimized vehicle GLBs under 1 MB with clean geometry and swaps high pools + FBI pool cleanly', () => {
+    const assets = [
+      'checkerCab.glb',
+      'armoredLimo.glb',
+      'coupe.glb',
+      'FBIcar.glb',
+      'fireEngine.glb',
+      'hearse.glb',
+      'panelVan.glb',
+      'touringSedan.glb',
+      'tram.glb',
+      'truck.glb',
+    ] as const;
+    for (const file of assets) {
+      const glbPath = path.resolve(process.cwd(), 'public/art/city/sculpt', file);
+      expect(fs.existsSync(glbPath), file).toBe(true);
+      const bytes = fs.readFileSync(glbPath);
+      expect(bytes.length, file).toBeLessThan(1_048_576);
+      expect(bytes.toString('utf8', 0, 4), file).toBe('glTF');
+      const jsonLen = bytes.readUInt32LE(12);
+      const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + jsonLen)) as {
+        meshes: { primitives: { attributes: Record<string, number>; indices?: number }[] }[];
+        accessors: { count: number; min?: number[]; max?: number[] }[];
+      };
+      const prim = gltf.meshes[0].primitives[0];
+      const pos = gltf.accessors[prim.attributes.POSITION];
+      expect(pos.min, file).toBeDefined();
+      expect(pos.max, file).toBeDefined();
+      const rawSize = [pos.max![0] - pos.min![0], pos.max![1] - pos.min![1], pos.max![2] - pos.min![2]];
+      expect(rawSize[0], file).toBeGreaterThan(rawSize[2]);
+      const tris = prim.indices != null ? gltf.accessors[prim.indices].count / 3 : pos.count / 3;
+      expect(tris, file).toBeGreaterThan(1000);
+      expect(tris, file).toBeLessThan(12000);
+    }
+
+    const makeBoxModel = (profile: { length: number; width: number; height: number }) => {
+      const root = new THREE.Group();
+      root.add(new THREE.Mesh(
+        new THREE.BoxGeometry(1, 0.4, 0.39).translate(0, 0.2, 0),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
+      ));
+      return prepareGlbVehicleModel(root, profile);
     };
-    const pos = gltf.accessors[gltf.meshes[0].primitives[0].attributes.POSITION];
-    expect(pos.min).toBeDefined();
-    expect(pos.max).toBeDefined();
-    const rawSize = [pos.max![0] - pos.min![0], pos.max![1] - pos.min![1], pos.max![2] - pos.min![2]];
-    expect(rawSize[0]).toBeGreaterThan(rawSize[2]);
 
-    const root = new THREE.Group();
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(rawSize[0], rawSize[1], rawSize[2]).translate(0, rawSize[1] / 2, 0),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
-    );
-    root.add(mesh);
-
-    const profile = PERIOD_FLEET_PROFILES.checkerCab;
-    const model = prepareGlbVehicleModel(root, profile);
-    const box = model.geometry.boundingBox!;
+    const cabModel = makeBoxModel(PERIOD_FLEET_PROFILES.checkerCab);
+    const fireModel = makeBoxModel(FIRE_ENGINE_PROFILE);
+    const fbiModel = makeBoxModel(PERIOD_FLEET_PROFILES.touringSedan);
+    const box = cabModel.geometry.boundingBox!;
     const size = box.getSize(new THREE.Vector3());
     expect(box.min.y).toBeCloseTo(0, 4);
-    expect(size.x).toBeCloseTo(profile.length, 4);
-    expect(size.y).toBeCloseTo(profile.height, 4);
-    expect(size.z).toBeCloseTo(profile.width, 4);
+    expect(size.x).toBeCloseTo(PERIOD_FLEET_PROFILES.checkerCab.length, 4);
+    expect(size.y).toBeCloseTo(PERIOD_FLEET_PROFILES.checkerCab.height, 4);
+    expect(size.z).toBeCloseTo(PERIOD_FLEET_PROFILES.checkerCab.width, 4);
 
+    const { world } = createWorld({ ...newCampaignOptions(), seed: 1928 });
     const scene = new THREE.Scene();
     const dummyMat = new THREE.MeshBasicMaterial();
     const pools = buildSceneTraffic(scene, dummyMat, dummyMat, dummyMat, dummyMat);
-    const sharedMat = pools.periodFleet.touringSedan.high.mesh.material;
-    const swapped = replacePeriodFleetHighPool(scene, pools.periodFleet, 'checkerCab', model.geometry, model.material);
+    const sharedMat = pools.periodFleet.policeCruiser.high.mesh.material;
+    const swapped = replacePeriodFleetHighPool(scene, pools.periodFleet, 'checkerCab', cabModel.geometry, cabModel.material);
     expect(swapped).not.toBeNull();
     expect(pools.periodFleet.checkerCab.high).toBe(swapped);
-    expect(swapped!.mesh.material).toBe(model.material);
+    expect(swapped!.mesh.material).toBe(cabModel.material);
     expect(swapped!.mesh.instanceColor).toBeNull();
-    expect(pools.periodFleet.touringSedan.high.mesh.material).toBe(sharedMat);
+    expect(pools.periodFleet.policeCruiser.high.mesh.material).toBe(sharedMat);
 
+    pools.fireEnginesHigh = replaceFireEngineHighPool(scene, pools.fireEnginesHigh, fireModel.geometry, fireModel.material);
+    expect(pools.fireEnginesHigh.mesh.material).toBe(fireModel.material);
+    expect(pools.fireEnginesHigh.mesh.instanceColor).toBeNull();
+
+    const fbiCarsHigh = createFbiCarHighPool(scene, fbiModel.geometry, fbiModel.material);
+    const host: SceneVehiclesHost = {
+      ...pools,
+      fbiCarsHigh,
+      world,
+      camera: new THREE.OrthographicCamera(),
+      target: new THREE.Vector3(64, 0, 62),
+      subMinute: 0,
+      simClock: 0,
+      actionDelta: 0,
+      streetsOpen: true,
+      drivers: [{ x: 64, z: 62, facing: 0, hex: 0x23272c, kind: 'touringSedan', role: 'fbi', carKey: 'fbi:1' }],
+      standingCars: [],
+      pulledIn: new Map(),
+      kerbScratch: { x: 0, y: 0 },
+      lastVehicleYaw: new Map(),
+      activeVehicleYaw: new Set(),
+      tagged: new TaggedViews(),
+      dummy: new THREE.Object3D(),
+      colorScratch: new THREE.Color(),
+      groundReach: () => Infinity,
+      vehicleProfile: (kind) => PERIOD_FLEET_PROFILES[kind === 'fireEngine' ? 'truck' : kind],
+    };
+    refreshSceneTraffic(host, 0);
+    expect(fbiCarsHigh.mesh.count).toBe(1);
+    expect(fbiCarsHigh.mesh.visible).toBe(true);
+
+    fbiCarsHigh.dispose();
     for (const pool of Object.values(pools)) {
       if ('dispose' in pool) pool.dispose();
       else for (const { high, lod } of Object.values(pool)) { high.dispose(); lod.dispose(); }
     }
-    model.release();
+    cabModel.release();
+    fireModel.release();
+    fbiModel.release();
     dummyMat.dispose();
   });
 });

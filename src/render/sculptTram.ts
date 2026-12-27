@@ -71,15 +71,17 @@ function liveryMaterial(source: THREE.Material, textures: Set<THREE.Texture>, ma
   if (source instanceof THREE.MeshStandardMaterial) {
     material.color.copy(source.color);
     material.map = source.map;
+    material.normalMap = source.normalMap;
     material.side = source.side; // the open platforms and windows show the inside
   }
-  const map = material.map;
-  if (map) {
+  for (const map of [material.map, material.normalMap]) {
+    if (!map) continue;
     textures.add(map);
     limitTextureSize(map, maxTexture);
     map.generateMipmaps = false; map.minFilter = THREE.LinearFilter; map.magFilter = THREE.LinearFilter;
     map.needsUpdate = true;
   }
+  const map = material.map;
   const reference = liveryLuminance(map);
   material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
@@ -133,6 +135,12 @@ function cloneTramModelFromTemplate(template: TramModel): TramModel {
       clonedTex.needsUpdate = true;
       mat.map = clonedTex;
       textures.add(clonedTex);
+    }
+    if (src.normalMap) {
+      const clonedNormal = src.normalMap.clone();
+      clonedNormal.needsUpdate = true;
+      mat.normalMap = clonedNormal;
+      textures.add(clonedNormal);
     }
     return mat;
   });
