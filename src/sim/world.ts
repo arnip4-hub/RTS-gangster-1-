@@ -187,6 +187,7 @@ const APARTMENT_DOOR_LAYOUTS: readonly {
  */
 export function apartmentBlockLeader(w: WorldState, block: Block | undefined): Building | null {
   if (!block || !block.lotIds.length) return null;
+  if (block.layout?.rail || block.original?.content === 4) return null;
   const r = blockRect(block);
   if (r.w < 24 || r.h < 24) return null;
   let tenement: Building | null = null;

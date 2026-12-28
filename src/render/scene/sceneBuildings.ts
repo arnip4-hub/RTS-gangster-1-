@@ -1054,6 +1054,9 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       pool.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
       placed.push({ x: gx, y: KERB_H, z: gz, w: gw + 0.5, h: visibleH, d: gd + 0.5, yaw: blockYaw });
       top = visibleH;
+      if (blk && blk.lotIds.length === 1) {
+        host.buildingPickBounds.reset(gx, gz, blockYaw);
+      }
       if (holdId != null) {
         const gang = w.gangs[holdId];
         if (gang) {

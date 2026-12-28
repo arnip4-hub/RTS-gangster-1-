@@ -56,7 +56,7 @@ describe('original 40 × 32 world from the ported generator', () => {
 
   it('keeps the density of the original rather than nine buildings per block', () => {
     for (const w of worlds) {
-      expect(buildings(w).length).toBeGreaterThan(3000);
+      expect(buildings(w).length).toBeGreaterThan(2000);
       expect(buildings(w).length).toBeLessThan(6000);
       const businesses = buildings(w).filter(b => b.originalKind != null && ORIGINAL_ECONOMICS[b.originalKind].group <= 1);
       expect(businesses.length).toBeGreaterThan(900);

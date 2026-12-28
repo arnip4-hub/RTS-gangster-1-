@@ -185,33 +185,19 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
     }
     expect(totalBlocks).toBeGreaterThan(500);
     expect(totalBlocks).toBeLessThan(700);
-    // Each GLB apartment fills ONE entire city block (~32.6m x 32.6m) at true 1:1 proportions (~21m tall)
+    // Each pure apartment block is collapsed to 1 single full-block lot = 1 building = 1 GLB model
+    const chosenBlk = world.blocks[chosen.blockId];
+    expect(chosenBlk.lotIds).toHaveLength(1);
+    const chosenLot = world.lots[chosen.lotId];
+    expect(chosenLot.bounds!.w).toBeGreaterThan(30);
+    expect(chosenLot.bounds!.h).toBeGreaterThan(30);
     const chosenFootprint = host.footprints.get(chosen.id)!;
     expect(chosenFootprint).toHaveLength(1);
     expect(chosenFootprint[0].w).toBeGreaterThan(30);
     expect(chosenFootprint[0].d).toBeGreaterThan(30);
     expect(chosenFootprint[0].h).toBeGreaterThan(15);
     expect(chosenFootprint[0].h).toBeLessThan(28);
-    // Follower residential lots on the same tenement block do not emit duplicate meshes
-    const sameBlockRes = Object.values(world.buildings).find(
-      (b) => b.blockId === chosen.blockId && b.cls === 'residential',
-    )!;
-    expect(sameBlockRes).toBeDefined();
-    expect(host.footprints.get(sameBlockRes.id)?.length).toBe(0);
 
-    // Placing an illegal business on the block's centre lot (lot 4) keeps the 3D apartment block
-    // intact AND keeps the centre illegal lot independently registered in buildingIds for picking
-    const centreLotId = world.blocks[chosen.blockId].lotIds.find((lid) => world.lots[lid]?.index === 4);
-    expect(centreLotId).toBeDefined();
-    const centreBldg = world.buildings[world.lots[centreLotId!].buildingId];
-    centreBldg.cls = 'illegal';
-    centreBldg.typeId = 'office';
-    centreBldg.state = 'trading';
-    centreBldg.frontId = chosen.id;
-    chosen.hidesId = centreBldg.id;
-    refreshSceneBuildings(host);
-    expect(host.footprints.get(chosen.id)).toHaveLength(1);
-    expect(host.buildingIds).toContain(centreBldg.id);
     // Intact pass sets cutFrac = 2.0 (> 1, no clipping)
     const intactCut = (chosenPool.mesh.geometry.getAttribute('aUvXform') as THREE.InstancedBufferAttribute).getX(0);
     expect(intactCut).toBeCloseTo(2.0, 3);
@@ -272,12 +258,8 @@ describe('GLB apartment buildings: 3D sliced cutaway, night windows, outlines, a
     expect(variant3).toBeDefined();
     expect(variant4).toBeDefined();
 
-    // All lots on the same apartment block map to the same full-block variant
-    const sameBlockRes = Object.values(world.buildings).find(
-      (b) => b.blockId === variant0!.blockId && b.cls === 'residential',
-    )!;
-    expect(sameBlockRes).toBeDefined();
-    expect(apartmentBuildingVariantIndex(sameBlockRes)).toBe(0);
+    // Each apartment block has a single full-block lot whose variant matches the building
+    expect(world.blocks[variant0!.blockId].lotIds).toHaveLength(1);
 
     // 4-sided courtyard block (variant 0) exposes stoops around the entire block perimeter (8 stoops)
     const doors0 = buildingDoors(world, variant0!);
