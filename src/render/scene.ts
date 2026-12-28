@@ -109,6 +109,7 @@ import type { SeatedOccupantInstances } from './scene/sceneCockpits';
 import {
   APARTMENT_GLB_URLS,
   APARTMENT_GLB_VARIANTS,
+  createGlbBuildingCutawayDepthMaterial,
   loadGlbBuildingModel,
   type ApartmentGlbVariant,
   type GlbBuildingModel,
@@ -209,6 +210,7 @@ export class CityRenderer implements
   glbBuildingAspects: Partial<Record<ApartmentGlbVariant, number>> = {};
   glbBuildingMats: THREE.MeshStandardMaterial[] = [];
   private glbBuildingModels: GlbBuildingModel[] = [];
+  private glbBuildingDepthMat: THREE.MeshDepthMaterial | null = null;
   interiorRooms!: InstancePool;
   interiorWorks!: InstancePool;
   interiorMachines!: InstancePool;
@@ -706,7 +708,8 @@ export class CityRenderer implements
   }
 
   private loadGlbBuildings(): void {
-    const cap = Math.max(256, Math.ceil(Object.keys(this.world.buildings).length * 0.75));
+    const cap = Math.max(128, Math.ceil(this.world.blocks.length * 0.5));
+    const depthMat = this.glbBuildingDepthMat ?? (this.glbBuildingDepthMat = createGlbBuildingCutawayDepthMaterial());
     for (const variant of APARTMENT_GLB_VARIANTS) {
       void loadGlbBuildingModel(APARTMENT_GLB_URLS[variant]).then((model) => {
         if (!model) return;
@@ -721,6 +724,7 @@ export class CityRenderer implements
           receiveShadow: true,
         });
         pool.mesh.name = `building-glb-${variant}`;
+        pool.mesh.customDepthMaterial = depthMat;
         this.scene.add(pool.mesh);
         this.glbBuildings[variant] = pool;
         this.glbBuildingAspects[variant] = model.aspectY;
@@ -1533,6 +1537,8 @@ export class CityRenderer implements
     for (const model of this.glbBuildingModels) model.release();
     this.glbBuildingModels.length = 0;
     this.glbBuildingMats.length = 0;
+    this.glbBuildingDepthMat?.dispose();
+    this.glbBuildingDepthMat = null;
     for (const p of [
       ...this.decor,
       this.pavement,

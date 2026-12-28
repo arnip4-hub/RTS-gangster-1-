@@ -164,58 +164,95 @@ const multiDoorCache = new WeakMap<
   { lotId: ID; blockId: ID; facing: Lot['facing']; lx: number; ly: number; pts: Vec2[] }
 >();
 
-/** Street-facing stoop offsets (in tile-width fractions, -0.5..+0.5) for the 5 apartment GLB models. */
-const APARTMENT_DOOR_LAYOUTS: readonly { front: readonly number[]; side: readonly number[] }[] = [
-  { front: [-0.32, 0.32], side: [-0.32, 0.32] }, // apartmentbuilding1: dual stoops on all street sides
-  { front: [0], side: [0] },                      // apartmentbuilding2: centered awning entrance on street sides
-  { front: [-0.34, 0.18], side: [] },             // apartmentbuilding3: dual brownstone front stoops
-  { front: [-0.36, 0, 0.36], side: [] },          // apartmentbuilding4: triple grand front stoops
-  { front: [0.05], side: [-0.25, 0.25] },         // apartmentbuilding5: courtyard stoop + side street stoops
+/**
+ * Street-facing stoop offsets (in block-width fractions, -0.5..+0.5) for the 5 full-block
+ * apartment GLB models. `front` is the model's +Z face, `side` is ±X, `back` is -Z.
+ */
+const APARTMENT_DOOR_LAYOUTS: readonly {
+  front: readonly number[];
+  side: readonly number[];
+  back: readonly number[];
+}[] = [
+  { front: [-0.32, 0.32], side: [-0.32, 0.32], back: [-0.32, 0.32] }, // apartmentbuilding1: 4-sided courtyard block
+  { front: [0], side: [0], back: [0] },                               // apartmentbuilding2: 4-sided limestone courtyard block
+  { front: [-0.34, 0.18], side: [], back: [] },                       // apartmentbuilding3: U-shaped brownstone front stoops
+  { front: [-0.36, 0, 0.36], side: [], back: [] },                    // apartmentbuilding4: triple grand front stoops
+  { front: [0.05], side: [-0.25, 0.25], back: [] },                   // apartmentbuilding5: L-courtyard front + side stoops
 ];
 
 /**
- * Deterministic 0..4 variant index for apartment/residential buildings, shared by
- * sim multi-door entrances and the 3D GLB renderer. On multi-tile strip lots,
- * consecutive tiles step by a coprime stride so neighbours never duplicate.
+ * Returns the single leader building (the tenement, or first residential lot on a pure
+ * residential block) when `block` is a full-block apartment complex eligible for a single
+ * block-filling 3D GLB model. Mixed blocks with shops/HQ fronts/civic buildings return null.
  */
-export function apartmentBuildingVariantIndex(
-  b: Pick<Building, 'id' | 'cls'>,
-  tileIndex = 0,
-): 0 | 1 | 2 | 3 | 4 | null {
-  if (b.cls !== 'tenement' && b.cls !== 'residential') return null;
-  const h = Math.imul(b.id ^ 0x9e3779b9, 2654435761) >>> 0;
-  const base = (h >>> 16) % 5;
-  if (tileIndex === 0) return base as 0 | 1 | 2 | 3 | 4;
-  const stride = 1 + ((h >>> 24) % 4);
-  return ((base + tileIndex * stride) % 5) as 0 | 1 | 2 | 3 | 4;
+export function apartmentBlockLeader(w: WorldState, block: Block | undefined): Building | null {
+  if (!block || !block.lotIds.length) return null;
+  const r = blockRect(block);
+  if (r.w < 24 || r.h < 24) return null;
+  let tenement: Building | null = null;
+  let firstRes: Building | null = null;
+  for (const lotId of block.lotIds) {
+    const lot = w.lots[lotId];
+    const b = lot && w.buildings[lot.buildingId];
+    if (!b || b.cls === 'empty' || b.cls === 'illegal') continue;
+    if (b.cls === 'tenement') {
+      if (b.state === 'destroyed') return null;
+      if (!tenement) tenement = b;
+    } else if (b.cls === 'residential') {
+      if (b.state !== 'destroyed' && !firstRes) firstRes = b;
+    } else {
+      // Any commercial, HQ front, municipal, industrial, or charity building keeps per-lot rendering.
+      return null;
+    }
+  }
+  return tenement ?? firstRes;
 }
 
-function lotSidewalkDoor(
+/**
+ * Deterministic 0..4 variant index for full-block apartment buildings, keyed on `blockId`
+ * so every lot on the same apartment block resolves to the same 3D model.
+ */
+export function apartmentBuildingVariantIndex(
+  b: Pick<Building, 'id' | 'cls' | 'blockId'>,
+): 0 | 1 | 2 | 3 | 4 | null {
+  if (b.cls !== 'tenement' && b.cls !== 'residential') return null;
+  const key = b.blockId ?? b.id;
+  const h = Math.imul(key ^ 0x9e3779b9, 2654435761) >>> 0;
+  return ((h >>> 16) % 5) as 0 | 1 | 2 | 3 | 4;
+}
+
+function blockSidewalkDoor(
   facing: Facing,
-  lot: Lot,
   r: { x: number; y: number; w: number; h: number },
   alongFrac: number,
 ): Vec2 {
-  const lotW = lot.bounds?.w ?? LOT_SIZE;
-  const lotD = lot.bounds?.h ?? LOT_SIZE;
-  const span = facing === 'north' || facing === 'south' ? lotW : lotD;
+  const cx = r.x + r.w * 0.5;
+  const cy = r.y + r.h * 0.5;
+  const span = facing === 'north' || facing === 'south' ? r.w : r.h;
   const offset = alongFrac * span;
   switch (facing) {
-    case 'north': return { x: Math.max(r.x + 1.5, Math.min(r.x + r.w - 1.5, lot.center.x - offset)), y: r.y - 1.6 };
-    case 'south': return { x: Math.max(r.x + 1.5, Math.min(r.x + r.w - 1.5, lot.center.x + offset)), y: r.y + r.h + 1.6 };
-    case 'west':  return { x: r.x - 1.6, y: Math.max(r.y + 1.5, Math.min(r.y + r.h - 1.5, lot.center.y + offset)) };
-    case 'east':  return { x: r.x + r.w + 1.6, y: Math.max(r.y + 1.5, Math.min(r.y + r.h - 1.5, lot.center.y - offset)) };
+    case 'north': return { x: Math.max(r.x + 1.5, Math.min(r.x + r.w - 1.5, cx - offset)), y: r.y - 1.6 };
+    case 'south': return { x: Math.max(r.x + 1.5, Math.min(r.x + r.w - 1.5, cx + offset)), y: r.y + r.h + 1.6 };
+    case 'west':  return { x: r.x - 1.6, y: Math.max(r.y + 1.5, Math.min(r.y + r.h - 1.5, cy + offset)) };
+    case 'east':  return { x: r.x + r.w + 1.6, y: Math.max(r.y + 1.5, Math.min(r.y + r.h - 1.5, cy - offset)) };
   }
 }
 
-/** Secondary street-facing side for a corner lot (or null on mid-block / interior lots). */
-function cornerSideFacing(lot: Lot, primary: Facing): Facing | null {
-  const col = lot.index % 3;
-  const row = Math.floor(lot.index / 3);
-  if ((col !== 0 && col !== 2) || (row !== 0 && row !== 2)) return null;
-  const ns: Facing = row === 0 ? 'north' : 'south';
-  const ew: Facing = col === 0 ? 'west' : 'east';
-  return primary === ns ? ew : ns;
+const CARDINAL_ORDER: readonly Facing[] = ['south', 'east', 'north', 'west'];
+
+function rotateFacing(facing: Facing, stepsCCW: number): Facing {
+  const idx = CARDINAL_ORDER.indexOf(facing);
+  return CARDINAL_ORDER[(idx + stepsCCW + 4) % 4];
+}
+
+/** Facing of a full-block apartment model's +Z entrance front. */
+export function apartmentBlockFacing(w: WorldState, block: Block, leader: Building): Facing {
+  if (leader.cls === 'tenement') {
+    const lot = w.lots[leader.lotId];
+    if (lot) return lotFacing(lot, block.center, leader.id);
+  }
+  const h = Math.imul(block.id ^ 0x45d9f3b, 2654435761) >>> 0;
+  return CARDINAL_ORDER[(h >>> 24) & 3];
 }
 
 /** Cached read-only door point (zero allocation on hot simulation paths). */
@@ -287,27 +324,23 @@ export function buildingDoors(w: WorldState, b: Building): readonly Readonly<Vec
     return cached.pts;
   }
   const blk = w.blocks[entrance.blockId];
+  const leader = apartmentBlockLeader(w, blk);
+  if (!blk || !leader) return [buildingDoorRef(w, b)];
   const r = blockRect(blk);
-  const primary = lotFacing(lot, blk?.center, entrance.id);
-  const rotated = primary === 'east' || primary === 'west';
-  const rawW = lot.bounds ? (rotated ? lot.bounds.h : lot.bounds.w) : LOT_SIZE;
-  const rawD = lot.bounds ? (rotated ? lot.bounds.w : lot.bounds.h) : LOT_SIZE;
-  const tileCount = rawW > rawD * 1.5 ? Math.max(2, Math.round(rawW / rawD)) : 1;
-  const pts: Vec2[] = [];
-  for (let ti = 0; ti < tileCount; ti++) {
-    const tv = apartmentBuildingVariantIndex(entrance, ti) ?? variant;
-    const layout = APARTMENT_DOOR_LAYOUTS[tv];
-    for (const u of layout.front) {
-      const lotFrac = tileCount === 1 ? u : -0.5 + (ti + 0.5 + u) / tileCount;
-      pts.push(lotSidewalkDoor(primary, lot, r, lotFrac));
+  const primary = apartmentBlockFacing(w, blk, leader);
+  const layout = APARTMENT_DOOR_LAYOUTS[variant];
+  const pts: Vec2[] = layout.front.map((u) => blockSidewalkDoor(primary, r, u));
+  if (layout.side.length > 0) {
+    const leftSide = rotateFacing(primary, 1);
+    const rightSide = rotateFacing(primary, 3);
+    for (const u of layout.side) {
+      pts.push(blockSidewalkDoor(leftSide, r, u));
+      pts.push(blockSidewalkDoor(rightSide, r, u));
     }
   }
-  const primaryLayout = APARTMENT_DOOR_LAYOUTS[variant];
-  if (tileCount === 1 && primaryLayout.side.length > 0) {
-    const side = cornerSideFacing(lot, primary);
-    if (side) {
-      for (const u of primaryLayout.side) pts.push(lotSidewalkDoor(side, lot, r, u));
-    }
+  if (layout.back.length > 0) {
+    const backSide = rotateFacing(primary, 2);
+    for (const u of layout.back) pts.push(blockSidewalkDoor(backSide, r, u));
   }
   if (!pts.length) pts.push({ ...buildingDoorRef(w, b) });
   multiDoorCache.set(entrance, {

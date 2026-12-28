@@ -25,10 +25,9 @@ export const APARTMENT_GLB_URLS: Record<ApartmentGlbVariant, string> = {
 };
 
 export function apartmentGlbVariantFor(
-  building: Pick<Building, 'id' | 'cls'>,
-  tileIndex = 0,
+  building: Pick<Building, 'id' | 'cls' | 'blockId'>,
 ): ApartmentGlbVariant | null {
-  const index = apartmentBuildingVariantIndex(building, tileIndex);
+  const index = apartmentBuildingVariantIndex(building);
   return index == null ? null : APARTMENT_GLB_VARIANTS[index];
 }
 
@@ -65,11 +64,37 @@ export function patchGlbBuildingCutawayMaterial(material: THREE.MeshStandardMate
         if (vCutY > vCutFrac) discard;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (!gl_FrontFacing) {
-          diffuseColor.rgb = vec3(0.09, 0.085, 0.08);
+          diffuseColor.rgb = vec3(0.38, 0.30, 0.22);
           totalEmissiveRadiance = vec3(0.0);
         }`);
   };
   material.customProgramCacheKey = () => 'glb-building-cutaway-v1';
+}
+
+/**
+ * Matching depth material for directional shadows so sliced cutaway buildings
+ * cast short cutaway shadows instead of phantom full-height roof shadows.
+ */
+export function createGlbBuildingCutawayDepthMaterial(): THREE.MeshDepthMaterial {
+  const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  depthMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 aUvXform;
+        varying float vCutY;
+        varying float vCutFrac;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vCutY = position.y;
+        vCutFrac = aUvXform.x;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying float vCutY;
+        varying float vCutFrac;`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        if (vCutY > vCutFrac) discard;`);
+  };
+  depthMat.customProgramCacheKey = () => 'glb-building-cutaway-depth-v1';
+  return depthMat;
 }
 
 function buildBuildingMaterial(

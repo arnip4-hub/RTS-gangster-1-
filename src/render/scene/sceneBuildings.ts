@@ -8,7 +8,7 @@ import { buildingList } from '../../sim/entityLists';
 import { buildingMapIntel } from '../../sim/mapIntel';
 import { siteBuilding } from '../../sim/premises';
 import type { Building, ID, WorldState } from '../../sim/types';
-import { CENTRE_LOT, LOT_SIZE } from '../../sim/world';
+import { apartmentBlockFacing, apartmentBlockLeader, CENTRE_LOT, LOT_SIZE } from '../../sim/world';
 import { cityZones } from '../../sim/zones';
 import {
   centreSiteHalfExtent,
@@ -889,6 +889,49 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   const renderZones = cityZones(w);
   const nowMin = w.week != null && w.minute != null ? campaignMinute(w) : 0;
 
+  // Full-block 3D apartment complexes: each eligible tenement or pure residential block
+  // renders as ONE block-filling GLB building centered on the block parcel (~33 m × 33 m).
+  const fullBlockApartments = new Map<
+    ID,
+    {
+      leaderId: ID;
+      variant: ApartmentGlbVariant;
+      pool: InstancePool;
+      aspect: number;
+      cx: number;
+      cz: number;
+      bw: number;
+      bd: number;
+      yaw: number;
+    }
+  >();
+  if (host.glbBuildings && glbPools.length > 0) {
+    for (const blk of w.blocks) {
+      const leader = apartmentBlockLeader(w, blk);
+      if (!leader) continue;
+      const variant = apartmentGlbVariantFor(leader);
+      const pool = variant ? host.glbBuildings[variant] : undefined;
+      if (!variant || !pool) continue;
+      const r = blockRect(blk);
+      const vCenter = projectPoint(w, blk.center);
+      const bFacing = apartmentBlockFacing(w, blk, leader);
+      const rotated = bFacing === 'east' || bFacing === 'west';
+      const bw = Math.max(16, (rotated ? r.h : r.w) * 0.96);
+      const bd = Math.max(16, (rotated ? r.w : r.h) * 0.96);
+      fullBlockApartments.set(blk.id, {
+        leaderId: leader.id,
+        variant,
+        pool,
+        aspect: host.glbBuildingAspects?.[variant] ?? 0.65,
+        cx: vCenter.x,
+        cz: vCenter.y,
+        bw,
+        bd,
+        yaw: FACING_YAW[bFacing],
+      });
+    }
+  }
+
   for (const actual of buildingList(w)) {
     const b = host.cityEffects?.buildingBeforeImpact(actual.id) ?? actual;
     if (b.cls === 'empty' && b.state !== 'destroyed') continue;
@@ -983,78 +1026,54 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       host.fireDamageDecor.addRuinScorch(prof.width, prof.depth, px, pz, yaw);
     }
     const placed: PlacedMass[] = [];
-    const glbVariant0 = !prof.ruin && host.glbBuildings ? apartmentGlbVariantFor(b, 0) : null;
-    const glbPool0 = glbVariant0 ? host.glbBuildings![glbVariant0] : undefined;
-    let glbFootprintW = 0;
-    let glbFootprintD = 0;
-    if (glbPool0) {
-      const rotated = facing === 'east' || facing === 'west';
-      const rawW = lot.bounds ? (rotated ? lot.bounds.h : lot.bounds.w) : LOT_SIZE;
-      const rawD = lot.bounds ? (rotated ? lot.bounds.w : lot.bounds.h) : LOT_SIZE;
-      const tileCount = rawW > rawD * 1.5 ? Math.max(2, Math.round(rawW / rawD)) : 1;
-      const stepW = rawW / tileCount;
-      const gw = Math.max(6, stepW * 0.95);
-      const gd = Math.max(6, rawD * 0.95);
-      glbFootprintW = rawW * 0.96;
-      glbFootprintD = gd;
-      const cutHeight = groundCutaway ? 2.1 : lowered ? 3.2 : Infinity;
-
-      for (let ti = 0; ti < tileCount; ti++) {
-        const tv = apartmentGlbVariantFor(b, ti) ?? glbVariant0!;
-        const pool = host.glbBuildings![tv] ?? glbPool0;
-        const aspect = host.glbBuildingAspects?.[tv] ?? 0.65;
-        const hJitter = 0.94 + r01(b.id, 171 + ti) * 0.14;
-        const gh = Math.max(8.8, Math.min(16.5, Math.min(gw, gd) * aspect * 1.48 * hJitter));
-        const cutFrac = Number.isFinite(cutHeight) ? Math.min(0.45, cutHeight / gh) : 2.0;
-        const visibleH = Number.isFinite(cutHeight) ? Math.min(gh, cutHeight) : gh;
-        const dx = tileCount === 1 ? 0 : -rawW * 0.5 + (ti + 0.5) * stepW;
-        const [gx, gz] = local(dx, 0);
-        host.dummy.position.set(gx, KERB_H, gz);
-        host.dummy.rotation.set(0, yaw, 0);
-        host.dummy.scale.set(gw, gh, gd);
-        host.dummy.updateMatrix();
-        host.uvScratch.set(cutFrac, 0, 0, 0);
-        pool.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
-        placed.push({ x: gx, y: KERB_H, z: gz, w: gw + 0.4, h: visibleH, d: gd + 0.4, yaw });
-        top = Math.max(top, visibleH);
-        if (lowered) {
-          const insetW = gw * 0.72;
-          const insetD = gd * 0.72;
-          const roomH = Math.max(0.8, visibleH - 0.18);
-          host.dummy.position.set(gx, KERB_H, gz);
-          host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(insetW, 1, insetD);
-          host.dummy.updateMatrix();
-          host.tintScratch.setRGB(fireStage ? 0.22 : 0.58, fireStage ? 0.2 : 0.56, fireStage ? 0.18 : 0.54);
-          host.interiorRooms.push(host.dummy.matrix, host.tintScratch);
-          if (!host.makingBuildingView && host.cutawayCaps) {
-            addCutawayRooms(
-              host,
-              b,
-              { dx, dz: 0, y: 0, w: insetW, d: insetD, h: roomH, floorY: 0 },
-              ti,
-              yaw,
-              intactMasses,
-              fireStage ? 0.3 : 1,
-              px,
-              pz,
-            );
-          }
-        }
-      }
+    const blockApt = !prof.ruin && (b.cls === 'tenement' || b.cls === 'residential')
+      ? fullBlockApartments.get(b.blockId)
+      : undefined;
+    const isGlbLeader = !!blockApt && blockApt.leaderId === b.id;
+    const isGlbFollower = !!blockApt && blockApt.leaderId !== b.id;
+    const blockAptVisibleH = blockApt
+      ? (() => {
+          const gh = Math.max(12, Math.min(28, Math.min(blockApt.bw, blockApt.bd) * blockApt.aspect));
+          const cutH = groundCutaway ? 2.8 : lowered ? 4.2 : Infinity;
+          return Number.isFinite(cutH) ? Math.min(gh, cutH) : gh;
+        })()
+      : 0;
+    if (isGlbLeader && blockApt) {
+      const { pool, aspect, cx: gx, cz: gz, bw: gw, bd: gd, yaw: blockYaw } = blockApt;
+      const gh = Math.max(12, Math.min(28, Math.min(gw, gd) * aspect));
+      const cutHeight = groundCutaway ? 2.8 : lowered ? 4.2 : Infinity;
+      const cutFrac = Number.isFinite(cutHeight) ? Math.min(0.45, cutHeight / gh) : 2.0;
+      const visibleH = blockAptVisibleH;
+      host.dummy.position.set(gx, KERB_H, gz);
+      host.dummy.rotation.set(0, blockYaw, 0);
+      host.dummy.scale.set(gw, gh, gd);
+      host.dummy.updateMatrix();
+      host.uvScratch.set(cutFrac, 0, 0, 0);
+      pool.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+      placed.push({ x: gx, y: KERB_H, z: gz, w: gw + 0.5, h: visibleH, d: gd + 0.5, yaw: blockYaw });
+      top = visibleH;
       if (holdId != null) {
         const gang = w.gangs[holdId];
         if (gang) {
-          const [nx, nz] = local(0, gd * 0.5 + 0.14);
+          const bSin = Math.sin(blockYaw);
+          const bCos = Math.cos(blockYaw);
+          const frontOff = gd * 0.5 + 0.16;
+          const nx = gx + frontOff * bSin;
+          const nz = gz + frontOff * bCos;
           host.tintScratch.setStyle(GANG_COLORS[gang.color].light);
           if (ownerId == null) host.tintScratch.multiplyScalar(0.45);
-          host.dummy.position.set(nx, KERB_H + Math.max(1.2, top - (frontCut ? 0.42 : b.isHQ ? 1.2 : 0.9)), nz);
-          host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(Math.min(3.8, gw * 0.55), frontCut ? 0.18 : b.isHQ ? 0.5 : 0.26, 1);
+          host.dummy.position.set(nx, KERB_H + Math.max(1.4, top - (frontCut ? 0.5 : b.isHQ ? 1.4 : 1.0)), nz);
+          host.dummy.rotation.set(0, blockYaw, 0);
+          host.dummy.scale.set(Math.min(4.8, gw * 0.18), frontCut ? 0.22 : b.isHQ ? 0.6 : 0.32, 1);
           host.dummy.updateMatrix();
           host.banners.push(host.dummy.matrix, host.tintScratch);
         }
       }
+      host.footprints.set(b.id, placed);
+    } else if (isGlbFollower && blockApt) {
+      // Represented visually by the block's single full-block GLB leader, while keeping
+      // its own perimeter pick box so the centre lot (illegal businesses) stays clickable.
+      top = blockAptVisibleH;
       host.footprints.set(b.id, placed);
     } else {
     for (let mi = 0; mi < masses.length; mi++) {
@@ -1620,11 +1639,14 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     }
     }
 
-    const pw = Math.max(prof.width, glbFootprintW, prof.spire ? 4.5 : 0) + 1.2;
-    const pd = Math.max(prof.depth, glbFootprintD) + 1.2;
-    const ph = lowered ? Math.max(top, 1.35) : glbPool0 ? Math.max(top, 4) : Math.max(top, prof.height);
+    const rotatedLot = facing === 'east' || facing === 'west';
+    const perimW = blockApt && lot.bounds ? (rotatedLot ? lot.bounds.h : lot.bounds.w) : prof.width;
+    const perimD = blockApt && lot.bounds ? (rotatedLot ? lot.bounds.w : lot.bounds.h) : prof.depth;
+    const pw = Math.max(perimW, prof.spire ? 4.5 : 0) + (blockApt ? 0 : 1.2);
+    const pd = Math.max(perimD, 1) + (blockApt ? 0 : 1.2);
+    const ph = lowered ? Math.max(top, 1.35) : blockApt ? Math.max(top, 10) : Math.max(top, prof.height);
     const sightTop = lowered && !groundCutaway ? Math.max(ph, ...sectionMasses(intactMasses, true, false).map(m => m.y + m.h)) : ph;
-    host.buildingPickBounds.includeBody(pw, pd, ext, ph + KERB_H);
+    host.buildingPickBounds.includeBody(pw, pd, blockApt ? 0 : ext, ph + KERB_H);
     host.buildingPickBounds.writeTransform(host.dummy);
     host.picks.push(host.dummy.matrix);
     if (host.sightProxies) {
