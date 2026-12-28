@@ -198,6 +198,9 @@ export class CityRenderer implements
   // --- building layers
   wallPools: InstancePool[] = [];
   cutawayWalls: InstancePool[] = [];
+  churchWallPools: InstancePool[] = [];
+  churchCutawayWalls: InstancePool[] = [];
+  churchMats: THREE.MeshStandardMaterial[] = [];
   interiorRooms!: InstancePool;
   interiorWorks!: InstancePool;
   interiorMachines!: InstancePool;
@@ -277,6 +280,8 @@ export class CityRenderer implements
   newsprintRolls?: InstancePool;
   copperFleches?: InstancePool;
   parapetEagles?: InstancePool;
+  entryPortals?: InstancePool;
+  rooftopVents?: InstancePool;
   picks!: InstancePool;
   decor: InstancePool[] = [];
   buildingIds: ID[] = [];
@@ -548,8 +553,11 @@ export class CityRenderer implements
     art.facades.forEach((f, i) => {
       const m = this.facadeMats[i];
       if (!f || !m) return;
+      m.color.setRGB(1, 1, 1);
       m.map = this.ownedTextures.replace(m.map, f.map);
       m.emissiveMap = this.ownedTextures.replace(m.emissiveMap, f.lights);
+      if (f.bump) m.bumpMap = this.ownedTextures.replace(m.bumpMap, f.bump);
+      if (f.roughness) m.roughnessMap = this.ownedTextures.replace(m.roughnessMap, f.roughness);
       m.emissive.setRGB(1, 1, 1);
       m.needsUpdate = true;
     });
@@ -648,6 +656,22 @@ export class CityRenderer implements
       });
       patchInstancedUv(m, true);
       return m;
+    });
+
+    this.churchMats = (this.tex.churchFacades ?? []).map((cf) => {
+      const cm = new THREE.MeshStandardMaterial({
+        map: this.ownedTextures.clone(cf.map),
+        emissiveMap: this.ownedTextures.clone(cf.lights),
+        bumpMap: this.ownedTextures.clone(cf.bump),
+        bumpScale: 0.048,
+        roughnessMap: this.ownedTextures.clone(cf.roughness),
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.08,
+        roughness: 0.90,
+        metalness: 0.02,
+      });
+      patchInstancedUv(cm, true);
+      return cm;
     });
 
     this.shopMat = new THREE.MeshStandardMaterial({
@@ -1424,6 +1448,8 @@ export class CityRenderer implements
     const pools = [
       ...this.wallPools,
       ...this.cutawayWalls,
+      ...this.churchWallPools,
+      ...this.churchCutawayWalls,
       ...this.decor,
     ];
     let current = this.buildingViews.get(this.hiddenRoofs);
@@ -1501,9 +1527,12 @@ export class CityRenderer implements
     for (const p of [
       ...this.wallPools,
       ...this.cutawayWalls,
+      ...this.churchWallPools,
+      ...this.churchCutawayWalls,
       ...this.roomPools(),
       this.territoryLines,
     ].filter((p): p is InstancePool => !!p)) p.dispose();
+    for (const cm of this.churchMats) cm.dispose();
     for (const p of [
       ...this.decor,
       this.pavement,

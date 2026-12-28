@@ -988,7 +988,7 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     }
   } else if (b.typeId === 'policeHQ') {
     // Monumental Beaux-Arts Police HQ (policeHQ.jpg):
-    // 4-storey ashlar limestone courtyard palace + 4 taller corner pavilions + clock cupola dome + radio mast
+    // 4-storey ashlar limestone courtyard palace + central dome drum + 4 taller corner pavilions + radio mast
     archetype = 'policeHQBeauxArts';
     facade = 18;
     const bodyH = STOREY_H * 4.0;
@@ -998,7 +998,9 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     const sideW = w * 0.30;
     const pavW = w * 0.24;
     const pavD = d * 0.24;
-    masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'main' });
+    // masses[0] is the wide central front civic hall supporting the grand 6-column portico & prominent central clock-cupola dome
+    masses.push({ dx: 0, dz: d / 2 - (d * 0.46) / 2, y: 0, w: w * 0.62, d: d * 0.46, h: bodyH + STOREY_H * 0.38, cap: true, facade: 18, role: 'main' });
+    masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'wing' });
     masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'wing' });
     masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
     masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
@@ -1027,7 +1029,7 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     const barD = d * 0.34;
     const sideW = w * 0.32;
     masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'main' });
-    masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 14, role: 'wing' });
+    masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'wing' });
     masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
     masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
   } else if (special === 'cityHall' || special === 'courthouse') {

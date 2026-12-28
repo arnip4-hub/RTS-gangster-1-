@@ -9,30 +9,152 @@ import { MeshBuilder, type RGB } from './architecture';
 import { interiorLinearRgb } from './interiorMaterials';
 import { ORNAMENT_PALETTE, ornamentRgb } from './ornamentLayout';
 
-const STONE_LIGHT: RGB = interiorLinearRgb(0xd8d0bc);
-const STONE_MID: RGB = interiorLinearRgb(0xb8af99);
-const STONE_DARK: RGB = interiorLinearRgb(0x88806f);
-const GLASS_DARK: RGB = interiorLinearRgb(0x202930);
-const GLASS_SKY: RGB = interiorLinearRgb(0x6e8590);
-const IRON_DARK: RGB = interiorLinearRgb(0x222628);
+const STONE_LIGHT: RGB = interiorLinearRgb(0xc8bc9e);
+const STONE_MID: RGB = interiorLinearRgb(0xad9f82);
+const STONE_DARK: RGB = interiorLinearRgb(0x7e725c);
+const GLASS_DARK: RGB = interiorLinearRgb(0x182128);
+const IRON_DARK: RGB = interiorLinearRgb(0x202426);
 const IRON_MID: RGB = interiorLinearRgb(0x3a4042);
-const BRONZE: RGB = interiorLinearRgb(0x635036);
+const BRONZE: RGB = interiorLinearRgb(0x6e5636);
 const COPPER: RGB = ornamentRgb(ORNAMENT_PALETTE.copper);
 const COPPER_DARK: RGB = interiorLinearRgb(0x3b5752);
 const PAPER_WHITE: RGB = interiorLinearRgb(0xded9cc);
 const WOOD_PALLET: RGB = interiorLinearRgb(0x6c4f33);
 
 /**
+ * Procedural 128×128 dressed ashlar limestone grain & bump relief DataTextures so
+ * 3D architectural relief pools (bay windows, chamfers, quoins, plinths, portals)
+ * carry authentic carved masonry micro-detail rather than flat plastic shading.
+ */
+export function createDressedStoneTextures(): { albedo: THREE.DataTexture; bump: THREE.DataTexture } {
+  const S = 128;
+  const albedo = new Uint8Array(S * S * 4);
+  const bump = new Uint8Array(S * S * 4);
+  const courseH = 16;
+  const blockW = 32;
+  for (let y = 0; y < S; y++) {
+    const row = Math.floor(y / courseH);
+    const ly = y % courseH;
+    for (let x = 0; x < S; x++) {
+      const sx = (x + (row % 2) * (blockW / 2)) % S;
+      const col = Math.floor(sx / blockW);
+      const lx = sx % blockW;
+      const joint = ly === 0 || lx === 0;
+      const blockHash = ((Math.imul(col + 7, 73856093) ^ Math.imul(row + 13, 19349663)) >>> 0) % 19;
+      const grain = ((Math.imul(x + 3, 83492791) ^ Math.imul(y + 11, 2971215073)) >>> 0) % 15;
+      const shade = joint ? 196 : Math.min(255, 224 + blockHash - 6 + Math.floor(grain * 0.6));
+      const idx = (y * S + x) * 4;
+      albedo[idx] = shade;
+      albedo[idx + 1] = Math.round(shade * 0.98);
+      albedo[idx + 2] = Math.round(shade * 0.94);
+      albedo[idx + 3] = 255;
+      const bv = joint ? 72 : Math.min(250, 178 + blockHash + grain);
+      bump[idx] = bump[idx + 1] = bump[idx + 2] = bv;
+      bump[idx + 3] = 255;
+    }
+  }
+  const makeTex = (data: Uint8Array<ArrayBuffer>, srgb: boolean) => {
+    const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.needsUpdate = true;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    return t;
+  };
+  return { albedo: makeTex(albedo, true), bump: makeTex(bump, false) };
+}
+
+/**
+ * 5-stepped 1930s carved stone entrance stoop with cheek walls & wrought-iron handrails.
+ * Replaces flat box stoops across tenements, unified apartments, churches, and courthouses.
+ */
+export function stoopStepsGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  const tread: RGB = [0.90, 0.86, 0.78];
+  const cheek: RGB = [0.80, 0.75, 0.67];
+  const steps = 4;
+  const totalH = 0.56;
+  const totalD = 0.92;
+  const w = 1.48;
+  for (let i = 0; i < steps; i++) {
+    const frac = (steps - i) / steps;
+    const sh = totalH / steps;
+    const sd = totalD * frac;
+    m.box(0, i * sh, (totalD - sd) * -0.5 + 0.06, w, sh + 0.01, sd, tread);
+  }
+  // Flanking carved stone cheek balustrades & wrought-iron railings
+  for (const sx of [-0.80, 0.80]) {
+    m.box(sx, 0, 0.04, 0.14, totalH + 0.22, totalD * 0.94, cheek);
+    m.box(sx, totalH + 0.22, 0.04, 0.18, 0.06, totalD * 0.98, tread);
+    // Wrought-iron front newel post & angled handrail
+    m.box(sx, totalH * 0.35, totalD * 0.44, 0.045, 0.62, 0.045, IRON_DARK);
+    const rail = new THREE.BoxGeometry(0.04, 0.045, totalD * 0.92);
+    rail.rotateX(0.46);
+    rail.translate(sx, totalH + 0.46, 0.02);
+    m.primitive(rail, IRON_DARK);
+  }
+  return m.finish('stepped-entrance-stoop');
+}
+
+/**
+ * Carved stone doorway portal surround with flanking pilasters, keystone lintel, and cornice hood.
+ * Centered at x = 0, y = 0..3.25m, z = 0..0.26m.
+ */
+export function entryPortalGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  const jamb: RGB = [0.92, 0.88, 0.80];
+  const cap: RGB = [0.98, 0.94, 0.86];
+  // Left & right fluted stone door pilasters (leaving clear 1.32m doorway opening)
+  for (const sx of [-0.82, 0.82]) {
+    m.box(sx, 0, 0.10, 0.30, 0.36, 0.22, cap);
+    m.box(sx, 0.36, 0.09, 0.24, 2.42, 0.18, jamb);
+    m.box(sx, 2.78, 0.11, 0.32, 0.16, 0.24, cap);
+  }
+  // Carved entablature frieze, central keystone & projecting cornice hood
+  m.box(0, 2.86, 0.10, 1.98, 0.24, 0.20, jamb);
+  m.box(0, 2.82, 0.14, 0.34, 0.34, 0.24, cap);
+  m.box(0, 3.10, 0.14, 2.24, 0.14, 0.28, cap);
+  return m.finish('carved-entry-portal');
+}
+
+/**
+ * Galvanized 1930s sheet-metal rooftop turbine ventilator & gooseneck exhaust duct pair.
+ */
+export function rooftopVentGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  const zinc: RGB = interiorLinearRgb(0x6e7478);
+  const zincDark: RGB = interiorLinearRgb(0x474c50);
+  // Square sheet-metal curb + cylindrical stack + ribbed turbine cowl
+  m.box(-0.34, 0, 0, 0.56, 0.16, 0.56, zincDark);
+  const pipe = new THREE.CylinderGeometry(0.18, 0.20, 0.55, 10);
+  pipe.translate(-0.34, 0.42, 0);
+  m.primitive(pipe, zinc);
+  const cowl = new THREE.CylinderGeometry(0.28, 0.26, 0.30, 10);
+  cowl.translate(-0.34, 0.82, 0);
+  m.primitive(cowl, zinc);
+  const cone = new THREE.ConeGeometry(0.31, 0.14, 10);
+  cone.translate(-0.34, 1.03, 0);
+  m.primitive(cone, zincDark);
+
+  // Companion gooseneck HVAC exhaust hood
+  m.box(0.38, 0, 0.04, 0.48, 0.68, 0.44, zinc);
+  m.box(0.38, 0.68, 0.14, 0.50, 0.26, 0.64, zincDark);
+  return m.finish('rooftop-ventilator');
+}
+
+/**
  * Projecting 3-sided trapezoidal residential bay window stack.
  * Unit height y = 0..1 (scaled by total bay height), width = 2.0m, projects +0.76m along +Z.
- * Neutral light stone/masonry vertex colors multiply cleanly with instance color.
+ * Masonry faces carry [0.96, 0.94, 0.92] so instance color tints them to the exact brick/stone
+ * of the parent wing, while sills/cornices stay warm weathered sandstone.
  */
 export function bayWindowStackGeometry(): THREE.BufferGeometry {
   const m = new MeshBuilder();
-  const wall: RGB = [0.94, 0.92, 0.88];
-  const trim: RGB = [0.84, 0.81, 0.76];
-  const glass: RGB = [0.16, 0.21, 0.25];
-  const sill: RGB = [0.76, 0.73, 0.68];
+  const wall: RGB = [0.96, 0.94, 0.91];
+  const trim: RGB = [0.80, 0.74, 0.64];
+  const glass: RGB = [0.11, 0.15, 0.19];
+  const sill: RGB = [0.72, 0.66, 0.57];
 
   // Solid trapezoidal core: base width 2.0 at z=0, front face width 1.30 at z=+0.74
   const bw = 1.0;
@@ -220,16 +342,18 @@ export function rusticPlinthGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Projecting stone belt-course / window-lintel & sill relief strip along +Z.
- * Unit width = 1.0, y = 0..1, proud depth = 0.11m.
+ * Continuous 4-sided projecting carved stone belt-course / stringcourse ring (unit 1×1×1).
+ * Scaled around a building mass `(m.w + 0.22, 0.20, m.d + 0.22)` between storeys for crisp
+ * shadow-casting architectural relief without flat white bars.
  */
 export function windowTrimBandGeometry(): THREE.BufferGeometry {
   const m = new MeshBuilder();
-  const stone: RGB = [0.95, 0.93, 0.88];
-  const shadow: RGB = [0.80, 0.77, 0.72];
-  // Bottom sill course + top header lintel bar
-  m.box(0, 0.0, 0.055, 1.0, 0.08, 0.11, shadow);
-  m.box(0, 0.90, 0.06, 1.0, 0.10, 0.12, stone);
+  const stone: RGB = [0.90, 0.85, 0.76];
+  const lip: RGB = [0.96, 0.91, 0.82];
+  const soffit: RGB = [0.58, 0.53, 0.46];
+  m.box(0, 0.0, 0, 0.985, 0.28, 0.985, soffit);
+  m.box(0, 0.28, 0, 1.0, 0.50, 1.0, stone);
+  m.box(0, 0.78, 0, 1.012, 0.22, 1.012, lip);
   return m.finish('window-trim-band');
 }
 
@@ -280,18 +404,32 @@ export function courtyardFenceGateGeometry(): THREE.BufferGeometry {
   return m.finish('courtyard-fence-gate');
 }
 
+function remapDetailUvs(geo: THREE.BufferGeometry, u0: number, u1: number, v0: number, v1: number): THREE.BufferGeometry {
+  const uv = geo.getAttribute('uv');
+  if (uv) {
+    for (let i = 0; i < uv.count; i++) {
+      const u = Math.max(0, Math.min(1, uv.getX(i)));
+      const v = Math.max(0, Math.min(1, uv.getY(i)));
+      uv.setXY(i, u0 + u * (u1 - u0), v0 + v * (v1 - v0));
+    }
+  }
+  return geo;
+}
+
 /**
  * Grand stepped pyramidal / hipped glass-and-iron atrium skylight.
- * Unit footprint x,z = -0.5..+0.5, height = 0..1.
+ * UVs map glass slopes to Quadrant B (cast-iron muntins & teal wire-glass) and curbs
+ * to Quadrant D (ashlar stone & verdigris copper) of RooftopPropAtlas (`host.skylightMat`).
  */
 export function atriumSkylightGeometry(): THREE.BufferGeometry {
   const m = new MeshBuilder();
-  // Stone/terracotta skylight curb
-  m.box(0, 0, 0, 1.0, 0.24, 1.0, STONE_MID);
-  m.box(0, 0.24, 0, 1.03, 0.06, 1.03, STONE_LIGHT);
+  // Verdigris copper & dressed stone skylight curb
+  m.box(0, 0, 0, 1.0, 0.22, 1.0, STONE_MID);
+  m.box(0, 0.22, 0, 1.03, 0.06, 1.03, COPPER);
+  const curbCount = m.positions.length / 3;
 
-  // Hipped glass pyramid from y=0.30 to y=0.96
-  const hx = 0.46, hz = 0.46, rx = 0.18, y0 = 0.30, y1 = 0.95;
+  // Hipped glass pyramid from y=0.28 to y=0.96
+  const hx = 0.47, hz = 0.47, rx = 0.18, y0 = 0.28, y1 = 0.96;
   const FL: [number, number, number] = [-hx, y0, hz];
   const FR: [number, number, number] = [hx, y0, hz];
   const BL: [number, number, number] = [-hx, y0, -hz];
@@ -299,58 +437,93 @@ export function atriumSkylightGeometry(): THREE.BufferGeometry {
   const RL: [number, number, number] = [-rx, y1, 0];
   const RR: [number, number, number] = [rx, y1, 0];
 
-  m.quad(FL, FR, RR, RL, GLASS_SKY);
-  m.quad(BR, BL, RL, RR, GLASS_SKY);
-  m.triangle(BL, FL, RL, GLASS_SKY);
-  m.triangle(FR, BR, RR, GLASS_SKY);
+  const white: RGB = [0.96, 0.98, 0.98];
+  m.quad(FL, FR, RR, RL, white);
+  m.quad(BR, BL, RL, RR, white);
+  m.triangle(BL, FL, RL, white);
+  m.triangle(FR, BR, RR, white);
+  const glassEnd = m.positions.length / 3;
 
-  // Iron hip ribs + ridge ventilator cap
-  m.box(0, y1 - 0.01, 0, rx * 2.15, 0.06, 0.07, IRON_DARK);
+  // Cast-iron ridge ventilator lantern & hip ribs
+  m.box(0, y1 - 0.01, 0, rx * 2.2, 0.07, 0.09, COPPER_DARK);
   for (const t of [-0.30, -0.10, 0.10, 0.30]) {
-    m.quad([t - 0.012, y0 + 0.01, hz], [t + 0.012, y0 + 0.01, hz], [t * 0.4 + 0.01, y1 + 0.01, 0], [t * 0.4 - 0.01, y1 + 0.01, 0], IRON_DARK);
-    m.quad([t + 0.012, y0 + 0.01, -hz], [t - 0.012, y0 + 0.01, -hz], [t * 0.4 - 0.01, y1 + 0.01, 0], [t * 0.4 + 0.01, y1 + 0.01, 0], IRON_DARK);
+    m.quad([t - 0.014, y0 + 0.01, hz], [t + 0.014, y0 + 0.01, hz], [t * 0.4 + 0.012, y1 + 0.01, 0], [t * 0.4 - 0.012, y1 + 0.01, 0], IRON_DARK);
+    m.quad([t + 0.014, y0 + 0.01, -hz], [t - 0.014, y0 + 0.01, -hz], [t * 0.4 - 0.012, y1 + 0.01, 0], [t * 0.4 + 0.012, y1 + 0.01, 0], IRON_DARK);
   }
-  return m.finish('atrium-skylight');
+  const geo = m.finish('atrium-skylight');
+  const uv = geo.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) {
+    if (i < curbCount) {
+      uv.setXY(i, 0.52 + (i % 2) * 0.20, 0.03 + ((i >> 1) % 2) * 0.13);
+    } else if (i < glassEnd) {
+      const u = Math.max(0, Math.min(1, uv.getX(i)));
+      const v = Math.max(0, Math.min(1, uv.getY(i)));
+      uv.setXY(i, 0.525 + u * 0.45, 0.535 + v * 0.43);
+    } else {
+      uv.setXY(i, 0.512, 0.55);
+    }
+  }
+  return geo;
 }
 
 /**
  * Grand circular Beaux-Arts glass-and-iron rotunda dome (Department Store variant B).
- * Unit radius = 1.0, height = 0..1.
+ * Mapped to RooftopPropAtlas (`host.skylightMat`) so radial wire-glass bays & copper ribs gleam realistically.
  */
 export function glassRotundaDomeGeometry(): THREE.BufferGeometry {
   const m = new MeshBuilder();
-  const drum = new THREE.CylinderGeometry(1.0, 1.03, 0.24, 20);
+  const drum = remapDetailUvs(new THREE.CylinderGeometry(1.0, 1.03, 0.24, 20), 0.52, 0.73, 0.02, 0.16);
   drum.translate(0, 0.12, 0);
   m.primitive(drum, STONE_LIGHT);
+  const drumEnd = m.positions.length / 3;
 
-  const glassDome = new THREE.SphereGeometry(0.96, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+  const glassDome = new THREE.SphereGeometry(0.96, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
   glassDome.scale(1, 0.68, 1);
   glassDome.translate(0, 0.24, 0);
-  m.primitive(glassDome, GLASS_SKY);
+  m.primitive(glassDome, [0.95, 0.98, 0.98]);
+  const glassEnd = m.positions.length / 3;
 
-  // Horizontal iron ring & oculus crown
-  const ring = new THREE.CylinderGeometry(0.72, 0.74, 0.035, 16, 1, true);
-  ring.translate(0, 0.68, 0);
+  // Horizontal iron rings & verdigris copper oculus lantern
+  const ring = new THREE.CylinderGeometry(0.74, 0.76, 0.04, 18, 1, true);
+  ring.translate(0, 0.66, 0);
   m.primitive(ring, IRON_DARK);
 
-  const oculus = new THREE.CylinderGeometry(0.24, 0.28, 0.10, 14);
-  oculus.translate(0, 0.92, 0);
+  const oculus = new THREE.CylinderGeometry(0.24, 0.28, 0.11, 14);
+  oculus.translate(0, 0.91, 0);
   m.primitive(oculus, COPPER);
 
-  const finial = new THREE.ConeGeometry(0.22, 0.12, 12);
+  const finial = new THREE.ConeGeometry(0.24, 0.14, 12);
   finial.translate(0, 1.02, 0);
   m.primitive(finial, COPPER_DARK);
 
-  // 8 radial iron ribs arching over the hemisphere
-  for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI * 2) / 8;
-    const rib = new THREE.BoxGeometry(0.045, 0.56, 0.06);
+  // 12 radial cast-iron ribs arching over the hemisphere
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI * 2) / 12;
+    const rib = new THREE.BoxGeometry(0.042, 0.58, 0.055);
     rib.rotateZ(-0.56);
     rib.rotateY(a);
-    rib.translate(Math.cos(a) * 0.64, 0.54, -Math.sin(a) * 0.64);
+    rib.translate(Math.cos(a) * 0.65, 0.54, -Math.sin(a) * 0.65);
     m.primitive(rib, IRON_DARK);
   }
-  return m.finish('glass-rotunda-dome');
+
+  const geo = m.finish('glass-rotunda-dome');
+  const pos = geo.getAttribute('position');
+  const uv = geo.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) {
+    if (i < drumEnd) {
+      uv.setXY(i, 0.53 + (i % 2) * 0.18, 0.03 + ((i >> 1) % 2) * 0.12);
+    } else if (i < glassEnd) {
+      const px = pos.getX(i);
+      const pz = pos.getZ(i);
+      const py = Math.max(0, Math.min(1, (pos.getY(i) - 0.24) / 0.66));
+      const ang = (Math.atan2(pz, px) / (Math.PI * 2) + 1) % 1;
+      const sectorU = (ang * 3) % 1;
+      uv.setXY(i, 0.525 + sectorU * 0.45, 0.535 + py * 0.43);
+    } else {
+      uv.setXY(i, 0.78, 0.12);
+    }
+  }
+  return geo;
 }
 
 /**

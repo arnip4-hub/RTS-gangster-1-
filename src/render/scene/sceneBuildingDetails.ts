@@ -16,6 +16,8 @@ import {
   cornerClockBracketGeometry,
   cornerQuoinsGeometry,
   courtyardFenceGateGeometry,
+  createDressedStoneTextures,
+  entryPortalGeometry,
   GARAGE_GREEN_HEX,
   garageBayGeometry,
   glassRotundaDomeGeometry,
@@ -25,11 +27,12 @@ import {
   policeLanternGeometry,
   policeLanternGlowGeometry,
   radioMastGeometry,
+  rooftopVentGeometry,
   roundedCornerGeometry,
   rusticPlinthGeometry,
   windowTrimBandGeometry,
 } from '../buildingDetails';
-import { churchBelfryLayout, CIVIC_STONE } from '../ornamentLayout';
+import { churchBelfryLayout } from '../ornamentLayout';
 import { InstancePool } from '../pool';
 import type { LotRenderContext, Profile } from '../profile';
 import { KERB_H, r01, rint, STOREY_H } from '../util';
@@ -54,39 +57,80 @@ export interface ArchitecturalDetailPools {
   newsprintRolls?: InstancePool;
   copperFleches?: InstancePool;
   parapetEagles?: InstancePool;
+  entryPortals?: InstancePool;
+  rooftopVents?: InstancePool;
 }
 
-const LIMESTONE_LIGHT = new THREE.Color(0xdad2be);
-const LIMESTONE_WARM = new THREE.Color(0xcfc5ad);
-const GRANITE_DARK = new THREE.Color(0x525254);
-const BROWNSTONE_TRIM = new THREE.Color(0x7c5b4d);
+const LIMESTONE_LIGHT = new THREE.Color(0xbca989);
+const LIMESTONE_WARM = new THREE.Color(0xaa9676);
+const GRANITE_DARK = new THREE.Color(0x504e4b);
+const BROWNSTONE_TRIM = new THREE.Color(0x704d3e);
 const AWNING_GREEN = new THREE.Color(0x214e36);
 const AWNING_BURGUNDY = new THREE.Color(0x6c2429);
 const GARAGE_GREEN = new THREE.Color(GARAGE_GREEN_HEX);
 const LOADING_STEEL = new THREE.Color(LOADING_STEEL_HEX);
 const BRICK_FACADES = new Set([0, 1, 2, 8, 12, 13, 15, 17, 19]);
 
+/**
+ * Harmonious masonry tints matching each of the 20 1930s facade palettes so projecting
+ * 3D bay windows and chamfered corners match the exact brick/stone hue of their parent wing.
+ */
+const FACADE_MASONRY_TINTS: readonly THREE.Color[] = [
+  new THREE.Color(0x8e4c39), // 0: redBrick
+  new THREE.Color(0x6f5240), // 1: brownBrick
+  new THREE.Color(0xb08f50), // 2: buffBrick
+  new THREE.Color(0xbca989), // 3: limestone
+  new THREE.Color(0x9e9078), // 4: stucco
+  new THREE.Color(0x827d73), // 5: church
+  new THREE.Color(0x525150), // 6: darkGranite
+  new THREE.Color(0xbe9a76), // 7: terracottaDeco
+  new THREE.Color(0x644236), // 8: sootedBrick
+  new THREE.Color(0xb7a88d), // 9: paintedClapboard
+  new THREE.Color(0xc4b89e), // 10: glazedBrick
+  new THREE.Color(0x454947), // 11: castIronLoft
+  new THREE.Color(0x8c4d37), // 12: chicagoCommonBrick
+  new THREE.Color(0x6b4638), // 13: brownstoneRow
+  new THREE.Color(0xb8ab8e), // 14: artDecoLimestone
+  new THREE.Color(0x763228), // 15: tapestryBrick
+  new THREE.Color(0xc0b396), // 16: creamTerraCotta
+  new THREE.Color(0x6a4033), // 17: industrialSteelSash
+  new THREE.Color(0xb9ac8f), // 18: beauxArtsAshlar
+  new THREE.Color(0x7b4433), // 19: ghostSignBrick
+];
+
+function wingMasonryTint(facadeIdx: number): THREE.Color {
+  return FACADE_MASONRY_TINTS[facadeIdx] ?? LIMESTONE_WARM;
+}
+
 /** Initialize all batched procedural 3D detail pools and return them for `host.decor`. */
 export function buildArchitecturalDetailPools(host: SceneBuildingsHost, nB: number): InstancePool[] {
+  const dressedStone = createDressedStoneTextures();
+  const stoneAlbedo = host.ownedTextures.own(dressedStone.albedo);
+  const stoneBump = host.ownedTextures.own(dressedStone.bump);
+
   const stoneDetailMat = new THREE.MeshStandardMaterial({
-    color: host.tex?.plinth ? new THREE.Color(2.45, 2.40, 2.30) : new THREE.Color(1, 1, 1),
+    map: stoneAlbedo,
+    bumpMap: stoneBump,
+    bumpScale: 0.028,
     roughness: 0.90,
-    metalness: 0.04,
+    metalness: 0.03,
     vertexColors: true,
-    ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
   });
   const reliefMat = new THREE.MeshStandardMaterial({
+    map: stoneAlbedo,
+    bumpMap: stoneBump,
+    bumpScale: 0.024,
     roughness: 0.88,
-    metalness: 0.06,
+    metalness: 0.04,
     vertexColors: true,
   });
   const ironDetailMat = new THREE.MeshStandardMaterial({
-    roughness: 0.64,
-    metalness: 0.34,
+    roughness: 0.58,
+    metalness: 0.38,
     vertexColors: true,
   });
-  const glassDetailMat = new THREE.MeshStandardMaterial({
-    roughness: 0.38,
+  const glassDetailMat = host.skylightMat ?? new THREE.MeshStandardMaterial({
+    roughness: 0.36,
     metalness: 0.22,
     vertexColors: true,
     emissive: new THREE.Color(0xffc978),
@@ -116,13 +160,15 @@ export function buildArchitecturalDetailPools(host: SceneBuildingsHost, nB: numb
   const rollsGeo = newsprintRollStackGeometry();
   const flecheGeo = copperFlecheGeometry();
   const eagleGeo = parapetEagleGeometry();
+  const portalGeo = entryPortalGeometry();
+  const ventGeo = rooftopVentGeometry();
 
   host.bayWindows = new InstancePool(bayGeo, reliefMat, nB * 3 + 256, { color: true, castShadow: true, receiveShadow: true });
   host.chamferCorners = new InstancePool(chamferGeo, reliefMat, nB + 256, { color: true, castShadow: true, receiveShadow: true });
   host.roundedCorners = new InstancePool(roundedGeo, reliefMat, 128, { color: true, castShadow: true, receiveShadow: true });
   host.quoins = new InstancePool(quoinGeo, reliefMat, nB * 4 + 512, { color: true, castShadow: true, receiveShadow: true });
   host.rusticPlinths = new InstancePool(plinthGeo, stoneDetailMat, nB * 3 + 512, { color: true, castShadow: true, receiveShadow: true });
-  host.windowTrim = new InstancePool(trimGeo, reliefMat, nB * 4 + 512, { color: true, castShadow: true, receiveShadow: true });
+  host.windowTrim = new InstancePool(trimGeo, stoneDetailMat, nB * 4 + 512, { color: true, castShadow: true, receiveShadow: true });
   host.courtyardGates = new InstancePool(gateGeo, reliefMat, Math.max(128, Math.ceil(nB * 0.5)), { color: true, castShadow: true, receiveShadow: true });
   host.atriumSkylights = new InstancePool(atriumGeo, glassDetailMat, 128, { color: true, castShadow: true, receiveShadow: true });
   host.glassRotundas = new InstancePool(rotundaGeo, glassDetailMat, 64, { color: true, castShadow: true, receiveShadow: true });
@@ -134,10 +180,13 @@ export function buildArchitecturalDetailPools(host: SceneBuildingsHost, nB: numb
   host.newsprintRolls = new InstancePool(rollsGeo, reliefMat, 64, { castShadow: true, receiveShadow: true });
   host.copperFleches = new InstancePool(flecheGeo, reliefMat, 32, { castShadow: true, receiveShadow: true });
   host.parapetEagles = new InstancePool(eagleGeo, reliefMat, 16, { color: true, castShadow: true, receiveShadow: true });
+  host.entryPortals = new InstancePool(portalGeo, stoneDetailMat, nB * 2 + 256, { color: true, castShadow: true, receiveShadow: true });
+  host.rooftopVents = new InstancePool(ventGeo, ironDetailMat, nB * 2 + 256, { castShadow: true, receiveShadow: true });
 
   for (const g of [
     bayGeo, chamferGeo, roundedGeo, quoinGeo, plinthGeo, trimGeo, gateGeo, atriumGeo,
     rotundaGeo, lanternGeo, lanternGlowGeo, clockGeo, mastGeo, garageGeo, rollsGeo, flecheGeo, eagleGeo,
+    portalGeo, ventGeo,
   ]) {
     g.dispose();
   }
@@ -160,6 +209,8 @@ export function buildArchitecturalDetailPools(host: SceneBuildingsHost, nB: numb
     host.newsprintRolls,
     host.copperFleches,
     host.parapetEagles,
+    host.entryPortals,
+    host.rooftopVents,
   ];
 }
 
@@ -234,10 +285,10 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     }
   };
 
-  // Helper: place 45° chamfered corner bay on a specified corner of a mass (hidden in cutaway!)
-  const addChamferOnCorner = (m: SectionMass, cx: 1 | -1, cz: 1 | -1, tint: THREE.Color, heightScale = 1.0) => {
+  // Helper: place 45° chamfered corner bay matched to the wing's masonry palette (hidden in cutaway!)
+  const addChamferOnCorner = (m: SectionMass, cx: 1 | -1, cz: 1 | -1, _tint: THREE.Color, heightScale = 1.0) => {
     if (lowered || !host.chamferCorners || m.h < STOREY_H * 1.8) return;
-    const col = setTinted(tint);
+    const col = setTinted(wingMasonryTint(m.facade ?? facadeIdx));
     const cYaw = cx > 0 && cz > 0 ? 0 : cx < 0 && cz > 0 ? -Math.PI / 2 : cx < 0 && cz < 0 ? Math.PI : Math.PI / 2;
     put(host.chamferCorners, m.dx + cx * (m.w * 0.5), m.y, m.dz + cz * (m.d * 0.5), 1, m.h * heightScale, 1, cYaw, col);
   };
@@ -249,28 +300,26 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     const baseH = Math.min(1.18, m.h - 0.12);
     if (baseH < 0.5) return;
     const col = setTinted(tint);
-    put(host.rusticPlinths, m.dx, 0, m.dz, m.w + 0.18, baseH, m.d + 0.18, 0, col);
+    put(host.rusticPlinths, m.dx, 0, m.dz, m.w + 0.16, baseH, m.d + 0.16, 0, col);
     // Projecting stone belt course crowning the 1st storey above ground-floor windows (hidden in cutaway!)
     if (!frontCut && m.h > heightMetres + 0.5) {
-      put(host.rusticPlinths, m.dx, heightMetres - 0.14, m.dz, m.w + 0.24, 0.24, m.d + 0.24, 0, col);
+      put(host.rusticPlinths, m.dx, heightMetres - 0.12, m.dz, m.w + 0.22, 0.20, m.d + 0.22, 0, col);
     }
   };
 
-  // Helper: place projecting stone belt/lintel-sill window trim bands across upper storeys (hidden in cutaway!)
-  const addWindowTrimBands = (m: SectionMass, tint: THREE.Color, sides: readonly ('front' | 'right' | 'left' | 'back')[] = ['front']) => {
-    if (lowered || !host.windowTrim || m.h < STOREY_H * 2.4) return;
+  // Helper: place sleek continuous 4-sided stone stringcourses between upper storeys (hidden in cutaway!)
+  const addWindowTrimBands = (m: SectionMass, tint: THREE.Color, _sides?: readonly ('front' | 'right' | 'left' | 'back')[]) => {
+    if (lowered || !host.windowTrim || m.h < STOREY_H * 2.8) return;
     const col = setTinted(tint);
-    const storeys = Math.floor(m.h / STOREY_H);
-    for (let st = 1; st < Math.min(storeys, 5); st++) {
-      const yBase = m.y + st * STOREY_H + 0.62;
-      const bandH = STOREY_H * 0.56;
-      if (yBase + bandH > m.y + m.h - 0.5) break;
-      for (const side of sides) {
-        if (side === 'front') put(host.windowTrim, m.dx, yBase, m.dz + m.d * 0.5 + 0.01, m.w * 0.94, bandH, 1, 0, col);
-        else if (side === 'back') put(host.windowTrim, m.dx, yBase, m.dz - m.d * 0.5 - 0.01, m.w * 0.94, bandH, 1, Math.PI, col);
-        else if (side === 'right') put(host.windowTrim, m.dx + m.w * 0.5 + 0.01, yBase, m.dz, m.d * 0.94, bandH, 1, Math.PI / 2, col);
-        else if (side === 'left') put(host.windowTrim, m.dx - m.w * 0.5 - 0.01, yBase, m.dz, m.d * 0.94, bandH, 1, -Math.PI / 2, col);
-      }
+    const storeys = Math.round(m.h / STOREY_H);
+    // Place an architectural upper attic belt-course below the top storey (classic 1930s tripartite facade division!)
+    if (storeys >= 4) {
+      const atticY = m.y + (storeys - 1) * STOREY_H - 0.10;
+      put(host.windowTrim, m.dx, atticY, m.dz, m.w + 0.22, 0.19, m.d + 0.22, 0, col);
+    }
+    if (storeys >= 6) {
+      const midY = m.y + 2 * STOREY_H - 0.10;
+      put(host.windowTrim, m.dx, midY, m.dz, m.w + 0.20, 0.17, m.d + 0.20, 0, col);
     }
   };
 
@@ -287,13 +336,18 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     }
   };
 
-  // Helper: place multi-stoop entrance + door on a street-facing wing
+  // Helper: place multi-stoop entrance + door + carved stone portal surround on a street-facing wing
   const addExtraEntrance = (dx: number, dz: number, extraYaw: number) => {
     const doorPool = frontCut ? host.cutawayDoors : host.entryDoors;
     put(doorPool, dx, 0, dz, 1.05, 1, 1, extraYaw, wallTint);
-    if (!frontCut && host.stoops) {
-      const sOff = 0.24;
-      put(host.stoops, dx + Math.sin(extraYaw) * sOff, 0, dz + Math.cos(extraYaw) * sOff, 1.15, 1.05, 1.15, extraYaw);
+    if (!frontCut) {
+      if (host.entryPortals) {
+        put(host.entryPortals, dx, 0, dz, 1, 1, 1, extraYaw, setTinted(LIMESTONE_WARM));
+      }
+      if (host.stoops) {
+        const sOff = 0.42;
+        put(host.stoops, dx + Math.sin(extraYaw) * sOff, 0, dz + Math.cos(extraYaw) * sOff, 1.05, 1.0, 1.05, extraYaw, setTinted(LIMESTONE_WARM));
+      }
     }
   };
 
@@ -311,6 +365,10 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       // Skylights along wings
       if (m.w >= 6 && m.d >= 6) {
         put(host.skylights, m.dx, ry + 0.12, m.dz + (i % 2 === 0 ? m.d * 0.14 : -m.d * 0.14), 1.15, 1.05, 1.15);
+      }
+      // Galvanized rooftop ventilator & exhaust duct cluster
+      if (m.w >= 5.5 && m.d >= 5.5 && host.rooftopVents) {
+        put(host.rooftopVents, m.dx - m.w * 0.24, ry + 0.06, m.dz + m.d * 0.22, 1, 1, 1, i * 1.1);
       }
       // Brick chimneys with clay flue pots along outer parapet edge
       if (i < 3) {
@@ -375,7 +433,7 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     // Projecting 3-sided 3D bay window stacks along the 3-storey cream limestone row wing!
     if (!lowered && row && host.bayWindows) {
       const bayH = row.h - STOREY_H * 0.95 - 0.35;
-      const bayCol = setTinted(LIMESTONE_LIGHT);
+      const bayCol = setTinted(wingMasonryTint(row.facade ?? facadeIdx));
       if (bayH > 2.5) {
         put(host.bayWindows, row.dx - row.w * 0.24, STOREY_H * 0.95, row.dz + row.d * 0.5, 1.05, bayH, 1.05, 0, bayCol);
         put(host.bayWindows, row.dx + row.w * 0.24, STOREY_H * 0.95, row.dz + row.d * 0.5, 1.05, bayH, 1.05, 0, bayCol);
@@ -467,7 +525,7 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     addExtraEntrance(m0.dx + m0.w * 0.28, m0.dz + m0.d * 0.5 + 0.08, 0);
     if (!lowered && host.bayWindows) {
       const bayH = m0.h - STOREY_H * 0.96 - 0.4;
-      const bCol = setTinted(LIMESTONE_WARM);
+      const bCol = setTinted(wingMasonryTint(m0.facade ?? facadeIdx));
       if (bayH > 3) {
         put(host.bayWindows, m0.dx - m0.w * 0.14, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.05, bayH, 1.05, 0, bCol);
         put(host.bayWindows, m0.dx + m0.w * 0.14, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.05, bayH, 1.05, 0, bCol);
@@ -504,7 +562,13 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     }
     if (!lowered && masses[1]) {
       const steeple = masses[1];
-      put(host.stationClocks, steeple.dx, steeple.h * 0.82, steeple.dz + steeple.d * 0.5 + 0.08, 1.15, 1.15, 1.15);
+      const clockY = steeple.h * 0.82;
+      const rOff = steeple.d * 0.5 + 0.08;
+      // 4-sided Georgian steeple clock dials readable from every isometric camera angle
+      put(host.stationClocks, steeple.dx, clockY, steeple.dz + rOff, 1.12, 1.12, 1.12, 0);
+      put(host.stationClocks, steeple.dx, clockY, steeple.dz - rOff, 1.12, 1.12, 1.12, Math.PI);
+      put(host.stationClocks, steeple.dx + steeple.w * 0.5 + 0.08, clockY, steeple.dz, 1.12, 1.12, 1.12, Math.PI / 2);
+      put(host.stationClocks, steeple.dx - steeple.w * 0.5 - 0.08, clockY, steeple.dz, 1.12, 1.12, 1.12, -Math.PI / 2);
     }
   } else if (arch === 'churchRedBrickCloister') {
     // (b) Red-Brick Parish & Cloister Complex (church2.jpg): stone corner quoins on brick nave & tower
@@ -590,7 +654,7 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     addWindowTrimBands(m0, LIMESTONE_LIGHT, ['front']);
     // Colossal side-street colonnades matching the front portico
     if (!frontCut && host.columns) {
-      const colTint = setTinted(new THREE.Color(CIVIC_STONE));
+      const colTint = setTinted(new THREE.Color(0xb8a98b));
       const colH = m0.h * 0.56;
       const colY = STOREY_H * 1.22;
       const leftW = masses[2];
@@ -716,7 +780,7 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       put(host.marquees, 0, STOREY_H * 0.96, prof.depth * 0.5 + 0.04, 6.2, 1, 1, 0);
       put(host.marquees, prof.width * 0.5 + 0.04, STOREY_H * 0.96, 0, 6.2, 1, 1, Math.PI / 2);
       // Flank colossal columns matching front colonnade
-      const colTint = setTinted(new THREE.Color(CIVIC_STONE));
+      const colTint = setTinted(new THREE.Color(0xb8a98b));
       const colH = m0.h * 0.58;
       for (let k = 0; k < 5; k++) {
         const z = -prof.depth * 0.24 + (prof.depth * 0.48 * k) / 4;
@@ -824,7 +888,7 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       const side: 1 | -1 = renderContext.cornerSide === -1 ? -1 : 1;
       addChamferOnCorner(m0, side, 1, LIMESTONE_WARM, 0.99);
     }
-    // (c) Projecting 3D bay window stacks on standard residential / tenement walk-ups
+    // (c) Projecting 3D bay window stacks on standard residential / tenement walk-ups (matched to wall masonry!)
     if (
       !lowered &&
       (b.cls === 'tenement' || b.cls === 'residential') &&
@@ -834,7 +898,7 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       r01(b.id, 242) < 0.62
     ) {
       const bayH = m0.h - STOREY_H * 0.96 - 0.35;
-      const bCol = setTinted(BRICK_FACADES.has(facadeIdx) ? LIMESTONE_WARM : LIMESTONE_LIGHT);
+      const bCol = setTinted(wingMasonryTint(facadeIdx));
       if (bayH > 2.4) {
         if (m0.w >= 11.5) {
           put(host.bayWindows, m0.dx - m0.w * 0.25, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
@@ -842,6 +906,26 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
         } else {
           put(host.bayWindows, m0.dx, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
         }
+      }
+    }
+    // (d) Carved stone portal hood on primary entry doors of tenements & municipal buildings
+    if (!frontCut && prof.base === 'entry' && !prof.spire && prof.columns === 0 && host.entryPortals && r01(b.id, 245) < 0.72) {
+      const df = frontOf(m0, 0.06);
+      put(host.entryPortals, df.x, 0, df.z, 1, 1, 1, 0, setTinted(LIMESTONE_WARM));
+    }
+    // (e) Galvanized rooftop ventilators on commercial, industrial & tenement flat roofs
+    if (
+      !lowered &&
+      prof.roof === 'flat' &&
+      !prof.sawtooth &&
+      !prof.spire &&
+      host.rooftopVents &&
+      (b.cls === 'commercial' || b.cls === 'industrial' || b.cls === 'tenement') &&
+      r01(b.id, 246) < 0.52
+    ) {
+      const topM = masses[masses.length - 1];
+      if (topM.w >= 5 && topM.d >= 5) {
+        put(host.rooftopVents, topM.dx + topM.w * 0.18, topM.y + topM.h + 0.04, topM.dz - topM.d * 0.20, 1, 1, 1, r01(b.id, 247) * Math.PI);
       }
     }
     // (d) Alternating corner quoins on prominent brick commercial & civic facades

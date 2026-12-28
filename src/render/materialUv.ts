@@ -44,7 +44,9 @@ export function patchInstancedUv(mat: Material, facade = false): void {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vWallHeight;')
         .replace('#include <map_fragment>', `#include <map_fragment>
-          diffuseColor.rgb *= mix(${CONTACT_SHADE.toFixed(2)}, 1.0, smoothstep(${KERB_TOP.toFixed(2)}, ${(KERB_TOP + 2.0).toFixed(2)}, vWallHeight));`);
+          float baseAo = mix(${CONTACT_SHADE.toFixed(2)}, 1.0, smoothstep(${KERB_TOP.toFixed(2)}, ${(KERB_TOP + 2.35).toFixed(2)}, vWallHeight));
+          float skyLift = mix(0.97, 1.045, smoothstep(3.0, 22.0, vWallHeight));
+          diffuseColor.rgb *= baseAo * skyLift;`);
     }
   };
   mat.customProgramCacheKey = () => `og-instanced-uv-v4-${facade ? 'facade' : 'frontage'}`;

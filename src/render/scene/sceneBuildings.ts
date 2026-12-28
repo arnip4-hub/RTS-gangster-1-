@@ -32,6 +32,7 @@ import {
   worksMachineGeometry,
 } from '../architecture';
 import { BuildingOutline } from '../buildingOutline';
+import { createDressedStoneTextures, stoopStepsGeometry } from '../buildingDetails';
 import { hasAvenueCompression, projectPoint } from '../avenueProjection';
 import { BuildingPickBounds } from '../buildingPickBounds';
 import { CityEffects } from '../cityEffects';
@@ -66,7 +67,7 @@ import {
 import { industrialFixtureFor, industrialFixtureOffsets } from '../interiorFixtures';
 import { createInteriorMaterials } from '../interiorMaterials';
 import { patchInstancedUv, patchRoofUv, patchWorldPlanarUv } from '../materialUv';
-import { churchBelfryLayout, CIVIC_STONE, civicDomeLayout, porticoColumnScale } from '../ornamentLayout';
+import { churchBelfryLayout, civicDomeLayout, porticoColumnScale } from '../ornamentLayout';
 import { InstancePool } from '../pool';
 import { FACING_YAW, lotFacing, profileFor, profileForLot, storefrontStyle, type LotRenderContext } from '../profile';
 import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from '../roadSurface';
@@ -108,6 +109,7 @@ export interface SceneBuildingsHost extends ArchitecturalDetailPools {
   tex: CityTextures;
   ownedTextures: TextureOwner;
   facadeMats: THREE.MeshStandardMaterial[];
+  churchMats?: THREE.MeshStandardMaterial[];
   shopMat: THREE.MeshStandardMaterial;
   glowMat: THREE.MeshBasicMaterial;
   roofMat: THREE.MeshStandardMaterial;
@@ -121,6 +123,8 @@ export interface SceneBuildingsHost extends ArchitecturalDetailPools {
   landscape?: CityLandscape;
   wallPools: InstancePool[];
   cutawayWalls: InstancePool[];
+  churchWallPools?: InstancePool[];
+  churchCutawayWalls?: InstancePool[];
   interiorRooms: InstancePool;
   interiorWorks: InstancePool;
   interiorMachines: InstancePool;
@@ -250,6 +254,23 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     const openPool = new InstancePool(openShell, mat, openCap, { color: true, uv: true, castShadow: true, receiveShadow: true });
     host.cutawayWalls.push(openPool);
     host.scene.add(openPool.mesh);
+  }
+  if (host.churchMats && host.churchMats.length > 0) {
+    host.churchWallPools ??= [];
+    host.churchCutawayWalls ??= [];
+    for (const cMat of host.churchMats) {
+      const cPool = new InstancePool(shell, [cMat, roofMat], 96, {
+        color: true,
+        uv: true,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      host.churchWallPools.push(cPool);
+      host.scene.add(cPool.mesh);
+      const cOpen = new InstancePool(openShell, cMat, 96, { color: true, uv: true, castShadow: true, receiveShadow: true });
+      host.churchCutawayWalls.push(cOpen);
+      host.scene.add(cOpen.mesh);
+    }
   }
   shell.dispose();
   openShell.dispose();
@@ -400,7 +421,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   const marqueeGeo = steppedMarqueeGeometry();
   const bladeGeo = verticalBladeSignGeometry();
   const pilasterGeo = new THREE.BoxGeometry(0.24, 1, 0.2);
-  const stoopGeo = new THREE.BoxGeometry(1.4, 0.18, 0.7);
+  const stoopGeo = stoopStepsGeometry();
   const skylightGeo = skylightGeometry();
   host.marquees = new InstancePool(
     marqueeGeo,
@@ -435,7 +456,8 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
   });
   host.pilasters = new InstancePool(pilasterGeo, pilasterMat, nB * 3 + 128, { color: true, castShadow: true });
-  host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0x6a6058, roughness: 0.9 }), nB, { color: true, castShadow: true });
+  host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0xafa38e, roughness: 0.9, vertexColors: true }), nB * 2, { color: true, castShadow: true, receiveShadow: true });
+  stoopGeo.dispose();
 
   const propTex = host.tex.rooftopProps;
   const bulkheadTex = host.tex.bulkhead;
@@ -508,7 +530,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     16,
     { castShadow: true, receiveShadow: true },
   );
-  host.stationClocks = new InstancePool(stationClockGeometry(), landmarkMat, 16, {});
+  host.stationClocks = new InstancePool(stationClockGeometry(), landmarkMat, 64, {});
   host.chimneys = new InstancePool(chimneyGeometry(), roofPropMat, nB * 3, { castShadow: true, receiveShadow: true });
   const bulkheadMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -526,7 +548,15 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   });
   host.bulkheads = new InstancePool(bulkheadGeometry(), bulkheadMat, nB * 2, { castShadow: true, receiveShadow: true });
 
-  const stoneMat = new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true });
+  const porticoStoneTex = createDressedStoneTextures();
+  const stoneMat = new THREE.MeshStandardMaterial({
+    map: host.ownedTextures.own(porticoStoneTex.albedo),
+    bumpMap: host.ownedTextures.own(porticoStoneTex.bump),
+    bumpScale: 0.024,
+    roughness: 0.88,
+    metalness: 0.02,
+    vertexColors: true,
+  });
   const ornamentCrownMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(1.26, 1.26, 1.26),
     roughness: 0.90,
@@ -854,22 +884,23 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   const rubblePlacements: RubblePlacement[] = [];
   if (host.rubbleModels) host.rubbleModels.group.visible = !host.buildingsRemoved;
 
-  for (const p of [...host.wallPools, ...host.cutawayWalls]) p.reset();
+  const churchPools = [...(host.churchWallPools ?? []), ...(host.churchCutawayWalls ?? [])];
+  for (const p of [...host.wallPools, ...host.cutawayWalls, ...churchPools]) p.reset();
   for (const p of host.decor) p.reset();
   if (!host.makingBuildingView) host.roomCache = [];
   host.footprints.clear();
   const outline = host.makingBuildingView ? null : host.buildingOutline;
   outline?.clear();
   const outlinePools = outline
-    ? [...host.wallPools, ...host.cutawayWalls, ...host.decor].filter(p => p !== host.picks && p !== host.sightProxies)
+    ? [...host.wallPools, ...host.cutawayWalls, ...churchPools, ...host.decor].filter(p => p !== host.picks && p !== host.sightProxies)
     : [];
   const outlineRanges: { mesh: THREE.InstancedMesh; start: number; count: number }[] = [];
-  const targetPools = [...host.wallPools, ...host.cutawayWalls, ...host.decor].filter(
+  const targetPools = [...host.wallPools, ...host.cutawayWalls, ...churchPools, ...host.decor].filter(
     p => p !== host.picks && p !== host.sightProxies && p.mesh.instanceColor,
   );
 
   if (host.buildingsRemoved) {
-    for (const p of [...host.wallPools, ...host.cutawayWalls, ...host.decor]) p.commit();
+    for (const p of [...host.wallPools, ...host.cutawayWalls, ...churchPools, ...host.decor]) p.commit();
     if (!host.makingBuildingView) furnishSceneNear(host, true);
     host.picks.mesh.boundingSphere = null;
     host.picks.mesh.boundingBox = null;
@@ -956,8 +987,9 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     host.buildingPickBounds.reset(px, pz, yaw);
 
     const paintedFacade = prof.facade < 5;
-    const v = paintedFacade ? 0.94 + r01(b.id, 30) * 0.12 : 0.88 + r01(b.id, 30) * 0.24;
-    host.colorScratch.setRGB(v, v, v);
+    const v = paintedFacade ? 0.92 + r01(b.id, 30) * 0.14 : 0.89 + r01(b.id, 30) * 0.18;
+    const warmth = (r01(b.id, 31) - 0.5) * 0.065;
+    host.colorScratch.setRGB(v + warmth, v + warmth * 0.30, v - warmth * 0.75);
     if (b.state === 'destroyed') host.colorScratch.setRGB(0.26, 0.24, 0.23);
     else if (b.state === 'damaged') host.colorScratch.multiplyScalar(0.52);
     else if (b.state === 'ceased') host.colorScratch.multiplyScalar(0.76);
@@ -1005,10 +1037,25 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       placed.push({ x: wx, y: KERB_H + m.y, z: wz, w: m.w + 0.5, h: mh, d: m.d + 0.5, yaw });
       host.dummy.updateMatrix();
       host.uvScratch.set(m.w / (TILE_BAYS * BAY_W), mh / (TILE_STOREYS * STOREY_H), uOff + mi * 0.37, 0);
-      const wallTargetPools = m.open ? host.cutawayWalls : host.wallPools;
-      if (wallTargetPools.length > 0) {
-        const poolIdx = massFacade < wallTargetPools.length ? massFacade : massFacade % wallTargetPools.length;
-        wallTargetPools[poolIdx].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+      const useChurchLancets =
+        prof.spire &&
+        m.role !== 'wing' &&
+        (m.open ? (host.churchCutawayWalls?.length ?? 0) > 0 : (host.churchWallPools?.length ?? 0) > 0);
+      if (useChurchLancets) {
+        const cPools = m.open ? host.churchCutawayWalls! : host.churchWallPools!;
+        const cIdx =
+          prof.archetype === 'churchTwinSpireCathedral' || massFacade === 3
+            ? 1
+            : prof.archetype === 'churchRedBrickCloister' || prof.archetype === 'churchGeorgianSteeple'
+              ? 2
+              : 0;
+        cPools[cIdx % cPools.length].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+      } else {
+        const wallTargetPools = m.open ? host.cutawayWalls : host.wallPools;
+        if (wallTargetPools.length > 0) {
+          const poolIdx = massFacade < wallTargetPools.length ? massFacade : massFacade % wallTargetPools.length;
+          wallTargetPools[poolIdx].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
+        }
       }
       if (m.floorY != null && !prof.ruin) {
         host.dummy.position.y = KERB_H + m.floorY + mi * 0.0004;
@@ -1400,7 +1447,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         const colH = prof.spire ? Math.min(porticoMass.h * 0.68, 5.8) : porticoColumnScale(prof, municipalPortico);
         const colBaseY = prof.archetype === 'fbiHQFortress' ? STOREY_H * 1.22 : prof.archetype === 'deptBeauxArtsGrand' ? STOREY_H * 0.96 : 0;
         const colActualH = prof.archetype === 'fbiHQFortress' || prof.archetype === 'deptBeauxArtsGrand' ? m0.h * 0.56 : colH;
-        const porticoTint = host.tintScratch.setHex(CIVIC_STONE).multiply(host.colorScratch);
+        const porticoTint = host.tintScratch.setHex(0xb8a98b).multiply(host.colorScratch);
         const spread = porticoMass.w * (prof.spire ? 0.68 : prof.archetype === 'policeHQBeauxArts' ? 0.42 : 0.82);
         const frontOff = prof.spire ? 0.42 : prof.archetype === 'fbiHQFortress' || prof.archetype === 'deptBeauxArtsGrand' ? 0.42 : 0.85;
         for (let k = 0; k < prof.columns; k++) {
@@ -1605,7 +1652,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     }
   }
 
-  for (const p of [...host.wallPools, ...host.cutawayWalls]) p.commit();
+  for (const p of [...host.wallPools, ...host.cutawayWalls, ...churchPools]) p.commit();
   for (const p of host.decor) p.commit();
   if (!host.makingBuildingView) furnishSceneNear(host, true);
   host.rubbleModels?.setPlacements(rubblePlacements);

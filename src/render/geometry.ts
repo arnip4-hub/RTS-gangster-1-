@@ -557,27 +557,64 @@ export function treeGeometry(): THREE.BufferGeometry {
 
 /** A rooftop water tank on a timber/steel frame. Mapped to Quadrant A of RooftopPropAtlas. */
 export function waterTankGeometry(): THREE.BufferGeometry {
-  const trestleSteel: [number, number, number] = [0.66, 0.68, 0.70];
+  const trestleSteel: [number, number, number] = [0.46, 0.48, 0.50];
+  const ironHoop: [number, number, number] = [0.24, 0.25, 0.26];
   const parts: Part[] = [
+    // Warm weathered redwood/cedar stave tank barrel
     {
-      geo: remapUvs(new THREE.CylinderGeometry(1.35, 1.35, 2.6, 12), 0.01, 0.49, 0.585, 0.908),
-      color: [0.88, 0.84, 0.80],
+      geo: remapUvs(new THREE.CylinderGeometry(1.35, 1.35, 2.6, 14), 0.01, 0.49, 0.585, 0.908),
+      color: [0.88, 0.72, 0.56],
       matrix: place(0, 3.5, 0),
     },
+    // Weathered dark-slate conical shingle roof cap + finial
     {
-      geo: remapUvs(new THREE.ConeGeometry(1.5, 0.85, 12), 0.015, 0.485, 0.92, 0.992),
-      color: [0.78, 0.75, 0.71],
-      matrix: place(0, 5.2, 0),
+      geo: remapUvs(new THREE.ConeGeometry(1.52, 0.88, 14), 0.015, 0.485, 0.92, 0.992),
+      color: [0.56, 0.51, 0.46],
+      matrix: place(0, 5.22, 0),
+    },
+    {
+      geo: remapUvs(new THREE.CylinderGeometry(0.06, 0.09, 0.32, 6), 0.02, 0.48, 0.505, 0.575),
+      color: ironHoop,
+      matrix: place(0, 5.74, 0),
+    },
+    // Tank bottom platform deck
+    {
+      geo: remapUvs(new THREE.CylinderGeometry(1.44, 1.44, 0.14, 12), 0.02, 0.48, 0.505, 0.575),
+      color: trestleSteel,
+      matrix: place(0, 2.18, 0),
     },
   ];
+  // Proud iron tension hoops
+  for (const hy of [2.62, 3.25, 3.88, 4.46]) {
+    parts.push({
+      geo: remapUvs(new THREE.CylinderGeometry(1.375, 1.375, 0.055, 14), 0.02, 0.48, 0.505, 0.575),
+      color: ironHoop,
+      matrix: place(0, hy, 0),
+    });
+  }
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       parts.push({
-        geo: remapUvs(new THREE.BoxGeometry(0.2, 2.2, 0.2), 0.02, 0.48, 0.505, 0.575),
+        geo: remapUvs(new THREE.BoxGeometry(0.18, 2.2, 0.18), 0.02, 0.48, 0.505, 0.575),
         color: trestleSteel,
-        matrix: place(sx * 1.0, 1.1, sz * 1.0),
+        matrix: place(sx * 0.98, 1.1, sz * 0.98),
       });
     }
+  }
+  // Horizontal & cross-tie steel trestle struts
+  for (const sz of [-0.98, 0.98]) {
+    parts.push({
+      geo: remapUvs(new THREE.BoxGeometry(1.96, 0.09, 0.09), 0.02, 0.48, 0.505, 0.575),
+      color: trestleSteel,
+      matrix: place(0, 1.15, sz),
+    });
+  }
+  for (const sx of [-0.98, 0.98]) {
+    parts.push({
+      geo: remapUvs(new THREE.BoxGeometry(0.09, 0.09, 1.96), 0.02, 0.48, 0.505, 0.575),
+      color: trestleSteel,
+      matrix: place(sx, 1.15, 0),
+    });
   }
   return merge(parts);
 }
@@ -770,20 +807,55 @@ export function spireGeometry(): THREE.BufferGeometry {
   return result;
 }
 
-/** Shallow civic dome: low drum, flattened hemisphere, compact lantern/finial.
- * Mapped to Quadrant D ashlar stone & standing-seam verdigris copper of RooftopPropAtlas. */
+/** Beaux-Arts civic dome: windowed octagonal stone drum, ribbed verdigris copper dome, and lantern cupola.
+ * Preserves CIVIC_DOME envelope (width ~2.16, height ~1.855) and maps to Quadrant D of RooftopPropAtlas. */
 export function domeGeometry(): THREE.BufferGeometry {
-  const stone = ornamentRgb(ORNAMENT_PALETTE.stone), trim = ornamentRgb(ORNAMENT_PALETTE.trim);
+  const stone = ornamentRgb(ORNAMENT_PALETTE.stone);
+  const trim = ornamentRgb(ORNAMENT_PALETTE.trim);
   const copper = ornamentRgb(ORNAMENT_PALETTE.copper);
-  const dome = remapUvs(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0.76, 0.985, 0.04, 0.48);
-  dome.scale(1, 0.72, 1);
-  const result = merge([
-    { geo: remapUvs(new THREE.CylinderGeometry(1.03, 1.08, 0.32, 16), 0.515, 0.735, 0.015, 0.17), color: stone, matrix: place(0, 0.16, 0) },
-    { geo: dome, color: copper, matrix: place(0, 0.30, 0) },
-    { geo: remapUvs(new THREE.CylinderGeometry(0.14, 0.19, 0.32, 10), 0.515, 0.735, 0.015, 0.17), color: trim, matrix: place(0, 1.16, 0) },
-    { geo: remapUvs(new THREE.ConeGeometry(0.20, 0.25, 10), 0.76, 0.985, 0.04, 0.48), color: copper, matrix: place(0, 1.43, 0) },
-    { geo: remapUvs(new THREE.BoxGeometry(0.07, 0.35, 0.07), 0.76, 0.985, 0.04, 0.48), color: ornamentRgb(ORNAMENT_PALETTE.metal), matrix: place(0, 1.68, 0) },
-  ]);
+  const shadow = ornamentRgb(ORNAMENT_PALETTE.shadow);
+  const metal = ornamentRgb(ORNAMENT_PALETTE.metal);
+  const stoneUv = (g: THREE.BufferGeometry) => remapUvs(g, 0.515, 0.735, 0.015, 0.17);
+  const copperUv = (g: THREE.BufferGeometry) => remapUvs(g, 0.76, 0.985, 0.04, 0.48);
+
+  const dome = copperUv(new THREE.SphereGeometry(0.98, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2));
+  dome.scale(1, 0.80, 1);
+
+  const parts: Part[] = [
+    // Stepped octagonal limestone plinth & windowed clerestory drum (y = 0..0.52)
+    { geo: stoneUv(new THREE.CylinderGeometry(1.06, 1.08, 0.14, 12)), color: trim, matrix: place(0, 0.07, 0) },
+    { geo: stoneUv(new THREE.CylinderGeometry(0.98, 1.01, 0.34, 12)), color: stone, matrix: place(0, 0.31, 0) },
+    // Dark clerestory window band recessed slightly inside colonnade piers
+    { geo: stoneUv(new THREE.CylinderGeometry(0.995, 0.995, 0.17, 12)), color: shadow, matrix: place(0, 0.31, 0) },
+    // Projecting stone cornice ring beneath copper dome
+    { geo: stoneUv(new THREE.CylinderGeometry(1.05, 1.02, 0.07, 16)), color: trim, matrix: place(0, 0.50, 0) },
+    // Ribbed oxidized verdigris-copper hemisphere (y = 0.51..1.29)
+    { geo: dome, color: copper, matrix: place(0, 0.51, 0) },
+    // Octagonal cupola lantern + copper cap + gilded finial (topping at y = 1.855)
+    { geo: stoneUv(new THREE.CylinderGeometry(0.24, 0.27, 0.25, 8)), color: trim, matrix: place(0, 1.38, 0) },
+    { geo: stoneUv(new THREE.CylinderGeometry(0.25, 0.25, 0.11, 8)), color: shadow, matrix: place(0, 1.38, 0) },
+    { geo: copperUv(new THREE.ConeGeometry(0.28, 0.20, 8)), color: copper, matrix: place(0, 1.60, 0) },
+    { geo: copperUv(new THREE.CylinderGeometry(0.035, 0.06, 0.20, 6)), color: metal, matrix: place(0, 1.755, 0) },
+  ];
+
+  // 12 classical drum colonnettes & 12 standing-seam copper dome ribs
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI * 2) / 12;
+    const cx = Math.cos(a);
+    const cz = Math.sin(a);
+    parts.push({
+      geo: stoneUv(new THREE.BoxGeometry(0.085, 0.33, 0.085)),
+      color: trim,
+      matrix: place(cx * 0.99, 0.31, cz * 0.99, 0, -a, 0),
+    });
+    parts.push({
+      geo: copperUv(new THREE.BoxGeometry(0.045, 0.62, 0.055)),
+      color: trim,
+      matrix: place(cx * 0.78, 0.88, cz * 0.78, cz * 0.48, 0, -cx * 0.48),
+    });
+  }
+
+  const result = merge(parts);
   result.name = 'shallow-civic-dome';
   return result;
 }

@@ -77,6 +77,7 @@ function makeBuiltHost(world: WorldState): SceneBuildingsHost {
   const owner = new TextureOwner();
   const tex = cityTextures();
   const facadeMats = tex.facades.map(f => new THREE.MeshStandardMaterial({ map: owner.clone(f.map) }));
+  const churchMats = tex.churchFacades.map(f => new THREE.MeshStandardMaterial({ map: owner.clone(f.map) }));
   const shopMat = new THREE.MeshStandardMaterial({ map: owner.clone(tex.storefront.map) });
   const outline = new BuildingOutline();
 
@@ -86,11 +87,14 @@ function makeBuiltHost(world: WorldState): SceneBuildingsHost {
     tex,
     ownedTextures: owner,
     facadeMats,
+    churchMats,
     shopMat,
     glowMat: new THREE.MeshBasicMaterial(),
     ground: new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial()),
     wallPools: [] as InstancePool[],
     cutawayWalls: [] as InstancePool[],
+    churchWallPools: [] as InstancePool[],
+    churchCutawayWalls: [] as InstancePool[],
     furniture: new Map(),
     roomCache: [],
     furnishedAt: new THREE.Vector3(Infinity, 0, Infinity),
@@ -146,10 +150,18 @@ function makeBuiltHost(world: WorldState): SceneBuildingsHost {
   cleanup.push(() => {
     outline.dispose();
     owner.dispose();
-    for (const p of [...host.wallPools, ...host.cutawayWalls, ...host.decor, ...host.roomPools(), host.territoryLines]) {
+    for (const p of [
+      ...host.wallPools,
+      ...host.cutawayWalls,
+      ...(host.churchWallPools ?? []),
+      ...(host.churchCutawayWalls ?? []),
+      ...host.decor,
+      ...host.roomPools(),
+      host.territoryLines,
+    ]) {
       p?.dispose();
     }
-    for (const m of facadeMats) m.dispose();
+    for (const m of [...facadeMats, ...churchMats]) m.dispose();
     shopMat.dispose();
     host.glowMat.dispose();
     host.ground.geometry.dispose();
@@ -305,6 +317,10 @@ describe('Procedural 1930s Building Architecture Upgrade & GLB Building Rollback
     expect(host.radioMasts!.count).toBeGreaterThan(0);
     expect(host.garageBays!.count).toBeGreaterThan(0);
     expect(host.parapetEagles!.count).toBeGreaterThan(0);
+    expect(host.entryPortals!.count).toBeGreaterThan(0);
+    expect(host.rooftopVents!.count).toBeGreaterThan(0);
+    expect(host.tex.churchFacades).toHaveLength(3);
+    expect(host.churchWallPools!.reduce((sum, p) => sum + p.count, 0)).toBeGreaterThan(0);
     // Selection outline covers the entire unified multi-wing apartment block as one entity
     expect(host.buildingOutline!.partCount).toBeGreaterThan(3);
 
@@ -325,5 +341,7 @@ describe('Procedural 1930s Building Architecture Upgrade & GLB Building Rollback
     expect(host.parapetEagles!.count).toBe(0);
     expect(host.policeLanterns!.count).toBe(0);
     expect(host.courtyardGates!.count).toBe(0);
+    expect(host.entryPortals!.count).toBe(0);
+    expect(host.rooftopVents!.count).toBe(0);
   });
 });
