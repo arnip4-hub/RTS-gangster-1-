@@ -1239,7 +1239,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     }
   }
 
-  // Collapse pure apartment / residential blocks into 1 full-block lot = 1 building = 1 GLB model.
+  // Collapse pure apartment / residential blocks into 1 full-block lot = 1 unified building entity.
   // Mixed blocks (gang HQs, shops, civic, elevated rail) keep their per-lot subdivisions.
   if (w.cityLayout?.original) {
     for (const blk of w.blocks) {

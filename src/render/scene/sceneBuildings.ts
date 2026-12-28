@@ -8,7 +8,7 @@ import { buildingList } from '../../sim/entityLists';
 import { buildingMapIntel } from '../../sim/mapIntel';
 import { siteBuilding } from '../../sim/premises';
 import type { Building, ID, WorldState } from '../../sim/types';
-import { apartmentBlockFacing, apartmentBlockLeader, CENTRE_LOT, isBackRoomBuilding, LOT_SIZE } from '../../sim/world';
+import { apartmentBlockFacing, CENTRE_LOT, isBackRoomBuilding, LOT_SIZE } from '../../sim/world';
 import { cityZones } from '../../sim/zones';
 import {
   centreSiteHalfExtent,
@@ -72,7 +72,6 @@ import { FACING_YAW, lotFacing, profileFor, profileForLot, storefrontStyle, type
 import { KERB_CORNER_RADIUS, RoadSurfaceMaterial } from '../roadSurface';
 import { createPitchedRoofMaterials } from '../roofMaterials';
 import { rubbleGeometry, ruinRubble } from '../rubble';
-import { apartmentGlbVariantFor, type ApartmentGlbVariant } from '../sculptGlbBuilding';
 import { rubblePiles, SculptRubble, type RubblePlacement } from '../sculptRubble';
 import { SculptTrees, type TreePlacement } from '../sculptTrees';
 import { visualBlockSidewalkBounds, visualRiverBanks } from '../streetSurface';
@@ -81,6 +80,11 @@ import { TextureOwner } from '../textureOwnership';
 import type { CityTextures } from '../textures';
 import { BAY_W, KERB_H, paveWidth, r01, rint, STOREY_H, TILE_BAYS, TILE_STOREYS } from '../util';
 import { roundedPavementSlabGeometry } from './sceneOverlays';
+import {
+  buildArchitecturalDetailPools,
+  placeBuildingDetails,
+  type ArchitecturalDetailPools,
+} from './sceneBuildingDetails';
 import {
   avenueRoadway,
   refillNear,
@@ -98,7 +102,7 @@ import {
   type RoomItem,
 } from './sceneTypes';
 
-export interface SceneBuildingsHost {
+export interface SceneBuildingsHost extends ArchitecturalDetailPools {
   world: WorldState;
   scene: THREE.Scene;
   tex: CityTextures;
@@ -117,9 +121,6 @@ export interface SceneBuildingsHost {
   landscape?: CityLandscape;
   wallPools: InstancePool[];
   cutawayWalls: InstancePool[];
-  glbBuildings?: Partial<Record<ApartmentGlbVariant, InstancePool>>;
-  glbBuildingAspects?: Partial<Record<ApartmentGlbVariant, number>>;
-  glbBuildingMats?: THREE.MeshStandardMaterial[];
   interiorRooms: InstancePool;
   interiorWorks: InstancePool;
   interiorMachines: InstancePool;
@@ -554,6 +555,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   host.sightProxies.mesh.visible = false;
 
   front.dispose();
+  const detailPools = buildArchitecturalDetailPools(host, nB);
   host.fireDamageDecor = new FireDamageDecor(host.ownedTextures, nB);
   host.decor = [
     host.rubble, ...host.fireDamageDecor.pools,
@@ -581,6 +583,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     host.pediments,
     host.spires,
     host.domes,
+    ...detailPools,
     host.picks, host.sightProxies,
   ];
   for (const p of host.decor) host.scene.add(p.mesh);
@@ -851,23 +854,22 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   const rubblePlacements: RubblePlacement[] = [];
   if (host.rubbleModels) host.rubbleModels.group.visible = !host.buildingsRemoved;
 
-  const glbPools = Object.values(host.glbBuildings ?? {}).filter((p): p is InstancePool => !!p);
-  for (const p of [...host.wallPools, ...host.cutawayWalls, ...glbPools]) p.reset();
+  for (const p of [...host.wallPools, ...host.cutawayWalls]) p.reset();
   for (const p of host.decor) p.reset();
   if (!host.makingBuildingView) host.roomCache = [];
   host.footprints.clear();
   const outline = host.makingBuildingView ? null : host.buildingOutline;
   outline?.clear();
   const outlinePools = outline
-    ? [...host.wallPools, ...host.cutawayWalls, ...glbPools, ...host.decor].filter(p => p !== host.picks && p !== host.sightProxies)
+    ? [...host.wallPools, ...host.cutawayWalls, ...host.decor].filter(p => p !== host.picks && p !== host.sightProxies)
     : [];
   const outlineRanges: { mesh: THREE.InstancedMesh; start: number; count: number }[] = [];
-  const targetPools = [...host.wallPools, ...host.cutawayWalls, ...glbPools, ...host.decor].filter(
+  const targetPools = [...host.wallPools, ...host.cutawayWalls, ...host.decor].filter(
     p => p !== host.picks && p !== host.sightProxies && p.mesh.instanceColor,
   );
 
   if (host.buildingsRemoved) {
-    for (const p of [...host.wallPools, ...host.cutawayWalls, ...glbPools, ...host.decor]) p.commit();
+    for (const p of [...host.wallPools, ...host.cutawayWalls, ...host.decor]) p.commit();
     if (!host.makingBuildingView) furnishSceneNear(host, true);
     host.picks.mesh.boundingSphere = null;
     host.picks.mesh.boundingBox = null;
@@ -889,49 +891,6 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   const renderZones = cityZones(w);
   const nowMin = w.week != null && w.minute != null ? campaignMinute(w) : 0;
 
-  // Full-block 3D apartment complexes: each eligible tenement or pure residential block
-  // renders as ONE block-filling GLB building centered on the block parcel (~33 m × 33 m).
-  const fullBlockApartments = new Map<
-    ID,
-    {
-      leaderId: ID;
-      variant: ApartmentGlbVariant;
-      pool: InstancePool;
-      aspect: number;
-      cx: number;
-      cz: number;
-      bw: number;
-      bd: number;
-      yaw: number;
-    }
-  >();
-  if (host.glbBuildings && glbPools.length > 0) {
-    for (const blk of w.blocks) {
-      const leader = apartmentBlockLeader(w, blk);
-      if (!leader) continue;
-      const variant = apartmentGlbVariantFor(leader);
-      const pool = variant ? host.glbBuildings[variant] : undefined;
-      if (!variant || !pool) continue;
-      const r = blockRect(blk);
-      const vCenter = projectPoint(w, blk.center);
-      const bFacing = apartmentBlockFacing(w, blk, leader);
-      const rotated = bFacing === 'east' || bFacing === 'west';
-      const bw = Math.max(16, (rotated ? r.h : r.w) * 0.96);
-      const bd = Math.max(16, (rotated ? r.w : r.h) * 0.96);
-      fullBlockApartments.set(blk.id, {
-        leaderId: leader.id,
-        variant,
-        pool,
-        aspect: host.glbBuildingAspects?.[variant] ?? 0.65,
-        cx: vCenter.x,
-        cz: vCenter.y,
-        bw,
-        bd,
-        yaw: FACING_YAW[bFacing],
-      });
-    }
-  }
-
   for (const actual of buildingList(w)) {
     const b = host.cityEffects?.buildingBeforeImpact(actual.id) ?? actual;
     if (b.cls === 'empty' && b.state !== 'destroyed') continue;
@@ -941,19 +900,26 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     if (!lot) continue;
     const blk = w.blocks[b.blockId];
     const t = BUILDING_BY_ID[b.typeId];
-    const facing = lotFacing(lot, blk?.center, b.id);
+    const isUnifiedAptBlock =
+      !!blk &&
+      blk.lotIds.length === 1 &&
+      (b.cls === 'tenement' || b.cls === 'residential') &&
+      !blk.layout?.rail &&
+      blk.original?.content !== 4;
+    const facing = isUnifiedAptBlock ? apartmentBlockFacing(w, blk, b) : lotFacing(lot, blk?.center, b.id);
     const facingYaw = FACING_YAW[facing];
     const relX = blk ? (lot.center.x - blk.center.x) * Math.cos(facingYaw) - (lot.center.y - blk.center.y) * Math.sin(facingYaw) : 0;
     const renderContext: LotRenderContext = {
       district: blk?.district,
       waterfront: renderZones.harborBlocks.has(b.blockId) || renderZones.riverfrontBlocks.has(b.blockId),
-      isCornerLot: lot.index === 0 || lot.index === 2 || lot.index === 6 || lot.index === 8,
+      isCornerLot: !isUnifiedAptBlock && (lot.index === 0 || lot.index === 2 || lot.index === 6 || lot.index === 8),
       cornerSide: relX < 0 ? -1 : 1,
     };
     const prof = profileForLot(b, t, lot, facing, renderContext);
     let facadeIdx = prof.facade;
     if (
       !prof.ruin &&
+      !prof.archetype &&
       renderContext.district === 'downtown' &&
       t?.special == null &&
       host.wallPools.length >= 20 &&
@@ -1028,62 +994,10 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       host.fireDamageDecor.addRuinScorch(prof.width, prof.depth, px, pz, yaw);
     }
     const placed: PlacedMass[] = [];
-    const blockApt = !prof.ruin && (b.cls === 'tenement' || b.cls === 'residential')
-      ? fullBlockApartments.get(b.blockId)
-      : undefined;
-    const isGlbLeader = !!blockApt && blockApt.leaderId === b.id;
-    const isGlbFollower = !!blockApt && blockApt.leaderId !== b.id;
-    const blockAptVisibleH = blockApt
-      ? (() => {
-          const gh = Math.max(12, Math.min(28, Math.min(blockApt.bw, blockApt.bd) * blockApt.aspect));
-          const cutH = groundCutaway ? 2.8 : lowered ? 4.2 : Infinity;
-          return Number.isFinite(cutH) ? Math.min(gh, cutH) : gh;
-        })()
-      : 0;
-    if (isGlbLeader && blockApt) {
-      const { pool, aspect, cx: gx, cz: gz, bw: gw, bd: gd, yaw: blockYaw } = blockApt;
-      const gh = Math.max(12, Math.min(28, Math.min(gw, gd) * aspect));
-      const cutHeight = groundCutaway ? 2.8 : lowered ? 4.2 : Infinity;
-      const cutFrac = Number.isFinite(cutHeight) ? Math.min(0.45, cutHeight / gh) : 2.0;
-      const visibleH = blockAptVisibleH;
-      host.dummy.position.set(gx, KERB_H, gz);
-      host.dummy.rotation.set(0, blockYaw, 0);
-      host.dummy.scale.set(gw, gh, gd);
-      host.dummy.updateMatrix();
-      host.uvScratch.set(cutFrac, 0, 0, 0);
-      pool.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
-      placed.push({ x: gx, y: KERB_H, z: gz, w: gw + 0.5, h: visibleH, d: gd + 0.5, yaw: blockYaw });
-      top = visibleH;
-      if (blk && blk.lotIds.length === 1) {
-        host.buildingPickBounds.reset(gx, gz, blockYaw);
-      }
-      if (holdId != null) {
-        const gang = w.gangs[holdId];
-        if (gang) {
-          const bSin = Math.sin(blockYaw);
-          const bCos = Math.cos(blockYaw);
-          const frontOff = gd * 0.5 + 0.16;
-          const nx = gx + frontOff * bSin;
-          const nz = gz + frontOff * bCos;
-          host.tintScratch.setStyle(GANG_COLORS[gang.color].light);
-          if (ownerId == null) host.tintScratch.multiplyScalar(0.45);
-          host.dummy.position.set(nx, KERB_H + Math.max(1.4, top - (frontCut ? 0.5 : b.isHQ ? 1.4 : 1.0)), nz);
-          host.dummy.rotation.set(0, blockYaw, 0);
-          host.dummy.scale.set(Math.min(4.8, gw * 0.18), frontCut ? 0.22 : b.isHQ ? 0.6 : 0.32, 1);
-          host.dummy.updateMatrix();
-          host.banners.push(host.dummy.matrix, host.tintScratch);
-        }
-      }
-      host.footprints.set(b.id, placed);
-    } else if (isGlbFollower && blockApt) {
-      // Represented visually by the block's single full-block GLB leader, while keeping
-      // its own perimeter pick box so the centre lot (illegal businesses) stays clickable.
-      top = blockAptVisibleH;
-      host.footprints.set(b.id, placed);
-    } else {
     for (let mi = 0; mi < masses.length; mi++) {
       const m = masses[mi];
       const mh = m.h;
+      const massFacade = m.facade ?? facadeIdx;
       const [wx, wz] = local(m.dx, m.dz);
       host.dummy.position.set(wx, KERB_H + m.y, wz);
       host.dummy.rotation.set(0, yaw, 0);
@@ -1093,7 +1007,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       host.uvScratch.set(m.w / (TILE_BAYS * BAY_W), mh / (TILE_STOREYS * STOREY_H), uOff + mi * 0.37, 0);
       const wallTargetPools = m.open ? host.cutawayWalls : host.wallPools;
       if (wallTargetPools.length > 0) {
-        const poolIdx = facadeIdx < wallTargetPools.length ? facadeIdx : facadeIdx % wallTargetPools.length;
+        const poolIdx = massFacade < wallTargetPools.length ? massFacade : massFacade % wallTargetPools.length;
         wallTargetPools[poolIdx].push(host.dummy.matrix, host.colorScratch, host.uvScratch);
       }
       if (m.floorY != null && !prof.ruin) {
@@ -1109,7 +1023,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       if (m.cap && !m.open) {
         const [cx2, cz2] = local(m.dx, m.dz);
         const groundFloor = m.y === 0 && b.cls !== 'industrial' ? (prof.base === 'shop' ? prof.baseHeight : STOREY_H) : null;
-        trimTintFor(facadeIdx, b.cls, true, b.id, host.colorScratch, host.tintScratch);
+        trimTintFor(massFacade, b.cls, true, b.id, host.colorScratch, host.tintScratch);
         const rusticated = groundFloor != null && prof.base !== 'shop' && (b.cls === 'municipal' || b.cls === 'charity') &&
           !prof.spire && mh > groundFloor + 2.4;
         const bands = mouldingsFor(mh, prof.roof !== 'flat', groundFloor);
@@ -1127,11 +1041,10 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         }
         if (prof.roof === 'flat' && !prof.sawtooth && !prof.spire) {
           const steppedFront =
-            mi === 0 &&
-            !prof.pediment &&
-            !prof.dome &&
-            b.cls === 'commercial' &&
-            r01(b.id, 122) < 0.35;
+            (mi === 0 && !prof.pediment && !prof.dome && b.cls === 'commercial' && r01(b.id, 122) < 0.35) ||
+            (prof.archetype === 'aptArtDecoForecourt' && m.role === 'tower') ||
+            (prof.archetype === 'deptClassicBrick' && mi === 0) ||
+            (prof.archetype === 'policeArtDeco' && mi === 0);
           const parapetH = 0.26 + r01(b.id, 123) * 0.08;
           for (const seg of parapetWallsFor(m, steppedFront, parapetH, 0.20)) {
             const [sx2, sz2] = local(seg.dx, seg.dz);
@@ -1139,7 +1052,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             host.dummy.rotation.set(0, yaw, 0);
             host.dummy.scale.set(seg.w, seg.h, seg.d);
             host.dummy.updateMatrix();
-            trimTintFor(facadeIdx, b.cls, seg.coping, b.id, host.colorScratch, host.tintScratch);
+            trimTintFor(massFacade, b.cls, seg.coping, b.id, host.colorScratch, host.tintScratch);
             host.cornice.push(host.dummy.matrix, host.tintScratch);
             top = Math.max(top, m.y + seg.bottom + seg.h);
           }
@@ -1207,7 +1120,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         host.uvScratch.set((m0.w + 0.5) / 5.0, bh / 3.2, uOff, 0);
         host.plinthBase.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
       } else if (prof.base === 'entry') {
-        const entryMass = prof.spire && masses[3] ? masses[3] : m0;
+        const entryMass = (prof.spire ? masses.find(m => m.role === 'narthex') ?? masses[3] : undefined) ?? m0;
         const doorFront = frontOf(entryMass, 0.08);
         const [dx, dz] = local(doorFront.x, doorFront.z);
         host.dummy.position.set(dx, KERB_H, dz);
@@ -1342,7 +1255,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         if (prof.spire && host.pilasters) {
           // Stepped Neo-Gothic limestone wall buttresses along nave flanks & narthex corners
           host.tintScratch.copy(host.colorScratch).multiply(STONE);
-          const trans = masses[2];
+          const trans = masses.find(m => m.role === 'transept') ?? masses[2];
           for (const zFrac of [-0.39, -0.22, 0.14, 0.34]) {
             const bz = m0.dz + m0.d * zFrac;
             if (trans && Math.abs(bz - trans.dz) < trans.d * 0.54) continue;
@@ -1365,7 +1278,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
               host.pilasters.push(host.dummy.matrix, host.tintScratch);
             }
           }
-          const portalMass = masses[3] ?? m0;
+          const portalMass = masses.find(m => m.role === 'narthex') ?? masses[3] ?? m0;
           const pf = frontOf(portalMass, 0.08);
           for (const side of [-1, 1]) {
             const [pxCorner, pzCorner] = local(portalMass.dx + side * (portalMass.w * 0.5 - 0.05), pf.z);
@@ -1378,7 +1291,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           }
         }
         if (prof.base === 'entry' && (prof.spire || r01(b.id, 46) < 0.4) && host.stoops) {
-          const stoopMass = prof.spire && masses[3] ? masses[3] : m0;
+          const stoopMass = (prof.spire ? masses.find(m => m.role === 'narthex') ?? masses[3] : undefined) ?? m0;
           const sf = frontOf(stoopMass, prof.spire ? 0.38 : 0.2);
           const [sx2, sz2] = local(sf.x, sf.z);
           host.dummy.position.set(sx2, KERB_H, sz2);
@@ -1434,8 +1347,8 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       if (!lowered && prof.roof !== 'flat') {
         host.tintScratch.setRGB(0.9 + r01(b.id, 93) * 0.16, 0.9 + r01(b.id, 94) * 0.14, 0.9 + r01(b.id, 95) * 0.12);
         if (fireStage) host.tintScratch.setRGB(0.19, 0.18, 0.17);
-        for (const roofMass of masses.filter(m => m.y === 0 && m.cap)) {
-          const isCrossTransept = prof.spire && roofMass === masses[2];
+        for (const roofMass of masses.filter(m => m.y === 0 && m.cap && m.role !== 'cloister')) {
+          const isCrossTransept = prof.spire && (roofMass.role === 'transept' || (!roofMass.role && roofMass === masses[2]));
           const wingRoofH = prof.spire && roofMass !== m0
             ? prof.roofHeight * Math.min(1, (roofMass.h / m0.h) * 0.92)
             : prof.roofHeight;
@@ -1482,25 +1395,27 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       }
 
       if (prof.columns > 0) {
-        const porticoMass = prof.spire && masses[3] ? masses[3] : m0;
+        const porticoMass = (prof.spire ? masses.find(m => m.role === 'narthex') ?? masses[3] : undefined) ?? m0;
         const municipalPortico = b.cls === 'municipal';
         const colH = prof.spire ? Math.min(porticoMass.h * 0.68, 5.8) : porticoColumnScale(prof, municipalPortico);
+        const colBaseY = prof.archetype === 'fbiHQFortress' ? STOREY_H * 1.22 : prof.archetype === 'deptBeauxArtsGrand' ? STOREY_H * 0.96 : 0;
+        const colActualH = prof.archetype === 'fbiHQFortress' || prof.archetype === 'deptBeauxArtsGrand' ? m0.h * 0.56 : colH;
         const porticoTint = host.tintScratch.setHex(CIVIC_STONE).multiply(host.colorScratch);
-        const spread = porticoMass.w * (prof.spire ? 0.68 : 0.82);
-        const frontOff = prof.spire ? 0.42 : 0.85;
+        const spread = porticoMass.w * (prof.spire ? 0.68 : prof.archetype === 'policeHQBeauxArts' ? 0.42 : 0.82);
+        const frontOff = prof.spire ? 0.42 : prof.archetype === 'fbiHQFortress' || prof.archetype === 'deptBeauxArtsGrand' ? 0.42 : 0.85;
         for (let k = 0; k < prof.columns; k++) {
           const fx = prof.columns > 1 ? -spread / 2 + (spread * k) / (prof.columns - 1) : 0;
           const [cx2, cz2] = local(porticoMass.dx + fx, frontOf(porticoMass, frontOff).z);
-          host.dummy.position.set(cx2, KERB_H, cz2);
+          host.dummy.position.set(cx2, KERB_H + colBaseY, cz2);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(prof.spire ? 0.72 : 1.0, colH, prof.spire ? 0.72 : 1.0);
+          host.dummy.scale.set(prof.spire ? 0.72 : 1.0, colActualH, prof.spire ? 0.72 : 1.0);
           host.dummy.updateMatrix();
           if (host.columns.push(host.dummy.matrix, porticoTint) >= 0)
             host.buildingPickBounds.include(host.columns.mesh.geometry, host.dummy.matrix);
         }
         if (prof.pediment) {
           const [cx2, cz2] = local(porticoMass.dx, frontOf(porticoMass, frontOff).z);
-          host.dummy.position.set(cx2, KERB_H + colH, cz2);
+          host.dummy.position.set(cx2, KERB_H + colBaseY + colActualH, cz2);
           host.dummy.rotation.set(0, yaw, 0);
           host.dummy.scale.set(
             spread + (prof.spire ? 1.2 : 2.4),
@@ -1642,16 +1557,27 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         }
       }
     }
-    }
 
-    const rotatedLot = facing === 'east' || facing === 'west';
-    const perimW = blockApt && lot.bounds ? (rotatedLot ? lot.bounds.h : lot.bounds.w) : prof.width;
-    const perimD = blockApt && lot.bounds ? (rotatedLot ? lot.bounds.w : lot.bounds.h) : prof.depth;
-    const pw = Math.max(perimW, prof.spire ? 4.5 : 0) + (blockApt ? 0 : 1.2);
-    const pd = Math.max(perimD, 1) + (blockApt ? 0 : 1.2);
-    const ph = lowered ? Math.max(top, 1.35) : blockApt ? Math.max(top, 10) : Math.max(top, prof.height);
+    const detailTop = placeBuildingDetails({
+      host,
+      b,
+      prof,
+      masses,
+      facadeIdx,
+      yaw,
+      lowered,
+      frontCut,
+      fireStage,
+      renderContext,
+      local,
+    });
+    top = Math.max(top, detailTop);
+
+    const pw = Math.max(prof.width, prof.spire ? 4.5 : 0) + 1.2;
+    const pd = Math.max(prof.depth, 1) + 1.2;
+    const ph = lowered ? Math.max(top, 1.35) : Math.max(top, prof.height);
     const sightTop = lowered && !groundCutaway ? Math.max(ph, ...sectionMasses(intactMasses, true, false).map(m => m.y + m.h)) : ph;
-    host.buildingPickBounds.includeBody(pw, pd, blockApt ? 0 : ext, ph + KERB_H);
+    host.buildingPickBounds.includeBody(pw, pd, ext, ph + KERB_H);
     host.buildingPickBounds.writeTransform(host.dummy);
     host.picks.push(host.dummy.matrix);
     if (host.sightProxies) {
@@ -1679,7 +1605,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     }
   }
 
-  for (const p of [...host.wallPools, ...host.cutawayWalls, ...glbPools]) p.commit();
+  for (const p of [...host.wallPools, ...host.cutawayWalls]) p.commit();
   for (const p of host.decor) p.commit();
   if (!host.makingBuildingView) furnishSceneNear(host, true);
   host.rubbleModels?.setPlacements(rubblePlacements);

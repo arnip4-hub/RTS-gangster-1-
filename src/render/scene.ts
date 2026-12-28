@@ -107,14 +107,6 @@ import {
 } from './scene/sceneVehicles';
 import type { SeatedOccupantInstances } from './scene/sceneCockpits';
 import {
-  APARTMENT_GLB_URLS,
-  APARTMENT_GLB_VARIANTS,
-  createGlbBuildingCutawayDepthMaterial,
-  loadGlbBuildingModel,
-  type ApartmentGlbVariant,
-  type GlbBuildingModel,
-} from './sculptGlbBuilding';
-import {
   EXTRA_GLB_VEHICLE_KINDS,
   EXTRA_GLB_VEHICLE_SPECS,
   FBI_CAR_MODEL_URL,
@@ -206,11 +198,6 @@ export class CityRenderer implements
   // --- building layers
   wallPools: InstancePool[] = [];
   cutawayWalls: InstancePool[] = [];
-  glbBuildings: Partial<Record<ApartmentGlbVariant, InstancePool>> = {};
-  glbBuildingAspects: Partial<Record<ApartmentGlbVariant, number>> = {};
-  glbBuildingMats: THREE.MeshStandardMaterial[] = [];
-  private glbBuildingModels: GlbBuildingModel[] = [];
-  private glbBuildingDepthMat: THREE.MeshDepthMaterial | null = null;
   interiorRooms!: InstancePool;
   interiorWorks!: InstancePool;
   interiorMachines!: InstancePool;
@@ -272,6 +259,24 @@ export class CityRenderer implements
   stationClocks!: InstancePool;
   chimneys!: InstancePool;
   bulkheads!: InstancePool;
+  bayWindows?: InstancePool;
+  chamferCorners?: InstancePool;
+  roundedCorners?: InstancePool;
+  quoins?: InstancePool;
+  rusticPlinths?: InstancePool;
+  windowTrim?: InstancePool;
+  courtyardGates?: InstancePool;
+  atriumSkylights?: InstancePool;
+  glassRotundas?: InstancePool;
+  policeLanterns?: InstancePool;
+  policeLanternGlow?: InstancePool;
+  policeLanternGlowMat?: THREE.MeshBasicMaterial;
+  cornerClocks?: InstancePool;
+  radioMasts?: InstancePool;
+  garageBays?: InstancePool;
+  newsprintRolls?: InstancePool;
+  copperFleches?: InstancePool;
+  parapetEagles?: InstancePool;
   picks!: InstancePool;
   decor: InstancePool[] = [];
   buildingIds: ID[] = [];
@@ -520,7 +525,6 @@ export class CityRenderer implements
       this.refreshBuildings();
       this.preparationRevision++;
     });
-    this.loadGlbBuildings();
     const treeModels = new SculptTrees();
     this.treeModels = treeModels;
     this.scene.add(treeModels.group);
@@ -705,38 +709,6 @@ export class CityRenderer implements
     if (this.preferSculptModels) this.ensureSculptModels();
     this.loadGlbVehicles();
     this.syncVehiclePresentation();
-  }
-
-  private loadGlbBuildings(): void {
-    const cap = Math.max(128, Math.ceil(this.world.blocks.length * 0.5));
-    const depthMat = this.glbBuildingDepthMat ?? (this.glbBuildingDepthMat = createGlbBuildingCutawayDepthMaterial());
-    for (const variant of APARTMENT_GLB_VARIANTS) {
-      void loadGlbBuildingModel(APARTMENT_GLB_URLS[variant]).then((model) => {
-        if (!model) return;
-        if (this.disposed) {
-          model.release();
-          return;
-        }
-        const pool = new InstancePool(model.geometry, model.material, cap, {
-          color: true,
-          uv: true,
-          castShadow: true,
-          receiveShadow: true,
-        });
-        pool.mesh.name = `building-glb-${variant}`;
-        pool.mesh.customDepthMaterial = depthMat;
-        this.scene.add(pool.mesh);
-        this.glbBuildings[variant] = pool;
-        this.glbBuildingAspects[variant] = model.aspectY;
-        this.glbBuildingMats.push(model.material);
-        this.glbBuildingModels.push(model);
-        this.clearBuildingViews();
-        this.buildingsDirty = true;
-        this.refreshBuildings();
-        this.applyTimeOfDay();
-        this.preparationRevision++;
-      });
-    }
   }
 
   private loadGlbVehicles(): void {
@@ -1452,7 +1424,6 @@ export class CityRenderer implements
     const pools = [
       ...this.wallPools,
       ...this.cutawayWalls,
-      ...Object.values(this.glbBuildings).filter((p): p is InstancePool => !!p),
       ...this.decor,
     ];
     let current = this.buildingViews.get(this.hiddenRoofs);
@@ -1530,15 +1501,9 @@ export class CityRenderer implements
     for (const p of [
       ...this.wallPools,
       ...this.cutawayWalls,
-      ...Object.values(this.glbBuildings),
       ...this.roomPools(),
       this.territoryLines,
     ].filter((p): p is InstancePool => !!p)) p.dispose();
-    for (const model of this.glbBuildingModels) model.release();
-    this.glbBuildingModels.length = 0;
-    this.glbBuildingMats.length = 0;
-    this.glbBuildingDepthMat?.dispose();
-    this.glbBuildingDepthMat = null;
     for (const p of [
       ...this.decor,
       this.pavement,

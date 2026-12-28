@@ -6,8 +6,45 @@
  */
 
 import type { Building, BuildingType, DistrictKind, Lot } from '../sim/types';
-import { LOT_SIZE, type Facing } from '../sim/world';
+import { apartmentBlockStyleIndex, LOT_SIZE, type Facing } from '../sim/world';
 import { STOREY_H, r01, rint } from './util';
+
+export type MassRole =
+  | 'main'
+  | 'wing'
+  | 'tower'
+  | 'cloister'
+  | 'annex'
+  | 'lobby'
+  | 'setback'
+  | 'pylon'
+  | 'narthex'
+  | 'transept'
+  | 'apse';
+
+export type BuildingArchetype =
+  | 'aptArtDecoForecourt'
+  | 'aptBeauxArtsStepDown'
+  | 'aptMultiWingBrick'
+  | 'aptTenementBoiler'
+  | 'aptEnclosedCourtyard'
+  | 'churchGothicGrey'
+  | 'churchRedBrickCloister'
+  | 'churchGeorgianSteeple'
+  | 'churchTwinSpireCathedral'
+  | 'policeClassical'
+  | 'policeCornerGarage'
+  | 'policeArtDeco'
+  | 'policeHQBeauxArts'
+  | 'fbiHQFortress'
+  | 'newspaperArtDecoTower'
+  | 'newspaperBeauxArtsCorner'
+  | 'newspaperPrintingPlant'
+  | 'deptArtDecoStepped'
+  | 'deptBeauxArtsGrand'
+  | 'deptClassicBrick'
+  | 'deptStreamlineModerne'
+  | 'courthouseBeauxArts';
 
 export interface Mass {
   /** Offset from the lot centre, in metres. */
@@ -20,6 +57,10 @@ export interface Mass {
   h: number;
   /** Draw a cornice / parapet on top of this mass. */
   cap: boolean;
+  /** Optional per-wing facade palette override (0..19) for multi-material unified complexes. */
+  facade?: number;
+  /** Optional semantic architectural role used by the renderer for modular relief placement. */
+  role?: MassRole;
 }
 
 export type BaseKind = 'shop' | 'plinth' | 'entry' | 'none';
@@ -28,6 +69,8 @@ export interface Profile {
   masses: Mass[];
   /** Index into FACADE_PALETTES (0..19). */
   facade: number;
+  /** Optional named architectural archetype matching reference variations. */
+  archetype?: BuildingArchetype;
   base: BaseKind;
   baseHeight: number;
   sign: boolean;
@@ -128,11 +171,182 @@ const CIVIC_PORTICO: Record<string, number> = {
   museum: 6,
   library: 4,
   usPost: 4,
-  fbiHQ: 4,
+  fbiHQ: 6,
   hospital: 4,
   orphanage: 4,
 };
 const BRICK_FACADES = new Set([0, 1, 2, 8, 12, 13, 15, 17, 19]);
+
+/** Deterministic archetype selector helpers keyed on blockId (fallback building id). */
+function seedKey(b: Pick<Building, 'id' | 'blockId'>): number {
+  return b.blockId != null && b.blockId > 0 ? b.blockId * 17 + 13 : b.id;
+}
+
+export function churchArchetypeFor(b: Pick<Building, 'id' | 'blockId'>): BuildingArchetype {
+  const list: readonly BuildingArchetype[] = [
+    'churchGothicGrey',
+    'churchRedBrickCloister',
+    'churchGeorgianSteeple',
+    'churchTwinSpireCathedral',
+  ];
+  return list[rint(seedKey(b), 211, list.length)];
+}
+
+export function policeArchetypeFor(b: Pick<Building, 'id' | 'blockId'>): BuildingArchetype {
+  const list: readonly BuildingArchetype[] = [
+    'policeClassical',
+    'policeCornerGarage',
+    'policeArtDeco',
+  ];
+  return list[rint(seedKey(b), 217, list.length)];
+}
+
+export function newspaperArchetypeFor(b: Pick<Building, 'id' | 'blockId'>): BuildingArchetype {
+  const list: readonly BuildingArchetype[] = [
+    'newspaperArtDecoTower',
+    'newspaperBeauxArtsCorner',
+    'newspaperPrintingPlant',
+  ];
+  return list[rint(seedKey(b), 223, list.length)];
+}
+
+export function departmentStoreArchetypeFor(b: Pick<Building, 'id' | 'blockId'>): BuildingArchetype {
+  const list: readonly BuildingArchetype[] = [
+    'deptArtDecoStepped',
+    'deptBeauxArtsGrand',
+    'deptClassicBrick',
+    'deptStreamlineModerne',
+  ];
+  return list[rint(seedKey(b), 229, list.length)];
+}
+
+/** Build one of the 5 unified full-block pure apartment courtyard archetypes (~32×32m). */
+function applyUnifiedApartmentArchetype(p: Profile, b: Building): void {
+  const W = p.width;
+  const D = p.depth;
+  const style = apartmentBlockStyleIndex(b) ?? rint(b.id, 205, 5);
+  const s = STOREY_H;
+
+  p.roof = 'flat';
+  p.roofHeight = 0;
+  p.base = 'entry';
+  p.baseHeight = Math.min(s * 0.96, 3.45);
+  p.sign = false;
+  p.awning = false;
+  p.waterTank = true;
+
+  if (style === 0) {
+    // (a) U-Shaped Art-Deco Forecourt Block (apt3.jpg):
+    // Twin 6-storey cream Art-Deco limestone corner towers flanking a recessed street-side forecourt
+    // with a 1-storey lobby vestibule, backed by a 5-storey dark tapestry-brick rear/side U-core.
+    const towerW = W * 0.34;
+    const towerD = D * 0.56;
+    const coreD = D * 0.38;
+    const flankW = W * 0.28;
+    const flankD = D * 0.44;
+    const lobbyW = W * 0.30;
+    const lobbyD = D * 0.22;
+    const h6 = s * 6;
+    const h5 = s * 5;
+    p.archetype = 'aptArtDecoForecourt';
+    p.facade = 14;
+    p.fireEscapes = 4;
+    p.masses = [
+      { dx: -(W / 2 - towerW / 2), dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h6, cap: true, facade: 14, role: 'tower' },
+      { dx: W / 2 - towerW / 2, dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h6, cap: true, facade: 14, role: 'tower' },
+      { dx: 0, dz: -D / 2 + coreD / 2, y: 0, w: W * 0.96, d: coreD, h: h5, cap: true, facade: 15, role: 'wing' },
+      { dx: -(W / 2 - flankW / 2), dz: -D / 2 + flankD / 2, y: 0, w: flankW, d: flankD, h: h5, cap: true, facade: 15, role: 'wing' },
+      { dx: W / 2 - flankW / 2, dz: -D / 2 + flankD / 2, y: 0, w: flankW, d: flankD, h: h5, cap: true, facade: 15, role: 'wing' },
+      { dx: 0, dz: D * 0.04, y: 0, w: lobbyW, d: lobbyD, h: s * 1.15, cap: true, facade: 14, role: 'lobby' },
+    ];
+    p.height = h6;
+  } else if (style === 1) {
+    // (b) Beaux-Arts Corner Tower + Rowhouse Step-Down (apt1.jpg):
+    // 6-storey burgundy tapestry-brick corner tower + 5-storey rear wing stepping down to
+    // a 3-storey cream-limestone bay-window walk-up wing and a side courtyard with arched gate.
+    const towerW = W * 0.44;
+    const towerD = D * 0.56;
+    const rearW = W * 0.96;
+    const rearD = D * 0.36;
+    const rowW = W * 0.34;
+    const rowD = D * 0.62;
+    const h6 = s * 6;
+    const h5 = s * 5;
+    const h3 = s * 3;
+    p.archetype = 'aptBeauxArtsStepDown';
+    p.facade = 15;
+    p.fireEscapes = 3;
+    p.masses = [
+      { dx: W / 2 - towerW / 2, dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h6, cap: true, facade: 15, role: 'tower' },
+      { dx: 0, dz: -D / 2 + rearD / 2, y: 0, w: rearW, d: rearD, h: h5, cap: true, facade: 15, role: 'wing' },
+      { dx: -(W / 2 - rowW / 2), dz: D / 2 - rowD / 2, y: 0, w: rowW, d: rowD, h: h3, cap: true, facade: 3, role: 'wing' },
+    ];
+    p.height = h6;
+  } else if (style === 2) {
+    // (c) Asymmetric Multi-Wing Brick Block (apt4.jpg):
+    // Connected 6-storey russet brick rear wing + 4-storey golden ochre buff-brick corner wing
+    // + 3-storey dark brownstone bay-window wing separated by a narrow service alley gap.
+    const backW = W * 0.96;
+    const backD = D * 0.38;
+    const ochreW = W * 0.54;
+    const ochreD = D * 0.52;
+    const brownW = W * 0.34;
+    const brownD = D * 0.50;
+    const h6 = s * 6;
+    const h4 = s * 4;
+    const h3 = s * 3;
+    p.archetype = 'aptMultiWingBrick';
+    p.facade = 2;
+    p.fireEscapes = 4;
+    p.masses = [
+      { dx: -(W / 2 - ochreW / 2), dz: D / 2 - ochreD / 2, y: 0, w: ochreW, d: ochreD, h: h4, cap: true, facade: 2, role: 'main' },
+      { dx: 0, dz: -D / 2 + backD / 2, y: 0, w: backW, d: backD, h: h6, cap: true, facade: 12, role: 'wing' },
+      { dx: W / 2 - brownW / 2, dz: D / 2 - brownD / 2, y: 0, w: brownW, d: brownD, h: h3, cap: true, facade: 13, role: 'wing' },
+      { dx: -W * 0.14, dz: -D / 2 + backD * 0.48, y: h6, w: W * 0.44, d: backD * 0.62, h: s * 0.85, cap: true, facade: 12, role: 'setback' },
+    ];
+    p.height = h6 + s * 0.85;
+  } else if (style === 3) {
+    // (d) Working-Class Tenement with Boiler Annex (apt2.jpg):
+    // Twin 4-5 storey soot-weathered & red-brick wings framing a deep courtyard with a
+    // 1-storey brick boiler/laundry annex tucked into the open notch.
+    const leftW = W * 0.36;
+    const rightW = W * 0.38;
+    const rearD = D * 0.34;
+    const annexW = W * 0.28;
+    const annexD = D * 0.24;
+    const h5 = s * 5;
+    const h4 = s * 4;
+    p.archetype = 'aptTenementBoiler';
+    p.facade = 8;
+    p.fireEscapes = 4;
+    p.masses = [
+      { dx: -(W / 2 - leftW / 2), dz: 0, y: 0, w: leftW, d: D, h: h4, cap: true, facade: 8, role: 'main' },
+      { dx: W / 2 - rightW / 2, dz: 0, y: 0, w: rightW, d: D, h: h5, cap: true, facade: 0, role: 'wing' },
+      { dx: 0, dz: -D / 2 + rearD / 2, y: 0, w: W * 0.68, d: rearD, h: h4, cap: true, facade: 8, role: 'wing' },
+      { dx: 0, dz: D / 2 - annexD / 2 - 0.6, y: 0, w: annexW, d: annexD, h: s * 1.15, cap: true, facade: 0, role: 'annex' },
+    ];
+    p.height = h5;
+  } else {
+    // (e) Classic Enclosed Courtyard Block:
+    // Multi-tone red & buff brick 4-wing perimeter structure around a central lightwell
+    // with varied 4-to-5 storey roof heights.
+    const barD = D * 0.32;
+    const sideW = W * 0.30;
+    const sideD = D - barD * 1.8;
+    const h5 = s * 5;
+    const h4 = s * 4;
+    p.archetype = 'aptEnclosedCourtyard';
+    p.facade = 0;
+    p.fireEscapes = 3;
+    p.masses = [
+      { dx: 0, dz: D / 2 - barD / 2, y: 0, w: W, d: barD, h: h5, cap: true, facade: 0, role: 'main' },
+      { dx: 0, dz: -D / 2 + barD / 2, y: 0, w: W, d: barD, h: h4, cap: true, facade: 2, role: 'wing' },
+      { dx: -(W / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: sideD + 1.0, h: h4, cap: true, facade: 12, role: 'wing' },
+      { dx: W / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: sideD + 1.0, h: h5, cap: true, facade: 0, role: 'wing' },
+    ];
+    p.height = h5;
+  }
+}
 
 // Which street a building fronts lives with the simulation, so the door men
 // use (buildingDoor) and the door drawn here are on the same side.
@@ -165,9 +379,9 @@ export function profileForLot(
     candidates = candidates.filter(facade => facade !== 9);
   }
   const pal = [...new Set(candidates)];
-  if (!p.ruin && pal.length > 1 && t?.special == null && !BESPOKE_FACADES[b.typeId]) {
+  if (!p.ruin && !p.archetype && pal.length > 1 && t?.special == null && !BESPOKE_FACADES[b.typeId]) {
     p.facade = pal[(rint(lot.blockId, 77, pal.length) + lot.index) % pal.length];
-  } else if (!p.ruin && bespoke && t?.special == null && ctx?.district !== 'downtown') {
+  } else if (!p.ruin && !p.archetype && bespoke && t?.special == null && ctx?.district !== 'downtown') {
     p.facade = bespoke[(rint(lot.blockId, 77, bespoke.length) + lot.index) % bespoke.length];
   }
 
@@ -234,17 +448,63 @@ export function profileForLot(
     if (p.spire && !p.ruin) {
       const nave = p.masses[0];
       const naveH = p.depth > 30 ? 11.2 : 10.2;
+      const arch = p.archetype;
       nave.h = naveH;
-      if (p.masses[2]) p.masses[2].h = naveH * 0.90; // cruciform transept arms
-      if (p.masses[3]) p.masses[3].h = naveH * 0.78; // projecting front narthex portal
-      if (p.masses[4]) p.masses[4].h = naveH * 0.80; // rear chancel / apse
       p.roofHeight = Math.min(4.1, Math.max(3.6, nave.w * 0.30));
       const tower = p.masses[1];
-      const tw = Math.min(7.2, Math.min(nave.w * 0.66, p.depth * 0.32));
-      const rearZ = nave.dz - nave.d / 2;
-      const towerH = (naveH + p.roofHeight) * 2.0 - 12.2882;
-      Object.assign(tower, { w: tw, d: tw, h: towerH, dz: rearZ + tw / 2 });
+      const tw = Math.min(7.0, Math.min(nave.w * 0.62, p.depth * 0.28));
+      const towerH = (naveH + p.roofHeight) * 1.95 - 12.2882;
+
+      if (arch === 'churchTwinSpireCathedral') {
+        // Monumental Twin-Spire Limestone Cathedral: twin front towers flanking wide narthex + cloisters
+        const frontZ = p.depth / 2 - tw / 2 - 0.5;
+        const offsetX = Math.min(p.width * 0.27, nave.w * 0.52);
+        Object.assign(tower, { dx: -offsetX, dz: frontZ, w: tw * 0.88, d: tw * 0.88, h: towerH * 1.06 });
+        for (const m of p.masses) {
+          if (m.role === 'tower' && m !== tower) {
+            Object.assign(m, { dx: offsetX, dz: frontZ, w: tw * 0.88, d: tw * 0.88, h: towerH * 1.06 });
+          } else if (m.role === 'transept') {
+            m.h = naveH * 0.92;
+          } else if (m.role === 'narthex') {
+            m.h = naveH * 0.78;
+          } else if (m.role === 'cloister') {
+            m.h = STOREY_H * 1.65;
+          }
+        }
+      } else if (arch === 'churchRedBrickCloister') {
+        // Red-brick parish church with corner slate spire tower + 2-storey rectory + 1-storey cloister
+        Object.assign(tower, { dx: nave.dx + nave.w * 0.42, dz: nave.dz + nave.d * 0.30, w: tw * 0.82, d: tw * 0.82, h: towerH * 0.96 });
+        for (const m of p.masses) {
+          if (m.role === 'transept') m.h = naveH * 0.88;
+          else if (m.role === 'narthex') m.h = naveH * 0.76;
+          else if (m.role === 'wing') m.h = STOREY_H * 2.05;
+          else if (m.role === 'cloister') m.h = STOREY_H * 1.15;
+        }
+      } else if (arch === 'churchGeorgianSteeple') {
+        // Georgian Revival steeple at front-center + 2-storey parish hall wings
+        Object.assign(tower, { dx: 0, dz: nave.dz + nave.d * 0.34, w: tw * 0.74, d: tw * 0.74, h: towerH * 0.94 });
+        for (const m of p.masses) {
+          if (m.role === 'narthex') m.h = naveH * 0.72;
+          else if (m.role === 'wing') m.h = STOREY_H * 2.0;
+        }
+      } else {
+        // Classic Gothic Grey-Stone Parish Church (preserves exact rear-tower layout contract)
+        if (p.masses[2]) p.masses[2].h = naveH * 0.90;
+        if (p.masses[3]) p.masses[3].h = naveH * 0.78;
+        if (p.masses[4]) p.masses[4].h = naveH * 0.80;
+        const rearZ = nave.dz - nave.d / 2;
+        Object.assign(tower, { w: tw, d: tw, h: towerH, dz: rearZ + tw / 2 });
+      }
       p.height = naveH;
+    }
+
+    // Unified pure apartment blocks (~32×32m single-lot blocks): render as ONE cohesive courtyard complex.
+    if (
+      !p.ruin &&
+      (b.cls === 'tenement' || b.cls === 'residential') &&
+      Math.min(p.width, p.depth) >= 24
+    ) {
+      applyUnifiedApartmentArchetype(p, b);
     }
 
     // Anti-Borg-Cube & wide-lot articulation: never leave a 1-mass box across large (> 21.3m) or wide (>= 20m) parcels.
@@ -421,6 +681,7 @@ export function profileForLot(
     ctx?.isCornerLot &&
     cornerClass &&
     !p.ruin &&
+    !p.archetype &&
     t?.special == null &&
     !BESPOKE_FACADES[b.typeId] &&
     p.height >= STOREY_H * 1.55
@@ -461,7 +722,8 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
 
   const bespoke = BESPOKE_FACADES[b.typeId];
   const pal = bespoke ?? FACADE_BY_CLASS[cls === 'residential' ? 'tenement' : cls] ?? FACADE_BY_CLASS.commercial;
-  const facade = special === 'church' ? 5 : pal[rint(id, 3, pal.length)];
+  let facade = special === 'church' ? 5 : pal[rint(id, 3, pal.length)];
+  let archetype: BuildingArchetype | undefined;
 
   if (destroyed) {
     const w = FULL * 0.9;
@@ -567,21 +829,217 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     masses.push({ dx: w / 2 - wingW / 2, dz: 0, y: 0, w: wingW, d: d * 0.94, h: height * 0.94, cap: true });
     masses.push({ dx: 0, dz: -(d / 2 - (d * 0.30) / 2), y: 0, w: hallW, d: d * 0.30, h: height * 0.88, cap: true });
   } else if (b.typeId === 'newspaper' || b.typeId === 'radioStation') {
-    // Stepped 5-to-7 storey Art Deco press / broadcast tower (podium + setback + editorial crown).
-    const podiumH = Math.max(STOREY_H * 2, height * 0.42);
-    const midH = Math.max(STOREY_H * 1.3, height * 0.30);
-    const crownH = Math.max(STOREY_H * 1.15, height - podiumH - midH);
-    const totalH = podiumH + midH + crownH;
-    height = totalH;
-    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true });
-    masses.push({ dx: 0, dz: d * 0.04, y: podiumH, w: w * 0.74, d: d * 0.72, h: midH, cap: true });
-    masses.push({ dx: 0, dz: d * 0.06, y: podiumH + midH, w: w * 0.46, d: d * 0.46, h: crownH, cap: true });
-    masses.push({ dx: 0, dz: d * 0.08, y: podiumH, w: w * 0.24, d: d * 0.52, h: midH + crownH * 0.82, cap: true });
+    // 3 Newspaper archetypes (matching myndir af husum):
+    // All keep roof='flat', >= 3 masses, height >= 5 storeys, and last mass y > 0.
+    archetype = b.typeId === 'radioStation' ? 'newspaperArtDecoTower' : newspaperArchetypeFor(b);
+    if (archetype === 'newspaperBeauxArtsCorner') {
+      // (b) Beaux-Arts Corner Publishing House (news1.jpg):
+      // 5-storey red-brick perimeter donut block + corner limestone cupola drum at y > 0.
+      facade = 12;
+      const bodyH = STOREY_H * 4.55;
+      const drumH = STOREY_H * 0.72;
+      height = bodyH + drumH;
+      const barD = d * 0.34;
+      const sideW = w * 0.32;
+      masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 12, role: 'main' });
+      masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH * 0.96, cap: true, facade: 12, role: 'wing' });
+      masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH * 0.96, cap: true, facade: 12, role: 'wing' });
+      masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 12, role: 'wing' });
+      // Corner stone drum supporting oxidized-copper cupola
+      masses.push({ dx: w * 0.36, dz: d * 0.36, y: bodyH, w: w * 0.24, d: d * 0.24, h: drumH, cap: true, facade: 3, role: 'tower' });
+    } else if (archetype === 'newspaperPrintingPlant') {
+      // (c) Industrial Printing Plant:
+      // 4-storey steel-sash red-brick press hall + office head + raised rooftop press monitor penthouse.
+      facade = 17;
+      const hallH = STOREY_H * 4.2;
+      const monH = STOREY_H * 0.95;
+      height = hallH + monH;
+      masses.push({ dx: 0, dz: d * 0.14, y: 0, w, d: d * 0.72, h: hallH, cap: true, facade: 17, role: 'main' });
+      masses.push({ dx: -w * 0.16, dz: -d * 0.30, y: 0, w: w * 0.68, d: d * 0.40, h: hallH * 0.88, cap: true, facade: 17, role: 'wing' });
+      masses.push({ dx: 0, dz: d * 0.12, y: hallH, w: w * 0.54, d: d * 0.46, h: monH, cap: true, facade: 17, role: 'setback' });
+    } else {
+      // (a) Stepped Art-Deco Press Tower: 7-storey limestone & brick setback tower
+      facade = 14;
+      const totalH = Math.max(STOREY_H * 6.5, height);
+      const podiumH = totalH * 0.40;
+      const midH = totalH * 0.32;
+      const crownH = totalH - podiumH - midH;
+      height = totalH;
+      masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true, facade: 14, role: 'main' });
+      masses.push({ dx: 0, dz: d * 0.04, y: podiumH, w: w * 0.74, d: d * 0.72, h: midH, cap: true, facade: 15, role: 'setback' });
+      masses.push({ dx: 0, dz: d * 0.06, y: podiumH + midH, w: w * 0.46, d: d * 0.46, h: crownH, cap: true, facade: 14, role: 'tower' });
+      masses.push({ dx: 0, dz: d * 0.08, y: podiumH, w: w * 0.24, d: d * 0.52, h: midH + crownH * 0.82, cap: true, facade: 14, role: 'pylon' });
+    }
+  } else if (b.typeId === 'departmentStore') {
+    // 4 Department Store archetypes (matching Deparmentstore 1..4)
+    archetype = departmentStoreArchetypeFor(b);
+    if (archetype === 'deptBeauxArtsGrand') {
+      // (b) Beaux-Arts Grand Emporium (dept2.jpg): 5-storey ashlar limestone + 4 corner dome pavilions + central rotunda
+      facade = 18;
+      const bodyH = STOREY_H * 4.6;
+      const pavH = STOREY_H * 5.2;
+      height = pavH;
+      const barD = d * 0.34;
+      const sideW = w * 0.30;
+      const pavW = w * 0.22;
+      const pavD = d * 0.22;
+      masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'main' });
+      masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'wing' });
+      masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.58, h: bodyH, cap: true, facade: 18, role: 'wing' });
+      masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.58, h: bodyH, cap: true, facade: 18, role: 'wing' });
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          masses.push({
+            dx: sx * (w / 2 - pavW / 2),
+            dz: sz * (d / 2 - pavD / 2),
+            y: 0,
+            w: pavW,
+            d: pavD,
+            h: pavH,
+            cap: true,
+            facade: 18,
+            role: 'tower',
+          });
+        }
+      }
+    } else if (archetype === 'deptClassicBrick') {
+      // (c) Classic Brick & Limestone Emporium: 5-storey russet brick perimeter + central atrium + stone crest
+      facade = 12;
+      const bodyH = STOREY_H * 5.0;
+      height = bodyH;
+      const barD = d * 0.36;
+      const sideW = w * 0.32;
+      masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 12, role: 'main' });
+      masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH * 0.96, cap: true, facade: 12, role: 'wing' });
+      masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH * 0.98, cap: true, facade: 12, role: 'wing' });
+      masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH * 0.98, cap: true, facade: 12, role: 'wing' });
+    } else if (archetype === 'deptStreamlineModerne') {
+      // (d) Streamline Moderne Rounded-Corner Store (dept4.jpg):
+      // 4-storey cream terra-cotta + recessed setback penthouse + Art-Deco vertical entry pylons
+      facade = 16;
+      const baseH = STOREY_H * 3.8;
+      const setH = STOREY_H * 1.15;
+      height = baseH + setH;
+      masses.push({ dx: 0, dz: 0, y: 0, w, d, h: baseH, cap: true, facade: 16, role: 'main' });
+      masses.push({ dx: 0, dz: 0, y: baseH, w: w * 0.80, d: d * 0.80, h: setH, cap: true, facade: 14, role: 'setback' });
+      // Prominent mid-facade Art-Deco vertical entry piers
+      masses.push({ dx: 0, dz: d * 0.44, y: 0, w: w * 0.24, d: d * 0.12, h: baseH + setH * 0.72, cap: true, facade: 14, role: 'pylon' });
+      masses.push({ dx: w * 0.44, dz: 0, y: 0, w: w * 0.12, d: d * 0.24, h: baseH + setH * 0.72, cap: true, facade: 14, role: 'pylon' });
+    } else {
+      // (a) Art-Deco Stepped Emporium (dept1.jpg):
+      // 4-storey limestone base + recessed setback penthouse + 4 corner vertical pylons
+      facade = 14;
+      const baseH = STOREY_H * 4.0;
+      const setH = STOREY_H * 1.15;
+      const pylonH = baseH + setH * 1.25;
+      height = pylonH;
+      masses.push({ dx: 0, dz: 0, y: 0, w, d, h: baseH, cap: true, facade: 14, role: 'main' });
+      masses.push({ dx: 0, dz: 0, y: baseH, w: w * 0.78, d: d * 0.78, h: setH, cap: true, facade: 16, role: 'setback' });
+      const pw = w * 0.18;
+      const pd = d * 0.18;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          masses.push({
+            dx: sx * (w / 2 - pw / 2),
+            dz: sz * (d / 2 - pd / 2),
+            y: 0,
+            w: pw,
+            d: pd,
+            h: pylonH,
+            cap: true,
+            facade: 14,
+            role: 'pylon',
+          });
+        }
+      }
+    }
+  } else if (b.typeId === 'policeStation') {
+    // 3 Police Station archetypes (matching policestation1..3)
+    archetype = policeArchetypeFor(b);
+    if (archetype === 'policeCornerGarage') {
+      // (b) Corner Precinct with Paddy-Wagon Garage (police1.jpg):
+      // 4-storey red-brick donut courtyard block over heavy limestone plinth
+      facade = 12;
+      const bodyH = STOREY_H * 4.0;
+      height = bodyH;
+      const barD = d * 0.34;
+      const sideW = w * 0.32;
+      masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 12, role: 'main' });
+      masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH * 0.96, cap: true, facade: 12, role: 'wing' });
+      masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.54, h: bodyH * 0.96, cap: true, facade: 12, role: 'wing' });
+      masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.54, h: bodyH, cap: true, facade: 12, role: 'wing' });
+    } else if (archetype === 'policeArtDeco') {
+      // (c) Art-Deco Precinct: 4-5 storey fluted limestone pier & dark-brick stepped station
+      facade = 14;
+      const podiumH = STOREY_H * 3.2;
+      const upperH = STOREY_H * 1.4;
+      height = podiumH + upperH;
+      masses.push({ dx: 0, dz: d * 0.14, y: 0, w, d: d * 0.72, h: podiumH, cap: true, facade: 14, role: 'main' });
+      masses.push({ dx: 0, dz: -d * 0.28, y: 0, w: w * 0.88, d: d * 0.44, h: podiumH * 0.88, cap: true, facade: 8, role: 'wing' });
+      masses.push({ dx: 0, dz: d * 0.16, y: podiumH, w: w * 0.62, d: d * 0.46, h: upperH, cap: true, facade: 14, role: 'setback' });
+    } else {
+      // (a) Classical Precinct: 3-storey buff brick & rusticated limestone station
+      facade = 2;
+      const bodyH = STOREY_H * 3.1;
+      height = bodyH;
+      masses.push({ dx: 0, dz: d * 0.12, y: 0, w: w * 0.76, d: d * 0.76, h: bodyH, cap: true, facade: 2, role: 'main' });
+      masses.push({ dx: -w * 0.34, dz: 0, y: 0, w: w * 0.32, d: d * 0.88, h: bodyH * 0.92, cap: true, facade: 2, role: 'wing' });
+      masses.push({ dx: w * 0.34, dz: 0, y: 0, w: w * 0.32, d: d * 0.88, h: bodyH * 0.92, cap: true, facade: 2, role: 'wing' });
+    }
+  } else if (b.typeId === 'policeHQ') {
+    // Monumental Beaux-Arts Police HQ (policeHQ.jpg):
+    // 4-storey ashlar limestone courtyard palace + 4 taller corner pavilions + clock cupola dome + radio mast
+    archetype = 'policeHQBeauxArts';
+    facade = 18;
+    const bodyH = STOREY_H * 4.0;
+    const pavH = STOREY_H * 4.65;
+    height = pavH;
+    const barD = d * 0.34;
+    const sideW = w * 0.30;
+    const pavW = w * 0.24;
+    const pavD = d * 0.24;
+    masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'main' });
+    masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'wing' });
+    masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
+    masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        masses.push({
+          dx: sx * (w / 2 - pavW / 2),
+          dz: sz * (d / 2 - pavD / 2),
+          y: 0,
+          w: pavW,
+          d: pavD,
+          h: pavH,
+          cap: true,
+          facade: 18,
+          role: 'tower',
+        });
+      }
+    }
+  } else if (b.typeId === 'fbiHQ') {
+    // Monumental Stripped-Classical FBI HQ (fbiHQ.jpg):
+    // 4-storey fortress limestone perimeter courtyard block + colossal colonnade + parapet eagle + twin radio masts
+    archetype = 'fbiHQFortress';
+    facade = 18;
+    const bodyH = STOREY_H * 4.25;
+    height = bodyH;
+    const barD = d * 0.34;
+    const sideW = w * 0.32;
+    masses.push({ dx: 0, dz: d / 2 - barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 18, role: 'main' });
+    masses.push({ dx: 0, dz: -d / 2 + barD / 2, y: 0, w, d: barD, h: bodyH, cap: true, facade: 14, role: 'wing' });
+    masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
+    masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
   } else if (special === 'cityHall' || special === 'courthouse') {
-    // Preserve exact m0 dome drum envelope while articulating neoclassical side wings & rear apse.
-    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: true });
-    masses.push({ dx: -w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.76, h: height * 0.82, cap: true });
-    masses.push({ dx: w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.76, h: height * 0.82, cap: true });
+    // Monumental Beaux-Arts Neoclassical Courthouse / City Hall (courthouse.jpg):
+    // Preserve exact m0 dome drum envelope while articulating symmetrical courtroom wings & rear apse.
+    if (special === 'courthouse') {
+      archetype = 'courthouseBeauxArts';
+      facade = 18;
+    }
+    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: true, role: 'main' });
+    masses.push({ dx: -w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.78, h: height * 0.84, cap: true, role: 'wing' });
+    masses.push({ dx: w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.78, h: height * 0.84, cap: true, role: 'wing' });
   } else if (CIVIC_WING_LANDMARKS.has(b.typeId)) {
     // Neoclassical U/H/setback civic & charity landmarks.
     const frontD = d * 0.56;
@@ -720,30 +1178,79 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     });
   }
 
-  // Neo-Gothic cruciform urban stone church:
-  // masses[0] = nave, masses[1] = square bell tower (aligned at rear face for ornament layout contract),
-  // masses[2] = perpendicular transept arms, masses[3] = projecting front narthex gable portal,
-  // masses[4] = rear chancel / sanctuary shoulder.
+  // 4 Distinct Church Archetypes (matching Church, church2, church3, church4):
+  // All preserve masses[0] = nave, masses[1] = primary spire bell tower, roof = 'gable', spire = true.
   if (special === 'church') {
     masses.length = 0;
-    const naveW = w * 0.68;
-    const naveD = d * 0.90;
-    const naveDz = -d / 2 + naveD / 2;
-    const towerW = naveW * 0.68;
-    const towerD = towerW;
+    archetype = churchArchetypeFor(b);
     const churchRoofH = 3.2;
     const towerH = (height + churchRoofH) * 2.0 - 12.2882;
-    const transW = w * 0.98;
-    const transD = d * 0.30;
-    const narthexW = naveW * 0.72;
-    const narthexD = d * 0.18;
-    const apseW = naveW * 0.84;
-    const apseD = d * 0.24;
-    masses.push({ dx: 0, dz: naveDz, y: 0, w: naveW, d: naveD, h: height, cap: true });
-    masses.push({ dx: 0, dz: -d / 2 + towerD / 2, y: 0, w: towerW, d: towerD, h: towerH, cap: false });
-    masses.push({ dx: 0, dz: -d * 0.12, y: 0, w: transW, d: transD, h: height * 0.90, cap: true });
-    masses.push({ dx: 0, dz: d / 2 - narthexD / 2, y: 0, w: narthexW, d: narthexD, h: height * 0.78, cap: true });
-    masses.push({ dx: 0, dz: -d / 2 + apseD / 2, y: 0, w: apseW, d: apseD, h: height * 0.80, cap: true });
+
+    if (archetype === 'churchRedBrickCloister') {
+      // (b) Red-Brick Parish & Cloister Complex (church2.jpg)
+      facade = 12;
+      const naveW = w * 0.56;
+      const naveD = d * 0.86;
+      const tw = naveW * 0.56;
+      masses.push({ dx: -w * 0.06, dz: d / 2 - naveD / 2, y: 0, w: naveW, d: naveD, h: height, cap: true, facade: 12, role: 'main' });
+      masses.push({ dx: -w * 0.06 + naveW * 0.42, dz: d / 2 - tw * 0.9, y: 0, w: tw, d: tw, h: towerH * 0.96, cap: false, facade: 12, role: 'tower' });
+      masses.push({ dx: -w * 0.06, dz: -d * 0.04, y: 0, w: w * 0.74, d: d * 0.26, h: height * 0.88, cap: true, facade: 12, role: 'transept' });
+      masses.push({ dx: -w * 0.06, dz: d / 2 - d * 0.09, y: 0, w: naveW * 0.68, d: d * 0.18, h: height * 0.76, cap: true, facade: 12, role: 'narthex' });
+      // Attached 2-storey brick rectory wing on left flank
+      masses.push({ dx: -w / 2 + w * 0.15, dz: -d * 0.12, y: 0, w: w * 0.30, d: d * 0.62, h: STOREY_H * 2.05, cap: true, facade: 12, role: 'wing' });
+      // Low 1-storey arched brick cloister walk squaring off the right & rear of the block
+      masses.push({ dx: w / 2 - w * 0.09, dz: -d * 0.04, y: 0, w: w * 0.18, d: d * 0.78, h: STOREY_H * 1.15, cap: true, facade: 12, role: 'cloister' });
+      masses.push({ dx: w * 0.12, dz: -d / 2 + d * 0.09, y: 0, w: w * 0.68, d: d * 0.18, h: STOREY_H * 1.15, cap: true, facade: 12, role: 'cloister' });
+    } else if (archetype === 'churchGeorgianSteeple') {
+      // (c) Georgian Revival Steeple Church (church3.jpeg)
+      facade = 0;
+      const naveW = w * 0.56;
+      const naveD = d * 0.82;
+      const tw = naveW * 0.52;
+      masses.push({ dx: 0, dz: d / 2 - naveD / 2, y: 0, w: naveW, d: naveD, h: height * 0.96, cap: true, facade: 0, role: 'main' });
+      // Cream limestone octagonal clock steeple at front-center
+      masses.push({ dx: 0, dz: d / 2 - tw * 0.95, y: 0, w: tw, d: tw, h: towerH * 0.94, cap: false, facade: 3, role: 'tower' });
+      masses.push({ dx: 0, dz: d / 2 - d * 0.08, y: 0, w: naveW * 0.74, d: d * 0.16, h: height * 0.72, cap: true, facade: 3, role: 'narthex' });
+      // Symmetrical 2-storey red-brick parish hall wings flanking an inner courtyard
+      masses.push({ dx: -(w / 2 - w * 0.14), dz: -d * 0.10, y: 0, w: w * 0.28, d: d * 0.76, h: STOREY_H * 2.0, cap: true, facade: 0, role: 'wing' });
+      masses.push({ dx: w / 2 - w * 0.14, dz: -d * 0.10, y: 0, w: w * 0.28, d: d * 0.76, h: STOREY_H * 2.0, cap: true, facade: 0, role: 'wing' });
+      masses.push({ dx: 0, dz: -d / 2 + d * 0.10, y: 0, w: w * 0.82, d: d * 0.20, h: STOREY_H * 1.9, cap: true, facade: 0, role: 'wing' });
+    } else if (archetype === 'churchTwinSpireCathedral') {
+      // (d) Monumental Twin-Spire Limestone Cathedral (church4.jpg)
+      facade = 18;
+      const naveW = w * 0.52;
+      const naveD = d * 0.90;
+      const tw = naveW * 0.52;
+      masses.push({ dx: 0, dz: d / 2 - naveD / 2, y: 0, w: naveW, d: naveD, h: height * 1.06, cap: true, facade: 18, role: 'main' });
+      // Twin front bell towers (masses[1] = left front tower, second tower = right front tower)
+      masses.push({ dx: -naveW * 0.52, dz: d / 2 - tw / 2, y: 0, w: tw, d: tw, h: towerH * 1.06, cap: false, facade: 18, role: 'tower' });
+      masses.push({ dx: naveW * 0.52, dz: d / 2 - tw / 2, y: 0, w: tw, d: tw, h: towerH * 1.06, cap: false, facade: 18, role: 'tower' });
+      masses.push({ dx: 0, dz: -d * 0.08, y: 0, w: w * 0.82, d: d * 0.28, h: height * 0.96, cap: true, facade: 18, role: 'transept' });
+      masses.push({ dx: 0, dz: d / 2 - d * 0.09, y: 0, w: naveW * 0.84, d: d * 0.18, h: height * 0.80, cap: true, facade: 18, role: 'narthex' });
+      // Low perimeter limestone cloister wings squaring off the cathedral block
+      masses.push({ dx: -(w / 2 - w * 0.10), dz: -d * 0.04, y: 0, w: w * 0.20, d: d * 0.84, h: STOREY_H * 1.65, cap: true, facade: 18, role: 'cloister' });
+      masses.push({ dx: w / 2 - w * 0.10, dz: -d * 0.04, y: 0, w: w * 0.20, d: d * 0.84, h: STOREY_H * 1.65, cap: true, facade: 18, role: 'cloister' });
+      masses.push({ dx: 0, dz: -d / 2 + d * 0.10, y: 0, w: w * 0.96, d: d * 0.20, h: STOREY_H * 1.65, cap: true, facade: 18, role: 'cloister' });
+    } else {
+      // (a) Gothic Grey-Stone Parish Church (Church.jpeg)
+      facade = 5;
+      const naveW = w * 0.68;
+      const naveD = d * 0.90;
+      const naveDz = -d / 2 + naveD / 2;
+      const towerW = naveW * 0.68;
+      const towerD = towerW;
+      const transW = w * 0.98;
+      const transD = d * 0.30;
+      const narthexW = naveW * 0.72;
+      const narthexD = d * 0.18;
+      const apseW = naveW * 0.84;
+      const apseD = d * 0.24;
+      masses.push({ dx: 0, dz: naveDz, y: 0, w: naveW, d: naveD, h: height, cap: true, role: 'main' });
+      masses.push({ dx: 0, dz: -d / 2 + towerD / 2, y: 0, w: towerW, d: towerD, h: towerH, cap: false, role: 'tower' });
+      masses.push({ dx: 0, dz: -d * 0.12, y: 0, w: transW, d: transD, h: height * 0.90, cap: true, role: 'transept' });
+      masses.push({ dx: 0, dz: d / 2 - narthexD / 2, y: 0, w: narthexW, d: narthexD, h: height * 0.78, cap: true, role: 'narthex' });
+      masses.push({ dx: 0, dz: -d / 2 + apseD / 2, y: 0, w: apseW, d: apseD, h: height * 0.80, cap: true, role: 'apse' });
+    }
   }
 
   const sawtooth = SAWTOOTH.has(b.typeId) ? 4 : 0;
@@ -765,7 +1272,12 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
       : 0;
 
   const columns =
-    special === 'church' ? 2
+    archetype === 'churchGeorgianSteeple' ? 4
+    : archetype === 'policeClassical' ? 2
+    : archetype === 'deptBeauxArtsGrand' ? 6
+    : archetype === 'policeHQBeauxArts' ? 6
+    : archetype === 'fbiHQFortress' ? 6
+    : special === 'church' ? 2
     : special === 'bank' ? 4
     : special === 'cityHall' || special === 'courthouse' ? 6
     : special === 'policeHQ' ? 4
@@ -783,22 +1295,30 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   return {
     masses,
     facade,
+    ...(archetype ? { archetype } : {}),
     base,
     baseHeight,
     sign: !illegal && cls !== 'tenement' && cls !== 'residential' && cls !== 'empty' && special !== 'church',
-    awning: cls === 'commercial' && base === 'shop' && r01(id, 7) < 0.62,
+    awning: (cls === 'commercial' && base === 'shop' && r01(id, 7) < 0.62) || b.typeId === 'departmentStore',
     fireEscapes: cls === 'tenement' ? Math.min(4, Math.max(2, storeys - 1)) : commercialFireEscapes,
     sawtooth,
     smokestacks: LARGE_SMOKESTACKS.has(b.typeId) ? (r01(id, 109) < 0.38 ? 2 : 1)
       : ['bakers', 'laundry'].includes(b.typeId) ? 1 : 0,
     silos: b.typeId === 'mill' || b.typeId === 'cannery' ? 3
       : ['foundry', 'waterPlant', 'garageDepot'].includes(b.typeId) ? 2 : 0,
-    loadingCanopy: LOADING_CANOPY.has(b.typeId),
+    loadingCanopy: LOADING_CANOPY.has(b.typeId) || archetype === 'newspaperPrintingPlant',
     columns,
-    pediment: columns > 0,
-    dome: special === 'cityHall' || special === 'courthouse',
+    pediment: columns > 0 && archetype !== 'fbiHQFortress' && archetype !== 'deptBeauxArtsGrand',
+    dome: special === 'cityHall' || special === 'courthouse' || archetype === 'policeHQBeauxArts',
     spire: special === 'church',
-    waterTank: roof === 'flat' && !illegal && storeys >= 3 && r01(id, 8) < 0.58,
+    waterTank:
+      roof === 'flat' &&
+      !illegal &&
+      storeys >= 3 &&
+      (r01(id, 8) < 0.58 ||
+        archetype === 'newspaperBeauxArtsCorner' ||
+        archetype === 'deptBeauxArtsGrand' ||
+        archetype === 'deptClassicBrick'),
     roof,
     roofHeight,
     width: w,

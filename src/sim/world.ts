@@ -165,25 +165,26 @@ const multiDoorCache = new WeakMap<
 >();
 
 /**
- * Street-facing stoop offsets (in block-width fractions, -0.5..+0.5) for the 5 full-block
- * apartment GLB models. `front` is the model's +Z face, `side` is ±X, `back` is -Z.
+ * Street-facing stoop offsets (in block-width fractions, -0.5..+0.5) for the 5 unified
+ * full-block procedural courtyard apartment styles. `front` is the +Z face, `side` is ±X,
+ * `back` is -Z.
  */
 const APARTMENT_DOOR_LAYOUTS: readonly {
   front: readonly number[];
   side: readonly number[];
   back: readonly number[];
 }[] = [
-  { front: [-0.32, 0.32], side: [-0.32, 0.32], back: [-0.32, 0.32] }, // apartmentbuilding1: 4-sided courtyard block
-  { front: [0], side: [0], back: [0] },                               // apartmentbuilding2: 4-sided limestone courtyard block
-  { front: [-0.34, 0.18], side: [], back: [] },                       // apartmentbuilding3: U-shaped brownstone front stoops
-  { front: [-0.36, 0, 0.36], side: [], back: [] },                    // apartmentbuilding4: triple grand front stoops
-  { front: [0.05], side: [-0.25, 0.25], back: [] },                   // apartmentbuilding5: L-courtyard front + side stoops
+  { front: [-0.30, 0.30], side: [-0.28, 0.28], back: [0] },           // style 0: stepped L + lower row wing courtyard
+  { front: [-0.30, 0.30], side: [0], back: [0] },                     // style 1: deep U-courtyard tenement
+  { front: [-0.28, 0.28], side: [-0.28, 0.28], back: [-0.28, 0.28] }, // style 2: full 4-wing donut courtyard
+  { front: [-0.32, 0, 0.32], side: [0], back: [-0.32, 0.32] },        // style 3: H-plan grand courtyard apartment
+  { front: [-0.26, 0.26], side: [-0.24, 0.24], back: [] },            // style 4: asymmetric terraced courtyard
 ];
 
 /**
  * Returns the single leader building (the tenement, or first residential lot on a pure
- * residential block) when `block` is a full-block apartment complex eligible for a single
- * block-filling 3D GLB model. Mixed blocks with shops/HQ fronts/civic buildings return null.
+ * residential block) when `block` is a unified full-block apartment complex.
+ * Mixed blocks with shops/HQ fronts/civic buildings return null.
  */
 export function apartmentBlockLeader(w: WorldState, block: Block | undefined): Building | null {
   if (!block || !block.lotIds.length) return null;
@@ -210,16 +211,18 @@ export function apartmentBlockLeader(w: WorldState, block: Block | undefined): B
 }
 
 /**
- * Deterministic 0..4 variant index for full-block apartment buildings, keyed on `blockId`
- * so every lot on the same apartment block resolves to the same 3D model.
+ * Deterministic 0..4 courtyard style index for unified full-block apartment buildings,
+ * keyed on `blockId` with a 2D Latin-square stride so no two adjacent blocks (including
+ * diagonals) on the 40-wide city grid repeat the same courtyard massing side by side.
  */
-export function apartmentBuildingVariantIndex(
+export function apartmentBlockStyleIndex(
   b: Pick<Building, 'id' | 'cls' | 'blockId'>,
 ): 0 | 1 | 2 | 3 | 4 | null {
   if (b.cls !== 'tenement' && b.cls !== 'residential') return null;
   const key = b.blockId ?? b.id;
-  const h = Math.imul(key ^ 0x9e3779b9, 2654435761) >>> 0;
-  return ((h >>> 16) % 5) as 0 | 1 | 2 | 3 | 4;
+  const gx = key % 40;
+  const gy = Math.floor(key / 40);
+  return ((((gx * 2 + gy) % 5) + 5) % 5) as 0 | 1 | 2 | 3 | 4;
 }
 
 function blockSidewalkDoor(
@@ -246,14 +249,14 @@ function rotateFacing(facing: Facing, stepsCCW: number): Facing {
   return CARDINAL_ORDER[(idx + stepsCCW + 4) % 4];
 }
 
-/** Facing of a full-block apartment model's +Z entrance front. */
-export function apartmentBlockFacing(w: WorldState, block: Block, leader: Building): Facing {
-  if (leader.cls === 'tenement') {
-    const lot = w.lots[leader.lotId];
-    if (lot) return lotFacing(lot, block.center, leader.id);
-  }
-  const h = Math.imul(block.id ^ 0x45d9f3b, 2654435761) >>> 0;
-  return CARDINAL_ORDER[(h >>> 24) & 3];
+/**
+ * Facing of a full-block apartment model's +Z entrance front. Because every full block
+ * fronts streets on all 4 sides, orienting the front stoops toward South or East keeps
+ * grand entrances, windows, and open courtyards facing the isometric camera rather than
+ * exposing blank rear brick walls.
+ */
+export function apartmentBlockFacing(_w: WorldState, block: Block, _leader: Building): Facing {
+  return ((block.gx + block.gy) & 1) === 0 ? 'south' : 'east';
 }
 
 /** Cached read-only door point (zero allocation on hot simulation paths). */
@@ -303,16 +306,18 @@ export function buildingDoor(w: WorldState, b: Building): Vec2 {
 }
 
 /**
- * All street-facing entrance points for a building. Multi-entrance 3D apartment blocks
- * expose each stoop on the front facade (plus street-facing side entrances on corner lots);
+ * All street-facing entrance points for a building. Unified full-block courtyard
+ * apartment complexes expose each perimeter stoop on the surrounding sidewalks;
  * all other buildings return their single primary door.
  */
 export function buildingDoors(w: WorldState, b: Building): readonly Readonly<Vec2>[] {
   const entrance = b.frontId != null ? w.buildings[b.frontId] ?? b : b;
-  const variant = apartmentBuildingVariantIndex(entrance);
-  if (variant == null) return [buildingDoorRef(w, b)];
+  const aptVariant = apartmentBlockStyleIndex(entrance);
+  if (aptVariant == null) return [buildingDoorRef(w, b)];
   const lot = w.lots[entrance.lotId];
   if (!lot) return [buildingDoorRef(w, b)];
+  const blk = w.blocks[entrance.blockId];
+  if (!blk || blk.lotIds.length !== 1) return [buildingDoorRef(w, b)];
   const cached = multiDoorCache.get(entrance);
   if (
     cached &&
@@ -324,12 +329,11 @@ export function buildingDoors(w: WorldState, b: Building): readonly Readonly<Vec
   ) {
     return cached.pts;
   }
-  const blk = w.blocks[entrance.blockId];
   const leader = apartmentBlockLeader(w, blk);
-  if (!blk || !leader) return [buildingDoorRef(w, b)];
+  if (!leader) return [buildingDoorRef(w, b)];
   const r = blockRect(blk);
   const primary = apartmentBlockFacing(w, blk, leader);
-  const layout = APARTMENT_DOOR_LAYOUTS[variant];
+  const layout = APARTMENT_DOOR_LAYOUTS[aptVariant];
   const pts: Vec2[] = layout.front.map((u) => blockSidewalkDoor(primary, r, u));
   if (layout.side.length > 0) {
     const leftSide = rotateFacing(primary, 1);

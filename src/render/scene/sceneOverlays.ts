@@ -472,11 +472,12 @@ export interface TimeOfDayHost {
   bounce: THREE.DirectionalLight;
   scene: THREE.Scene;
   facadeMats: THREE.MeshStandardMaterial[];
-  glbBuildingMats?: THREE.MeshStandardMaterial[];
   shopMats: Partial<Record<string, THREE.MeshStandardMaterial>>;
   bladeSignMat?: THREE.MeshStandardMaterial;
   skylightMat?: THREE.MeshStandardMaterial;
   sawMat?: THREE.MeshStandardMaterial;
+  policeLanternGlowMat?: THREE.MeshBasicMaterial;
+  atriumSkylights?: { mesh: { material: THREE.Material | THREE.Material[] } };
   glowMat: THREE.MeshBasicMaterial;
   headlampMat: THREE.MeshBasicMaterial;
   taillightMat: THREE.MeshBasicMaterial;
@@ -520,13 +521,20 @@ export function applySceneTimeOfDay(host: TimeOfDayHost): number {
 
   const lightUp = continuous ? dusk : smoothstep(0.66, 1.0, phase);
   for (const m of host.facadeMats) m.emissiveIntensity = lightUp * 1.1;
-  if (host.glbBuildingMats) {
-    for (const m of host.glbBuildingMats) m.emissiveIntensity = lightUp * 1.15;
-  }
   for (const mat of Object.values(host.shopMats)) if (mat) mat.emissiveIntensity = lightUp * 0.9;
   if (host.bladeSignMat) host.bladeSignMat.emissiveIntensity = 0.28 + lightUp * 1.15;
   if (host.skylightMat) host.skylightMat.emissiveIntensity = 0.05 + lightUp * 0.85;
   if (host.sawMat && host.sawMat.emissiveMap) host.sawMat.emissiveIntensity = 0.04 + lightUp * 0.80;
+  if (host.atriumSkylights) {
+    const atriumMat = host.atriumSkylights.mesh.material;
+    if (atriumMat instanceof THREE.MeshStandardMaterial) {
+      atriumMat.emissiveIntensity = 0.03 + lightUp * 0.24;
+    }
+  }
+  if (host.policeLanternGlowMat) {
+    host.policeLanternGlowMat.opacity = 0.72 + dusk * 0.28;
+    host.policeLanternGlowMat.color.setRGB(0.14 + dusk * 0.14, 0.48 + dusk * 0.26, 0.96 + dusk * 0.04);
+  }
   host.glowMat.opacity = dusk * 0.95;
   host.headlampMat.opacity = dusk * 0.9;
   host.taillightMat.opacity = dusk * 0.75;
