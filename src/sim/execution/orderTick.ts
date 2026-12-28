@@ -1211,11 +1211,58 @@ function resolveTarget(
       const t = typeId ? BUILDING_BY_ID[typeId] : null;
       if (!t) return finishOrder(w, order, 'No business type was chosen.');
       const lot = w.lots[building.lotId];
-      if (t.cls === 'illegal' && lot.index !== CENTRE_LOT)
-        return finishOrder(w, order, 'Illegal businesses can only occupy the centre of a block.');
       if (t.cls !== 'illegal' && lot.index === CENTRE_LOT)
         return finishOrder(w, order, 'Only illegal businesses belong in the centre of a block.');
       if (t.cls === 'municipal') return finishOrder(w, order, 'Only the city builds those.');
+
+      // Direct back-room illegal operation inside an owned trading legal building (no separate centre lot needed).
+      if (t.cls === 'illegal' && lot.index !== CENTRE_LOT) {
+        if (
+          building.state !== 'trading' ||
+          !['commercial', 'industrial', 'tenement', 'charity'].includes(building.cls)
+        ) {
+          return finishOrder(w, order, 'You need an active legal building to host an illegal operation.');
+        }
+        if (building.hidesId != null) {
+          return finishOrder(w, order, 'This building already hides an illegal operation.');
+        }
+        if (!spend(w, gang, t.cost, 'capital')) return finishOrder(w, order, 'You could not afford the fit-out.');
+        const hiddenId = w.nextId++;
+        const hidden: Building = {
+          id: hiddenId,
+          lotId: building.lotId,
+          blockId: building.blockId,
+          typeId: t.id,
+          cls: 'illegal',
+          state: 'trading',
+          ownerGangId: gang.id,
+          ownerPersonId: null,
+          managerId: null,
+          guardIds: [],
+          protection: null,
+          frontId: building.id,
+          hidesId: null,
+          cover: coverQuality(t.id, building.typeId),
+          isHQ: false,
+          fbiSuspicion: 0,
+          discovered: false,
+          stock: { liquor: 0, stolen: 0, counterfeit: 0 },
+          knowledge: { [gang.id]: 4 },
+          repairCost: 0,
+          lastProfit: 0,
+          acquisitionCost: t.cost,
+        };
+        w.buildings[hiddenId] = hidden;
+        building.hidesId = hiddenId;
+        if (!assignManager(w, team, hidden, actors, true)) {
+          say('Nobody was free to stay and run it: send a hood with Run Business.');
+          reportToGang(w, gang.id, 'waiting', `The new ${t.name} has nobody running it.`, here, lead.id);
+        }
+        say(`Opened a ${t.name} inside ${placeName(w, building)}.`);
+        reportBusinessMove(w, gang.id, hidden, 'established');
+        reportToGang(w, gang.id, 'waiting', `Opened a ${t.name} inside ${placeName(w, building)}.`, here, lead.id);
+        break;
+      }
 
       let front: Building | null = null;
       if (t.cls === 'illegal') {
@@ -1242,6 +1289,9 @@ function resolveTarget(
         building.frontId = front.id;
         front.hidesId = building.id;
         building.cover = coverQuality(t.id, front.typeId);
+      } else if (building.hidesId != null) {
+        const hidden = w.buildings[building.hidesId];
+        if (hidden) hidden.cover = coverQuality(hidden.typeId, t.id);
       }
       if (!assignManager(w, team, building, actors, true)) {
         say('Nobody was free to stay and run it: send a hood with Run Business.');

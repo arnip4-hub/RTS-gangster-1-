@@ -29,6 +29,7 @@ export function JobCardPanel() {
   const sim = useGame((s) => s.sim)!;
   const jc = useGame((s) => s.jobCard);
   const [offer, setOffer] = useState<{ count: number; total: number; original: { buildingIds: number[]; blockIds: number[] } } | null>(null);
+  const [directSetupMode, setDirectSetupMode] = useState<'illegal' | 'legal'>('illegal');
   const update = useGame(s => s.updateJobCard);
   const updateOpts = useGame((s) => s.updateJobOpts);
   const cancel = useGame((s) => s.cancelJobCard);
@@ -84,18 +85,28 @@ export function JobCardPanel() {
     }
   })();
 
-  // Set Up Business needs a type, and an illegal one needs a front on the block.
+  // Set Up Business: illegal operations can be opened directly inside any owned trading legal building
+  // (or on a legacy centre lot behind a front on the same block).
   const landId = jc.buildingIds[0];
   const land = landId != null ? w.buildings[landId] : null;
   const isCentreLot = land ? w.lots[land.lotId].index === 4 : false;
-  // Only fronts the order would accept (trading, of a class that can cover one).
+  const canHostDirectIllegal =
+    !!land &&
+    !isCentreLot &&
+    land.state === 'trading' &&
+    land.fbiClosedWeek == null &&
+    land.hidesId == null &&
+    ['commercial', 'industrial', 'tenement', 'charity'].includes(land.cls);
+  const chosenType = jc.opts.businessTypeId ? BUILDING_BY_ID[jc.opts.businessTypeId] : null;
+  const illegalMode = isCentreLot || (canHostDirectIllegal && (chosenType ? chosenType.cls === 'illegal' : directSetupMode === 'illegal'));
+  // Only fronts the order would accept (for legacy centre-lot placement).
   const blockFronts =
     land && isCentreLot
       ? buildingsOfBlock(w, w.blocks[land.blockId]).filter((b) => b.ownerGangId === gang.id && b.cls !== 'illegal' && b.cls !== 'empty' &&
         validBuildingTarget(w, gang.id, 'setUpBusiness', land, defaultOptions({ ...jc.opts, businessTypeId: jc.opts.businessTypeId ?? ILLEGAL_TYPES.find(t => t.id !== 'office')?.id, frontBuildingId: b.id })))
       : [];
-  const chosenType = jc.opts.businessTypeId ? BUILDING_BY_ID[jc.opts.businessTypeId] : null;
   const chosenFront = jc.opts.frontBuildingId != null ? w.buildings[jc.opts.frontBuildingId] : null;
+  const effectiveFront = isCentreLot ? chosenFront : (illegalMode && land ? land : null);
 
   // What the order will cost when the crew gets there, shown before it is sent.
   const price = jc.type === 'buyPremises' && land ? premisesAskingPrice(w, land)
@@ -358,12 +369,69 @@ export function JobCardPanel() {
           {/* ---- Set Up Business */}
           {jc.type === 'setUpBusiness' && land && (
             <div>
-              <Kicker style={{ marginBottom: 6 }}>{isCentreLot ? 'Illegal business · centre lot' : 'Legal business'}</Kicker>
-              <select aria-label="Business type" className="text-input" value={jc.opts.businessTypeId ?? ''} onChange={(e) => updateOpts({ businessTypeId: e.target.value })}>
+              {canHostDirectIllegal && (
+                <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    className={`btn sm${illegalMode ? ' brass' : ''}`}
+                    onClick={() => {
+                      setDirectSetupMode('illegal');
+                      if (chosenType && chosenType.cls !== 'illegal') updateOpts({ businessTypeId: undefined, frontBuildingId: undefined });
+                    }}
+                  >
+                    Illegal Operation
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn sm${!illegalMode ? ' brass' : ''}`}
+                    onClick={() => {
+                      setDirectSetupMode('legal');
+                      if (chosenType && chosenType.cls === 'illegal') updateOpts({ businessTypeId: undefined, frontBuildingId: undefined });
+                    }}
+                  >
+                    Replace Legal Site
+                  </button>
+                </div>
+              )}
+              <Kicker style={{ marginBottom: 6 }}>
+                {isCentreLot
+                  ? 'Illegal business · centre lot'
+                  : illegalMode
+                    ? `Illegal operation inside ${buildingName(w, land.id)}`
+                    : 'Legal business'}
+              </Kicker>
+              {!isCentreLot && land.hidesId != null && (
+                <div className="tiny muted" style={{ marginBottom: 6 }}>
+                  This building already hosts a hidden <b>{buildingName(w, land.hidesId)}</b>. Shut it down first to change the illegal operation.
+                </div>
+              )}
+              <select
+                aria-label="Business type"
+                className="text-input"
+                value={jc.opts.businessTypeId ?? ''}
+                onChange={(e) => {
+                  const nextId = e.target.value || undefined;
+                  updateOpts({
+                    businessTypeId: nextId,
+                    ...(canHostDirectIllegal && illegalMode ? { frontBuildingId: land.id } : {}),
+                  });
+                }}
+              >
                 <option value="">Choose a business…</option>
-                {(isCentreLot ? ILLEGAL_TYPES.filter((t) => t.id !== 'office') : ESTABLISHABLE_TYPES).map((t) => {
+                {(illegalMode
+                  ? [...ILLEGAL_TYPES.filter((t) => t.id !== 'office')].sort(
+                      (a, b) =>
+                        (effectiveFront ? coverQuality(b.id, effectiveFront.typeId) - coverQuality(a.id, effectiveFront.typeId) : 0) ||
+                        a.cost - b.cost,
+                    )
+                  : ESTABLISHABLE_TYPES
+                ).map((t) => {
+                  const coverSuffix =
+                    illegalMode && !isCentreLot && effectiveFront
+                      ? ` · ${Math.round(coverQuality(t.id, effectiveFront.typeId) * 100)}% cover`
+                      : '';
                   const fitSuffix =
-                    isCentreLot && (t.id === 'numbersRacket' || t.id === 'loanShark')
+                    illegalMode && (t.id === 'numbersRacket' || t.id === 'loanShark')
                       ? (() => {
                           const d = Math.round((slumRacketMultiplier(w, land, t.id).mult - 1) * 100);
                           return ` (${d >= 0 ? `+${d}%` : `${d}%`} turf)`;
@@ -371,12 +439,12 @@ export function JobCardPanel() {
                       : '';
                   return (
                     <option key={t.id} value={t.id}>
-                      {t.name} — {money(t.cost)}{fitSuffix}
+                      {t.name} — {money(t.cost)}{coverSuffix}{fitSuffix}
                     </option>
                   );
                 })}
               </select>
-              {isCentreLot && chosenType && (chosenType.id === 'numbersRacket' || chosenType.id === 'loanShark') && (
+              {illegalMode && chosenType && (chosenType.id === 'numbersRacket' || chosenType.id === 'loanShark') && (
                 <div className="tiny muted" style={{ marginTop: 5 }}>
                   <b>{slumRacketMultiplier(w, land, chosenType.id).label}</b>
                   {chosenType.id === 'loanShark'
@@ -412,9 +480,9 @@ export function JobCardPanel() {
                   )}
                 </div>
               )}
-              {chosenType && chosenFront && (
+              {chosenType && effectiveFront && (
                 <div className="tiny" style={{ marginTop: 6 }}>
-                  Cover quality: <b>{Math.round(coverQuality(chosenType.id, chosenFront.typeId) * 100)}%</b>
+                  Cover quality: <b>{Math.round(coverQuality(chosenType.id, effectiveFront.typeId) * 100)}%</b>
                 </div>
               )}
             </div>

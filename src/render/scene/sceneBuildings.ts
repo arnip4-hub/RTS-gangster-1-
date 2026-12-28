@@ -8,7 +8,7 @@ import { buildingList } from '../../sim/entityLists';
 import { buildingMapIntel } from '../../sim/mapIntel';
 import { siteBuilding } from '../../sim/premises';
 import type { Building, ID, WorldState } from '../../sim/types';
-import { apartmentBlockFacing, apartmentBlockLeader, CENTRE_LOT, LOT_SIZE } from '../../sim/world';
+import { apartmentBlockFacing, apartmentBlockLeader, CENTRE_LOT, isBackRoomBuilding, LOT_SIZE } from '../../sim/world';
 import { cityZones } from '../../sim/zones';
 import {
   centreSiteHalfExtent,
@@ -935,6 +935,8 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
   for (const actual of buildingList(w)) {
     const b = host.cityEffects?.buildingBeforeImpact(actual.id) ?? actual;
     if (b.cls === 'empty' && b.state !== 'destroyed') continue;
+    // Back-room illegal operations live inside their legal front building and have no separate exterior mesh.
+    if (isBackRoomBuilding(w, b)) continue;
     const lot = w.lots[b.lotId];
     if (!lot) continue;
     const blk = w.blocks[b.blockId];

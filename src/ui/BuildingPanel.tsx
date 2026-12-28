@@ -66,7 +66,7 @@ import { buildingMapIntel, knownShopkeeper, personMapPosition } from '../sim/map
 import { personListIds, togglePersonList } from '../sim/personLists';
 import { policeFileDisclosed } from './policeCaseView';
 import {fireDamageStage} from '../sim/buildingDamage';
-import { buildingDoor, buildingName, allBuildings, dist, money } from '../sim/world';
+import { buildingDoor, buildingName, allBuildings, dist, isBackRoomBuilding, money } from '../sim/world';
 import { thumbUrl } from './art';
 import { Icon, Kicker, Meter, Modal, Pill, Rivets, Stamp, Stars } from './common';
 
@@ -156,6 +156,7 @@ export function BuildingPanel() {
     !['municipal', 'charity', 'residential', 'illegal'].includes(b.cls);
   const front = b.frontId != null ? w.buildings[b.frontId] : null;
   const hides = b.hidesId != null ? w.buildings[b.hidesId] : null;
+  const backRoom = isBackRoomBuilding(w, b);
   const cls = b.cls[0].toUpperCase() + b.cls.slice(1);
   const fireStage=fireDamageStage(b,w.week);
   const carryingCost=businessCarryingCost(b);
@@ -198,7 +199,7 @@ export function BuildingPanel() {
           <ArtImage className="facade" src={thumbUrl(b.cls, b.state)} alt="" draggable={false} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <Kicker>
-              {cls} · block {blk.gx},{blk.gy} · lot {lot.index === 4 ? 'centre' : lot.index}
+              {cls} · block {blk.gx},{blk.gy} · {backRoom ? 'back room' : `lot ${lot.index === 4 ? 'centre' : lot.index}`}
             </Kicker>
             <h4>{t?.name ?? 'Empty land'}</h4>
             <div className="tiny">{streetLocation(w, buildingDoor(w, b))}</div>
@@ -925,13 +926,17 @@ export function BuildingPanel() {
               {front && (
                 <div className="kv">
                   <span>Fronted by</span>
-                  <b>{buildingName(w, front.id)}</b>
+                  <button type="button" className="btn sm" onClick={() => selectBuilding(front.id)}>
+                    {buildingName(w, front.id)} →
+                  </button>
                 </div>
               )}
               {hides && (
                 <div className="kv">
-                  <span>Hides</span>
-                  <b>{buildingName(w, hides.id)}</b>
+                  <span>Hidden operation</span>
+                  <button type="button" className="btn sm brass" onClick={() => selectBuilding(hides.id)}>
+                    {buildingName(w, hides.id)} ({Math.round(hides.cover * 100)}%) →
+                  </button>
                 </div>
               )}
               {b.cls === 'illegal' && (
@@ -1023,7 +1028,9 @@ export function BuildingPanel() {
         <button className="btn lg" data-autofocus onClick={()=>setConfirmation(null)}>Cancel</button></>}>
       {confirmation.kind==='sell'?<><p>You have been offered:</p><p className="mono" style={{fontSize:30,textAlign:'center'}}>{money(confirmation.price!)}</p>
         <p>Accept to sell this property. Its manager remains on your payroll.</p></>
-        :<p>Close this business and leave empty land? Its stock will be lost and its manager will return to the pool. The land remains yours.</p>}
+        :<p>{backRoom
+          ? 'Close this illegal operation? Its stock will be lost and its manager will return to the pool. Your front building remains open.'
+          : 'Close this business and leave empty land? Its stock will be lost and its manager will return to the pool. The land remains yours.'}</p>}
     </Modal>}
     </>
   );

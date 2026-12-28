@@ -46,9 +46,9 @@ export function HelpSheet({ city = LAKEHAVEN, onClose, onStartLesson }: { city?:
         <div>
           <h4>The one rule that matters</h4>
           <p>
-            Illegal businesses earn far more than legal ones, but they must sit in the centre lot of a block,
-            behind a legal front you also own — and the closer the front matches the trade, the longer the FBI
-            takes to find it. Money you cannot explain is what puts you in prison.
+            Illegal businesses earn far more than legal ones. Buy any legal shop or apartment block, then use
+            Set Up Business directly on it to open an illegal operation inside — the closer the front matches
+            the trade, the longer the FBI takes to find it. Money you cannot explain is what puts you in prison.
           </p>
         </div>
       </div>

@@ -17,7 +17,7 @@ import { observeTargetRace } from '../targetRace';
 import { ejectCompromisedHideoutOccupants } from '../streetBuilding';
 import { sendHome } from '../transport';
 import type { ID, WorldState } from '../types';
-import { buildingDoor } from '../world';
+import { buildingDoor, isBackRoomBuilding } from '../world';
 import { fail, ok, type ApiResult } from './types';
 
 export function setTrading(w: WorldState, gangId: ID, buildingId: ID, trading: boolean): ApiResult {
@@ -70,6 +70,7 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
   if (!b || b.ownerGangId !== gangId) return fail('That is not yours.');
   if (b.isHQ) return fail('You cannot shut down your headquarters.');
   if (b.hidesId != null) return fail('Shut the illegal business down first.');
+  const backRoom = isBackRoomBuilding(w, b);
   if (b.frontId != null) {
     const front = w.buildings[b.frontId];
     if (front) front.hidesId = null;
@@ -127,6 +128,18 @@ export function shutdownBuilding(w: WorldState, gangId: ID, buildingId: ID): Api
     (ownerGang.activeVenture.frontBuildingId === b.id || ownerGang.activeVenture.centreBuildingId === b.id)
   ) {
     delete ownerGang.activeVenture;
+  }
+  if (backRoom) {
+    b.ownerGangId = null;
+    b.cover = 0;
+    if (w.specialistJobs) {
+      for (const [jid, job] of Object.entries(w.specialistJobs)) {
+        if (job.auditBuildingId === b.id && job.state !== 'done' && job.state !== 'failed') {
+          delete w.specialistJobs[Number(jid)];
+        }
+      }
+    }
+    return ok('The illegal operation has been closed down.');
   }
   return ok('The site has been closed down.');
 }

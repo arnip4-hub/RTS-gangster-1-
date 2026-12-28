@@ -409,12 +409,28 @@ export function placeName(w: WorldState, b: Building): string {
   return `${name} on ${st(nearSt)} at ${ave(nearAve)}`;
 }
 
+/** True when `b` is a back-room illegal operation hosted directly inside its front building's lot. */
+export function isBackRoomBuilding(w: WorldState, b: Building): boolean {
+  return b.cls === 'illegal' && b.frontId != null && w.lots[b.lotId]?.buildingId !== b.id;
+}
+
 export function buildingsOfBlock(w: WorldState, block: Block): Building[] {
   const out: Building[] = [];
+  const seen = new Set<ID>();
   for (const lotId of block.lotIds) {
     const lot = w.lots[lotId];
     const b = w.buildings[lot.buildingId];
-    if (b) out.push(b);
+    if (b && !seen.has(b.id)) {
+      seen.add(b.id);
+      out.push(b);
+      if (b.hidesId != null) {
+        const hidden = w.buildings[b.hidesId];
+        if (hidden && hidden.blockId === block.id && !seen.has(hidden.id)) {
+          seen.add(hidden.id);
+          out.push(hidden);
+        }
+      }
+    }
   }
   return out;
 }

@@ -25,7 +25,7 @@ import {
   visitDestination,
 } from '../sim/specialistJobs';
 import type { AuditRecord, Building, ID, Person, Team, WorldState } from '../sim/types';
-import { dayIndex, dist, money, placeName } from '../sim/world';
+import { buildingName, dayIndex, dist, money, placeName } from '../sim/world';
 import { Avatar } from './common';
 import { WEEK_DAYS, weekTime24 } from './WeekClock';
 import { closeBusinessOverview, closeLiveBook, openWeekSection } from './weekQuickNavigation';
@@ -93,13 +93,20 @@ export function buildBusinessLedgerRows(w: WorldState, gangId: ID): LedgerRow[] 
     const liquor = b.stock.liquor;
     const meat = b.legalStock?.meat ?? 0;
     const goods = b.stock.stolen + b.stock.counterfeit;
+    const front = mine && b.frontId != null ? w.buildings[b.frontId] : undefined;
+    const hides = mine && b.hidesId != null ? w.buildings[b.hidesId] : undefined;
+    const locationText = front
+      ? `Inside ${buildingName(w, front.id)} (${Math.round(b.cover * 100)}% cover) · Block ${b.blockId}`
+      : hides
+        ? `${placeName(w, b)} · Hides ${buildingName(w, hides.id)}`
+        : `${placeName(w, b)} · Block ${b.blockId}`;
     return {
       key,
       building: b,
       person: p,
       team,
       name: BUILDING_BY_ID[b.typeId]?.name ?? b.typeId,
-      location: placeName(w, b) + ' · Block ' + b.blockId,
+      location: locationText,
       category: mine ? (b.cls === 'illegal' ? 'Illegal' : 'Legal') : 'Protected',
       status: b.state,
       responsible: mine

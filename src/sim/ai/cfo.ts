@@ -355,8 +355,8 @@ export function evaluateGangFinances(w: WorldState, gang: Gang): GangFinancialSn
       const centreSite = v.centreBuildingId != null ? w.buildings[v.centreBuildingId] : undefined;
       const centreStep = centreSite
         ? centreSite.ownerGangId === gang.id ? 0 : premisesAskingPrice(w, centreSite)
-        : 1400;
-      // Buying the front and land must leave enough escrow to complete the fit-out.
+        : 0;
+      // Buying the front (plus any legacy centre lot) must leave enough escrow to complete the fit-out.
       ventureTarget = frontStep + centreStep + defCost;
     } else if (v.stage === 'acquireCentreLot') {
       const centreStep = v.targetCash > 0 ? v.targetCash : committedCapitalCash;

@@ -14,7 +14,7 @@ import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
 import type { Rng } from '../rng';
 import { managerSkillScoreForType, slumRacketMultiplier } from '../systems/economy';
 import type { Block, Building, Gang, GangVenture, ID, Person, Team, WorldState } from '../types';
-import { buildingsOfBlock, CENTRE_LOT, ownedBuildings, teamsOf, territoryBlocks, allBuildings } from '../world';
+import { buildingsOfBlock, ownedBuildings, teamsOf, territoryBlocks, allBuildings } from '../world';
 import { evaluateGangFinances, ratchetVentureEscrow } from './cfo';
 import { gangDoctrine } from './doctrines';
 import { analyzeGangSupplyChain, scorePremisesAcquisitionForGang } from './supplyChain';
@@ -280,13 +280,6 @@ function countPortfolio(w: WorldState, gang: Gang): PortfolioCounts {
   return counts;
 }
 
-function blockCentreBuilding(w: WorldState, blockId: ID): Building | undefined {
-  const blk = w.blocks[blockId];
-  if (!blk) return undefined;
-  const lotId = blk.lotIds.find((lid) => w.lots[lid]?.index === CENTRE_LOT);
-  return lotId != null ? w.buildings[w.lots[lotId].buildingId] : undefined;
-}
-
 function findBestCandidateForIllicitType(
   w: WorldState,
   gang: Gang,
@@ -298,8 +291,8 @@ function findBestCandidateForIllicitType(
   const def = BUILDING_BY_ID[illegalTypeId];
   if (!def || def.cls !== 'illegal') return null;
 
-  // 1. Check blocks where `gang` ALREADY owns an unencumbered trading front (`hidesId == null`)
-  //    whose centre lot is either owned `emptyLand` (`setupIllicit`) or unowned `emptyLand` (`acquireCentreLot`).
+  // 1. Check blocks where `gang` ALREADY owns an unencumbered trading legal building (`hidesId == null`) —
+  //    illegal operations can be set up directly inside any owned legal front without buying a centre lot.
   let bestOwnedFrontPlan: { plan: Omit<GangVenture, 'startedAt'>; score: number } | null = null;
   for (const front of ownedBuildings(w, gang.id)) {
     if (
@@ -311,13 +304,9 @@ function findBestCandidateForIllicitType(
     ) {
       continue;
     }
-    const centre = blockCentreBuilding(w, front.blockId);
-    if (!centre || centre.state === 'destroyed' || centre.fbiClosedWeek != null || centre.cls !== 'empty') continue;
-    if (centre.ownerGangId != null && centre.ownerGangId !== gang.id) continue;
 
     const cover = coverQuality(illegalTypeId, front.typeId);
-    const centreCost = centre.ownerGangId === gang.id ? 0 : premisesAskingPrice(w, centre);
-    const totalRemainingCost = centreCost + def.cost;
+    const totalRemainingCost = def.cost;
     if (budgetCap != null && totalRemainingCost > budgetCap) continue;
 
     const blk = w.blocks[front.blockId];
@@ -329,27 +318,16 @@ function findBestCandidateForIllicitType(
     const score =
       cover * 2200 +
       turfBonus +
-      (centre.ownerGangId === gang.id ? 600 : 250) -
+      600 -
       totalRemainingCost * 0.05;
 
-    const plan: Omit<GangVenture, 'startedAt'> =
-      centre.ownerGangId === gang.id
-        ? {
-            targetTypeId: illegalTypeId,
-            stage: 'setupIllicit',
-            blockId: front.blockId,
-            frontBuildingId: front.id,
-            centreBuildingId: centre.id,
-            targetCash: def.cost,
-          }
-        : {
-            targetTypeId: illegalTypeId,
-            stage: 'acquireCentreLot',
-            blockId: front.blockId,
-            frontBuildingId: front.id,
-            centreBuildingId: centre.id,
-            targetCash: centreCost,
-          };
+    const plan: Omit<GangVenture, 'startedAt'> = {
+      targetTypeId: illegalTypeId,
+      stage: 'setupIllicit',
+      blockId: front.blockId,
+      frontBuildingId: front.id,
+      targetCash: def.cost,
+    };
 
     if (!bestOwnedFrontPlan || score > bestOwnedFrontPlan.score) {
       bestOwnedFrontPlan = { plan, score };
@@ -357,7 +335,7 @@ function findBestCandidateForIllicitType(
   }
 
   // Hard Front Cap before First Illicit Opening: never shop for a 3rd front (`acquireFront`)
-  // while an already-owned unencumbered street front has a developable `emptyLand` centre lot!
+  // while an already-owned unencumbered street front is ready to host an illegal operation!
   if (lockToOwnedFront && bestOwnedFrontPlan) {
     return bestOwnedFrontPlan.plan;
   }
@@ -365,15 +343,11 @@ function findBestCandidateForIllicitType(
     return null;
   }
 
-  // 2. Check scouted purchasable fronts within `BUY_REACH_BLOCKS` on blocks with an unowned `emptyLand` centre lot.
+  // 2. Check scouted purchasable fronts within `BUY_REACH_BLOCKS`.
   let bestBuyFrontPlan: { plan: Omit<GangVenture, 'startedAt'>; score: number; cover: number } | null = null;
   for (const blk of buyBlocks) {
-    const centre = blockCentreBuilding(w, blk.id);
-    if (!centre || centre.cls !== 'empty' || centre.ownerGangId != null || centre.state === 'destroyed') continue;
-    const centreAsk = premisesAskingPrice(w, centre);
-
     for (const front of buildingsOfBlock(w, blk)) {
-      if (front.id === centre.id || front.state === 'destroyed' || front.cls === 'empty' || front.cls === 'illegal') {
+      if (front.state === 'destroyed' || front.cls === 'empty' || front.cls === 'illegal') {
         continue;
       }
       if (!purchasablePremisesType(front)) continue;
@@ -385,7 +359,7 @@ function findBestCandidateForIllicitType(
       if (cover < 0.45) continue;
 
       const ask = premisesAskingPrice(w, front);
-      const totalRemainingCost = ask + centreAsk + def.cost;
+      const totalRemainingCost = ask + def.cost;
       if (budgetCap != null && totalRemainingCost > budgetCap) continue;
 
       const isSlumRacket = illegalTypeId === 'numbersRacket' || illegalTypeId === 'loanShark';
@@ -394,19 +368,20 @@ function findBestCandidateForIllicitType(
         ? Math.round(slumRacketMultiplier(w, front, illegalTypeId).mult * 420)
         : (blk.landValue ?? 40) * landWeight;
       const askPenalty = gang.cash < 14000 ? 0.32 : 0.06;
+      const shortfallPenalty = totalRemainingCost > gang.cash ? (totalRemainingCost - gang.cash) * 0.12 + 450 : 0;
       const score =
         cover * 2000 +
         (front.protection?.gangId === gang.id ? 140 : 0) +
         (isStorageSite(front) && illegalTypeId === 'brewery' ? 450 : 0) +
         turfBonus -
-        ask * askPenalty;
+        ask * askPenalty -
+        shortfallPenalty;
 
       const plan: Omit<GangVenture, 'startedAt'> = {
         targetTypeId: illegalTypeId,
         stage: 'acquireFront',
         blockId: blk.id,
         frontBuildingId: front.id,
-        centreBuildingId: centre.id,
         targetCash: ask,
       };
       if (!bestBuyFrontPlan || score > bestBuyFrontPlan.score) {
@@ -585,16 +560,7 @@ function hasDevelopableOwnedFront(w: WorldState, gang: Gang): boolean {
     ) {
       continue;
     }
-    const centre = blockCentreBuilding(w, front.blockId);
-    if (
-      centre &&
-      centre.state !== 'destroyed' &&
-      centre.fbiClosedWeek == null &&
-      centre.cls === 'empty' &&
-      (centre.ownerGangId == null || centre.ownerGangId === gang.id)
-    ) {
-      return true;
-    }
+    return true;
   }
   return false;
 }
@@ -675,8 +641,7 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang, rng?: Rng): Gan
           !b.isHQ &&
           b.hidesId == null &&
           b.state === 'trading' &&
-          DEDICATED_RETAIL_BAR_FRONTS.has(b.typeId) &&
-          blockCentreBuilding(w, b.blockId)?.cls === 'empty',
+          DEDICATED_RETAIL_BAR_FRONTS.has(b.typeId),
       );
       const canBranchEarly =
         !!rng && gang.cash < 20000 && !ownsDedicatedRetailFront;
@@ -958,7 +923,10 @@ function hasInFlightVentureOrder(w: WorldState, gang: Gang, venture: GangVenture
         return true;
       }
     } else if (o.type === 'setUpBusiness') {
-      if (venture.centreBuildingId != null && o.targetBuildingIds.includes(venture.centreBuildingId)) {
+      if (
+        (venture.centreBuildingId != null && o.targetBuildingIds.includes(venture.centreBuildingId)) ||
+        (venture.frontBuildingId != null && o.targetBuildingIds.includes(venture.frontBuildingId))
+      ) {
         return true;
       }
     }
@@ -1056,18 +1024,18 @@ export function syncActiveVenture(w: WorldState, gang: Gang, rng?: Rng): GangVen
     } else {
       const def = BUILDING_BY_ID[v.targetTypeId];
       const front = v.frontBuildingId != null ? w.buildings[v.frontBuildingId] : undefined;
-      const centre =
-        v.centreBuildingId != null
-          ? w.buildings[v.centreBuildingId]
-          : v.blockId != null
-            ? blockCentreBuilding(w, v.blockId)
-            : undefined;
+      const centre = v.centreBuildingId != null ? w.buildings[v.centreBuildingId] : undefined;
+      const hiddenOnFront = front?.hidesId != null ? w.buildings[front.hidesId] : undefined;
 
       const completed =
-        !!centre &&
-        centre.ownerGangId === gang.id &&
-        centre.typeId === v.targetTypeId &&
-        centre.state !== 'destroyed';
+        (!!hiddenOnFront &&
+          hiddenOnFront.ownerGangId === gang.id &&
+          hiddenOnFront.typeId === v.targetTypeId &&
+          hiddenOnFront.state !== 'destroyed') ||
+        (!!centre &&
+          centre.ownerGangId === gang.id &&
+          centre.typeId === v.targetTypeId &&
+          centre.state !== 'destroyed');
 
       const frontInvalid =
         !front ||
@@ -1078,26 +1046,30 @@ export function syncActiveVenture(w: WorldState, gang: Gang, rng?: Rng): GangVen
         (front.ownerGangId == null && !nearTerritory(w, gang.id, front.blockId, BUY_REACH_BLOCKS));
 
       const centreInvalid =
-        !centre ||
-        centre.state === 'destroyed' ||
-        centre.fbiClosedWeek != null ||
-        (centre.ownerGangId != null && centre.ownerGangId !== gang.id) ||
-        (centre.cls !== 'empty' && centre.typeId !== v.targetTypeId);
+        v.centreBuildingId != null &&
+        (!centre ||
+          centre.state === 'destroyed' ||
+          centre.fbiClosedWeek != null ||
+          (centre.ownerGangId != null && centre.ownerGangId !== gang.id) ||
+          (centre.cls !== 'empty' && centre.typeId !== v.targetTypeId));
 
       if (!def || completed || frontInvalid || centreInvalid) {
         delete gang.activeVenture;
         v = undefined;
       } else {
-        // 1. Advance stage FIRST based on actual ownership of `front` and `centre` so we never
-        //    treat an already-purchased front as an unstarted `acquireFront` venture!
+        // 1. Advance stage FIRST based on actual ownership of `front` (and optional legacy `centre`).
         if (front.ownerGangId === gang.id) {
-          v.centreBuildingId = centre.id;
-          if (centre.ownerGangId === gang.id && centre.cls === 'empty') {
+          if (centre) {
+            if (centre.ownerGangId === gang.id && centre.cls === 'empty') {
+              v.stage = 'setupIllicit';
+              v.targetCash = def.cost;
+            } else if (centre.ownerGangId == null && centre.cls === 'empty' && !centreLotNeedsFront(w, gang.id, centre)) {
+              v.stage = 'acquireCentreLot';
+              v.targetCash = premisesAskingPrice(w, centre);
+            }
+          } else {
             v.stage = 'setupIllicit';
             v.targetCash = def.cost;
-          } else if (centre.ownerGangId == null && centre.cls === 'empty' && !centreLotNeedsFront(w, gang.id, centre)) {
-            v.stage = 'acquireCentreLot';
-            v.targetCash = premisesAskingPrice(w, centre);
           }
         } else {
           v.stage = 'acquireFront';
@@ -1220,7 +1192,8 @@ export function advanceGangVenture(w: WorldState, rng: Rng | undefined, gang: Ga
   if (venture.stage === 'setupIllicit') {
     const front = venture.frontBuildingId != null ? w.buildings[venture.frontBuildingId] : undefined;
     const centre = venture.centreBuildingId != null ? w.buildings[venture.centreBuildingId] : undefined;
-    if (!front || !centre || front.state !== 'trading') return false;
+    const target = centre ?? front;
+    if (!front || !target || front.state !== 'trading') return false;
     const bestTeamId =
       [...teamIds].sort((ta, tb) => {
         const teamA = w.teams[ta];
@@ -1238,7 +1211,7 @@ export function advanceGangVenture(w: WorldState, rng: Rng | undefined, gang: Ga
       issueOrder(w, gang.id, {
         teamId: setupTeam.id,
         type: 'setUpBusiness',
-        buildingIds: [centre.id],
+        buildingIds: [target.id],
         opts: {
           businessTypeId: venture.targetTypeId,
           frontBuildingId: front.id,
@@ -1262,11 +1235,8 @@ function unscoutedVentureBlocksFromList(
 ): ID[] {
   const out: ID[] = [];
   for (const blk of buyBlocks) {
-    const centre = blockCentreBuilding(w, blk.id);
-    if (!centre || centre.cls !== 'empty' || centre.ownerGangId != null || centre.state === 'destroyed') continue;
     const hasUnscoutedFront = buildingsOfBlock(w, blk).some(
       (b) =>
-        b.id !== centre.id &&
         b.cls !== 'empty' &&
         b.cls !== 'illegal' &&
         purchasablePremisesType(b) &&

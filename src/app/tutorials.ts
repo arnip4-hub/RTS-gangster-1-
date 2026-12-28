@@ -76,10 +76,10 @@ export const TUTORIALS: Tutorial[] = [
     blurb: 'Premises, fronts and the illegal trade behind them.',
     options: { ...QUIET, seed: 202, startMoney: 12_000 },
     steps: [
-      { text: 'Buy premises within two blocks of your territory', hint: 'Select an unowned site and use Buy Premises in the bottom command bar. Buy a street front before purchasing the centre lot behind it.', done: (w, g) => hasOrder(w, g, ['buyPremises']) },
+      { text: 'Buy premises within two blocks of your territory', hint: 'Select an unowned site and use Buy Premises in the bottom command bar.', done: (w, g) => hasOrder(w, g, ['buyPremises']) },
       { text: 'Own a second legal site', hint: 'The purchase completes during the week. Your sites are listed under Businesses [B].', done: (w, g) => ownedBuildings(w, g).filter((b) => isLegalSite(b)).length >= 2 },
-      { text: 'Own the centre lot of a block you have a legal front on', hint: 'Illegal businesses only fit the centre of a block, behind a legal site of yours on the same block. Your office already sits on one; this is about a second.', done: (w, g) => allBuildings(w).some((b) => b.ownerGangId === g && b.state !== 'destroyed' && w.lots[b.lotId]?.index === 4 && b.typeId !== 'office' && allBuildings(w).some(front => front.blockId === b.blockId && front.ownerGangId === g && isLegalSite(front) && front.state === 'trading' && (front.hidesId == null || front.hidesId === b.id))) },
-      { text: 'Set up an illegal business behind the front', hint: 'Business Orders → Set Up Business on the centre lot. The closer the front matches, the better it hides.', done: (w, g) => allBuildings(w).some((b) => {
+      { text: 'Have a trading legal building ready for a back-room racket', hint: 'Any owned trading business or apartment block can host an illegal operation directly inside it.', done: (w, g) => ownedBuildings(w, g).some((b) => !b.isHQ && isLegalSite(b) && b.state === 'trading' && b.fbiClosedWeek == null && (b.hidesId == null || (w.buildings[b.hidesId]?.cls === 'illegal' && w.buildings[b.hidesId]?.typeId !== 'office'))) },
+      { text: 'Set up an illegal business inside a legal front', hint: 'Select your owned building and choose Set Up Business → Illegal Operation. The closer the front matches, the better the cover.', done: (w, g) => allBuildings(w).some((b) => {
         const front = b.frontId != null ? w.buildings[b.frontId] : null;
         return b.ownerGangId === g && b.cls === 'illegal' && b.typeId !== 'office' && b.state === 'trading' &&
           !!front && front.ownerGangId === g && front.blockId === b.blockId && isLegalSite(front) && front.state === 'trading' && front.hidesId === b.id;
@@ -185,7 +185,7 @@ export const OPENING_BRIEF: readonly TutorialStep[] = [
   },
   {
     text: 'Open a Back-Lot Racket',
-    hint: 'Buy Premises on a cover shop and its centre lot, then use Set Up Business behind the front.',
+    hint: 'Buy Premises on a legal shop or apartment block, then select it and use Set Up Business to open an illegal operation inside.',
     done: (w, g) => ownedBuildings(w, g).some((b) => b.cls === 'illegal' && !b.isHQ && b.typeId !== 'office' &&
       b.state === 'trading' && b.frontId != null && w.buildings[b.frontId]?.ownerGangId === g),
   },

@@ -187,9 +187,26 @@ export function destroyBuilding(w: WorldState, b: Building): void {
   if (b.hidesId != null) {
     const hidden = w.buildings[b.hidesId];
     if (hidden) {
-      hidden.state = 'ceased';
-      hidden.frontId = null;
-      delete hidden.resumeTradingWeek;
+      if (w.lots[hidden.lotId]?.buildingId !== hidden.id) {
+        releaseManager(w, hidden);
+        stopBusinessGuards(w, hidden, 'The front building was destroyed.');
+        for (const captive of peopleList(w)) {
+          if (captive.status === 'kidnapped' && captive.captivity?.stage === 'held' && captive.captivity.officeId === hidden.id) {
+            freeCaptive(w, captive, `${captive.name} escaped after the safe house was destroyed.`);
+          }
+        }
+        hidden.frontId = null;
+        hidden.ownerGangId = null;
+        hidden.cls = 'empty';
+        hidden.typeId = 'emptyLand';
+        hidden.state = 'empty';
+        hidden.cover = 0;
+        delete hidden.resumeTradingWeek;
+      } else {
+        hidden.state = 'ceased';
+        hidden.frontId = null;
+        delete hidden.resumeTradingWeek;
+      }
     }
     b.hidesId = null;
   }

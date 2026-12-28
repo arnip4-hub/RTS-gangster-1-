@@ -3,7 +3,7 @@ import { GO_STRAIGHT_ASSETS } from '../../sim/constants';
 import type { WorldState } from '../../sim/types';
 import {
   allBuildings,
-  buildingsOfBlock,
+  buildingName,
   gangAssets,
   gangManpower,
   money,
@@ -101,21 +101,23 @@ export function adviseOn(w: WorldState, gangId: number): Advice[] {
   }
 
   // ---- the money behind the money
-  const centreLots = owned.filter((b) => b.cls === 'empty' && w.lots[b.lotId].index === 4);
-  const readyToOpen = centreLots.find((land) =>
-    buildingsOfBlock(w, w.blocks[land.blockId]).some(
-      (b) => b.ownerGangId === gangId && b.cls !== 'illegal' && b.cls !== 'empty' && b.hidesId == null,
-    ),
+  const readyFront = owned.find(
+    (b) =>
+      !b.isHQ &&
+      b.state === 'trading' &&
+      b.fbiClosedWeek == null &&
+      b.hidesId == null &&
+      ['commercial', 'industrial', 'tenement', 'charity'].includes(b.cls),
   );
-  if (readyToOpen) {
+  if (readyFront && !owned.some((b) => b.cls === 'illegal' && b.typeId !== 'office')) {
     out.push({
       urgency: 'good',
-      text: 'A centre lot with a front is ready for Set Up Business — an illegal site earns many times what the shop in front of it does.',
+      text: `${buildingName(w, readyFront.id)} can host an illegal operation — select it and use Set Up Business to open a back-room racket.`,
     });
   } else if (gang.cash > 15000 && !owned.some((b) => b.cls === 'illegal' && b.typeId !== 'office')) {
     out.push({
       urgency: 'good',
-      text: 'You can afford to go into business properly: buy a legal site on a block, then buy the empty centre lot behind it and open something illegal there.',
+      text: 'You can afford to go into business properly: buy a legal shop or apartment block, then use Set Up Business directly on it to open an illegal operation inside.',
     });
   }
 

@@ -258,7 +258,7 @@ export const ORDERS: Record<OrderType, OrderDef> = {
     maxManpower: 2,
     group: 'business',
     name: 'Set Up Business',
-    desc: 'Open a business on land you own. Illegal businesses need the centre lot and a legal front on the same block.',
+    desc: 'Open a legal business on land you own, or set up a hidden illegal operation directly inside any owned legal building.',
     minutesPerTarget: 500,
     target: 'building',
     skills: ['business', 'organization'],
