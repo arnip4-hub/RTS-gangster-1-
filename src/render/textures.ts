@@ -2096,6 +2096,8 @@ function gradeIllustratedFacade(
     desaturate?: number;
     contrast?: number;
     ghostSignSeed?: number;
+    softenCenterSeam?: boolean;
+    clapboardLaps?: boolean;
   },
 ): { map: THREE.Texture; lights: THREE.Texture } | null {
   if (typeof document === 'undefined') return null;
@@ -2113,6 +2115,9 @@ function gradeIllustratedFacade(
   const d = imgData.data;
   const desat = opts.desaturate ?? 0;
   const contrast = opts.contrast ?? 1;
+  const softenSeam = opts.softenCenterSeam !== false;
+  const clapboard = !!opts.clapboardLaps;
+  const lapPeriod = Math.max(8, Math.round(h / 36));
 
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i];
@@ -2122,6 +2127,10 @@ function gradeIllustratedFacade(
     const luma = 0.299 * r + 0.587 * g + 0.114 * b;
     const masonryMask = Math.max(0, Math.min(1, (luma - 48) / 42));
     if (masonryMask <= 0.01) continue;
+
+    const pix = i >> 2;
+    const px = pix % w;
+    const py = Math.floor(pix / w);
 
     let nr = r;
     let ng = g;
@@ -2134,6 +2143,24 @@ function gradeIllustratedFacade(
     nr = ((nr - 128) * contrast + 128) * opts.rGain;
     ng = ((ng - 128) * contrast + 128) * opts.gGain;
     nb = ((nb - 128) * contrast + 128) * opts.bGain;
+
+    if (softenSeam) {
+      const centerDist = Math.abs(px / w - 0.5);
+      if (centerDist < 0.08) {
+        const seamWeight = 0.5 * (1 + Math.cos((centerDist / 0.08) * Math.PI));
+        const lift = 1 + 0.055 * seamWeight * masonryMask;
+        nr *= lift;
+        ng *= lift;
+        nb *= lift;
+      }
+    }
+    if (clapboard) {
+      const lapPhase = py % lapPeriod;
+      const lapShade = lapPhase === 0 ? 0.85 : lapPhase === 1 ? 1.05 : 1.0;
+      nr *= lapShade;
+      ng *= lapShade;
+      nb *= lapShade;
+    }
 
     d[i] = Math.max(0, Math.min(255, Math.round(r * (1 - masonryMask) + nr * masonryMask)));
     d[i + 1] = Math.max(0, Math.min(255, Math.round(g * (1 - masonryMask) + ng * masonryMask)));
@@ -2258,9 +2285,9 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
       facades[6] = gradeIllustratedFacade(limeSrc.map, limeSrc.lights, {
         rGain: 0.45, gGain: 0.45, bGain: 0.47, desaturate: 0.82, contrast: 1.08,
       });
-      // 13: Carved Manhattan/Chicago chocolate-walnut brownstone
+      // 13: Carved Manhattan/Chicago chocolate-sandstone brownstone (warm ochre-umber, zero purple)
       facades[13] = gradeIllustratedFacade(limeSrc.map, limeSrc.lights, {
-        rGain: 0.60, gGain: 0.46, bGain: 0.40, desaturate: 0.15, contrast: 1.06,
+        rGain: 0.68, gGain: 0.52, bGain: 0.41, desaturate: 0.12, contrast: 1.05,
       });
       // 18: Monumental Beaux-Arts warm buff-travertine ashlar limestone
       facades[18] = gradeIllustratedFacade(limeSrc.map, limeSrc.lights, {
@@ -2278,9 +2305,16 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
       facades[12] = gradeIllustratedFacade(redSrc.map, redSrc.lights, {
         rGain: 0.96, gGain: 0.94, bGain: 0.88, desaturate: 0.08, contrast: 1.02,
       });
-      // 15: Deep crimson-burgundy oxblood tapestry brick
+      // 15: Deep kiln-fired burgundy-russet tapestry brick (warm oxblood, zero purple/violet)
       facades[15] = gradeIllustratedFacade(redSrc.map, redSrc.lights, {
-        rGain: 0.78, gGain: 0.58, bGain: 0.66, desaturate: 0.06, contrast: 1.08,
+        rGain: 0.85, gGain: 0.58, bGain: 0.49, desaturate: 0.05, contrast: 1.06,
+      });
+    }
+    if (glazedSrc || limeSrc) {
+      const clapSrc = glazedSrc ?? limeSrc!;
+      // 9: Painted 1930s harbor/waterfront clapboard wood siding with horizontal lap shadow lines
+      facades[9] = gradeIllustratedFacade(clapSrc.map, clapSrc.lights, {
+        rGain: 0.88, gGain: 0.84, bGain: 0.74, desaturate: 0.18, contrast: 1.03, clapboardLaps: true,
       });
     }
     if (glazedSrc) {

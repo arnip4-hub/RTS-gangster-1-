@@ -13,6 +13,7 @@ import {
   policeArchetypeFor,
   profileFor,
   profileForLot,
+  schoolArchetypeFor,
   type BuildingArchetype,
 } from '../src/render/profile';
 import {
@@ -319,6 +320,10 @@ describe('Procedural 1930s Building Architecture Upgrade & GLB Building Rollback
     expect(host.parapetEagles!.count).toBeGreaterThan(0);
     expect(host.entryPortals!.count).toBeGreaterThan(0);
     expect(host.rooftopVents!.count).toBeGreaterThan(0);
+    expect(host.vestibuleBays!.count).toBeGreaterThan(0);
+    expect(host.entryLanternGlow!.count).toBeGreaterThan(0);
+    expect(host.corbelBrackets!.count).toBeGreaterThan(0);
+    expect(host.starTieRods!.count).toBeGreaterThan(0);
     expect(host.tex.churchFacades).toHaveLength(3);
     expect(host.churchWallPools!.reduce((sum, p) => sum + p.count, 0)).toBeGreaterThan(0);
     // Selection outline covers the entire unified multi-wing apartment block as one entity
@@ -343,5 +348,121 @@ describe('Procedural 1930s Building Architecture Upgrade & GLB Building Rollback
     expect(host.courtyardGates!.count).toBe(0);
     expect(host.entryPortals!.count).toBe(0);
     expect(host.rooftopVents!.count).toBe(0);
+    expect(host.vestibuleBays!.count).toBe(0);
+    expect(host.entryLanternGlow!.count).toBe(0);
+    expect(host.corbelBrackets!.count).toBe(0);
+    expect(host.starTieRods!.count).toBe(0);
+    expect(host.flagpoles!.count).toBe(0);
+  });
+
+  it('fuses unified apartment block wings, authors 1930s schools without signs/water tanks, snaps integer window bays, and keeps masonry untinted by gang colors', () => {
+    // 1. Every unified apartment archetype (0..4) forms a connected ground-level building complex (zero floating disconnected strips)
+    for (let blockId = 1; blockId <= 15; blockId++) {
+      const b = makeBuilding('tenementPoor', 7000 + blockId, blockId);
+      const lot = makeFullBlockLot(blockId, b.id);
+      const p = profileForLot(b, BUILDING_BY_ID.tenementPoor, lot, 'south', { district: 'residential' });
+      const groundMasses = p.masses.filter(m => m.y === 0);
+      expect(groundMasses.length).toBeGreaterThanOrEqual(3);
+
+      const visited = new Set<number>([0]);
+      const queue = [0];
+      while (queue.length > 0) {
+        const cur = groundMasses[queue.shift()!];
+        for (let j = 0; j < groundMasses.length; j++) {
+          if (visited.has(j)) continue;
+          const other = groundMasses[j];
+          const overlapX = Math.min(cur.dx + cur.w / 2, other.dx + other.w / 2) - Math.max(cur.dx - cur.w / 2, other.dx - other.w / 2);
+          const overlapZ = Math.min(cur.dz + cur.d / 2, other.dz + other.d / 2) - Math.max(cur.dz - cur.d / 2, other.dz - other.d / 2);
+          if (overlapX >= -0.05 && overlapZ >= -0.05) {
+            visited.add(j);
+            queue.push(j);
+          }
+        }
+      }
+      expect(visited.size, `archetype ${p.archetype} ground connectivity`).toBe(groundMasses.length);
+    }
+
+    // 2. Both 1930s school archetypes (Collegiate Gothic & Classical Revival) are reachable, recessed with forecourt, and free of commercial signs & wooden water tanks
+    const schoolVariants = new Set<BuildingArchetype>();
+    for (let blockId = 1; blockId <= 20; blockId++) {
+      const sb = makeBuilding('school', 8000 + blockId, blockId);
+      schoolVariants.add(schoolArchetypeFor(sb));
+      const sp = profileFor(sb, BUILDING_BY_ID.school);
+      expect(sp.sign).toBe(false);
+      expect(sp.waterTank).toBe(false);
+      expect(sp.masses[0].dz + sp.masses[0].d / 2).toBeLessThan(sp.depth / 2 - 1.5);
+      expect(Math.max(...sp.masses.map(m => m.dz + m.d / 2))).toBeGreaterThan(sp.depth * 0.45);
+      expect(sp.masses.some(m => m.role === 'tower' && m.y > 0)).toBe(true);
+    }
+    expect(schoolVariants).toEqual(new Set(['schoolCollegiateGothic', 'schoolClassicalRevival']));
+
+    // 3. Long perimeter residential strips subdivide into connected rowhousePerimeterTerrace stepped rowhouses
+    const strip2Cell = makeBuilding('residence', 8101, 42);
+    const strip2Lot: Lot = {
+      id: 8101,
+      blockId: 42,
+      index: 7,
+      center: { x: 100, y: 111.3 },
+      bounds: { x: 88.67, y: 105.67, w: 22.66, h: 11.33 },
+      buildingId: strip2Cell.id,
+    };
+    const strip2Prof = profileForLot(strip2Cell, BUILDING_BY_ID.residence, strip2Lot, 'south', { district: 'residential' });
+    expect(strip2Prof.archetype).toBe('rowhousePerimeterTerrace');
+    expect(strip2Prof.masses.length).toBeGreaterThanOrEqual(2);
+
+    const strip3Cell = makeBuilding('residence', 8102, 43);
+    const strip3Lot: Lot = {
+      id: 8102,
+      blockId: 43,
+      index: 7,
+      center: { x: 100, y: 111.3 },
+      bounds: { x: 83, y: 105.67, w: 34, h: 11.33 },
+      buildingId: strip3Cell.id,
+    };
+    const strip3Prof = profileForLot(strip3Cell, BUILDING_BY_ID.residence, strip3Lot, 'south', { district: 'residential' });
+    expect(strip3Prof.archetype).toBe('rowhousePerimeterTerrace');
+    expect(strip3Prof.masses.length).toBeGreaterThanOrEqual(3);
+
+    // 4. Gang ownership does NOT tint building masonry walls (gang color only appears on banners & territory lines),
+    //    and wall UVs snap to whole window bays (multiples of 1 / TILE_BAYS = 0.25)
+    const sim = new Sim({ ...newCampaignOptions(), seed: 1934 });
+    const w = sim.world;
+    const sampleBuilding = buildingList(w).find(b => b.cls === 'commercial' && b.state === 'trading')!;
+    sampleBuilding.ownerGangId = null;
+    const host = makeBuiltHost(w);
+    host.overlayGang = 0;
+
+    // Capture wall instance colors when unowned vs owned by gang 0 (HQ)
+    refreshSceneBuildings(host);
+    const snapshotColors = () =>
+      host.wallPools.flatMap(p => {
+        const arr: number[] = [];
+        const col = new THREE.Color();
+        for (let i = 0; i < p.count; i++) {
+          p.mesh.getColorAt(i, col);
+          arr.push(Number(col.r.toFixed(5)), Number(col.g.toFixed(5)), Number(col.b.toFixed(5)));
+        }
+        return arr;
+      });
+    const beforeColors = snapshotColors();
+
+    sampleBuilding.ownerGangId = 0;
+    sampleBuilding.isHQ = true;
+    sampleBuilding.discovered = true;
+    refreshSceneBuildings(host);
+    const afterColors = snapshotColors();
+    expect(afterColors).toEqual(beforeColors);
+
+    // Verify wall UV horizontal scale & U-offset snap cleanly to quarter-tile (1-bay = 0.25) increments on non-church walls
+    for (const p of host.wallPools) {
+      const uvAttr = p.mesh.geometry.getAttribute('aUvXform') as THREE.InstancedBufferAttribute | undefined;
+      if (!uvAttr) continue;
+      for (let i = 0; i < p.count; i++) {
+        const uScale = uvAttr.getX(i);
+        const uOffset = uvAttr.getZ(i);
+        expect(Math.abs(uScale * 4 - Math.round(uScale * 4))).toBeLessThan(1e-5);
+        expect(Math.abs(uOffset * 4 - Math.round(uOffset * 4))).toBeLessThan(1e-5);
+      }
+    }
   });
 });

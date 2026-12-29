@@ -13,10 +13,12 @@ import {
   bayWindowStackGeometry,
   chamferCornerGeometry,
   copperFlecheGeometry,
+  corbelBracketStripGeometry,
   cornerClockBracketGeometry,
   cornerQuoinsGeometry,
   courtyardFenceGateGeometry,
   createDressedStoneTextures,
+  entryLanternGlowGeometry,
   entryPortalGeometry,
   GARAGE_GREEN_HEX,
   garageBayGeometry,
@@ -24,12 +26,16 @@ import {
   LOADING_STEEL_HEX,
   newsprintRollStackGeometry,
   parapetEagleGeometry,
+  partyWallStarTieGeometry,
   policeLanternGeometry,
   policeLanternGlowGeometry,
   radioMastGeometry,
   rooftopVentGeometry,
   roundedCornerGeometry,
   rusticPlinthGeometry,
+  schoolFlagpoleGeometry,
+  STOOP_TOP_Y,
+  vestibuleBayGeometry,
   windowTrimBandGeometry,
 } from '../buildingDetails';
 import { churchBelfryLayout } from '../ornamentLayout';
@@ -59,11 +65,17 @@ export interface ArchitecturalDetailPools {
   parapetEagles?: InstancePool;
   entryPortals?: InstancePool;
   rooftopVents?: InstancePool;
+  vestibuleBays?: InstancePool;
+  entryLanternGlow?: InstancePool;
+  corbelBrackets?: InstancePool;
+  starTieRods?: InstancePool;
+  flagpoles?: InstancePool;
 }
 
-const LIMESTONE_LIGHT = new THREE.Color(0xbca989);
-const LIMESTONE_WARM = new THREE.Color(0xaa9676);
-const GRANITE_DARK = new THREE.Color(0x504e4b);
+const LIMESTONE_LIGHT = new THREE.Color(0xc2b090);
+const LIMESTONE_WARM = new THREE.Color(0xb19d7d);
+const PRESSED_TIN_DARK = new THREE.Color(0x4a4f4e);
+const GRANITE_DARK = new THREE.Color(0x555350);
 const BROWNSTONE_TRIM = new THREE.Color(0x704d3e);
 const AWNING_GREEN = new THREE.Color(0x214e36);
 const AWNING_BURGUNDY = new THREE.Color(0x6c2429);
@@ -91,7 +103,7 @@ const FACADE_MASONRY_TINTS: readonly THREE.Color[] = [
   new THREE.Color(0x8c4d37), // 12: chicagoCommonBrick
   new THREE.Color(0x6b4638), // 13: brownstoneRow
   new THREE.Color(0xb8ab8e), // 14: artDecoLimestone
-  new THREE.Color(0x763228), // 15: tapestryBrick
+  new THREE.Color(0x7c3a2b), // 15: tapestryBrick (warm kiln-fired burgundy-russet, zero purple tint)
   new THREE.Color(0xc0b396), // 16: creamTerraCotta
   new THREE.Color(0x6a4033), // 17: industrialSteelSash
   new THREE.Color(0xb9ac8f), // 18: beauxArtsAshlar
@@ -162,31 +174,41 @@ export function buildArchitecturalDetailPools(host: SceneBuildingsHost, nB: numb
   const eagleGeo = parapetEagleGeometry();
   const portalGeo = entryPortalGeometry();
   const ventGeo = rooftopVentGeometry();
+  const vestibuleGeo = vestibuleBayGeometry();
+  const entryGlowGeo = entryLanternGlowGeometry();
+  const corbelGeo = corbelBracketStripGeometry();
+  const starTieGeo = partyWallStarTieGeometry();
+  const flagpoleGeo = schoolFlagpoleGeometry();
 
-  host.bayWindows = new InstancePool(bayGeo, reliefMat, nB * 3 + 256, { color: true, castShadow: true, receiveShadow: true });
+  host.bayWindows = new InstancePool(bayGeo, reliefMat, nB * 4 + 384, { color: true, castShadow: true, receiveShadow: true });
   host.chamferCorners = new InstancePool(chamferGeo, reliefMat, nB + 256, { color: true, castShadow: true, receiveShadow: true });
   host.roundedCorners = new InstancePool(roundedGeo, reliefMat, 128, { color: true, castShadow: true, receiveShadow: true });
   host.quoins = new InstancePool(quoinGeo, reliefMat, nB * 4 + 512, { color: true, castShadow: true, receiveShadow: true });
-  host.rusticPlinths = new InstancePool(plinthGeo, stoneDetailMat, nB * 3 + 512, { color: true, castShadow: true, receiveShadow: true });
+  host.rusticPlinths = new InstancePool(plinthGeo, stoneDetailMat, nB * 4 + 512, { color: true, castShadow: true, receiveShadow: true });
   host.windowTrim = new InstancePool(trimGeo, stoneDetailMat, nB * 4 + 512, { color: true, castShadow: true, receiveShadow: true });
-  host.courtyardGates = new InstancePool(gateGeo, reliefMat, Math.max(128, Math.ceil(nB * 0.5)), { color: true, castShadow: true, receiveShadow: true });
+  host.courtyardGates = new InstancePool(gateGeo, reliefMat, Math.max(160, Math.ceil(nB * 0.5)), { color: true, castShadow: true, receiveShadow: true });
   host.atriumSkylights = new InstancePool(atriumGeo, glassDetailMat, 128, { color: true, castShadow: true, receiveShadow: true });
   host.glassRotundas = new InstancePool(rotundaGeo, glassDetailMat, 64, { color: true, castShadow: true, receiveShadow: true });
   host.policeLanterns = new InstancePool(lanternGeo, ironDetailMat, 128, { castShadow: true });
   host.policeLanternGlow = new InstancePool(lanternGlowGeo, policeGlowMat, 128, {});
   host.cornerClocks = new InstancePool(clockGeo, reliefMat, 64, { castShadow: true });
   host.radioMasts = new InstancePool(mastGeo, ironDetailMat, 64, { castShadow: true });
-  host.garageBays = new InstancePool(garageGeo, reliefMat, 128, { color: true, castShadow: true, receiveShadow: true });
+  host.garageBays = new InstancePool(garageGeo, reliefMat, Math.max(256, nB), { color: true, castShadow: true, receiveShadow: true });
   host.newsprintRolls = new InstancePool(rollsGeo, reliefMat, 64, { castShadow: true, receiveShadow: true });
-  host.copperFleches = new InstancePool(flecheGeo, reliefMat, 32, { castShadow: true, receiveShadow: true });
+  host.copperFleches = new InstancePool(flecheGeo, reliefMat, 64, { castShadow: true, receiveShadow: true });
   host.parapetEagles = new InstancePool(eagleGeo, reliefMat, 16, { color: true, castShadow: true, receiveShadow: true });
-  host.entryPortals = new InstancePool(portalGeo, stoneDetailMat, nB * 2 + 256, { color: true, castShadow: true, receiveShadow: true });
+  host.entryPortals = new InstancePool(portalGeo, stoneDetailMat, nB * 3 + 384, { color: true, castShadow: true, receiveShadow: true });
   host.rooftopVents = new InstancePool(ventGeo, ironDetailMat, nB * 2 + 256, { castShadow: true, receiveShadow: true });
+  host.vestibuleBays = new InstancePool(vestibuleGeo, stoneDetailMat, nB * 3 + 384, { color: true, castShadow: true, receiveShadow: true });
+  host.entryLanternGlow = new InstancePool(entryGlowGeo, host.glowMat, nB * 3 + 384, {});
+  host.corbelBrackets = new InstancePool(corbelGeo, stoneDetailMat, nB * 5 + 512, { color: true, castShadow: true, receiveShadow: true });
+  host.starTieRods = new InstancePool(starTieGeo, ironDetailMat, nB * 2 + 256, {});
+  host.flagpoles = new InstancePool(flagpoleGeo, reliefMat, 64, { castShadow: true, receiveShadow: true });
 
   for (const g of [
     bayGeo, chamferGeo, roundedGeo, quoinGeo, plinthGeo, trimGeo, gateGeo, atriumGeo,
     rotundaGeo, lanternGeo, lanternGlowGeo, clockGeo, mastGeo, garageGeo, rollsGeo, flecheGeo, eagleGeo,
-    portalGeo, ventGeo,
+    portalGeo, ventGeo, vestibuleGeo, entryGlowGeo, corbelGeo, starTieGeo, flagpoleGeo,
   ]) {
     g.dispose();
   }
@@ -211,6 +233,11 @@ export function buildArchitecturalDetailPools(host: SceneBuildingsHost, nB: numb
     host.parapetEagles,
     host.entryPortals,
     host.rooftopVents,
+    host.vestibuleBays,
+    host.entryLanternGlow,
+    host.corbelBrackets,
+    host.starTieRods,
+    host.flagpoles,
   ];
 }
 
@@ -323,6 +350,28 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     }
   };
 
+  // Helper: place sculpted 1930s corbel bracket cornice strips along street-facing crowns of a capped flat-roof mass
+  const addCorbelCorniceOnMass = (
+    m: SectionMass,
+    tint: THREE.Color,
+    sides: readonly ('front' | 'right' | 'left' | 'back')[] = ['front'],
+  ) => {
+    if (lowered || !host.corbelBrackets || !m.cap || m.h < STOREY_H * 1.85) return;
+    const col = setTinted(tint);
+    const cy = m.y + m.h - 0.56;
+    for (const side of sides) {
+      if (side === 'front' && m.w >= 3.2) {
+        put(host.corbelBrackets, m.dx, cy, m.dz + m.d * 0.5, m.w + 0.12, 1, 1, 0, col);
+      } else if (side === 'back' && m.w >= 3.2) {
+        put(host.corbelBrackets, m.dx, cy, m.dz - m.d * 0.5, m.w + 0.12, 1, 1, Math.PI, col);
+      } else if (side === 'right' && m.d >= 3.2) {
+        put(host.corbelBrackets, m.dx + m.w * 0.5, cy, m.dz, m.d + 0.12, 1, 1, Math.PI / 2, col);
+      } else if (side === 'left' && m.d >= 3.2) {
+        put(host.corbelBrackets, m.dx - m.w * 0.5, cy, m.dz, m.d + 0.12, 1, 1, -Math.PI / 2, col);
+      }
+    }
+  };
+
   // Helper: place pair of glowing cobalt-blue precinct police lanterns flanking a doorway
   const addPoliceLanternPair = (cx: number, cz: number, extraYaw = 0, halfSpread = 1.45) => {
     if (frontCut) return;
@@ -336,17 +385,25 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
     }
   };
 
-  // Helper: place multi-stoop entrance + door + carved stone portal surround on a street-facing wing
-  const addExtraEntrance = (dx: number, dz: number, extraYaw: number) => {
+  // Helper: place stepped stone stoop + raised double door (at y = STOOP_TOP_Y = 0.52m, NEVER buried in steps!)
+  // + full 1-storey dressed stone vestibule bay masking ground-floor window UVs + warm night lanterns.
+  const addExtraEntrance = (dx: number, dz: number, extraYaw: number, stoneTint: THREE.Color = LIMESTONE_WARM, withStoop = true) => {
+    const doorY = !frontCut && withStoop ? STOOP_TOP_Y : 0;
     const doorPool = frontCut ? host.cutawayDoors : host.entryDoors;
-    put(doorPool, dx, 0, dz, 1.05, 1, 1, extraYaw, wallTint);
+    put(doorPool, dx, doorY, dz, 1.06, 1, 1, extraYaw, wallTint);
     if (!frontCut) {
-      if (host.entryPortals) {
-        put(host.entryPortals, dx, 0, dz, 1, 1, 1, extraYaw, setTinted(LIMESTONE_WARM));
+      if (host.vestibuleBays) {
+        put(host.vestibuleBays, dx, 0, dz - Math.cos(extraYaw) * 0.05, 1, 1, 1, extraYaw, setTinted(stoneTint));
       }
-      if (host.stoops) {
-        const sOff = 0.42;
-        put(host.stoops, dx + Math.sin(extraYaw) * sOff, 0, dz + Math.cos(extraYaw) * sOff, 1.05, 1.0, 1.05, extraYaw, setTinted(LIMESTONE_WARM));
+      if (host.entryLanternGlow) {
+        put(host.entryLanternGlow, dx, 0, dz - Math.cos(extraYaw) * 0.05, 1, 1, 1, extraYaw);
+      }
+      if (host.entryPortals) {
+        put(host.entryPortals, dx, doorY, dz, 1, 0.94, 1, extraYaw, setTinted(stoneTint));
+      }
+      if (withStoop && host.stoops) {
+        const sOff = 0.44;
+        put(host.stoops, dx + Math.sin(extraYaw) * sOff, 0, dz + Math.cos(extraYaw) * sOff, 1.04, 1.0, 1.04, extraYaw, setTinted(stoneTint));
       }
     }
   };
@@ -387,140 +444,218 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
   // 1. PURE APARTMENT BLOCK ARCHETYPES (5 distinct unified full-block designs)
   // =========================================================================
   if (arch === 'aptArtDecoForecourt') {
-    // (a) U-Shaped Art-Deco Forecourt Block (apt3.jpg)
+    // (a) U-Shaped Art-Deco Forecourt Block (aparmentbuilding3.jpeg)
     for (const m of masses) {
-      if (m.role === 'tower' || m.role === 'lobby') addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.94);
+      if (m.y === 0) addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.94);
     }
     const leftTower = masses[0];
     const rightTower = masses[1];
     const rearCore = masses[2];
     const lobby = masses.find(m => m.role === 'lobby');
-    // Wrought-iron forecourt fence + arched double gate spanning between twin 6-storey towers
+    // Wrought-iron forecourt fence + arched double gate spanning between twin 5-storey Art-Deco wings
     if (!frontCut && leftTower && rightTower) {
       const gapW = Math.max(4, (rightTower.dx - rightTower.w * 0.5) - (leftTower.dx + leftTower.w * 0.5));
-      put(host.courtyardGates, 0, 0, prof.depth * 0.5 - 0.55, gapW + 0.4, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+      put(host.courtyardGates, 0, 0, prof.depth * 0.5 - 0.52, gapW + 0.4, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
     }
-    // Lobby vestibule entrance + flanking tower entrances
-    if (lobby) addExtraEntrance(lobby.dx, lobby.dz + lobby.d * 0.5 + 0.08, 0);
-    if (rightTower) addExtraEntrance(rightTower.dx, rightTower.dz + rightTower.d * 0.5 + 0.08, 0);
-    if (rightTower) addExtraEntrance(rightTower.dx + rightTower.w * 0.5 + 0.08, rightTower.dz, Math.PI / 2);
-    // Art-Deco vertical limestone pilasters on twin towers + inner courtyard fire escapes
+    // Lobby vestibule entrance + flanking tower street entrances (m0 primary door dressed below!)
+    if (!frontCut && leftTower) {
+      const df0 = frontOf(leftTower, 0.06);
+      if (host.vestibuleBays) put(host.vestibuleBays, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+      if (host.entryLanternGlow) put(host.entryLanternGlow, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0);
+      if (host.entryPortals) put(host.entryPortals, df0.x, STOOP_TOP_Y, df0.z, 1, 0.94, 1, 0, setTinted(LIMESTONE_LIGHT));
+    }
+    if (lobby) addExtraEntrance(lobby.dx, lobby.dz + lobby.d * 0.5 + 0.08, 0, LIMESTONE_LIGHT);
+    if (rightTower) addExtraEntrance(rightTower.dx, rightTower.dz + rightTower.d * 0.5 + 0.08, 0, LIMESTONE_LIGHT);
+    if (rightTower) addExtraEntrance(rightTower.dx + rightTower.w * 0.5 + 0.08, rightTower.dz + 1.4, Math.PI / 2, LIMESTONE_LIGHT);
     if (!lowered && leftTower && rightTower) {
       addWindowTrimBands(leftTower, LIMESTONE_LIGHT, ['front', 'left']);
       addWindowTrimBands(rightTower, LIMESTONE_LIGHT, ['front', 'right']);
-      // Inner courtyard fire escapes on rear core & tower cheeks
+      addCorbelCorniceOnMass(leftTower, LIMESTONE_LIGHT, ['front', 'left']);
+      addCorbelCorniceOnMass(rightTower, LIMESTONE_LIGHT, ['front', 'right']);
+      if (rearCore) addCorbelCorniceOnMass(rearCore, LIMESTONE_WARM, ['back', 'left', 'right']);
+      // Inner courtyard & street-flank fire escapes matching aparmentbuilding3.jpeg
       if (rearCore) {
-        for (let lv = 1; lv <= 4; lv++) {
-          put(host.fireEscapes, rearCore.dx, lv * STOREY_H, rearCore.dz + rearCore.d * 0.5 + 0.06, 0.95, 1, 1, 0);
-          put(host.fireEscapes, rightTower.dx - rightTower.w * 0.5 - 0.06, lv * STOREY_H, rightTower.dz - 1.2, 0.85, 1, 1, -Math.PI / 2);
+        for (let lv = 1; lv <= 3; lv++) {
+          put(host.fireEscapes, leftTower.dx + leftTower.w * 0.5 + 0.06, lv * STOREY_H, leftTower.dz - 0.8, 0.88, 1, 1, Math.PI / 2);
+          put(host.fireEscapes, rightTower.dx - rightTower.w * 0.5 - 0.06, lv * STOREY_H, rightTower.dz - 0.8, 0.88, 1, 1, -Math.PI / 2);
+          put(host.fireEscapes, rightTower.dx + rightTower.w * 0.5 + 0.06, lv * STOREY_H, rightTower.dz - 3.6, 0.88, 1, 1, Math.PI / 2);
         }
       }
     }
     addRichApartmentRoofProps(1);
   } else if (arch === 'aptBeauxArtsStepDown') {
-    // (b) Beaux-Arts Corner Tower + Rowhouse Step-Down (apt1.jpg)
+    // (b) Beaux-Arts Corner Tower + Fused Rowhouse Terrace & Side Gate (aparmentbuilding1.jpeg)
     for (const m of masses) addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.94);
-    const tower = masses[0]; // 6-storey burgundy corner tower (+X, +Z)
-    const rear = masses[1];  // 5-storey rear wing
-    const row = masses[2];   // 3-storey cream limestone walk-up wing (-X, +Z)
-    // 45° chamfered corner bay + quoins on the tall burgundy corner tower
+    const tower = masses[0]; // 5-storey red-brick corner building (+X, +Z)
+    const row = masses[1];   // 3-storey fused cream-limestone walk-up rowhouse terrace (-X, +Z)
+    const rear = masses[3] ?? masses[2]; // 5-storey rear wing
     if (tower) {
-      addChamferOnCorner(tower, 1, 1, LIMESTONE_WARM, 0.99);
+      addChamferOnCorner(tower, 1, 1, LIMESTONE_LIGHT, 0.99);
       addQuoinsOnMass(tower, LIMESTONE_LIGHT, [[-1, 1], [1, -1]]);
       addWindowTrimBands(tower, LIMESTONE_LIGHT, ['front', 'right']);
-      addExtraEntrance(tower.dx + tower.w * 0.5 + 0.08, tower.dz, Math.PI / 2);
-    }
-    // Projecting 3-sided 3D bay window stacks along the 3-storey cream limestone row wing!
-    if (!lowered && row && host.bayWindows) {
-      const bayH = row.h - STOREY_H * 0.95 - 0.35;
-      const bayCol = setTinted(wingMasonryTint(row.facade ?? facadeIdx));
-      if (bayH > 2.5) {
-        put(host.bayWindows, row.dx - row.w * 0.24, STOREY_H * 0.95, row.dz + row.d * 0.5, 1.05, bayH, 1.05, 0, bayCol);
-        put(host.bayWindows, row.dx + row.w * 0.24, STOREY_H * 0.95, row.dz + row.d * 0.5, 1.05, bayH, 1.05, 0, bayCol);
-        put(host.bayWindows, row.dx - row.w * 0.5, STOREY_H * 0.95, row.dz - row.d * 0.16, 1.05, bayH, 1.05, -Math.PI / 2, bayCol);
+      addCorbelCorniceOnMass(tower, LIMESTONE_LIGHT, ['front', 'right']);
+      if (!frontCut) {
+        const df0 = frontOf(tower, 0.06);
+        if (host.vestibuleBays) put(host.vestibuleBays, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+        if (host.entryLanternGlow) put(host.entryLanternGlow, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0);
+        if (host.entryPortals) put(host.entryPortals, df0.x, STOOP_TOP_Y, df0.z, 1, 0.94, 1, 0, setTinted(LIMESTONE_LIGHT));
+      }
+      addExtraEntrance(tower.dx + tower.w * 0.5 + 0.08, tower.dz, Math.PI / 2, LIMESTONE_LIGHT);
+      if (!lowered) {
+        for (let lv = 1; lv <= 3; lv++) {
+          put(host.fireEscapes, tower.dx - tower.w * 0.24, lv * STOREY_H, tower.dz + tower.d * 0.5 + 0.06, 0.88, 1, 1, 0);
+        }
       }
     }
-    if (row) addExtraEntrance(row.dx, row.dz + row.d * 0.5 + 0.08, 0);
-    // Arched stone & iron courtyard gate enclosing the courtyard recess between row wing & tower
-    if (!frontCut && tower && row) {
-      const gapW = Math.max(3.6, (tower.dx - tower.w * 0.5) - (row.dx + row.w * 0.5));
-      const midX = ((row.dx + row.w * 0.5) + (tower.dx - tower.w * 0.5)) * 0.5;
-      put(host.courtyardGates, midX, 0, prof.depth * 0.5 - 0.5, gapW + 0.3, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+    // 3 rhythmic projecting 3D bay-window stacks + 2 stoops along the fused 3-storey rowhouse terrace!
+    if (row) {
+      addCorbelCorniceOnMass(row, LIMESTONE_LIGHT, ['front', 'left']);
+      addExtraEntrance(row.dx - row.w * 0.22, row.dz + row.d * 0.5 + 0.08, 0, LIMESTONE_LIGHT);
+      addExtraEntrance(row.dx + row.w * 0.22, row.dz + row.d * 0.5 + 0.08, 0, LIMESTONE_LIGHT);
+      if (!lowered && host.bayWindows) {
+        const bayH = row.h - STOREY_H * 0.95 - 0.35;
+        const bayCol = setTinted(wingMasonryTint(row.facade ?? facadeIdx));
+        if (bayH > 2.4) {
+          for (const bx of [-0.34, 0, 0.34]) {
+            put(host.bayWindows, row.dx + row.w * bx, STOREY_H * 0.95, row.dz + row.d * 0.5, 0.96, bayH, 1.0, 0, bayCol);
+          }
+        }
+      }
+    }
+    // Side-street arched limestone & wrought-iron courtyard gate closing the courtyard between tower & rear wing (+X side, matching aparmentbuilding1.jpeg!)
+    if (!frontCut && tower && rear) {
+      const towerBackZ = tower.dz - tower.d * 0.5;
+      const rearFrontZ = rear.dz + rear.d * 0.5;
+      const gapD = Math.max(3.4, towerBackZ - rearFrontZ);
+      const midZ = (towerBackZ + rearFrontZ) * 0.5;
+      put(host.courtyardGates, prof.width * 0.5 - 0.45, 0, midZ, gapD + 0.5, 1, 1, Math.PI / 2, setTinted(LIMESTONE_LIGHT));
     }
     if (!lowered && rear) {
+      addCorbelCorniceOnMass(rear, LIMESTONE_LIGHT, ['back', 'right', 'left']);
+      addExtraEntrance(rear.dx + rear.w * 0.5 + 0.08, rear.dz, Math.PI / 2, LIMESTONE_LIGHT);
       for (let lv = 1; lv <= 3; lv++) {
-        put(host.fireEscapes, rear.dx - 1.5, lv * STOREY_H, rear.dz + rear.d * 0.5 + 0.06, 0.9, 1, 1, 0);
+        put(host.fireEscapes, rear.dx + rear.w * 0.5 + 0.06, lv * STOREY_H, rear.dz + 0.6, 0.88, 1, 1, Math.PI / 2);
       }
     }
     addRichApartmentRoofProps(1);
   } else if (arch === 'aptMultiWingBrick') {
-    // (c) Asymmetric Multi-Wing Brick Block (apt4.jpg)
-    const ochre = masses[0]; // 4-storey golden ochre corner wing (-X, +Z)
-    const russet = masses[1]; // 6-storey russet rear wing
-    const brownstone = masses[2]; // 3-storey dark brownstone wing (+X, +Z)
-    if (ochre) {
-      addRusticPlinth(ochre, LIMESTONE_LIGHT, STOREY_H * 0.96);
-      addChamferOnCorner(ochre, -1, 1, LIMESTONE_WARM, 0.99);
-      addQuoinsOnMass(ochre, LIMESTONE_LIGHT, [[1, 1]]);
-      addWindowTrimBands(ochre, LIMESTONE_WARM, ['front', 'left']);
-    }
-    if (russet) {
-      addRusticPlinth(russet, BROWNSTONE_TRIM, STOREY_H * 0.92);
-      addQuoinsOnMass(russet, LIMESTONE_WARM, [[-1, -1], [1, -1]]);
+    // (c) Multi-Height Fused Brick & Brownstone Block (aparmentbuilding4.jpeg)
+    const cornerBuff = masses[0]; // 4-storey buff-brick corner wing (+X, +Z)
+    const frontMid = masses[1];   // 4-storey ochre step-wing
+    const tallLeft = masses[2];   // 5-storey red-brick left wing (-X)
+    const tallRear = masses[3];   // 5-storey red-brick rear wing
+    const brownRight = masses[4]; // 3-storey chocolate brownstone bay-window flank (+X, -Z)
+    if (cornerBuff) {
+      addRusticPlinth(cornerBuff, LIMESTONE_LIGHT, STOREY_H * 0.96);
+      addChamferOnCorner(cornerBuff, 1, 1, LIMESTONE_LIGHT, 0.99);
+      addWindowTrimBands(cornerBuff, LIMESTONE_LIGHT, ['front', 'right']);
+      addCorbelCorniceOnMass(cornerBuff, LIMESTONE_LIGHT, ['front', 'right']);
+      if (!frontCut) {
+        const df0 = frontOf(cornerBuff, 0.06);
+        if (host.vestibuleBays) put(host.vestibuleBays, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+        if (host.entryLanternGlow) put(host.entryLanternGlow, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0);
+        if (host.entryPortals) put(host.entryPortals, df0.x, STOOP_TOP_Y, df0.z, 1, 0.94, 1, 0, setTinted(LIMESTONE_LIGHT));
+      }
       if (!lowered) {
-        for (let lv = 1; lv <= 4; lv++) {
-          put(host.fireEscapes, russet.dx, lv * STOREY_H, russet.dz + russet.d * 0.5 + 0.06, 0.95, 1, 1, 0);
+        for (let lv = 1; lv <= 2; lv++) {
+          put(host.fireEscapes, cornerBuff.dx + cornerBuff.w * 0.5 + 0.06, lv * STOREY_H, cornerBuff.dz - 0.6, 0.85, 1, 1, Math.PI / 2);
         }
       }
     }
-    if (brownstone) {
-      addRusticPlinth(brownstone, BROWNSTONE_TRIM, STOREY_H * 0.90);
-      addExtraEntrance(brownstone.dx, brownstone.dz + brownstone.d * 0.5 + 0.08, 0);
+    if (frontMid) {
+      addRusticPlinth(frontMid, LIMESTONE_LIGHT, STOREY_H * 0.94);
+      addCorbelCorniceOnMass(frontMid, LIMESTONE_LIGHT, ['front']);
+      addExtraEntrance(frontMid.dx, frontMid.dz + frontMid.d * 0.5 + 0.08, 0, LIMESTONE_LIGHT);
+    }
+    if (tallLeft) {
+      addRusticPlinth(tallLeft, BROWNSTONE_TRIM, STOREY_H * 0.92);
+      addCorbelCorniceOnMass(tallLeft, PRESSED_TIN_DARK, ['front', 'left']);
+      addExtraEntrance(tallLeft.dx, tallLeft.dz + tallLeft.d * 0.5 + 0.08, 0, BROWNSTONE_TRIM);
+      if (!lowered) {
+        for (let lv = 1; lv <= 3; lv++) {
+          put(host.fireEscapes, tallLeft.dx, lv * STOREY_H, tallLeft.dz + tallLeft.d * 0.5 + 0.06, 0.88, 1, 1, 0);
+        }
+      }
+    }
+    if (tallRear) {
+      addCorbelCorniceOnMass(tallRear, PRESSED_TIN_DARK, ['back']);
+    }
+    if (brownRight) {
+      addRusticPlinth(brownRight, BROWNSTONE_TRIM, STOREY_H * 0.90);
+      addCorbelCorniceOnMass(brownRight, BROWNSTONE_TRIM, ['right', 'back']);
+      addExtraEntrance(brownRight.dx + brownRight.w * 0.5 + 0.08, brownRight.dz, Math.PI / 2, BROWNSTONE_TRIM);
       if (!lowered && host.bayWindows) {
-        const bayH = brownstone.h - STOREY_H * 0.92 - 0.35;
+        const bayH = brownRight.h - STOREY_H * 0.92 - 0.35;
         const bCol = setTinted(BROWNSTONE_TRIM);
         if (bayH > 2.2) {
-          put(host.bayWindows, brownstone.dx - brownstone.w * 0.24, STOREY_H * 0.92, brownstone.dz + brownstone.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
-          put(host.bayWindows, brownstone.dx + brownstone.w * 0.24, STOREY_H * 0.92, brownstone.dz + brownstone.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
-          put(host.bayWindows, brownstone.dx + brownstone.w * 0.5, STOREY_H * 0.92, brownstone.dz, 1.0, bayH, 1.0, Math.PI / 2, bCol);
+          put(host.bayWindows, brownRight.dx + brownRight.w * 0.5, STOREY_H * 0.92, brownRight.dz - brownRight.d * 0.24, 1.0, bayH, 1.0, Math.PI / 2, bCol);
+          put(host.bayWindows, brownRight.dx + brownRight.w * 0.5, STOREY_H * 0.92, brownRight.dz + brownRight.d * 0.24, 1.0, bayH, 1.0, Math.PI / 2, bCol);
         }
       }
     }
     addRichApartmentRoofProps(2);
   } else if (arch === 'aptTenementBoiler') {
-    // (d) Working-Class Tenement with Boiler Annex (apt2.jpg)
+    // (d) Working-Class U-Courtyard Tenement with Attached Boiler House (aparmentbuilding2.jpeg)
     for (const m of masses) {
-      if (m.role !== 'annex') addRusticPlinth(m, GRANITE_DARK, STOREY_H * 0.94);
+      if (m.role !== 'annex') addRusticPlinth(m, GRANITE_DARK, STOREY_H * 0.96);
     }
-    const leftW = masses[0];
-    const rightW = masses[1];
+    const rightW = masses[0]; // 4-storey red-brick right wing (+X)
+    const leftW = masses[1];  // 4-storey weathered brown/grey-brick left wing (-X)
     const annex = masses.find(m => m.role === 'annex');
-    if (leftW) {
-      addChamferOnCorner(leftW, -1, 1, GRANITE_DARK, 0.99);
-      addExtraEntrance(leftW.dx, leftW.dz + leftW.d * 0.5 + 0.08, 0);
-    }
     if (rightW) {
       addChamferOnCorner(rightW, 1, 1, GRANITE_DARK, 0.99);
-      addExtraEntrance(rightW.dx, rightW.dz + rightW.d * 0.5 + 0.08, 0);
+      addCorbelCorniceOnMass(rightW, PRESSED_TIN_DARK, ['front', 'right', 'back']);
+      if (!frontCut) {
+        const df0 = frontOf(rightW, 0.06);
+        if (host.vestibuleBays) put(host.vestibuleBays, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0, setTinted(GRANITE_DARK));
+        if (host.entryLanternGlow) put(host.entryLanternGlow, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0);
+        if (host.entryPortals) put(host.entryPortals, df0.x, STOOP_TOP_Y, df0.z, 1, 0.94, 1, 0, setTinted(GRANITE_DARK));
+      }
+      addExtraEntrance(rightW.dx + rightW.w * 0.5 + 0.08, rightW.dz + rightW.d * 0.22, Math.PI / 2, GRANITE_DARK);
+      addExtraEntrance(rightW.dx + rightW.w * 0.5 + 0.08, rightW.dz - rightW.d * 0.22, Math.PI / 2, GRANITE_DARK);
       if (!lowered) {
-        // Inner courtyard & street-side iron fire escapes
         for (let lv = 1; lv <= 3; lv++) {
-          put(host.fireEscapes, rightW.dx - rightW.w * 0.5 - 0.06, lv * STOREY_H, rightW.dz + 2.0, 0.9, 1, 1, -Math.PI / 2);
-          put(host.fireEscapes, rightW.dx + rightW.w * 0.5 + 0.06, lv * STOREY_H, rightW.dz - 1.0, 0.9, 1, 1, Math.PI / 2);
+          put(host.fireEscapes, rightW.dx, lv * STOREY_H, rightW.dz + rightW.d * 0.5 + 0.06, 0.9, 1, 1, 0);
+          put(host.fireEscapes, rightW.dx + rightW.w * 0.5 + 0.06, lv * STOREY_H, rightW.dz - 3.0, 0.9, 1, 1, Math.PI / 2);
         }
       }
     }
-    if (!lowered && annex) {
-      // Boiler chimney stack rising off the 1-storey courtyard boiler annex
-      put(host.chimneys, annex.dx + annex.w * 0.25, annex.h - 0.1, annex.dz - annex.d * 0.15, 0.85, 0.95, 0.85);
+    if (leftW) {
+      addCorbelCorniceOnMass(leftW, PRESSED_TIN_DARK, ['front', 'left', 'back']);
+      addExtraEntrance(leftW.dx, leftW.dz + leftW.d * 0.5 + 0.08, 0, GRANITE_DARK);
+      if (!lowered) {
+        for (let lv = 1; lv <= 3; lv++) {
+          put(host.fireEscapes, leftW.dx, lv * STOREY_H, leftW.dz + leftW.d * 0.5 + 0.06, 0.88, 1, 1, 0);
+        }
+      }
+    }
+    if (annex) {
+      // Recessed steel coal/boiler service door on the 1-storey attached brick boiler house
+      const gScaleY = frontCut ? 0.42 : 0.88;
+      put(host.garageBays, annex.dx, 0, annex.dz + annex.d * 0.5 + 0.06, Math.min(3.2, annex.w * 0.54), gScaleY, 1, 0, setTinted(LOADING_STEEL));
+      if (!lowered) {
+        put(host.chimneys, annex.dx + annex.w * 0.26, annex.h - 0.1, annex.dz - annex.d * 0.18, 0.85, 0.95, 0.85);
+      }
     }
     addRichApartmentRoofProps(2);
   } else if (arch === 'aptEnclosedCourtyard') {
-    // (e) Classic Enclosed Courtyard Block
-    for (const m of masses) addRusticPlinth(m, LIMESTONE_WARM, STOREY_H * 0.94);
+    // (e) Classic 4-Wing Enclosed Courtyard Block
+    for (const m of masses) {
+      addRusticPlinth(m, LIMESTONE_WARM, STOREY_H * 0.94);
+    }
     addChamferOnCorner(m0, 1, 1, LIMESTONE_LIGHT, 0.99);
     addChamferOnCorner(m0, -1, 1, LIMESTONE_LIGHT, 0.99);
     addWindowTrimBands(m0, LIMESTONE_LIGHT, ['front']);
+    addCorbelCorniceOnMass(m0, LIMESTONE_LIGHT, ['front']);
+    if (!frontCut) {
+      const df0 = frontOf(m0, 0.06);
+      if (host.vestibuleBays) put(host.vestibuleBays, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+      if (host.entryLanternGlow) put(host.entryLanternGlow, df0.x, 0, df0.z - 0.04, 1, 1, 1, 0);
+      if (host.entryPortals) put(host.entryPortals, df0.x, STOOP_TOP_Y, df0.z, 1, 0.94, 1, 0, setTinted(LIMESTONE_LIGHT));
+    }
+    if (masses[1]) addCorbelCorniceOnMass(masses[1], LIMESTONE_WARM, ['back']);
+    if (masses[2]) addCorbelCorniceOnMass(masses[2], LIMESTONE_WARM, ['left']);
+    if (masses[3]) addCorbelCorniceOnMass(masses[3], LIMESTONE_LIGHT, ['right']);
     addExtraEntrance(m0.dx - m0.w * 0.28, m0.dz + m0.d * 0.5 + 0.08, 0);
     addExtraEntrance(m0.dx + m0.w * 0.28, m0.dz + m0.d * 0.5 + 0.08, 0);
     if (!lowered && host.bayWindows) {
@@ -532,6 +667,127 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       }
     }
     addRichApartmentRoofProps(1);
+  } else if (arch === 'rowhousePerimeterTerrace') {
+    // Connected 1930s brownstone & brick perimeter rowhouse terrace (HQ blocks, mixed blocks & elevated-rail flanks)
+    for (let i = 0; i < masses.length; i++) {
+      const m = masses[i];
+      const trim = m.facade === 13 ? BROWNSTONE_TRIM : LIMESTONE_LIGHT;
+      addRusticPlinth(m, trim, STOREY_H * 0.92);
+      addCorbelCorniceOnMass(m, trim, ['front']);
+      // Primary mass[0] already has its base='entry' door from sceneBuildings; each sibling rowhouse gets its own stoop + portal!
+      if (i > 0) {
+        addExtraEntrance(m.dx - m.w * 0.18, m.dz + m.d * 0.5 + 0.08, 0, trim);
+      } else if (!frontCut) {
+        // Upgrade mass[0] entrance with full vestibule surround & lanterns
+        const df = frontOf(m, 0.06);
+        if (host.vestibuleBays) put(host.vestibuleBays, df.x, 0, df.z - 0.04, 1, 1, 1, 0, setTinted(trim));
+        if (host.entryLanternGlow) put(host.entryLanternGlow, df.x, 0, df.z - 0.04, 1, 1, 1, 0);
+        if (host.entryPortals) put(host.entryPortals, df.x, STOOP_TOP_Y, df.z, 1, 0.94, 1, 0, setTinted(trim));
+      }
+      // Projecting 3-sided bay window stack beside each rowhouse entrance!
+      if (!lowered && host.bayWindows && m.w >= 6.2) {
+        const bayH = m.h - STOREY_H * 0.94 - 0.35;
+        if (bayH > 2.2) {
+          const bayX = i === 0 ? m.dx + m.w * 0.24 : m.dx + m.w * 0.20;
+          put(host.bayWindows, bayX, STOREY_H * 0.94, m.dz + m.d * 0.5, 0.95, bayH, 1.0, 0, setTinted(wingMasonryTint(m.facade ?? facadeIdx)));
+        }
+      }
+    }
+  } else if (arch === 'tenementPartyWall') {
+    // Single-lot 1930s party-wall apartment / walk-up (matching single_apt1.jpeg & single_apt2.jpeg)
+    const isWorkingClass = b.typeId === 'tenementPoor' || facadeIdx === 8;
+    const stoneTrim = isWorkingClass ? GRANITE_DARK : LIMESTONE_LIGHT;
+    const corniceTrim = isWorkingClass ? PRESSED_TIN_DARK : LIMESTONE_LIGHT;
+    addRusticPlinth(m0, stoneTrim, STOREY_H * 0.94);
+    addCorbelCorniceOnMass(m0, corniceTrim, renderContext.isCornerLot ? ['front', renderContext.cornerSide === -1 ? 'left' : 'right'] : ['front']);
+    addWindowTrimBands(m0, stoneTrim, ['front']);
+    if (!frontCut && prof.base === 'entry') {
+      const df = frontOf(m0, 0.06);
+      if (host.vestibuleBays) put(host.vestibuleBays, df.x, 0, df.z - 0.04, 1, 1, 1, 0, setTinted(stoneTrim));
+      if (host.entryLanternGlow) put(host.entryLanternGlow, df.x, 0, df.z - 0.04, 1, 1, 1, 0);
+      if (host.entryPortals) put(host.entryPortals, df.x, STOOP_TOP_Y, df.z, 1, 0.94, 1, 0, setTinted(stoneTrim));
+    }
+    if (!lowered) {
+      if (renderContext.isCornerLot && m0.w >= 8 && m0.d >= 8 && r01(b.id, 241) < 0.6) {
+        addChamferOnCorner(m0, renderContext.cornerSide === -1 ? -1 : 1, 1, stoneTrim, 0.99);
+      } else if (host.bayWindows && m0.w >= 7.5 && m0.h >= STOREY_H * 2.8 && r01(b.id, 242) < 0.72) {
+        const bayH = m0.h - STOREY_H * 0.96 - 0.42;
+        if (bayH > 2.4) {
+          const baySide = prof.base === 'entry' ? (r01(b.id, 248) < 0.5 ? -1 : 1) * Math.min(2.6, m0.w * 0.24) : 0;
+          put(host.bayWindows, m0.dx + baySide, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.0, bayH, 1.0, 0, setTinted(wingMasonryTint(facadeIdx)));
+        }
+      }
+      // Cast-iron masonry star-washer tie-rods along brick side party walls (matching single_apt1.jpeg!)
+      if (host.starTieRods && BRICK_FACADES.has(facadeIdx) && m0.h >= STOREY_H * 2.8) {
+        for (const sx of [-1, 1] as const) {
+          for (const zFrac of [-0.24, 0.22]) {
+            put(host.starTieRods, m0.dx + sx * (m0.w * 0.5 + 0.02), STOREY_H * 0.7, m0.dz + m0.d * zFrac, 1, m0.h - STOREY_H, 1, sx * (Math.PI / 2));
+          }
+        }
+      }
+    }
+  } else if (arch === 'schoolCollegiateGothic' || arch === 'schoolClassicalRevival') {
+    // Authentic 1930s Public School (Collegiate Gothic red-brick & limestone OR Classical Revival):
+    // Rusticated limestone base, corner quoins on projecting wings, bracketed stone cornices, grand arched/columned
+    // main entrance, wrought-iron forecourt schoolyard fence + gate, schoolyard flagpole, 4-sided clock cupola + skylight!
+    const mainHall = masses[0];
+    const leftWing = masses[1];
+    const rightWing = masses[2];
+    const rearGym = masses[3];
+    const clockDrum = masses.find(m => m.role === 'tower');
+    for (const m of [mainHall, leftWing, rightWing, rearGym]) {
+      if (!m) continue;
+      addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.96);
+      addWindowTrimBands(m, LIMESTONE_LIGHT);
+    }
+    if (leftWing) {
+      addQuoinsOnMass(leftWing, LIMESTONE_LIGHT, [[-1, 1], [1, 1], [-1, -1]]);
+      addCorbelCorniceOnMass(leftWing, LIMESTONE_LIGHT, ['front', 'left', 'right']);
+    }
+    if (rightWing) {
+      addQuoinsOnMass(rightWing, LIMESTONE_LIGHT, [[-1, 1], [1, 1], [1, -1]]);
+      addCorbelCorniceOnMass(rightWing, LIMESTONE_LIGHT, ['front', 'right', 'left']);
+    }
+    if (mainHall) {
+      addCorbelCorniceOnMass(mainHall, LIMESTONE_LIGHT, ['front']);
+    }
+    if (!frontCut && mainHall) {
+      const mf = frontOf(mainHall, 0.06);
+      if (host.vestibuleBays) put(host.vestibuleBays, mf.x, 0, mf.z - 0.04, 1.32, 1.04, 1.2, 0, setTinted(LIMESTONE_LIGHT));
+      if (host.entryLanternGlow) put(host.entryLanternGlow, mf.x, 0, mf.z - 0.04, 1.32, 1.04, 1.2, 0);
+      if (host.stoops) {
+        put(host.stoops, mf.x, 0, mf.z + 0.85, 2.2, 1.15, 1.45, 0, setTinted(LIMESTONE_LIGHT));
+      }
+      // Wrought-iron schoolyard forecourt fence & double gate spanning between the two classroom wings
+      if (leftWing && rightWing && host.courtyardGates) {
+        const gapW = Math.max(4.5, (rightWing.dx - rightWing.w * 0.5) - (leftWing.dx + leftWing.w * 0.5));
+        put(host.courtyardGates, 0, 0, prof.depth * 0.5 - 0.48, gapW + 0.4, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+      }
+      // Civic white steel flagpole on carved limestone pedestal inside the paved forecourt
+      if (host.flagpoles) {
+        put(host.flagpoles, prof.width * 0.12, 0, prof.depth * 0.30, 1, 1, 1, 0, undefined, true);
+        extraTop = Math.max(extraTop, 9.2);
+      }
+    }
+    if (!lowered) {
+      // 4-sided white schoolhouse clock dials + verdigris-copper belfry cupola crowning the limestone clock drum!
+      if (clockDrum) {
+        const clockY = clockDrum.y + clockDrum.h * 0.54;
+        const rx = clockDrum.w * 0.5 + 0.08;
+        const rz = clockDrum.d * 0.5 + 0.08;
+        put(host.stationClocks, clockDrum.dx, clockY, clockDrum.dz + rz, 0.96, 0.96, 0.96, 0);
+        put(host.stationClocks, clockDrum.dx, clockY, clockDrum.dz - rz, 0.96, 0.96, 0.96, Math.PI);
+        put(host.stationClocks, clockDrum.dx + rx, clockY, clockDrum.dz, 0.96, 0.96, 0.96, Math.PI / 2);
+        put(host.stationClocks, clockDrum.dx - rx, clockY, clockDrum.dz, 0.96, 0.96, 0.96, -Math.PI / 2);
+        const cupolaH = 6.4;
+        put(host.copperFleches, clockDrum.dx, clockDrum.y + clockDrum.h - 0.05, clockDrum.dz, 1.45, cupolaH, 1.45, 0, undefined, true);
+        extraTop = Math.max(extraTop, clockDrum.y + clockDrum.h + cupolaH);
+      }
+      // Auditorium / gymnasium hipped glass skylight monitor on rear hall
+      if (rearGym && host.atriumSkylights) {
+        put(host.atriumSkylights, rearGym.dx, rearGym.y + rearGym.h + 0.04, rearGym.dz, rearGym.w * 0.42, 1.65, rearGym.d * 0.52);
+      }
+    }
   }
 
   // =========================================================================
@@ -849,15 +1105,35 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       put(host.atriumSkylights, 0, skyY, 0, setback.w * 0.52, skyH, setback.d * 0.52, 0, undefined, true);
       extraTop = Math.max(extraTop, skyY + skyH);
     }
-  } else if (arch === 'courthouseBeauxArts') {
-    // Neoclassical Courthouse (courthouse.jpg):
-    // Rusticated limestone base plinth, wide monumental stone steps, rooftop skylight monitors!
-    for (const m of masses) addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.98);
-    addWindowTrimBands(m0, LIMESTONE_LIGHT, ['front', 'right', 'left']);
-    if (!frontCut && host.stoops) {
-      // Wide grand neoclassical entrance staircase in front of the 6-column portico
-      const sf = frontOf(m0, 0.95);
-      put(host.stoops, sf.x, 0, sf.z, Math.min(7.5, m0.w * 0.42), 2.4, 2.2, 0, setTinted(LIMESTONE_LIGHT));
+  } else if (arch === 'courthouseBeauxArts' || arch === 'cityHallBeauxArts') {
+    // Neoclassical Cross-Plan Courthouse / City Hall (courthouse.jpeg):
+    // Rusticated limestone base plinth across cross-plan wings, corner quoins, corbel cornices,
+    // wide monumental portico staircase, triple entrance portals behind the 6-column colonnade, and wing skylights!
+    for (const m of masses) {
+      addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.98);
+      addWindowTrimBands(m, LIMESTONE_LIGHT);
+      addCorbelCorniceOnMass(m, LIMESTONE_LIGHT, m.role === 'main' ? ['front', 'left', 'right'] : ['front', 'left', 'right', 'back']);
+    }
+    for (const wing of masses.filter(m => m.role === 'wing')) {
+      addQuoinsOnMass(wing, LIMESTONE_LIGHT);
+    }
+    // Flanking secondary bronze/oak entrance doors behind the 6-column portico (matching courthouse.jpeg's 3 portal bays!)
+    for (const sx of [-3.4, 3.4]) {
+      addExtraEntrance(m0.dx + sx, m0.dz + m0.d * 0.5 + 0.08, 0, LIMESTONE_LIGHT, false);
+    }
+    if (!frontCut) {
+      const mf = frontOf(m0, 0.06);
+      if (host.vestibuleBays) put(host.vestibuleBays, mf.x, 0, mf.z - 0.04, 1.15, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+      if (host.entryLanternGlow) put(host.entryLanternGlow, mf.x, 0, mf.z - 0.04, 1.15, 1, 1, 0);
+      if (host.stoops) {
+        // Wide grand neoclassical entrance staircase in front of the 6-column portico
+        const sf = frontOf(m0, 1.05);
+        put(host.stoops, sf.x, 0, sf.z, Math.min(8.2, m0.w * 0.72), 1.65, 2.3, 0, setTinted(LIMESTONE_LIGHT));
+      }
+      if (arch === 'cityHallBeauxArts' && host.flagpoles) {
+        put(host.flagpoles, m0.dx + m0.w * 0.58, 0, m0.dz + m0.d * 0.36, 1, 1.05, 1, 0, undefined, true);
+        extraTop = Math.max(extraTop, 9.7);
+      }
     }
     if (!lowered) {
       for (const wing of masses.filter(m => m.role === 'wing')) {
@@ -867,19 +1143,24 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
   }
 
   // =========================================================================
-  // 6. GENERAL 1930s CITY-WIDE FACADE RELIEF (standard commercial, civic & residential lots)
+  // 6. GENERAL 1930s CITY-WIDE FACADE RELIEF (standard commercial, civic & industrial lots)
   // =========================================================================
   else {
-    // (a) Rusticated limestone plinth on municipal, charity & non-shop residential buildings
-    if ((b.cls === 'municipal' || b.cls === 'charity' || (b.cls === 'tenement' && prof.base !== 'shop')) && !prof.spire) {
-      addRusticPlinth(m0, b.cls === 'tenement' ? LIMESTONE_WARM : LIMESTONE_LIGHT, STOREY_H * 0.92);
+    // (a) Rusticated limestone plinth on municipal, charity & non-shop buildings
+    if ((b.cls === 'municipal' || b.cls === 'charity') && !prof.spire) {
+      for (const m of masses) addRusticPlinth(m, LIMESTONE_LIGHT, STOREY_H * 0.94);
     }
-    // (b) 45° chamfered corner bays on street-corner commercial & tenement lots
+    // (b) Sculpted 1930s corbel bracket cornice on commercial & civic streetfronts!
+    if (!lowered && prof.roof === 'flat' && !prof.sawtooth && !prof.spire && (b.cls === 'commercial' || b.cls === 'municipal' || b.cls === 'charity')) {
+      const corniceCol = BRICK_FACADES.has(facadeIdx) && b.cls === 'commercial' && r01(b.id, 249) < 0.32 ? PRESSED_TIN_DARK : LIMESTONE_WARM;
+      addCorbelCorniceOnMass(m0, corniceCol, renderContext.isCornerLot ? ['front', renderContext.cornerSide === -1 ? 'left' : 'right'] : ['front']);
+    }
+    // (c) 45° chamfered corner bays on street-corner commercial lots
     if (
       !lowered &&
       renderContext.isCornerLot &&
       !prof.spire &&
-      (b.cls === 'commercial' || b.cls === 'tenement') &&
+      b.cls === 'commercial' &&
       m0.h >= STOREY_H * 2.4 &&
       m0.w >= 7.5 &&
       m0.d >= 7.5 &&
@@ -888,30 +1169,27 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
       const side: 1 | -1 = renderContext.cornerSide === -1 ? -1 : 1;
       addChamferOnCorner(m0, side, 1, LIMESTONE_WARM, 0.99);
     }
-    // (c) Projecting 3D bay window stacks on standard residential / tenement walk-ups (matched to wall masonry!)
-    if (
-      !lowered &&
-      (b.cls === 'tenement' || b.cls === 'residential') &&
-      m0.h >= STOREY_H * 2.8 &&
-      m0.w >= 6.5 &&
-      host.bayWindows &&
-      r01(b.id, 242) < 0.62
-    ) {
-      const bayH = m0.h - STOREY_H * 0.96 - 0.35;
-      const bCol = setTinted(wingMasonryTint(facadeIdx));
-      if (bayH > 2.4) {
-        if (m0.w >= 11.5) {
-          put(host.bayWindows, m0.dx - m0.w * 0.25, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
-          put(host.bayWindows, m0.dx + m0.w * 0.25, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
-        } else {
-          put(host.bayWindows, m0.dx, STOREY_H * 0.96, m0.dz + m0.d * 0.5, 1.0, bayH, 1.0, 0, bCol);
+    // (d) Dressed stone vestibule bay + raised portal + lanterns on municipal/charity entrances;
+    //     Riveted steel freight/loading bay doors + masonry star tie-rods on 1930s industrial works & warehouses!
+    if (!frontCut && prof.base === 'entry' && !prof.spire) {
+      if (b.cls === 'industrial') {
+        if (host.garageBays && m0.w >= 6.5 && b.typeId !== 'docks' && b.typeId !== 'railroad') {
+          const bayX = m0.dx + (m0.w >= 11 ? m0.w * 0.22 : 0);
+          put(host.garageBays, bayX, 0, m0.dz + m0.d * 0.5 + 0.05, Math.min(3.8, m0.w * 0.38), 1, 1, 0, setTinted(LOADING_STEEL));
+        }
+      } else {
+        const df = frontOf(m0, 0.06);
+        if (host.vestibuleBays) put(host.vestibuleBays, df.x, 0, df.z - 0.04, 1.08, 1, 1, 0, setTinted(LIMESTONE_LIGHT));
+        if (host.entryLanternGlow) put(host.entryLanternGlow, df.x, 0, df.z - 0.04, 1.08, 1, 1, 0);
+        if (prof.columns === 0 && host.entryPortals) {
+          put(host.entryPortals, df.x, STOOP_TOP_Y, df.z, 1, 0.94, 1, 0, setTinted(LIMESTONE_LIGHT));
         }
       }
     }
-    // (d) Carved stone portal hood on primary entry doors of tenements & municipal buildings
-    if (!frontCut && prof.base === 'entry' && !prof.spire && prof.columns === 0 && host.entryPortals && r01(b.id, 245) < 0.72) {
-      const df = frontOf(m0, 0.06);
-      put(host.entryPortals, df.x, 0, df.z, 1, 1, 1, 0, setTinted(LIMESTONE_WARM));
+    if (!lowered && b.cls === 'industrial' && host.starTieRods && BRICK_FACADES.has(facadeIdx) && m0.h >= 7) {
+      for (const sx of [-1, 1] as const) {
+        put(host.starTieRods, m0.dx + sx * (m0.w * 0.5 + 0.02), 2.0, m0.dz, 1, m0.h - 2.6, 1, sx * (Math.PI / 2));
+      }
     }
     // (e) Galvanized rooftop ventilators on commercial, industrial & tenement flat roofs
     if (
@@ -928,24 +1206,24 @@ export function placeBuildingDetails(params: PlaceDetailsParams): number {
         put(host.rooftopVents, topM.dx + topM.w * 0.18, topM.y + topM.h + 0.04, topM.dz - topM.d * 0.20, 1, 1, 1, r01(b.id, 247) * Math.PI);
       }
     }
-    // (d) Alternating corner quoins on prominent brick commercial & civic facades
+    // (f) Alternating corner quoins on prominent brick commercial & civic facades
     if (
       !lowered &&
       !prof.spire &&
       BRICK_FACADES.has(facadeIdx) &&
       (b.cls === 'commercial' || b.cls === 'municipal' || b.cls === 'charity') &&
       m0.h >= STOREY_H * 2.6 &&
-      r01(b.id, 243) < 0.42
+      r01(b.id, 243) < 0.52
     ) {
       addQuoinsOnMass(m0, LIMESTONE_WARM, [[-1, 1], [1, 1]]);
     }
-    // (e) Projecting stone sill & lintel bands on tall brick/commercial facades
+    // (g) Projecting stone sill & lintel bands on tall brick/commercial/civic facades
     if (
       !lowered &&
       !prof.spire &&
-      (b.cls === 'commercial' || b.cls === 'municipal') &&
-      m0.h >= STOREY_H * 3.0 &&
-      r01(b.id, 244) < 0.48
+      (b.cls === 'commercial' || b.cls === 'municipal' || b.cls === 'charity') &&
+      m0.h >= STOREY_H * 2.8 &&
+      r01(b.id, 244) < 0.58
     ) {
       addWindowTrimBands(m0, LIMESTONE_WARM, ['front']);
     }

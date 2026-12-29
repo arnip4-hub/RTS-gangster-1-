@@ -1220,9 +1220,47 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       const familiar = sites.filter(publicStorefront);
       if (standardMetropolis && w.gangs[hq.ownerGangId].isPlayer && !familiar.length) {
         // An original row-house HQ can occupy the only shop on its block.
-        // Keep a daytime corner shop public for the opening orders.
+        // Keep a daytime corner shop public for the opening orders — carve out only the
+        // single 1x1 corner cell so the remaining two cells stay a connected rowhouse terrace.
         const corner = sites.find((site) => site.typeId === 'residence' && site.ownerGangId == null && !site.protection);
         if (corner) {
+          const hqBlock = w.blocks[hq.blockId];
+          const cornerLot = w.lots[corner.lotId];
+          if (hqBlock && cornerLot?.bounds) {
+            const r = blockRect(hqBlock);
+            const ch = r.h / 3;
+            if (cornerLot.bounds.h > ch * 1.6 && (cornerLot.index === 0 || cornerLot.index === 2)) {
+              const restBounds = {
+                x: cornerLot.bounds.x,
+                y: cornerLot.bounds.y + ch,
+                w: cornerLot.bounds.w,
+                h: cornerLot.bounds.h - ch,
+              };
+              cornerLot.bounds = {
+                x: cornerLot.bounds.x,
+                y: cornerLot.bounds.y,
+                w: cornerLot.bounds.w,
+                h: ch,
+              };
+              cornerLot.center = { x: cornerLot.bounds.x + cornerLot.bounds.w / 2, y: cornerLot.bounds.y + ch / 2 };
+              const restIndex = cornerLot.index + 3;
+              if (!hqBlock.lotIds.some((lid) => w.lots[lid]?.index === restIndex)) {
+                const restLotId = newId(w);
+                const restLot: Lot = {
+                  id: restLotId,
+                  blockId: hqBlock.id,
+                  index: restIndex,
+                  buildingId: -1,
+                  bounds: restBounds,
+                  center: { x: restBounds.x + restBounds.w / 2, y: restBounds.y + restBounds.h / 2 },
+                };
+                w.lots[restLotId] = restLot;
+                hqBlock.lotIds.push(restLotId);
+                const restHouse = makeBuilding(w, restLot, hqBlock, 'residence', gangIds);
+                restHouse.originalKind = 151;
+              }
+            }
+          }
           corner.typeId = 'drugStore';
           corner.cls = 'commercial';
           corner.originalKind = originalKindByName('Drug Store');

@@ -28,6 +28,10 @@ export type BuildingArchetype =
   | 'aptMultiWingBrick'
   | 'aptTenementBoiler'
   | 'aptEnclosedCourtyard'
+  | 'rowhousePerimeterTerrace'
+  | 'tenementPartyWall'
+  | 'schoolCollegiateGothic'
+  | 'schoolClassicalRevival'
   | 'churchGothicGrey'
   | 'churchRedBrickCloister'
   | 'churchGeorgianSteeple'
@@ -44,7 +48,8 @@ export type BuildingArchetype =
   | 'deptBeauxArtsGrand'
   | 'deptClassicBrick'
   | 'deptStreamlineModerne'
-  | 'courthouseBeauxArts';
+  | 'courthouseBeauxArts'
+  | 'cityHallBeauxArts';
 
 export interface Mass {
   /** Offset from the lot centre, in metres. */
@@ -109,7 +114,7 @@ const FACADE_BY_CLASS: Record<string, number[]> = {
 
 /** Bespoke landmark material routing across the 20-palette 1930s library. */
 const BESPOKE_FACADES: Record<string, readonly number[]> = {
-  school: [15, 12, 2],
+  school: [0, 12, 2, 18],
   newspaper: [14, 16, 7],
   radioStation: [14, 16, 7],
   library: [18, 3],
@@ -220,7 +225,19 @@ export function departmentStoreArchetypeFor(b: Pick<Building, 'id' | 'blockId'>)
   return list[rint(seedKey(b), 229, list.length)];
 }
 
-/** Build one of the 5 unified full-block pure apartment courtyard archetypes (~32×32m). */
+export function schoolArchetypeFor(b: Pick<Building, 'id' | 'blockId'>): BuildingArchetype {
+  const list: readonly BuildingArchetype[] = [
+    'schoolCollegiateGothic',
+    'schoolClassicalRevival',
+  ];
+  return list[rint(seedKey(b), 233, list.length)];
+}
+
+/**
+ * Build one of the 5 unified full-block pure apartment courtyard archetypes (~32×32m).
+ * Every wing overlaps its neighbors by >= 0.8m so each block reads as ONE cohesive
+ * 1930s perimeter courtyard complex (never 3 disconnected buildings on one block).
+ */
 function applyUnifiedApartmentArchetype(p: Profile, b: Building): void {
   const W = p.width;
   const D = p.depth;
@@ -236,113 +253,116 @@ function applyUnifiedApartmentArchetype(p: Profile, b: Building): void {
   p.waterTank = true;
 
   if (style === 0) {
-    // (a) U-Shaped Art-Deco Forecourt Block (apt3.jpg):
-    // Twin 6-storey cream Art-Deco limestone corner towers flanking a recessed street-side forecourt
-    // with a 1-storey lobby vestibule, backed by a 5-storey dark tapestry-brick rear/side U-core.
-    const towerW = W * 0.34;
-    const towerD = D * 0.56;
+    // (a) U-Shaped Art-Deco Forecourt Block (aparmentbuilding3.jpeg):
+    // Twin 5-storey Art-Deco limestone & brick wings extending straight back into a continuous
+    // 5-storey brick U-core + rooftop L-penthouse, with a fused 1-storey carved limestone lobby vestibule.
+    const towerW = W * 0.35;
+    const towerD = D * 0.66;
     const coreD = D * 0.38;
-    const flankW = W * 0.28;
-    const flankD = D * 0.44;
-    const lobbyW = W * 0.30;
-    const lobbyD = D * 0.22;
-    const h6 = s * 6;
+    const lobbyW = W * 0.34;
+    const lobbyD = D * 0.26;
     const h5 = s * 5;
+    const pentH = s * 1.0;
     p.archetype = 'aptArtDecoForecourt';
     p.facade = 14;
     p.fireEscapes = 4;
     p.masses = [
-      { dx: -(W / 2 - towerW / 2), dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h6, cap: true, facade: 14, role: 'tower' },
-      { dx: W / 2 - towerW / 2, dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h6, cap: true, facade: 14, role: 'tower' },
-      { dx: 0, dz: -D / 2 + coreD / 2, y: 0, w: W * 0.96, d: coreD, h: h5, cap: true, facade: 15, role: 'wing' },
-      { dx: -(W / 2 - flankW / 2), dz: -D / 2 + flankD / 2, y: 0, w: flankW, d: flankD, h: h5, cap: true, facade: 15, role: 'wing' },
-      { dx: W / 2 - flankW / 2, dz: -D / 2 + flankD / 2, y: 0, w: flankW, d: flankD, h: h5, cap: true, facade: 15, role: 'wing' },
-      { dx: 0, dz: D * 0.04, y: 0, w: lobbyW, d: lobbyD, h: s * 1.15, cap: true, facade: 14, role: 'lobby' },
+      { dx: -(W / 2 - towerW / 2), dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h5, cap: true, facade: 14, role: 'tower' },
+      { dx: W / 2 - towerW / 2, dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h5, cap: true, facade: 14, role: 'tower' },
+      { dx: 0, dz: -D / 2 + coreD / 2, y: 0, w: W, d: coreD, h: h5, cap: true, facade: 12, role: 'wing' },
+      { dx: 0, dz: -D * 0.14 + lobbyD / 2, y: 0, w: lobbyW, d: lobbyD, h: s * 1.08, cap: true, facade: 14, role: 'lobby' },
+      { dx: -W * 0.20, dz: -D * 0.28, y: h5, w: W * 0.52, d: D * 0.32, h: pentH, cap: true, facade: 12, role: 'setback' },
     ];
-    p.height = h6;
+    p.height = h5 + pentH;
   } else if (style === 1) {
-    // (b) Beaux-Arts Corner Tower + Rowhouse Step-Down (apt1.jpg):
-    // 6-storey burgundy tapestry-brick corner tower + 5-storey rear wing stepping down to
-    // a 3-storey cream-limestone bay-window walk-up wing and a side courtyard with arched gate.
-    const towerW = W * 0.44;
+    // (b) Beaux-Arts Corner Tower + Fused Rowhouse Terrace & Rear L-Wing (aparmentbuilding1.jpeg):
+    // 5-storey red-brick & limestone-quoined corner building fused party-wall-to-party-wall with a
+    // 3-storey limestone bay-window rowhouse terrace on the left and a connected 5-storey rear wing + side gate.
+    const towerW = W * 0.52;
     const towerD = D * 0.56;
-    const rearW = W * 0.96;
-    const rearD = D * 0.36;
-    const rowW = W * 0.34;
-    const rowD = D * 0.62;
-    const h6 = s * 6;
+    const rowW = W * 0.52;
+    const rowD = D * 0.52;
+    const spineW = W * 0.38;
+    const spineD = D * 0.52;
+    const rearD = D * 0.34;
     const h5 = s * 5;
     const h3 = s * 3;
     p.archetype = 'aptBeauxArtsStepDown';
-    p.facade = 15;
+    p.facade = 12;
     p.fireEscapes = 3;
     p.masses = [
-      { dx: W / 2 - towerW / 2, dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h6, cap: true, facade: 15, role: 'tower' },
-      { dx: 0, dz: -D / 2 + rearD / 2, y: 0, w: rearW, d: rearD, h: h5, cap: true, facade: 15, role: 'wing' },
+      { dx: W / 2 - towerW / 2, dz: D / 2 - towerD / 2, y: 0, w: towerW, d: towerD, h: h5, cap: true, facade: 12, role: 'tower' },
       { dx: -(W / 2 - rowW / 2), dz: D / 2 - rowD / 2, y: 0, w: rowW, d: rowD, h: h3, cap: true, facade: 3, role: 'wing' },
+      { dx: W * 0.05, dz: -D / 2 + spineD / 2, y: 0, w: spineW, d: spineD, h: h5, cap: true, facade: 12, role: 'wing' },
+      { dx: 0, dz: -D / 2 + rearD / 2, y: 0, w: W, d: rearD, h: h5, cap: true, facade: 12, role: 'wing' },
     ];
-    p.height = h6;
+    p.height = h5;
   } else if (style === 2) {
-    // (c) Asymmetric Multi-Wing Brick Block (apt4.jpg):
-    // Connected 6-storey russet brick rear wing + 4-storey golden ochre buff-brick corner wing
-    // + 3-storey dark brownstone bay-window wing separated by a narrow service alley gap.
-    const backW = W * 0.96;
-    const backD = D * 0.38;
-    const ochreW = W * 0.54;
-    const ochreD = D * 0.52;
+    // (c) Multi-Height Fused Brick & Brownstone Perimeter Block (aparmentbuilding4.jpeg):
+    // 4-storey buff-brick chamfered corner wing + 4-storey front step-wing + 5-storey red-brick L-back
+    // with clerestory penthouse + connected 3-storey chocolate brownstone bay-window flank wing.
+    const cornerW = W * 0.48;
+    const cornerD = D * 0.48;
+    const midW = W * 0.30;
+    const midD = D * 0.46;
+    const leftW = W * 0.30;
+    const rearW = W * 0.72;
+    const rearD = D * 0.38;
     const brownW = W * 0.34;
-    const brownD = D * 0.50;
-    const h6 = s * 6;
+    const brownD = D * 0.56;
+    const h5 = s * 5;
     const h4 = s * 4;
     const h3 = s * 3;
+    const pentH = s * 0.88;
     p.archetype = 'aptMultiWingBrick';
     p.facade = 2;
     p.fireEscapes = 4;
     p.masses = [
-      { dx: -(W / 2 - ochreW / 2), dz: D / 2 - ochreD / 2, y: 0, w: ochreW, d: ochreD, h: h4, cap: true, facade: 2, role: 'main' },
-      { dx: 0, dz: -D / 2 + backD / 2, y: 0, w: backW, d: backD, h: h6, cap: true, facade: 12, role: 'wing' },
-      { dx: W / 2 - brownW / 2, dz: D / 2 - brownD / 2, y: 0, w: brownW, d: brownD, h: h3, cap: true, facade: 13, role: 'wing' },
-      { dx: -W * 0.14, dz: -D / 2 + backD * 0.48, y: h6, w: W * 0.44, d: backD * 0.62, h: s * 0.85, cap: true, facade: 12, role: 'setback' },
+      { dx: W / 2 - cornerW / 2, dz: D / 2 - cornerD / 2, y: 0, w: cornerW, d: cornerD, h: h4, cap: true, facade: 2, role: 'main' },
+      { dx: -W * 0.09, dz: D / 2 - midD / 2, y: 0, w: midW, d: midD, h: h4, cap: true, facade: 2, role: 'wing' },
+      { dx: -(W / 2 - leftW / 2), dz: 0, y: 0, w: leftW, d: D, h: h5, cap: true, facade: 0, role: 'tower' },
+      { dx: -(W / 2 - rearW / 2), dz: -D / 2 + rearD / 2, y: 0, w: rearW, d: rearD, h: h5, cap: true, facade: 0, role: 'wing' },
+      { dx: W / 2 - brownW / 2, dz: -D / 2 + brownD / 2, y: 0, w: brownW, d: brownD, h: h3, cap: true, facade: 13, role: 'wing' },
+      { dx: -W * 0.14, dz: -D / 2 + rearD * 0.50, y: h5, w: W * 0.42, d: rearD * 0.62, h: pentH, cap: true, facade: 0, role: 'setback' },
     ];
-    p.height = h6 + s * 0.85;
+    p.height = h5 + pentH;
   } else if (style === 3) {
-    // (d) Working-Class Tenement with Boiler Annex (apt2.jpg):
-    // Twin 4-5 storey soot-weathered & red-brick wings framing a deep courtyard with a
-    // 1-storey brick boiler/laundry annex tucked into the open notch.
+    // (d) Working-Class U-Courtyard Tenement with Attached Boiler House (aparmentbuilding2.jpeg):
+    // Connected 4-storey red-brick & soot-brown brick U-wings over heavy grey stone base,
+    // with a 1-storey brick boiler/coal annex fused against the left wing beside an iron service gate.
     const leftW = W * 0.36;
-    const rightW = W * 0.38;
-    const rearD = D * 0.34;
-    const annexW = W * 0.28;
-    const annexD = D * 0.24;
-    const h5 = s * 5;
+    const rightW = W * 0.42;
+    const spineW = W * 0.40;
+    const rearD = D * 0.38;
+    const annexW = W * 0.20;
+    const annexD = D * 0.28;
     const h4 = s * 4;
     p.archetype = 'aptTenementBoiler';
-    p.facade = 8;
+    p.facade = 0;
     p.fireEscapes = 4;
     p.masses = [
-      { dx: -(W / 2 - leftW / 2), dz: 0, y: 0, w: leftW, d: D, h: h4, cap: true, facade: 8, role: 'main' },
-      { dx: W / 2 - rightW / 2, dz: 0, y: 0, w: rightW, d: D, h: h5, cap: true, facade: 0, role: 'wing' },
-      { dx: 0, dz: -D / 2 + rearD / 2, y: 0, w: W * 0.68, d: rearD, h: h4, cap: true, facade: 8, role: 'wing' },
-      { dx: 0, dz: D / 2 - annexD / 2 - 0.6, y: 0, w: annexW, d: annexD, h: s * 1.15, cap: true, facade: 0, role: 'annex' },
+      { dx: W / 2 - rightW / 2, dz: 0, y: 0, w: rightW, d: D, h: h4, cap: true, facade: 0, role: 'main' },
+      { dx: -(W / 2 - leftW / 2), dz: 0, y: 0, w: leftW, d: D, h: h4, cap: true, facade: 8, role: 'wing' },
+      { dx: W * 0.02, dz: -D / 2 + rearD / 2, y: 0, w: spineW, d: rearD, h: h4, cap: true, facade: 0, role: 'wing' },
+      { dx: -W * 0.06, dz: D * 0.32, y: 0, w: annexW, d: annexD, h: s * 1.05, cap: true, facade: 0, role: 'annex' },
     ];
-    p.height = h5;
+    p.height = h4;
   } else {
-    // (e) Classic Enclosed Courtyard Block:
-    // Multi-tone red & buff brick 4-wing perimeter structure around a central lightwell
-    // with varied 4-to-5 storey roof heights.
+    // (e) Classic 4-Wing Enclosed Courtyard Donut Block:
+    // All 4 perimeter wings overlap cleanly at every corner around a central lightwell.
     const barD = D * 0.32;
-    const sideW = W * 0.30;
-    const sideD = D - barD * 1.8;
+    const sideW = W * 0.32;
+    const sideD = D - barD * 2 + 2.4;
     const h5 = s * 5;
     const h4 = s * 4;
     p.archetype = 'aptEnclosedCourtyard';
     p.facade = 0;
-    p.fireEscapes = 3;
+    p.fireEscapes = 4;
     p.masses = [
       { dx: 0, dz: D / 2 - barD / 2, y: 0, w: W, d: barD, h: h5, cap: true, facade: 0, role: 'main' },
       { dx: 0, dz: -D / 2 + barD / 2, y: 0, w: W, d: barD, h: h4, cap: true, facade: 2, role: 'wing' },
-      { dx: -(W / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: sideD + 1.0, h: h4, cap: true, facade: 12, role: 'wing' },
-      { dx: W / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: sideD + 1.0, h: h5, cap: true, facade: 0, role: 'wing' },
+      { dx: -(W / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: sideD, h: h4, cap: true, facade: 12, role: 'wing' },
+      { dx: W / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: sideD, h: h5, cap: true, facade: 0, role: 'wing' },
     ];
     p.height = h5;
   }
@@ -387,39 +407,53 @@ export function profileForLot(
 
   if (lot.bounds || lot.footprint) {
     const rotated = facing === 'east' || facing === 'west';
+    const boundsW = lot.bounds ? (rotated ? lot.bounds.h : lot.bounds.w) : LOT_SIZE;
+    const boundsD = lot.bounds ? (rotated ? lot.bounds.w : lot.bounds.h) : LOT_SIZE;
     const civic = b.cls !== 'illegal' && lot.bounds != null && Math.max(lot.bounds.w, lot.bounds.h) > LOT_SIZE * 1.6;
+    // Urban party-wall buildings (commercial, tenement, residential) fill 99% of their parcel width/depth
+    // so multi-lot blocks (HQ blocks, elevated rail rows, shop strips) form a continuous perimeter streetwall!
+    const partyWallFit =
+      !lot.footprint &&
+      lot.bounds != null &&
+      !p.spire &&
+      (b.cls === 'tenement' || b.cls === 'residential' || (b.cls === 'commercial' && t?.special == null)) &&
+      Math.min(boundsW, boundsD) < 22;
     const sx = lot.footprint
       ? (rotated ? lot.footprint.h : lot.footprint.w) / p.width
-      : (rotated ? lot.bounds!.h : lot.bounds!.w) / (civic ? p.width / 0.95 : LOT_SIZE);
+      : partyWallFit
+        ? (boundsW * 0.992) / p.width
+        : boundsW / (civic ? p.width / 0.95 : LOT_SIZE);
     const sz = lot.footprint
       ? (rotated ? lot.footprint.w : lot.footprint.h) / p.depth
-      : (rotated ? lot.bounds!.w : lot.bounds!.h) / (civic ? p.depth / 0.95 : LOT_SIZE);
+      : partyWallFit
+        ? (boundsD * 0.985) / p.depth
+        : boundsD / (civic ? p.depth / 0.95 : LOT_SIZE);
 
     const fittedW = p.width * sx;
     const fittedD = p.depth * sz;
     const minDim = Math.min(fittedW, fittedD);
+    const isUnifiedCandidate = (b.cls === 'tenement' || b.cls === 'residential') && minDim >= 24;
 
     let sy = 1;
-    if (!p.ruin && !p.spire) {
+    if (!p.ruin && !p.spire && !isUnifiedCandidate) {
       // Downtown commercial/office blocks rise 4 to 7 storeys for a dense Loop / Midtown streetwall.
       if (ctx?.district === 'downtown' && b.cls === 'commercial') {
         const minDtH = STOREY_H * (4 + rint(b.id, 131, 4));
         if (p.height < minDtH) sy = Math.max(sy, minDtH / p.height);
       }
-      if (lot.footprint) {
-        if (b.cls === 'tenement') {
-          const capStoreys = minDim >= 9.5 ? 6 : 5;
-          sy = Math.min(sy, (STOREY_H * capStoreys) / p.height);
-        }
-        // Cap slenderness on narrow parcels (< 9.5m): 8m-10m row lots carry 4-5 storey walk-ups without turning into 25m needles.
-        if (minDim < 9.5) {
-          const maxNarrowH = Math.max(STOREY_H * 3, minDim * 2.15);
-          sy = Math.min(sy, maxNarrowH / p.height);
-        }
-        if (b.cls === 'tenement') {
-          const snappedStoreys = Math.max(3, Math.floor((p.height * sy + 1e-4) / STOREY_H));
-          sy = (snappedStoreys * STOREY_H) / p.height;
-        }
+      // Apply slenderness & walk-up storey caps on BOTH lot.footprint and lot.bounds parcels so single-lot
+      // tenements on 8m-12m cells stand 3-5 storeys (matching single_apt1..2.jpeg) rather than skinny needles.
+      if (b.cls === 'tenement') {
+        const capStoreys = minDim >= 12.5 ? 5 : 4;
+        sy = Math.min(sy, (STOREY_H * capStoreys) / p.height);
+      }
+      if (minDim < 11.6 && b.cls !== 'municipal' && b.cls !== 'charity') {
+        const maxNarrowH = Math.max(STOREY_H * 3, minDim * 1.62);
+        sy = Math.min(sy, maxNarrowH / p.height);
+      }
+      if (b.cls === 'tenement' || b.cls === 'residential') {
+        const snappedStoreys = Math.max(3, Math.round((p.height * sy) / STOREY_H));
+        sy = (snappedStoreys * STOREY_H) / p.height;
       }
     }
 
@@ -505,6 +539,57 @@ export function profileForLot(
       Math.min(p.width, p.depth) >= 24
     ) {
       applyUnifiedApartmentArchetype(p, b);
+    } else if (
+      !p.ruin &&
+      (b.cls === 'residential' || b.cls === 'tenement') &&
+      p.width >= 18 &&
+      p.depth < 18
+    ) {
+      // Connected 1930s perimeter rowhouse terrace on HQ blocks, mixed residential blocks & elevated-rail flanks:
+      // Subdivide the 22m-34m streetwall into 3 or 4 fused brownstone & brick rowhouses (full depth, 3-4 storeys).
+      const W = p.width;
+      const D = p.depth;
+      const nHouses = Math.max(2, Math.min(4, Math.round(W / 9.2)));
+      const bayW = W / nHouses;
+      const rowPalettes = [12, 13, 2, 0] as const;
+      const baseSeed = rint(b.id, 261, rowPalettes.length);
+      p.archetype = 'rowhousePerimeterTerrace';
+      p.base = 'entry';
+      p.baseHeight = Math.min(STOREY_H * 0.96, 3.45);
+      p.sign = false;
+      p.awning = false;
+      p.masses = [];
+      let maxRowH = 0;
+      for (let i = 0; i < nHouses; i++) {
+        const st = (i + baseSeed) % 3 === 0 ? 4 : 3;
+        const h = st * STOREY_H;
+        const dFrac = i % 2 === 0 ? 0.98 : 0.93;
+        const hd = D * dFrac;
+        const overlap = i > 0 && i < nHouses - 1 ? 0.16 : 0.08;
+        const hw = Math.min(W, bayW + overlap);
+        const rawDx = -W / 2 + (i + 0.5) * bayW;
+        const clampedDx = Math.max(-W / 2 + hw / 2, Math.min(W / 2 - hw / 2, rawDx));
+        const fac = rowPalettes[(baseSeed + i) % rowPalettes.length];
+        p.masses.push({
+          dx: clampedDx,
+          dz: D / 2 - hd / 2,
+          y: 0,
+          w: hw,
+          d: hd,
+          h,
+          cap: true,
+          facade: fac,
+          role: i === 0 ? 'main' : 'wing',
+        });
+        maxRowH = Math.max(maxRowH, h);
+      }
+      p.facade = p.masses[0].facade ?? p.facade;
+      p.height = maxRowH;
+      p.fireEscapes = 2;
+      p.waterTank = maxRowH >= STOREY_H * 4 && r01(b.id, 262) < 0.45;
+    } else if (!p.ruin && (b.cls === 'tenement' || b.cls === 'residential')) {
+      // Single-lot party-wall 1930s apartment / walk-up (matching single_apt1.jpeg & single_apt2.jpeg)
+      p.archetype = 'tenementPartyWall';
     }
 
     // Anti-Borg-Cube & wide-lot articulation: never leave a 1-mass box across large (> 21.3m) or wide (>= 20m) parcels.
@@ -786,7 +871,10 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
 
   let w = FULL;
   let d = FULL;
-  let height = cls === 'tenement' ? storeys * STOREY_H : storeys * STOREY_H * jitter;
+  let height =
+    cls === 'tenement' || cls === 'residential' || cls === 'municipal' || cls === 'charity' || cls === 'commercial'
+      ? storeys * STOREY_H
+      : storeys * STOREY_H * jitter;
   if (cls === 'commercial') height = Math.max(STOREY_H * 2, height);
   else if (cls === 'tenement') height = storeys * STOREY_H;
 
@@ -795,9 +883,9 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     w = FULL * 0.6;
     d = FULL * 0.52;
     height = STOREY_H * (0.95 + r01(id, 2) * 0.45);
-  } else if (cls === 'tenement') {
-    // Narrow frontage (< LOT_SIZE * 0.75 in profileFor), deep plan, 4..6 exact integer storeys.
-    w = FULL * (0.6 + r01(id, 4) * 0.12);
+  } else if (cls === 'tenement' || cls === 'residential') {
+    // Full party-wall frontage (wall-to-wall 1930s urban walk-up proportions, never a 60%-wide needle).
+    w = FULL;
     d = FULL * 0.94;
   } else if (special === 'church') {
     w = FULL * 0.86;
@@ -814,20 +902,34 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   } else if (cls === 'municipal' || cls === 'charity') {
     w = FULL * 0.94;
     d = FULL * 0.9;
-    height = Math.max(10.5, height);
+    height = Math.max(STOREY_H * 3, Math.round(height / STOREY_H) * STOREY_H);
   }
 
   const masses: Mass[] = [];
 
   if (b.typeId === 'school') {
-    // Symmetrical 3-to-4 storey U / H courtyard school with projecting classroom wings & forecourt.
-    const wingW = w * 0.30;
-    const hallW = w * 0.52;
-    const hallD = d * 0.44;
-    masses.push({ dx: 0, dz: d * 0.08, y: 0, w: hallW, d: hallD, h: height, cap: true });
-    masses.push({ dx: -(w / 2 - wingW / 2), dz: 0, y: 0, w: wingW, d: d * 0.94, h: height * 0.94, cap: true });
-    masses.push({ dx: w / 2 - wingW / 2, dz: 0, y: 0, w: wingW, d: d * 0.94, h: height * 0.94, cap: true });
-    masses.push({ dx: 0, dz: -(d / 2 - (d * 0.30) / 2), y: 0, w: hallW, d: d * 0.30, h: height * 0.88, cap: true });
+    // 2 Authentic 1930s American Public School Archetypes:
+    // Symmetrical H / U forecourt school with recessed main assembly hall (masses[0].dz + d/2 < depth/2),
+    // twin projecting classroom wings flush with street, connected rear auditorium/gymnasium, and rooftop clock-belfry drum.
+    archetype = schoolArchetypeFor(b);
+    facade = archetype === 'schoolCollegiateGothic'
+      ? (rint(seedKey(b), 235, 2) === 0 ? 0 : 12)
+      : (rint(seedKey(b), 235, 2) === 0 ? 2 : 18);
+    const bodyH = STOREY_H * 3;
+    const belfryBaseH = STOREY_H * 0.62;
+    height = bodyH;
+    const wingW = w * 0.28;
+    const wingD = d * 0.92;
+    const hallW = w * 0.56;
+    const hallD = d * 0.50;
+    const rearW = w * 0.66;
+    const rearD = d * 0.28;
+    masses.push({ dx: 0, dz: -d * 0.02, y: 0, w: hallW, d: hallD, h: bodyH, cap: true, facade, role: 'main' });
+    masses.push({ dx: -(w / 2 - wingW / 2), dz: d / 2 - wingD / 2, y: 0, w: wingW, d: wingD, h: bodyH, cap: true, facade, role: 'wing' });
+    masses.push({ dx: w / 2 - wingW / 2, dz: d / 2 - wingD / 2, y: 0, w: wingW, d: wingD, h: bodyH, cap: true, facade, role: 'wing' });
+    masses.push({ dx: 0, dz: -d / 2 + rearD / 2, y: 0, w: rearW, d: rearD, h: bodyH, cap: true, facade, role: 'apse' });
+    // Limestone rooftop clock-cupola drum centered over the main assembly hall entrance
+    masses.push({ dx: 0, dz: d * 0.10, y: bodyH, w: w * 0.20, d: d * 0.18, h: belfryBaseH, cap: true, facade: 18, role: 'tower' });
   } else if (b.typeId === 'newspaper' || b.typeId === 'radioStation') {
     // 3 Newspaper archetypes (matching myndir af husum):
     // All keep roof='flat', >= 3 masses, height >= 5 storeys, and last mass y > 0.
@@ -1033,23 +1135,32 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     masses.push({ dx: -(w / 2 - sideW / 2), dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
     masses.push({ dx: w / 2 - sideW / 2, dz: 0, y: 0, w: sideW, d: d * 0.56, h: bodyH, cap: true, facade: 18, role: 'wing' });
   } else if (special === 'cityHall' || special === 'courthouse') {
-    // Monumental Beaux-Arts Neoclassical Courthouse / City Hall (courthouse.jpg):
-    // Preserve exact m0 dome drum envelope while articulating symmetrical courtroom wings & rear apse.
-    if (special === 'courthouse') {
-      archetype = 'courthouseBeauxArts';
-      facade = 18;
-    }
-    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: true, role: 'main' });
-    masses.push({ dx: -w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.78, h: height * 0.84, cap: true, role: 'wing' });
-    masses.push({ dx: w * 0.34, dz: -d * 0.04, y: 0, w: w * 0.30, d: d * 0.78, h: height * 0.84, cap: true, role: 'wing' });
+    // Monumental Beaux-Arts Neoclassical Cross-Plan Courthouse / City Hall (courthouse.jpeg):
+    // Projecting central temple portico & dome pavilion (m0) + symmetrical protruding side courtroom wings + rear apse.
+    archetype = special === 'courthouse' ? 'courthouseBeauxArts' : 'cityHallBeauxArts';
+    facade = 18;
+    const pavW = w * 0.56;
+    const pavD = d * 0.88;
+    const wingW = w * 0.26;
+    const wingD = d * 0.72;
+    const wingH = Math.max(STOREY_H * 3, height - STOREY_H);
+    const rearD = d * 0.26;
+    masses.push({ dx: 0, dz: d / 2 - pavD / 2, y: 0, w: pavW, d: pavD, h: height, cap: true, facade: 18, role: 'main' });
+    masses.push({ dx: -(w / 2 - wingW / 2), dz: -d * 0.02, y: 0, w: wingW, d: wingD, h: wingH, cap: true, facade: 18, role: 'wing' });
+    masses.push({ dx: w / 2 - wingW / 2, dz: -d * 0.02, y: 0, w: wingW, d: wingD, h: wingH, cap: true, facade: 18, role: 'wing' });
+    masses.push({ dx: 0, dz: -d / 2 + rearD / 2, y: 0, w: w * 0.76, d: rearD, h: wingH, cap: true, facade: 18, role: 'apse' });
   } else if (CIVIC_WING_LANDMARKS.has(b.typeId)) {
-    // Neoclassical U/H/setback civic & charity landmarks.
-    const frontD = d * 0.56;
+    // Neoclassical U/H civic & charity landmarks: central projecting portico pavilion (m0) + street front bar + twin courtyard wings.
+    const pavW = w * 0.48;
+    const pavD = d * 0.58;
+    const frontD = d * 0.52;
     const wingW = w * 0.30;
-    const wingD = d * 0.44;
-    masses.push({ dx: 0, dz: d / 2 - frontD / 2, y: 0, w, d: frontD, h: height, cap: true });
-    masses.push({ dx: -(w / 2 - wingW / 2), dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
-    masses.push({ dx: w / 2 - wingW / 2, dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
+    const wingD = d * 0.52;
+    const wingH = Math.max(STOREY_H * 2, height);
+    masses.push({ dx: 0, dz: d / 2 - pavD / 2, y: 0, w: pavW, d: pavD, h: height, cap: true, role: 'main' });
+    masses.push({ dx: 0, dz: d / 2 - frontD / 2 - d * 0.04, y: 0, w, d: frontD, h: wingH, cap: true, role: 'wing' });
+    masses.push({ dx: -(w / 2 - wingW / 2), dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: wingH, cap: true, role: 'wing' });
+    masses.push({ dx: w / 2 - wingW / 2, dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: wingH, cap: true, role: 'wing' });
   } else if (storeys >= 5 && (SETBACK_TYPES.has(b.typeId) || TALL_TOWER_TYPES.has(b.typeId))) {
     const shoulder = storeys >= 6 ? 0.50 : 0.58;
     const podiumH = height * shoulder;
@@ -1121,29 +1232,18 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
   } else if (!illegal && !destroyed && storeys >= 3 && (cls === 'tenement' || b.typeId === 'hotelSmall' || b.typeId === 'hotelLarge')) {
     const wing = r01(id, 41);
     if (cls === 'tenement') {
-      masses[0] = { dx: 0, dz: d * 0.31, y: 0, w, d: d * 0.38, h: height, cap: true };
-      if (wing < 0.28) {
+      // Clean 1930s party-wall walk-up plan (single_apt1..2.jpeg): full streetfront mass + deep rear wing or lightwell U-plan,
+      // without tiny 1.5m protruding facade pimples.
+      if (wing < 0.38) {
+        masses[0] = { dx: 0, dz: 0, y: 0, w, d: d * 0.92, h: height, cap: true };
+      } else if (wing < 0.70) {
         const side = r01(id, 42) < 0.5 ? -1 : 1;
-        masses.push({ dx: side * w * 0.22, dz: -d * 0.19, y: 0, w: w * 0.56, d: d * 0.62, h: height - 0.18, cap: true });
-      } else if (wing < 0.57) {
-        masses.push({ dx: -w * 0.35, dz: -d * 0.19, y: 0, w: w * 0.30, d: d * 0.62, h: height - 0.18, cap: true });
-        masses.push({ dx: w * 0.35, dz: -d * 0.19, y: 0, w: w * 0.30, d: d * 0.62, h: height - 0.18, cap: true });
+        masses[0] = { dx: 0, dz: d * 0.24, y: 0, w, d: d * 0.52, h: height, cap: true };
+        masses.push({ dx: side * w * 0.18, dz: -d * 0.20, y: 0, w: w * 0.64, d: d * 0.60, h: height, cap: true });
       } else {
-        masses.push({ dx: 0, dz: -d * 0.36, y: 0, w, d: d * 0.28, h: height * 0.94, cap: true });
-        masses.push({ dx: 0, dz: -d * 0.05, y: 0, w: w * 0.30, d: d * 0.36, h: height * 0.90, cap: true });
-      }
-      if (r01(id, 45) < 0.58 && height > STOREY_H * 1.3) {
-        for (const side of [-1, 1]) {
-          masses.push({
-            dx: side * w * 0.31,
-            dz: d * 0.41,
-            y: STOREY_H,
-            w: w * 0.14,
-            d: d * 0.18,
-            h: height - STOREY_H,
-            cap: true,
-          });
-        }
+        masses[0] = { dx: 0, dz: d * 0.26, y: 0, w, d: d * 0.48, h: height, cap: true };
+        masses.push({ dx: -w * 0.32, dz: -d * 0.20, y: 0, w: w * 0.36, d: d * 0.60, h: height, cap: true });
+        masses.push({ dx: w * 0.32, dz: -d * 0.20, y: 0, w: w * 0.36, d: d * 0.60, h: height, cap: true });
       }
     } else if (wing < 0.7 && b.typeId !== 'hotelLarge') {
       masses[0] = { dx: 0, dz: d * 0.22, y: 0, w, d: d * 0.56, h: height, cap: true };
@@ -1274,7 +1374,8 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
       : 0;
 
   const columns =
-    archetype === 'churchGeorgianSteeple' ? 4
+    archetype === 'schoolCollegiateGothic' || archetype === 'schoolClassicalRevival' ? 4
+    : archetype === 'churchGeorgianSteeple' ? 4
     : archetype === 'policeClassical' ? 2
     : archetype === 'deptBeauxArtsGrand' ? 6
     : archetype === 'policeHQBeauxArts' ? 6
@@ -1294,13 +1395,22 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
       ? Math.min(3, storeys - 1)
       : 0;
 
+  const monumentalNoShopSign =
+    b.typeId === 'school' ||
+    b.typeId === 'cityHall' ||
+    b.typeId === 'courthouse' ||
+    b.typeId === 'policeHQ' ||
+    b.typeId === 'fbiHQ' ||
+    b.typeId === 'museum' ||
+    b.typeId === 'library';
+
   return {
     masses,
     facade,
     ...(archetype ? { archetype } : {}),
     base,
     baseHeight,
-    sign: !illegal && cls !== 'tenement' && cls !== 'residential' && cls !== 'empty' && special !== 'church',
+    sign: !illegal && cls !== 'tenement' && cls !== 'residential' && cls !== 'empty' && special !== 'church' && !monumentalNoShopSign,
     awning: (cls === 'commercial' && base === 'shop' && r01(id, 7) < 0.62) || b.typeId === 'departmentStore',
     fireEscapes: cls === 'tenement' ? Math.min(4, Math.max(2, storeys - 1)) : commercialFireEscapes,
     sawtooth,
@@ -1316,6 +1426,8 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     waterTank:
       roof === 'flat' &&
       !illegal &&
+      cls !== 'municipal' &&
+      cls !== 'charity' &&
       storeys >= 3 &&
       (r01(id, 8) < 0.58 ||
         archetype === 'newspaperBeauxArtsCorner' ||

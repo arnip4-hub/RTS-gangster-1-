@@ -32,7 +32,7 @@ import {
   worksMachineGeometry,
 } from '../architecture';
 import { BuildingOutline } from '../buildingOutline';
-import { createDressedStoneTextures, stoopStepsGeometry } from '../buildingDetails';
+import { createDressedStoneTextures, STOOP_TOP_Y, stoopStepsGeometry } from '../buildingDetails';
 import { hasAvenueCompression, projectPoint } from '../avenueProjection';
 import { BuildingPickBounds } from '../buildingPickBounds';
 import { CityEffects } from '../cityEffects';
@@ -331,8 +331,8 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   }
 
   const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.95, vertexColors: true });
-  host.entryDoors = new InstancePool(entryDoorGeometry(), doorMat, nB, { color: true, castShadow: true, receiveShadow: true });
-  host.cutawayDoors = new InstancePool(entryDoorGeometry(true), doorMat, nB, { color: true, castShadow: true, receiveShadow: true });
+  host.entryDoors = new InstancePool(entryDoorGeometry(), doorMat, nB * 3 + 64, { color: true, castShadow: true, receiveShadow: true });
+  host.cutawayDoors = new InstancePool(entryDoorGeometry(true), doorMat, nB * 3 + 64, { color: true, castShadow: true, receiveShadow: true });
   const pitchedMat = createPitchedRoofMaterials(host.ownedTextures);
   host.gableRoofs = new InstancePool(pitchedRoofGeometry(), pitchedMat.gable, nB * 3, { color: true, castShadow: true, receiveShadow: true });
   host.hipRoofs = new InstancePool(pitchedRoofGeometry(true), pitchedMat.hip, nB * 3, { color: true, castShadow: true, receiveShadow: true });
@@ -347,7 +347,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     metalness: 0.0,
     ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
   });
-  host.cornice = new InstancePool(slab, corniceMat, nB * 20 + 3600, {
+  host.cornice = new InstancePool(slab, corniceMat, nB * 26 + 4200, {
     color: true,
     castShadow: true,
     receiveShadow: true,
@@ -456,7 +456,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
   });
   host.pilasters = new InstancePool(pilasterGeo, pilasterMat, nB * 3 + 128, { color: true, castShadow: true });
-  host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0xafa38e, roughness: 0.9, vertexColors: true }), nB * 2, { color: true, castShadow: true, receiveShadow: true });
+  host.stoops = new InstancePool(stoopGeo, new THREE.MeshStandardMaterial({ color: 0xafa38e, roughness: 0.9, vertexColors: true }), nB * 3 + 64, { color: true, castShadow: true, receiveShadow: true });
   stoopGeo.dispose();
 
   const propTex = host.tex.rooftopProps;
@@ -716,10 +716,20 @@ export function trimTintFor(
       // Dark weathered brick parapet wall matching the wall masonry
       return out.setRGB(0.28 * vJitter * damageGain, 0.22 * vJitter * damageGain, 0.19 * vJitter * damageGain, THREE.SRGBColorSpace);
     }
-    // Coal-sooted terracotta / oxidised copper-tin / brownstone coping & cornice (sRGB luma ~0.23 < 0.36)
-    const rS = (0.24 + r01(buildingId, 136) * 0.06) * damageGain;
-    const gS = (0.21 + r01(buildingId, 137) * 0.05) * damageGain;
-    const bS = (0.19 + r01(buildingId, 138) * 0.04) * damageGain;
+    // Working-class sooted brick, industrial works & ~30% of tenements wear patinated charcoal pressed-tin;
+    // Residential, commercial & civic brick buildings wear warm weathered buff limestone / terra-cotta coping (scaled by corniceMat 5.2x, sRGB luma < 0.36).
+    const pressedTin =
+      facadeIdx === 8 ||
+      facadeIdx === 17 ||
+      cls === 'industrial' ||
+      (cls === 'tenement' && r01(buildingId, 139) < 0.32);
+    if (pressedTin) {
+      const tV = (0.21 + r01(buildingId, 136) * 0.04) * damageGain;
+      return out.setRGB(tV, tV * 1.03, tV * 0.99, THREE.SRGBColorSpace);
+    }
+    const rS = (0.305 + r01(buildingId, 136) * 0.042) * damageGain;
+    const gS = (0.285 + r01(buildingId, 137) * 0.038) * damageGain;
+    const bS = (0.245 + r01(buildingId, 138) * 0.034) * damageGain;
     return out.setRGB(rS, gS, bS, THREE.SRGBColorSpace);
   }
   if (DARK_IRON_FACADES.has(facadeIdx)) {
@@ -997,16 +1007,10 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     const intel = buildingMapIntel(b, host.overlayGang);
     const ownerId = intel.ownerGangId;
     const holdId = ownerId ?? intel.protectionGangId;
-    if (ownerId != null) {
-      const gang = w.gangs[ownerId];
-      if (gang) {
-        host.tintScratch.setStyle(GANG_COLORS[gang.color].hex);
-        host.colorScratch.lerp(host.tintScratch, intel.isHQ ? 0.42 : 0.2);
-      }
-    }
 
     if (fireStage) host.colorScratch.setRGB(0.19, 0.18, 0.17);
-    const uOff = prof.spire ? 0 : r01(b.id, 20);
+    const baseBayStep = prof.spire ? 0 : rint(b.id, 20, TILE_BAYS);
+    const uOff = baseBayStep / TILE_BAYS;
     let top = 0;
 
     const edgeLot = !lot.bounds && lot.index !== CENTRE_LOT && lot.index % 2 === 1;
@@ -1036,11 +1040,15 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       host.dummy.scale.set(m.w, mh, m.d);
       placed.push({ x: wx, y: KERB_H + m.y, z: wz, w: m.w + 0.5, h: mh, d: m.d + 0.5, yaw });
       host.dummy.updateMatrix();
-      host.uvScratch.set(m.w / (TILE_BAYS * BAY_W), mh / (TILE_STOREYS * STOREY_H), uOff + mi * 0.37, 0);
       const useChurchLancets =
         prof.spire &&
         m.role !== 'wing' &&
         (m.open ? (host.churchCutawayWalls?.length ?? 0) > 0 : (host.churchWallPools?.length ?? 0) > 0);
+      const snapGridBays = !prof.spire || m.role === 'wing';
+      const uBays = snapGridBays ? Math.max(1, Math.round(m.w / BAY_W)) : m.w / BAY_W;
+      const vStoreys = m.open || !snapGridBays ? mh / STOREY_H : Math.max(1, Math.round(mh / STOREY_H));
+      const massUOff = snapGridBays ? ((baseBayStep + mi) % TILE_BAYS) / TILE_BAYS : 0;
+      host.uvScratch.set(uBays / TILE_BAYS, vStoreys / TILE_STOREYS, massUOff, 0);
       if (useChurchLancets) {
         const cPools = m.open ? host.churchCutawayWalls! : host.churchWallPools!;
         const cIdx =
@@ -1076,10 +1084,10 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         const bands = mouldingsFor(mh, prof.roof !== 'flat', groundFloor);
         const courses = rusticated ? rusticationCourses(groundFloor) : [];
         for (const band of [...bands, ...courses]) {
-          // On flat roofs, skip projecting upper cornice shelves on rear courtyard wings (mi > 0) and tighten mi === 0 projection
+          // On flat roofs, give primary and full-height secondary wings crisp projecting 1930s crown cornices
           const isUpperCornice = prof.roof === 'flat' && band.bottom > mh - 1.2 && !courses.includes(band);
-          if (isUpperCornice && mi > 0) continue;
-          const projScale = prof.roof === 'flat' && !courses.includes(band) ? 0.45 : 1.0;
+          if (isUpperCornice && mi > 0 && mh < STOREY_H * 2.5) continue;
+          const projScale = prof.roof === 'flat' && !courses.includes(band) ? 0.72 : 1.0;
           if (band === courses[0]) host.tintScratch.copy(host.colorScratch).multiply(RUSTIC_STONE);
           host.dummy.position.set(cx2, KERB_H + m.y + band.bottom, cz2);
           host.dummy.scale.set(m.w + band.projection * projScale * 2, band.height, m.d + band.projection * projScale * 2);
@@ -1143,6 +1151,15 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     if (prof.base !== 'none' && !prof.ruin) {
       const bh = frontCut ? Math.min(prof.baseHeight, 1.25) : prof.baseHeight;
       const m0 = masses[0];
+      const hasPrimaryStoop =
+        prof.base === 'entry' &&
+        b.cls !== 'industrial' &&
+        (prof.spire || prof.columns === 0) &&
+        (prof.spire ||
+          b.cls === 'tenement' ||
+          b.cls === 'residential' ||
+          b.cls === 'charity' ||
+          r01(b.id, 46) < 0.65);
       const front = frontOf(m0, 0.04);
       const [bx, bz] = local(front.x, front.z);
       host.dummy.position.set(bx, KERB_H, bz);
@@ -1170,7 +1187,8 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         const entryMass = (prof.spire ? masses.find(m => m.role === 'narthex') ?? masses[3] : undefined) ?? m0;
         const doorFront = frontOf(entryMass, 0.08);
         const [dx, dz] = local(doorFront.x, doorFront.z);
-        host.dummy.position.set(dx, KERB_H, dz);
+        const doorY = !frontCut && !prof.spire && (hasPrimaryStoop || b.typeId === 'school') ? KERB_H + STOOP_TOP_Y : KERB_H;
+        host.dummy.position.set(dx, doorY, dz);
         host.dummy.scale.set(prof.spire ? 1.45 : 1, prof.spire ? 1.12 : 1, 1);
         host.dummy.updateMatrix();
         (frontCut ? host.cutawayDoors : host.entryDoors).push(host.dummy.matrix, host.colorScratch);
@@ -1337,9 +1355,9 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             host.pilasters.push(host.dummy.matrix, host.tintScratch);
           }
         }
-        if (prof.base === 'entry' && (prof.spire || r01(b.id, 46) < 0.4) && host.stoops) {
+        if (hasPrimaryStoop && host.stoops) {
           const stoopMass = (prof.spire ? masses.find(m => m.role === 'narthex') ?? masses[3] : undefined) ?? m0;
-          const sf = frontOf(stoopMass, prof.spire ? 0.38 : 0.2);
+          const sf = frontOf(stoopMass, prof.spire ? 0.38 : 0.44);
           const [sx2, sz2] = local(sf.x, sf.z);
           host.dummy.position.set(sx2, KERB_H, sz2);
           host.dummy.rotation.set(0, yaw, 0);
@@ -1448,7 +1466,12 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         const colBaseY = prof.archetype === 'fbiHQFortress' ? STOREY_H * 1.22 : prof.archetype === 'deptBeauxArtsGrand' ? STOREY_H * 0.96 : 0;
         const colActualH = prof.archetype === 'fbiHQFortress' || prof.archetype === 'deptBeauxArtsGrand' ? m0.h * 0.56 : colH;
         const porticoTint = host.tintScratch.setHex(0xb8a98b).multiply(host.colorScratch);
-        const spread = porticoMass.w * (prof.spire ? 0.68 : prof.archetype === 'policeHQBeauxArts' ? 0.42 : 0.82);
+        const maxClassicalSpread = (prof.columns - 1) * 2.55 + 0.8;
+        const spread = prof.spire
+          ? porticoMass.w * 0.68
+          : prof.archetype === 'policeHQBeauxArts'
+            ? porticoMass.w * 0.42
+            : Math.min(porticoMass.w * 0.78, maxClassicalSpread);
         const frontOff = prof.spire ? 0.42 : prof.archetype === 'fbiHQFortress' || prof.archetype === 'deptBeauxArtsGrand' ? 0.42 : 0.85;
         for (let k = 0; k < prof.columns; k++) {
           const fx = prof.columns > 1 ? -spread / 2 + (spread * k) / (prof.columns - 1) : 0;
@@ -1464,9 +1487,10 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           const [cx2, cz2] = local(porticoMass.dx, frontOf(porticoMass, frontOff).z);
           host.dummy.position.set(cx2, KERB_H + colBaseY + colActualH, cz2);
           host.dummy.rotation.set(0, yaw, 0);
+          const pedH = prof.spire ? 2.2 : municipalPortico ? Math.max(1.95, spread * 0.18) : 2.9;
           host.dummy.scale.set(
             spread + (prof.spire ? 1.2 : 2.4),
-            prof.spire ? 2.2 : municipalPortico ? 1.15 : 2.9,
+            pedH,
             prof.spire ? 1.1 : 2.6,
           );
           host.dummy.updateMatrix();

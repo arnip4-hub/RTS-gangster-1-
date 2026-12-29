@@ -66,31 +66,33 @@ export function createDressedStoneTextures(): { albedo: THREE.DataTexture; bump:
 }
 
 /**
- * 5-stepped 1930s carved stone entrance stoop with cheek walls & wrought-iron handrails.
- * Replaces flat box stoops across tenements, unified apartments, churches, and courthouses.
+ * 5-stepped 1930s carved stone entrance stoop with top threshold landing, cheek walls & wrought-iron handrails.
+ * Top landing sits at y = 0.52m and extends back to z = -0.46m so raised doors sit flush on top of the stoop!
  */
 export function stoopStepsGeometry(): THREE.BufferGeometry {
   const m = new MeshBuilder();
   const tread: RGB = [0.90, 0.86, 0.78];
   const cheek: RGB = [0.80, 0.75, 0.67];
   const steps = 4;
-  const totalH = 0.56;
-  const totalD = 0.92;
-  const w = 1.48;
+  const totalH = 0.52;
+  const totalD = 0.96;
+  const w = 1.62;
+  // Rear threshold platform meeting the building wall seamlessly at y = 0..0.52m
+  m.box(0, 0, -0.32, w + 0.16, totalH, 0.40, tread);
   for (let i = 0; i < steps; i++) {
     const frac = (steps - i) / steps;
     const sh = totalH / steps;
     const sd = totalD * frac;
-    m.box(0, i * sh, (totalD - sd) * -0.5 + 0.06, w, sh + 0.01, sd, tread);
+    m.box(0, i * sh, (totalD - sd) * -0.5 + 0.08, w, sh + 0.01, sd, tread);
   }
   // Flanking carved stone cheek balustrades & wrought-iron railings
-  for (const sx of [-0.80, 0.80]) {
-    m.box(sx, 0, 0.04, 0.14, totalH + 0.22, totalD * 0.94, cheek);
-    m.box(sx, totalH + 0.22, 0.04, 0.18, 0.06, totalD * 0.98, tread);
+  for (const sx of [-0.88, 0.88]) {
+    m.box(sx, 0, 0.02, 0.15, totalH + 0.22, totalD * 1.02, cheek);
+    m.box(sx, totalH + 0.22, 0.02, 0.19, 0.06, totalD * 1.06, tread);
     // Wrought-iron front newel post & angled handrail
-    m.box(sx, totalH * 0.35, totalD * 0.44, 0.045, 0.62, 0.045, IRON_DARK);
-    const rail = new THREE.BoxGeometry(0.04, 0.045, totalD * 0.92);
-    rail.rotateX(0.46);
+    m.box(sx, totalH * 0.35, totalD * 0.46, 0.045, 0.62, 0.045, IRON_DARK);
+    const rail = new THREE.BoxGeometry(0.04, 0.045, totalD * 0.94);
+    rail.rotateX(0.45);
     rail.translate(sx, totalH + 0.46, 0.02);
     m.primitive(rail, IRON_DARK);
   }
@@ -324,17 +326,30 @@ export function cornerQuoinsGeometry(): THREE.BufferGeometry {
 
 /**
  * Projecting 1-storey rusticated ashlar stone plinth skirt (unit 1×1×1, y = 0..1).
- * Adds 3 horizontal dressed-stone courses + a crisp projecting water-table cap ledge at top.
+ * Adds 3 horizontal dressed-stone courses, a crisp projecting water-table cap ledge at top,
+ * and recessed cast-iron barred basement cellar windows along all 4 sides (matching single_apt1..2 & apt1..4).
  */
 export function rusticPlinthGeometry(): THREE.BufferGeometry {
   const m = new MeshBuilder();
   const body: RGB = [0.88, 0.86, 0.81];
   const course: RGB = [0.94, 0.92, 0.87];
   const cap: RGB = [0.98, 0.96, 0.91];
+  const cellarWell: RGB = [0.10, 0.12, 0.14];
   m.box(0, 0, 0, 1.0, 0.94, 1.0, body);
   // Three proud dressed ashlar courses
   for (const y of [0.06, 0.35, 0.64]) {
     m.box(0, y, 0, 1.012, 0.22, 1.012, course);
+  }
+  // Recessed barred basement cellar windows on +Z, -Z, +X, -X (2 bays per side)
+  for (const off of [-0.28, 0.28]) {
+    for (const sz of [-1, 1]) {
+      m.box(off, 0.18, sz * 0.504, 0.15, 0.38, 0.014, cellarWell);
+      m.box(off, 0.14, sz * 0.508, 0.17, 0.05, 0.018, cap);
+    }
+    for (const sx of [-1, 1]) {
+      m.box(sx * 0.504, 0.18, off, 0.014, 0.38, 0.15, cellarWell);
+      m.box(sx * 0.508, 0.14, off, 0.018, 0.05, 0.17, cap);
+    }
   }
   // Projecting water-table stone cap ledge
   m.box(0, 0.935, 0, 1.024, 0.065, 1.024, cap);
@@ -733,3 +748,122 @@ export function parapetEagleGeometry(): THREE.BufferGeometry {
 export const GARAGE_GREEN_HEX = 0x2a4a38;
 export const LOADING_STEEL_HEX = 0x5c6468;
 export const COPPER_TINT_HEX = 0x5a847a;
+export const STOOP_TOP_Y = 0.52;
+
+/**
+ * Full 1st-storey dressed-stone / brownstone entrance vestibule bay (`2.72m` wide × `3.95m` tall).
+ * Masks the repeating ground-floor window texture behind the doorway so half-windows never peek
+ * out behind door pilasters, and mounts twin wrought-iron & bronze carriage lanterns on the piers.
+ */
+export function vestibuleBayGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  const ashlar: RGB = [0.92, 0.88, 0.80];
+  const trim: RGB = [0.97, 0.93, 0.86];
+  const alcove: RGB = [0.16, 0.14, 0.12];
+  // Full 1-storey dressed stone surround masking wall UVs behind the entrance bay
+  m.box(0, 0, 0.035, 2.72, 3.92, 0.07, ashlar);
+  // Left & right rusticated stone piers + upper entablature frieze & cornice cap
+  for (const sx of [-1.02, 1.02]) {
+    m.box(sx, 0, 0.08, 0.68, 3.62, 0.12, ashlar);
+    m.box(sx, 3.52, 0.10, 0.74, 0.14, 0.16, trim);
+  }
+  // Deep recessed vestibule shadow box behind the raised double doors
+  m.box(0, 0.48, 0.065, 1.38, 2.94, 0.04, alcove);
+  // Carved over-door spandrel tablet & full-bay 1st-floor entablature cornice
+  m.box(0, 3.42, 0.09, 1.44, 0.34, 0.13, trim);
+  m.box(0, 3.78, 0.11, 2.86, 0.16, 0.20, trim);
+  // Twin wrought-iron & bronze entrance carriage lantern brackets at x = ±0.98m, y = 2.18m
+  for (const sx of [-0.98, 0.98]) {
+    m.box(sx, 2.10, 0.15, 0.10, 0.26, 0.04, IRON_DARK);
+    m.box(sx, 2.18, 0.22, 0.04, 0.04, 0.14, IRON_DARK);
+    m.box(sx, 2.38, 0.26, 0.16, 0.05, 0.16, BRONZE);
+    m.box(sx, 2.08, 0.26, 0.12, 0.04, 0.12, BRONZE);
+  }
+  return m.finish('dressed-vestibule-bay');
+}
+
+/**
+ * Warm amber tungsten glass lantern globes paired with `vestibuleBayGeometry()` (`x = ±0.98m, y = 2.23m`).
+ */
+export function entryLanternGlowGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  for (const sx of [-0.98, 0.98]) {
+    m.box(sx, 2.12, 0.26, 0.11, 0.24, 0.11, [1, 1, 1]);
+  }
+  return m.finish('entry-lantern-glow');
+}
+
+/**
+ * 1930s Beaux-Arts / Chicago-NYC bracketed corbel cornice strip (`x = -0.5..+0.5`, `y = 0..0.40m`, projects `+0.28m` on `+Z`).
+ * Adds sculpted corbel brackets (modillions) and a dentil frieze under flat-roof crown cornices.
+ */
+export function corbelBracketStripGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  const frieze: RGB = [0.90, 0.86, 0.78];
+  const bracket: RGB = [0.97, 0.93, 0.86];
+  const shadow: RGB = [0.64, 0.60, 0.53];
+  // Continuous moulded frieze backing against the upper facade wall
+  m.box(0, 0.02, 0.045, 1.0, 0.30, 0.09, frieze);
+  m.box(0, 0.26, 0.11, 1.0, 0.08, 0.22, shadow);
+  m.box(0, 0.33, 0.15, 1.01, 0.07, 0.30, bracket);
+  // 8 rhythmic projecting S-scroll corbel brackets along the unit width
+  const n = 8;
+  for (let i = 0; i < n; i++) {
+    const bx = -0.435 + (i * 0.87) / (n - 1);
+    m.box(bx, 0.04, 0.095, 0.034, 0.28, 0.16, bracket);
+    m.box(bx, 0.16, 0.145, 0.038, 0.17, 0.24, bracket);
+  }
+  return m.finish('corbel-bracket-cornice');
+}
+
+/**
+ * Vertical column of 3 cast-iron 1930s masonry star-washer tie-rods (`*`) for brick party walls
+ * (matching single_apt1.jpeg). Unit height `y = 0..1`, mounts flush at `z = 0`.
+ */
+export function partyWallStarTieGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  for (const y of [0.22, 0.52, 0.82]) {
+    const vert = new THREE.BoxGeometry(0.055, 0.30, 0.035);
+    vert.translate(0, y, 0.018);
+    m.primitive(vert, IRON_DARK);
+    const diagA = new THREE.BoxGeometry(0.05, 0.28, 0.035);
+    diagA.rotateZ(Math.PI / 3);
+    diagA.translate(0, y, 0.018);
+    m.primitive(diagA, IRON_DARK);
+    const diagB = new THREE.BoxGeometry(0.05, 0.28, 0.035);
+    diagB.rotateZ(-Math.PI / 3);
+    diagB.translate(0, y, 0.018);
+    m.primitive(diagB, IRON_DARK);
+    m.box(0, y - 0.035, 0.025, 0.07, 0.07, 0.05, IRON_MID);
+  }
+  return m.finish('party-wall-star-ties');
+}
+
+/**
+ * 1930s civic & schoolyard flagpole: carved octagonal limestone pedestal, white-painted tapered
+ * steel mast (`y = 0..9.2m`), brass ball finial, and subtle 1930s cloth flag banner.
+ */
+export function schoolFlagpoleGeometry(): THREE.BufferGeometry {
+  const m = new MeshBuilder();
+  const poleWhite: RGB = [0.90, 0.89, 0.86];
+  const flagRed: RGB = interiorLinearRgb(0x8e2b29);
+  const flagNavy: RGB = interiorLinearRgb(0x1f2f4d);
+  const flagCream: RGB = interiorLinearRgb(0xdcd4c0);
+  // Stepped limestone yard pedestal
+  m.box(0, 0, 0, 0.92, 0.24, 0.92, STONE_MID);
+  m.box(0, 0.24, 0, 0.68, 0.42, 0.68, STONE_LIGHT);
+  // Tapered white steel mast
+  const mast = new THREE.CylinderGeometry(0.038, 0.085, 8.3, 8);
+  mast.translate(0, 4.80, 0);
+  m.primitive(mast, poleWhite);
+  // Brass ball finial
+  const ball = new THREE.SphereGeometry(0.11, 8, 6);
+  ball.translate(0, 9.02, 0);
+  m.primitive(ball, BRONZE);
+  // Subtle 2-wave period American banner near top of mast
+  m.box(0.56, 7.65, 0.02, 1.06, 0.96, 0.03, flagRed);
+  m.box(0.56, 7.90, 0.025, 1.06, 0.16, 0.034, flagCream);
+  m.box(0.56, 8.22, 0.025, 1.06, 0.16, 0.034, flagCream);
+  m.box(0.28, 8.12, 0.03, 0.48, 0.50, 0.038, flagNavy);
+  return m.finish('civic-school-flagpole');
+}

@@ -282,6 +282,11 @@ export class CityRenderer implements
   parapetEagles?: InstancePool;
   entryPortals?: InstancePool;
   rooftopVents?: InstancePool;
+  vestibuleBays?: InstancePool;
+  entryLanternGlow?: InstancePool;
+  corbelBrackets?: InstancePool;
+  starTieRods?: InstancePool;
+  flagpoles?: InstancePool;
   picks!: InstancePool;
   decor: InstancePool[] = [];
   buildingIds: ID[] = [];
