@@ -198,9 +198,6 @@ export class CityRenderer implements
   // --- building layers
   wallPools: InstancePool[] = [];
   cutawayWalls: InstancePool[] = [];
-  churchWallPools: InstancePool[] = [];
-  churchCutawayWalls: InstancePool[] = [];
-  churchMats: THREE.MeshStandardMaterial[] = [];
   interiorRooms!: InstancePool;
   interiorWorks!: InstancePool;
   interiorMachines!: InstancePool;
@@ -262,31 +259,6 @@ export class CityRenderer implements
   stationClocks!: InstancePool;
   chimneys!: InstancePool;
   bulkheads!: InstancePool;
-  bayWindows?: InstancePool;
-  chamferCorners?: InstancePool;
-  roundedCorners?: InstancePool;
-  quoins?: InstancePool;
-  rusticPlinths?: InstancePool;
-  windowTrim?: InstancePool;
-  courtyardGates?: InstancePool;
-  atriumSkylights?: InstancePool;
-  glassRotundas?: InstancePool;
-  policeLanterns?: InstancePool;
-  policeLanternGlow?: InstancePool;
-  policeLanternGlowMat?: THREE.MeshBasicMaterial;
-  cornerClocks?: InstancePool;
-  radioMasts?: InstancePool;
-  garageBays?: InstancePool;
-  newsprintRolls?: InstancePool;
-  copperFleches?: InstancePool;
-  parapetEagles?: InstancePool;
-  entryPortals?: InstancePool;
-  rooftopVents?: InstancePool;
-  vestibuleBays?: InstancePool;
-  entryLanternGlow?: InstancePool;
-  corbelBrackets?: InstancePool;
-  starTieRods?: InstancePool;
-  flagpoles?: InstancePool;
   picks!: InstancePool;
   decor: InstancePool[] = [];
   buildingIds: ID[] = [];
@@ -558,11 +530,8 @@ export class CityRenderer implements
     art.facades.forEach((f, i) => {
       const m = this.facadeMats[i];
       if (!f || !m) return;
-      m.color.setRGB(1, 1, 1);
       m.map = this.ownedTextures.replace(m.map, f.map);
       m.emissiveMap = this.ownedTextures.replace(m.emissiveMap, f.lights);
-      if (f.bump) m.bumpMap = this.ownedTextures.replace(m.bumpMap, f.bump);
-      if (f.roughness) m.roughnessMap = this.ownedTextures.replace(m.roughnessMap, f.roughness);
       m.emissive.setRGB(1, 1, 1);
       m.needsUpdate = true;
     });
@@ -661,22 +630,6 @@ export class CityRenderer implements
       });
       patchInstancedUv(m, true);
       return m;
-    });
-
-    this.churchMats = (this.tex.churchFacades ?? []).map((cf) => {
-      const cm = new THREE.MeshStandardMaterial({
-        map: this.ownedTextures.clone(cf.map),
-        emissiveMap: this.ownedTextures.clone(cf.lights),
-        bumpMap: this.ownedTextures.clone(cf.bump),
-        bumpScale: 0.048,
-        roughnessMap: this.ownedTextures.clone(cf.roughness),
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.08,
-        roughness: 0.90,
-        metalness: 0.02,
-      });
-      patchInstancedUv(cm, true);
-      return cm;
     });
 
     this.shopMat = new THREE.MeshStandardMaterial({
@@ -1450,13 +1403,7 @@ export class CityRenderer implements
 
   useTaggedBuildings(hidden: boolean): (() => void) | null {
     if (this.buildingsRemoved || hidden === this.hiddenRoofs) return null;
-    const pools = [
-      ...this.wallPools,
-      ...this.cutawayWalls,
-      ...this.churchWallPools,
-      ...this.churchCutawayWalls,
-      ...this.decor,
-    ];
+    const pools = [...this.wallPools, ...this.cutawayWalls, ...this.decor];
     let current = this.buildingViews.get(this.hiddenRoofs);
     if (!current) {
       current = pools.map(pool => pool.snapshot());
@@ -1529,15 +1476,7 @@ export class CityRenderer implements
     this.treeModels?.dispose();
     this.rubbleModels?.dispose();
     this.planningPersonMarks?.dispose();
-    for (const p of [
-      ...this.wallPools,
-      ...this.cutawayWalls,
-      ...this.churchWallPools,
-      ...this.churchCutawayWalls,
-      ...this.roomPools(),
-      this.territoryLines,
-    ].filter((p): p is InstancePool => !!p)) p.dispose();
-    for (const cm of this.churchMats) cm.dispose();
+    for (const p of [...this.wallPools, ...this.cutawayWalls, ...this.roomPools(), this.territoryLines].filter(Boolean)) p.dispose();
     for (const p of [
       ...this.decor,
       this.pavement,

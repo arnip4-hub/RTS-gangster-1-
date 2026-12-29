@@ -122,45 +122,25 @@ export class MeshBuilder {
   }
 }
 
-/** Shared authored 1930s double-leaf panelled oak/mahogany doorway with brass
- * kickplates, bevelled upper glazing, transom light, moulded frame and twin brass handles.
- * Preserves exact [-0.65..+0.65] x [0..2.82] / 1.25 cutaway envelope. */
+/** Shared authored period doorway, not a reconstruction of a specific civic
+ * building. The 1.1 by 2.7 leaf has a timber panel, glazing, frame and handle.
+ * Cutaway geometry clips at its wall height without squashing these details. */
 export function entryDoorGeometry(cutaway = false): THREE.BufferGeometry {
   const mesh = new MeshBuilder();
   const top = cutaway ? 1.25 : 2.82;
   const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: RGB) => {
     if (y < top) mesh.box(x, y, z, w, Math.min(h, top - y), d, color);
   };
-  const timber: RGB = [.18, .115, .072];
-  const panelRich: RGB = [.245, .158, .096];
-  const trim: RGB = [.52, .46, .37];
-  const glass: RGB = [.17, .23, .27];
-  const brass: RGB = [.56, .45, .21];
-
-  // Recessed double-leaf door slab & stone/timber jambs + threshold
+  const timber: RGB = [.16, .105, .065], trim: RGB = [.43, .37, .28];
   box(0, .08, .04, 1.10, 2.62, .07, timber);
   for (const x of [-.60, .60]) box(x, 0, .04, .10, 2.82, .16, trim);
   box(0, 2.70, .04, 1.30, .12, .16, trim);
-  box(0, 0, .06, 1.30, .08, .20, [.54, .50, .43]);
-
-  // Central vertical meeting astragal + lower raised panels (ray at x=0, y=0.70 hits z=0.1025)
-  box(0, .24, .085, .055, 2.02, .035, timber);
-  for (const sx of [-1, 1]) {
-    // Polished brass lower kickplates
-    box(sx * .26, .10, .082, .44, .13, .028, brass);
-    // Lower raised mahogany panels
-    box(sx * .26, .28, .085, .42, .88, .035, panelRich);
-    // Upper bevelled glass panes + horizontal muntin bar
-    box(sx * .26, 1.26, .081, .41, .92, .024, glass);
-    box(sx * .26, 1.72, .100, .41, .036, .022, timber);
-    // Twin brass escutcheon plates & lever handles near center stile
-    box(sx * .085, .98, .122, .036, .20, .055, brass);
-  }
-  // Transom rail & divided 3-pane glass transom fanlight above double doors
-  box(0, 2.22, .088, 1.10, .07, .05, trim);
-  box(0, 2.31, .080, 1.04, .35, .024, glass);
-  for (const tx of [-.34, .34]) box(tx, 2.31, .098, .036, .35, .022, timber);
-
+  box(0, 0, .06, 1.30, .08, .20, [.48, .45, .39]);
+  box(0, .28, .085, .86, .92, .035, [.215, .145, .085]);
+  box(0, 1.56, .081, .88, .94, .024, [.22, .29, .31]);
+  box(0, 1.56, .102, .045, .94, .025, timber);
+  box(0, 2.02, .102, .88, .045, .025, timber);
+  box(.39, 1.05, .13, .045, .19, .07, [.49, .40, .19]);
   const geometry = mesh.finish(cutaway ? 'period-entry-door-cutaway' : 'period-entry-door');
   geometry.userData.leafWidth = 1.10;
   geometry.userData.leafHeight = 2.70;

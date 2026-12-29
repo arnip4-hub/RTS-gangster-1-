@@ -15,7 +15,7 @@ function grain(x: number, y: number): number {
 export function createRoofCourses(style: 'slate' | 'weathered-tile'): RoofCourses {
   const size = ROOF_COURSE.pixels, cell = size / ROOF_COURSE.rows;
   const albedo = new Uint8Array(size * size * 4), height = new Uint8Array(size * size * 4);
-  const base = style === 'slate' ? [56, 66, 76] : [94, 81, 65];
+  const base = style === 'slate' ? [64, 76, 86] : [94, 81, 65];
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const row = Math.floor(y / cell), localY = y % cell;
     const staggeredX = (x + (row % 2) * cell / 2) % size;
@@ -91,8 +91,8 @@ export function createPitchedRoofMaterials(owner: TextureOwner): {
     physicalRoofUv(mat);
     return mat;
   };
-  // Churches and mansard roofs wear authentic 1930s deep blue-charcoal slate courses;
-  // vertical gable-end triangles match warm weathered ashlar masonry.
-  const gableWall = new THREE.MeshStandardMaterial({ color: 0x867b68, roughness: .97, metalness: 0 });
-  return { gable: [material('slate'), gableWall], hip: material('slate'), gableWall };
+  // Only vertical gable-end triangles use this masonry colour. It is specified
+  // as sRGB so Three converts it to linear; roof slopes use their colour map.
+  const gableWall = new THREE.MeshStandardMaterial({ color: 0x776956, roughness: .97, metalness: 0 });
+  return { gable: [material('weathered-tile'), gableWall], hip: material('slate'), gableWall };
 }

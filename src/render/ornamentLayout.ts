@@ -35,10 +35,7 @@ export function civicDomeLayout(mass: Mass): {
 }
 
 export function porticoColumnScale(profile: Profile, municipal: boolean): number {
-  // Monumental 1930s civic & classical porticos span 2 to 2.5 storeys (never stubby 1-storey posts).
-  if (municipal) {
-    const target = Math.min(profile.height * 0.62, Math.max(STOREY_H * 1.92, profile.height * 0.54));
-    return Math.min(profile.height - 0.85, target) / 1.01;
-  }
-  return Math.min(profile.height * 0.62, STOREY_H * 2.2);
+  // Existing column geometry is1.01m tall, not1m. Banks retain prior behavior.
+  return municipal ? Math.min(profile.height * .45, profile.baseHeight + 1) / 1.01
+    : Math.min(profile.height * .62, STOREY_H * 2.2);
 }

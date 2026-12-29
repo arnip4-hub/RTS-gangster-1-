@@ -320,16 +320,15 @@ export const FACADE_PALETTES: FacadePalette[] = [
     reveal: '#463d30',
     style: 'clapboard',
   },
-  // 10..11: Warm glazed terra-cotta brick & Chicago Loop cast-iron loft
   {
     name: 'glazedBrick',
     kind: 'brick',
-    wall: '#d5cbb6',
-    wallDark: '#b8ac94',
-    joint: '#9e937d',
-    trim: '#e3dac6',
-    sill: '#cbbda3',
-    reveal: '#3d372d',
+    wall: '#e8e4dc',
+    wallDark: '#d0ccc4',
+    joint: '#c0bcb4',
+    trim: '#f0ece4',
+    sill: '#e0dcd4',
+    reveal: '#4a4840',
   },
   {
     name: 'castIronLoft',
@@ -342,92 +341,91 @@ export const FACADE_PALETTES: FacadePalette[] = [
     reveal: '#1b1d1c',
     style: 'castIron',
   },
-  // 12..19: 8 Rich 1930s American Metropolis Facade Sets (warm non-chalky limestone, russet, brownstone & burgundy)
+  // 12..19: 8 New 1930s American Metropolis Facade Sets
   {
     name: 'chicagoCommonBrick',
     kind: 'brick',
-    wall: '#8e4d37',
-    wallDark: '#653121',
-    joint: '#bba88e',
-    trim: '#d2c3a7',
-    sill: '#c2b295',
-    reveal: '#321f17',
+    wall: '#9f6347',
+    wallDark: '#7a4731',
+    joint: '#c5b49b',
+    trim: '#dfd3bc',
+    sill: '#cfc1a6',
+    reveal: '#39261d',
   },
   {
     name: 'brownstoneRow',
     kind: 'stone',
-    wall: '#6b4638',
-    wallDark: '#4b2e24',
-    joint: '#3d251d',
-    trim: '#8c6451',
-    sill: '#7d5746',
-    reveal: '#261611',
-    style: 'beauxArts',
+    wall: '#69473b',
+    wallDark: '#4c3128',
+    joint: '#55392f',
+    trim: '#876253',
+    sill: '#7b584a',
+    reveal: '#2a1b16',
   },
   {
     name: 'artDecoLimestone',
     kind: 'stone',
-    wall: '#c5b89c',
-    wallDark: '#a5977b',
-    joint: '#8b7e66',
-    trim: '#d9ceb4',
-    sill: '#c7ba9e',
-    reveal: '#383227',
+    wall: '#d6ceb9',
+    wallDark: '#b8ae96',
+    joint: '#9f9680',
+    trim: '#ece5d3',
+    sill: '#dcd4bf',
+    reveal: '#3f3a30',
     style: 'decoLimestone',
   },
   {
     name: 'tapestryBrick',
     kind: 'brick',
-    wall: '#783228',
-    wallDark: '#4f1d18',
-    joint: '#b8a68c',
-    trim: '#d1c3a8',
-    sill: '#c1b295',
-    reveal: '#2d1815',
+    wall: '#854234',
+    wallDark: '#5b2b24',
+    joint: '#c3b298',
+    trim: '#ded3bb',
+    sill: '#cfc2a6',
+    reveal: '#34201c',
     style: 'tapestryBrick',
   },
   {
     name: 'creamTerraCotta',
     kind: 'stone',
-    wall: '#d1c4a8',
-    wallDark: '#b3a487',
-    joint: '#96886e',
-    trim: '#e1d5bc',
-    sill: '#c8ba9d',
-    reveal: '#3a3328',
+    wall: '#ebe2ce',
+    wallDark: '#cfc2a6',
+    joint: '#b6a88c',
+    trim: '#f7f1e3',
+    sill: '#e2d7be',
+    reveal: '#423b2f',
     style: 'decoTerraCotta',
   },
   {
     name: 'industrialSteelSash',
     kind: 'brick',
-    wall: '#6c4032',
-    wallDark: '#48281f',
-    joint: '#927e6d',
-    trim: '#afa08d',
-    sill: '#998977',
-    reveal: '#221814',
+    wall: '#6e4538',
+    wallDark: '#4b2c23',
+    joint: '#998574',
+    trim: '#b6a693',
+    sill: '#9e8e7c',
+    reveal: '#241a16',
     style: 'steelSash',
   },
   {
     name: 'beauxArtsAshlar',
     kind: 'stone',
-    wall: '#c2b598',
-    wallDark: '#a29478',
-    joint: '#83775f',
-    trim: '#d7cbb0',
-    sill: '#c6b99d',
-    reveal: '#383228',
+    wall: '#cfc8b4',
+    wallDark: '#afa791',
+    joint: '#8f8874',
+    trim: '#ebe5d4',
+    sill: '#ddd6c2',
+    reveal: '#3e3a30',
     style: 'beauxArts',
   },
   {
     name: 'ghostSignBrick',
     kind: 'brick',
-    wall: '#7d4433',
-    wallDark: '#572b1f',
-    joint: '#a9957e',
-    trim: '#c5b59b',
-    sill: '#b5a388',
-    reveal: '#2e1e18',
+    wall: '#824938',
+    wallDark: '#5d3125',
+    joint: '#ad9a83',
+    trim: '#cabba2',
+    sill: '#bba98f',
+    reveal: '#32221c',
     style: 'ghostSign',
   },
 ];
@@ -675,70 +673,29 @@ function makeFacade(pal: FacadePalette, seed: number): Omit<FacadeTextureSet, 'p
 
   const cellW = S / TILE_BAYS;
   const cellH = S / TILE_STOREYS;
-  const arched = pal.style === 'beauxArts' || (pal.kind === 'stone' && !pal.style && rng() > 0.45);
+  const arched = pal.kind === 'stone' && !pal.style && rng() > 0.55;
   const steelSash = pal.style === 'steelSash';
   const castIron = pal.style === 'castIron';
-  const isDeco = pal.style === 'decoLimestone' || pal.style === 'decoTerraCotta';
 
-  // Sculpted horizontal stone belt courses + coal-smoke drip shadows between storeys
   for (let r = 1; r < TILE_STOREYS; r++) {
-    const by = r * cellH;
     ctx.fillStyle = pal.trim;
-    ctx.globalAlpha = isDeco ? 0.45 : 0.78;
-    ctx.fillRect(0, by - 5, S, 5);
-    ctx.fillStyle = pal.sill;
-    ctx.fillRect(0, by - 2, S, 2);
-    // Warm soot/rain shadow gradient below belt course
-    const drip = ctx.createLinearGradient(0, by, 0, by + 16);
-    drip.addColorStop(0, 'rgba(20,15,12,0.42)');
-    drip.addColorStop(1, 'rgba(20,15,12,0)');
-    ctx.fillStyle = drip;
+    ctx.globalAlpha = 0.34;
+    ctx.fillRect(0, r * cellH - 3, S, 3);
+    ctx.globalAlpha = 0.2;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, r * cellH, S, 2);
     ctx.globalAlpha = 1;
-    ctx.fillRect(0, by, S, 16);
-    bump.ctx.fillStyle = '#efefef';
-    bump.ctx.fillRect(0, by - 5, S, 5);
-    bump.ctx.fillStyle = '#424242';
-    bump.ctx.fillRect(0, by, S, 3);
   }
 
   for (let r = 0; r < TILE_STOREYS; r++) {
     for (let c = 0; c < TILE_BAYS; c++) {
       const cx = c * cellW;
       const cy = r * cellH;
-      const ww = cellW * (steelSash ? 0.68 : castIron ? 0.62 : 0.50);
-      const wh = cellH * (steelSash ? 0.58 : castIron ? 0.56 : 0.55);
+      const ww = cellW * (steelSash ? 0.68 : castIron ? 0.62 : 0.46);
+      const wh = cellH * (steelSash ? 0.58 : castIron ? 0.56 : 0.50);
       const wx = cx + (cellW - ww) / 2;
-      const wy = cy + cellH * (pal.style === 'ghostSign' && r === 0 ? 0.36 : 0.20);
+      const wy = cy + cellH * (pal.style === 'ghostSign' && r === 0 ? 0.36 : 0.22);
       if (pal.style === 'ghostSign' && r === 0) continue; // upper blank frieze carries the painted 1930s ghost sign
-
-      // Art Deco geometric bronze/stone spandrel panel below each window bay
-      if (isDeco) {
-        const spY = wy + wh + 7;
-        const spH = Math.max(10, cy + cellH - spY - 6);
-        ctx.fillStyle = mixHex(pal.wallDark, '#4b3f2f', 0.45);
-        ctx.fillRect(wx - 2, spY, ww + 4, spH);
-        ctx.strokeStyle = pal.trim;
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(wx + 1, spY + 2, ww - 2, spH - 4);
-        // Alternating Art-Deco chevron & sunburst motif
-        ctx.beginPath();
-        if ((c + r) % 2 === 0) {
-          for (const dy of [4, 9]) {
-            ctx.moveTo(wx + 4, spY + spH - dy);
-            ctx.lineTo(wx + ww / 2, spY + dy);
-            ctx.lineTo(wx + ww - 4, spY + spH - dy);
-          }
-        } else {
-          for (let ray = -2; ray <= 2; ray++) {
-            ctx.moveTo(wx + ww / 2, spY + spH - 2);
-            ctx.lineTo(wx + ww / 2 + ray * (ww * 0.20), spY + 3);
-          }
-        }
-        ctx.stroke();
-        bump.ctx.fillStyle = '#747474';
-        bump.ctx.fillRect(wx - 2, spY, ww + 4, spH);
-      }
-
       const cell: WindowCell = { x: wx, y: wy, w: ww, h: wh };
       drawWindow(ctx, bump.ctx, rough.ctx, cell, pal, arched, steelSash, rng);
       if (rng() < 0.46) drawWindowLight(lit.ctx, cell, arched, steelSash, rng);
@@ -760,8 +717,7 @@ function makeChurchFacade(pal: FacadePalette): Omit<FacadeTextureSet, 'palette'>
   const bump = makeCanvas(S, S);
   const rough = makeCanvas(S, S);
   const rng = mulberry32(5703);
-  if (pal.kind === 'brick') paintBrick(ctx, bump.ctx, pal, rng, S, S);
-  else paintStone(ctx, bump.ctx, pal, rng, S, S);
+  paintStone(ctx, bump.ctx, pal, rng, S, S);
   lit.ctx.fillStyle = '#000000';
   lit.ctx.fillRect(0, 0, S, S);
   rough.ctx.fillStyle = '#dcdcdc';
@@ -978,85 +934,39 @@ function drawWindow(
   steelSash: boolean,
   rng: () => number,
 ) {
-  // Sculpted stone lintel / Beaux-Arts keystone arch / Deco chevron crown
+  // Lintel / Beaux-Arts / Deco chevron surround
   ctx.fillStyle = pal.trim;
-  if (arched) {
-    // Segmental / arched voussoir hood + central keystone
-    windowPath(ctx, { x: c.x - 6, y: c.y - 7, w: c.w + 12, h: c.h + 7 }, true);
-    ctx.fill();
-    ctx.fillStyle = mixHex(pal.trim, '#ffffff', 0.16);
-    ctx.fillRect(c.x + c.w * 0.5 - 6, c.y - 11, 12, 10);
-    bumpCtx.fillStyle = '#f2f2f2';
-    ctx.strokeStyle = pal.joint;
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(c.x + c.w * 0.5 - 6, c.y - 11, 12, 10);
-    bumpCtx.fillRect(c.x + c.w * 0.5 - 6, c.y - 11, 12, 10);
-  } else {
-    ctx.fillRect(c.x - 6, c.y - 10, c.w + 12, 10);
-    ctx.fillStyle = 'rgba(20,15,12,0.34)';
-    ctx.fillRect(c.x - 5, c.y, c.w + 10, 2.5);
-    if (pal.style === 'decoTerraCotta' || pal.style === 'decoLimestone') {
-      ctx.fillStyle = pal.trim;
-      ctx.fillRect(c.x + c.w * 0.22, c.y - 14, c.w * 0.56, 4);
-    }
-    bumpCtx.fillStyle = '#efefef';
-    bumpCtx.fillRect(c.x - 6, c.y - 10, c.w + 12, 9);
+  ctx.globalAlpha = 0.85;
+  ctx.fillRect(c.x - 5, c.y - 8, c.w + 10, 8);
+  if (pal.style === 'beauxArts') {
+    ctx.fillRect(c.x - 8, c.y - 11, c.w + 16, 4);
+  } else if (pal.style === 'decoTerraCotta' || pal.style === 'decoLimestone') {
+    ctx.fillRect(c.x + c.w * 0.25, c.y - 13, c.w * 0.5, 5);
   }
+  ctx.globalAlpha = 1;
 
-  // Deep masonry reveal shadow
   ctx.fillStyle = pal.reveal;
-  windowPath(ctx, { x: c.x - 2.5, y: c.y - 2, w: c.w + 5, h: c.h + 3 }, arched);
+  ctx.globalAlpha = 0.88;
+  windowPath(ctx, { x: c.x - 2, y: c.y - 2, w: c.w + 4, h: c.h + 3 }, arched);
   ctx.fill();
+  ctx.globalAlpha = 1;
 
-  bumpCtx.fillStyle = '#242424';
+  bumpCtx.fillStyle = '#282828';
   bumpCtx.fillRect(c.x - 1, c.y - 1, c.w + 2, c.h + 2);
-  roughCtx.fillStyle = '#262626';
+  roughCtx.fillStyle = '#2d2d2d';
   roughCtx.fillRect(c.x, c.y, c.w, c.h);
 
-  // Deep blue-slate / charcoal glass gradient + warm interior room reflection
   const g = ctx.createLinearGradient(c.x, c.y, c.x + c.w, c.y + c.h);
-  g.addColorStop(0, '#273440');
-  g.addColorStop(0.44, '#151c24');
-  g.addColorStop(0.50, '#33404d');
-  g.addColorStop(1, '#10161d');
+  g.addColorStop(0, '#2e3a46');
+  g.addColorStop(0.45, '#192028');
+  g.addColorStop(0.46, '#3a4552');
+  g.addColorStop(1, '#131920');
   ctx.fillStyle = g;
   windowPath(ctx, c, arched);
   ctx.fill();
 
-  // Subtle warm interior amber reflection streak (matching illustrated-facade-*.jpg)
-  if (!steelSash && rng() < 0.65) {
-    const rg = ctx.createRadialGradient(
-      c.x + c.w * 0.68, c.y + c.h * 0.70, 1,
-      c.x + c.w * 0.68, c.y + c.h * 0.70, c.w * 0.36,
-    );
-    rg.addColorStop(0, 'rgba(218,158,84,0.34)');
-    rg.addColorStop(1, 'rgba(218,158,84,0)');
-    ctx.fillStyle = rg;
-    ctx.fillRect(c.x + 2, c.y + c.h * 0.45, c.w - 4, c.h * 0.52);
-  }
-
-  // Optional slatted wooden Venetian blind on upper sash (~30% of windows)
-  if (!steelSash && rng() < 0.32) {
-    const bh = c.h * (0.28 + rng() * 0.24);
-    const by = c.y + (arched ? c.w * 0.36 : 2);
-    ctx.fillStyle = 'rgba(176,142,96,0.78)';
-    ctx.fillRect(c.x + 2, by, c.w - 4, bh);
-    ctx.fillStyle = 'rgba(54,38,22,0.55)';
-    for (let sy = by + 2.5; sy < by + bh; sy += 3.2) {
-      ctx.fillRect(c.x + 2, sy, c.w - 4, 1.1);
-    }
-  }
-
-  // Inner top/left overhang shadow inside reveal for strong 3D depth
-  ctx.fillStyle = 'rgba(8,10,13,0.48)';
-  if (!arched) {
-    ctx.fillRect(c.x, c.y, c.w, 4);
-    ctx.fillRect(c.x, c.y, 3.5, c.h);
-  }
-
-  // Sash frames, meeting rail & muntins
-  ctx.strokeStyle = steelSash ? 'rgba(78,84,86,0.88)' : 'rgba(128,106,82,0.78)';
-  ctx.lineWidth = steelSash ? 1.8 : 2.2;
+  ctx.strokeStyle = steelSash ? 'rgba(72,78,80,0.85)' : 'rgba(226,219,200,0.58)';
+  ctx.lineWidth = steelSash ? 1.8 : 2;
   ctx.beginPath();
   if (steelSash) {
     for (let k = 1; k < 4; k++) {
@@ -1068,23 +978,24 @@ function drawWindow(
       ctx.lineTo(c.x + c.w, c.y + (c.h * k) / 3);
     }
   } else {
-    ctx.moveTo(c.x + c.w / 2, c.y + (arched ? c.w * 0.35 : 0));
+    ctx.moveTo(c.x + c.w / 2, c.y + (arched ? c.w / 2 : 0));
     ctx.lineTo(c.x + c.w / 2, c.y + c.h);
-    ctx.moveTo(c.x, c.y + c.h * 0.48);
-    ctx.lineTo(c.x + c.w, c.y + c.h * 0.48);
+    ctx.moveTo(c.x, c.y + c.h * 0.46);
+    ctx.lineTo(c.x + c.w, c.y + c.h * 0.46);
   }
   ctx.stroke();
 
-  // Thick projecting stone window sill + under-sill coal-soot drip shadow
   ctx.fillStyle = pal.sill;
-  ctx.fillRect(c.x - 7, c.y + c.h, c.w + 14, 7);
-  const sillShadow = ctx.createLinearGradient(0, c.y + c.h + 7, 0, c.y + c.h + 15);
-  sillShadow.addColorStop(0, 'rgba(15,12,10,0.46)');
-  sillShadow.addColorStop(1, 'rgba(15,12,10,0)');
-  ctx.fillStyle = sillShadow;
-  ctx.fillRect(c.x - 6, c.y + c.h + 7, c.w + 12, 8);
-  bumpCtx.fillStyle = '#f5f5f5';
-  bumpCtx.fillRect(c.x - 7, c.y + c.h, c.w + 14, 6);
+  ctx.fillRect(c.x - 6, c.y + c.h, c.w + 12, 6);
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.fillRect(c.x - 6, c.y + c.h + 6, c.w + 12, 3);
+  bumpCtx.fillStyle = '#f2f2f2';
+  bumpCtx.fillRect(c.x - 6, c.y + c.h, c.w + 12, 5);
+
+  if (!steelSash && rng() < 0.3) {
+    ctx.fillStyle = 'rgba(214,199,168,0.72)';
+    ctx.fillRect(c.x + 1, c.y + 1, c.w - 2, c.h * (0.2 + rng() * 0.35));
+  }
 }
 
 function drawWindowLight(
@@ -1992,37 +1903,8 @@ function makeBulkheadTextures(): BulkheadTextureSet {
 
 // ------------------------------------------------------------------ Bundle
 
-export const CHURCH_FACADE_PALETTES: readonly FacadePalette[] = [
-  // 0: Gothic Grey Ashlar Parish Stone (Church.jpeg)
-  FACADE_PALETTES[5],
-  // 1: Warm Honey-Buff French-Gothic Cathedral Limestone (church4.jpg)
-  {
-    name: 'churchCathedralLimestone',
-    kind: 'stone',
-    wall: '#bea987',
-    wallDark: '#9a8565',
-    joint: '#78674e',
-    trim: '#d6c6a8',
-    sill: '#c5b494',
-    reveal: '#342c22',
-    style: 'beauxArts',
-  },
-  // 2: Russet Red-Brick Gothic/Romanesque Parish with Cream Limestone Lancets (church2.jpg & church3.jpeg)
-  {
-    name: 'churchRedBrickGothic',
-    kind: 'brick',
-    wall: '#8b4633',
-    wallDark: '#612c1f',
-    joint: '#b6a389',
-    trim: '#d2c3a6',
-    sill: '#c2b294',
-    reveal: '#2d1c16',
-  },
-];
-
 export interface CityTextures {
   facades: FacadeTextureSet[];
-  churchFacades: FacadeTextureSet[];
   roof: THREE.Texture;
   rooftopProps: RooftopPropAtlas;
   bulkhead: BulkheadTextureSet;
@@ -2038,7 +1920,7 @@ export interface CityTextures {
 let cached: CityTextures | null = null;
 
 export interface CityArt {
-  facades: ({ map: THREE.Texture; lights: THREE.Texture; bump?: THREE.Texture; roughness?: THREE.Texture } | null)[];
+  facades: ({ map: THREE.Texture; lights: THREE.Texture } | null)[];
   roof: THREE.Texture | null;
   storefront: { map: THREE.Texture; lights: THREE.Texture } | null;
   storefronts?: Partial<Record<string, { map: THREE.Texture; lights: THREE.Texture }>>;
@@ -2082,180 +1964,24 @@ function loadImageFile(file: string): Promise<HTMLImageElement | null> {
 let artLoading: Promise<CityArt> | null = null;
 
 /**
- * Color-grades a loaded illustrated master facade bitmap into a bespoke 1930s masonry
- * variant while leaving dark window panes, interior warm reflections, and Venetian blinds
- * untouched so `-lit.png` emission masks align pixel-for-pixel.
- */
-function gradeIllustratedFacade(
-  sourceTex: THREE.Texture,
-  lightsTex: THREE.Texture,
-  opts: {
-    rGain: number;
-    gGain: number;
-    bGain: number;
-    desaturate?: number;
-    contrast?: number;
-    ghostSignSeed?: number;
-    softenCenterSeam?: boolean;
-    clapboardLaps?: boolean;
-  },
-): { map: THREE.Texture; lights: THREE.Texture } | null {
-  if (typeof document === 'undefined') return null;
-  const img = sourceTex.image as HTMLImageElement | HTMLCanvasElement | undefined;
-  if (!img || !('width' in img) || img.width <= 0) return null;
-  const w = img.width;
-  const h = img.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.drawImage(img, 0, 0, w, h);
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const d = imgData.data;
-  const desat = opts.desaturate ?? 0;
-  const contrast = opts.contrast ?? 1;
-  const softenSeam = opts.softenCenterSeam !== false;
-  const clapboard = !!opts.clapboardLaps;
-  const lapPeriod = Math.max(8, Math.round(h / 36));
-
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i];
-    const g = d[i + 1];
-    const b = d[i + 2];
-    // Preserve dark window glass & frames (low luminance with cool/neutral glass tint)
-    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-    const masonryMask = Math.max(0, Math.min(1, (luma - 48) / 42));
-    if (masonryMask <= 0.01) continue;
-
-    const pix = i >> 2;
-    const px = pix % w;
-    const py = Math.floor(pix / w);
-
-    let nr = r;
-    let ng = g;
-    let nb = b;
-    if (desat > 0) {
-      nr = nr * (1 - desat) + luma * desat;
-      ng = ng * (1 - desat) + luma * desat;
-      nb = nb * (1 - desat) + luma * desat;
-    }
-    nr = ((nr - 128) * contrast + 128) * opts.rGain;
-    ng = ((ng - 128) * contrast + 128) * opts.gGain;
-    nb = ((nb - 128) * contrast + 128) * opts.bGain;
-
-    if (softenSeam) {
-      const centerDist = Math.abs(px / w - 0.5);
-      if (centerDist < 0.08) {
-        const seamWeight = 0.5 * (1 + Math.cos((centerDist / 0.08) * Math.PI));
-        const lift = 1 + 0.055 * seamWeight * masonryMask;
-        nr *= lift;
-        ng *= lift;
-        nb *= lift;
-      }
-    }
-    if (clapboard) {
-      const lapPhase = py % lapPeriod;
-      const lapShade = lapPhase === 0 ? 0.85 : lapPhase === 1 ? 1.05 : 1.0;
-      nr *= lapShade;
-      ng *= lapShade;
-      nb *= lapShade;
-    }
-
-    d[i] = Math.max(0, Math.min(255, Math.round(r * (1 - masonryMask) + nr * masonryMask)));
-    d[i + 1] = Math.max(0, Math.min(255, Math.round(g * (1 - masonryMask) + ng * masonryMask)));
-    d[i + 2] = Math.max(0, Math.min(255, Math.round(b * (1 - masonryMask) + nb * masonryMask)));
-  }
-  ctx.putImageData(imgData, 0, 0);
-
-  if (opts.ghostSignSeed != null) {
-    paintGhostSignOverlay(ctx, w, h, opts.ghostSignSeed);
-  }
-  const map = texture(canvas, true, true);
-  const pbr = deriveIllustratedPbrMaps(canvas);
-  return { map, lights: lightsTex, ...pbr };
-}
-
-/**
- * Generates pixel-accurate bump & specular-window roughness maps directly from an
- * illustrated facade image so window reveals, carved lintels, Art-Deco spandrels,
- * and glossy glass panes catch directional 1930s sunlight in exact alignment.
- */
-function deriveIllustratedPbrMaps(
-  source: HTMLImageElement | HTMLCanvasElement,
-): { bump?: THREE.Texture; roughness?: THREE.Texture } {
-  if (typeof document === 'undefined' || !('width' in source) || source.width <= 0) return {};
-  const w = source.width;
-  const h = source.height;
-  const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = w;
-  srcCanvas.height = h;
-  const sctx = srcCanvas.getContext('2d');
-  if (!sctx) return {};
-  sctx.drawImage(source, 0, 0, w, h);
-  const src = sctx.getImageData(0, 0, w, h).data;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = w;
-  bumpCanvas.height = h;
-  const bctx = bumpCanvas.getContext('2d')!;
-  const bumpImg = bctx.createImageData(w, h);
-  const bd = bumpImg.data;
-
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = w;
-  roughCanvas.height = h;
-  const rctx = roughCanvas.getContext('2d')!;
-  const roughImg = rctx.createImageData(w, h);
-  const rd = roughImg.data;
-
-  for (let i = 0; i < src.length; i += 4) {
-    const r = src[i];
-    const g = src[i + 1];
-    const b = src[i + 2];
-    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-    // Cool dark pixels are recessed glossy glass panes; bright warm pixels are proud carved lintels/sills
-    const isGlass = luma < 56 && b >= r * 0.78;
-    const bv = isGlass
-      ? 36
-      : Math.max(48, Math.min(252, Math.round(72 + luma * 0.78)));
-    const rv = isGlass ? 54 : Math.max(175, Math.min(246, Math.round(238 - luma * 0.18)));
-
-    bd[i] = bd[i + 1] = bd[i + 2] = bv;
-    bd[i + 3] = 255;
-    rd[i] = rd[i + 1] = rd[i + 2] = rv;
-    rd[i + 3] = 255;
-  }
-  bctx.putImageData(bumpImg, 0, 0);
-  rctx.putImageData(roughImg, 0, 0);
-
-  return {
-    bump: texture(bumpCanvas, true, false),
-    roughness: texture(roughCanvas, true, false),
-  };
-}
-
-/**
- * Unified painted 1930s city art: loads all unique delivered illustrated facades & asphalt roof,
- * and synthesizes color-graded illustrated variants for palettes 6 and 12..19 so 100% of urban
- * buildings share rich painterly window blinds, carved lintels, Art-Deco reliefs, and night masks.
+ * Unified painted 1930s city art: keeps clean delivered bricks (`0..4`, `10`) while
+ * keeping rebuilt non-mossy procedural PBR sets active for `6, 7, 8, 9, 11` and `12..19`.
  */
 export function loadIllustratedCityArt(): Promise<CityArt> {
   if (artLoading) return artLoading;
   artLoading = (async () => {
     const facadeStems: (string | null)[] = [
       'red-brick', 'brown-brick', 'buff-brick', 'limestone', 'stucco', null,
-      null, 'terracotta-deco', 'sooted-brick', null, 'glazed-brick', 'cast-iron',
+      null, null, null, null, 'glazed-brick', null,
       null, null, null, null, null, null, null, null,
     ];
     const storefrontStems = ['', '-market', '-deco', '-cafe', '-nightlife', '-financial', '-service', '-pawnshop', '-apothecary', '-boutique', '-poolhall', '-firehouse', '-hotel'];
     const styleNames = ['classicDisplay', 'provisionMarket', 'artDecoGlazed', 'cafeBistro', 'nightlifeLobby', 'financialStone', 'serviceBay', 'pawnSecured', 'apothecarySoda', 'luxuryBoutique', 'poolParlor', 'fireEngineBay', 'hotelCanopy'];
     const facadeLoads = facadeStems.flatMap(stem => stem ? [loadTexture(`illustrated-facade-${stem}.jpg`), loadTexture(`facade-${stem}-lit.png`)] : [Promise.resolve(null), Promise.resolve(null)]);
     const storefrontLoads = storefrontStems.flatMap(s => [loadTexture(`illustrated-storefront${s}.jpg`), loadTexture(`storefront${s}-lit.png`)]);
-    const [facadeResults, storefrontResults, roof, awning, sawtooth, ...boards] = await Promise.all([
+    const [facadeResults, storefrontResults, awning, sawtooth, ...boards] = await Promise.all([
       Promise.all(facadeLoads),
       Promise.all(storefrontLoads),
-      loadTexture('roof-asphalt.jpg'),
       loadTexture('awning.png'),
       loadTexture('sawtooth-glazing.jpg'),
       ...SIGN_FILES.map((f) => loadImageFile(`${f}.jpg`)),
@@ -2265,78 +1991,8 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
     const facades: CityArt['facades'] = FACADE_PALETTES.map((_, index) => {
       const map = facadeResults[index * 2] as THREE.Texture | null;
       const lights = facadeResults[index * 2 + 1] as THREE.Texture | null;
-      if (!map || !lights) return null;
-      const img = map.image as HTMLImageElement | HTMLCanvasElement | undefined;
-      const pbr = img ? deriveIllustratedPbrMaps(img) : {};
-      return { map, lights, ...pbr };
+      return map && lights ? { map, lights } : null;
     });
-
-    // Synthesize painterly illustrated variants for palettes 6 and 12..19 from master bitmaps
-    const redSrc = facades[0];
-    const brownSrc = facades[1];
-    const limeSrc = facades[3];
-    const decoSrc = facades[7];
-    const sootSrc = facades[8];
-    const glazedSrc = facades[10];
-    const ironSrc = facades[11];
-
-    if (limeSrc) {
-      // 6: Dark dressed granite ashlar (cool neutral charcoal stone, zero green moss)
-      facades[6] = gradeIllustratedFacade(limeSrc.map, limeSrc.lights, {
-        rGain: 0.45, gGain: 0.45, bGain: 0.47, desaturate: 0.82, contrast: 1.08,
-      });
-      // 13: Carved Manhattan/Chicago chocolate-sandstone brownstone (warm ochre-umber, zero purple)
-      facades[13] = gradeIllustratedFacade(limeSrc.map, limeSrc.lights, {
-        rGain: 0.68, gGain: 0.52, bGain: 0.41, desaturate: 0.12, contrast: 1.05,
-      });
-      // 18: Monumental Beaux-Arts warm buff-travertine ashlar limestone
-      facades[18] = gradeIllustratedFacade(limeSrc.map, limeSrc.lights, {
-        rGain: 0.94, gGain: 0.95, bGain: 0.96, desaturate: 0.30, contrast: 1.03,
-      });
-    }
-    if (decoSrc) {
-      // 14: Art-Deco fluted Indiana honey-cream limestone with bronze chevron & sunrise spandrels
-      facades[14] = gradeIllustratedFacade(decoSrc.map, decoSrc.lights, {
-        rGain: 1.05, gGain: 1.02, bGain: 0.92, desaturate: 0.78, contrast: 1.05,
-      });
-    }
-    if (redSrc) {
-      // 12: Warm kiln-fired Chicago russet-terracotta common brick
-      facades[12] = gradeIllustratedFacade(redSrc.map, redSrc.lights, {
-        rGain: 0.96, gGain: 0.94, bGain: 0.88, desaturate: 0.08, contrast: 1.02,
-      });
-      // 15: Deep kiln-fired burgundy-russet tapestry brick (warm oxblood, zero purple/violet)
-      facades[15] = gradeIllustratedFacade(redSrc.map, redSrc.lights, {
-        rGain: 0.85, gGain: 0.58, bGain: 0.49, desaturate: 0.05, contrast: 1.06,
-      });
-    }
-    if (glazedSrc || limeSrc) {
-      const clapSrc = glazedSrc ?? limeSrc!;
-      // 9: Painted 1930s harbor/waterfront clapboard wood siding with horizontal lap shadow lines
-      facades[9] = gradeIllustratedFacade(clapSrc.map, clapSrc.lights, {
-        rGain: 0.88, gGain: 0.84, bGain: 0.74, desaturate: 0.18, contrast: 1.03, clapboardLaps: true,
-      });
-    }
-    if (glazedSrc) {
-      // 16: Warm golden-ivory architectural cream terra-cotta (never stark chalk-white)
-      facades[16] = gradeIllustratedFacade(glazedSrc.map, glazedSrc.lights, {
-        rGain: 0.88, gGain: 0.83, bGain: 0.72, contrast: 1.05,
-      });
-    }
-    if (ironSrc) {
-      // 17: Industrial steel-sash red-brown brick & iron press hall
-      facades[17] = gradeIllustratedFacade(ironSrc.map, ironSrc.lights, {
-        rGain: 1.24, gGain: 0.90, bGain: 0.80, contrast: 1.06,
-      });
-    }
-    if (brownSrc || sootSrc) {
-      const ghostBase = sootSrc ?? brownSrc!;
-      // 19: Weathered brick with vintage painted 1930s ghost-sign advertisement
-      facades[19] = gradeIllustratedFacade(ghostBase.map, ghostBase.lights, {
-        rGain: 1.04, gGain: 0.96, bGain: 0.90, ghostSignSeed: 2,
-      });
-    }
-
     const storefronts: Partial<Record<string, { map: THREE.Texture; lights: THREE.Texture }>> = {};
     styleNames.forEach((style, i) => {
       const map = storefrontResults[i * 2] as THREE.Texture | null;
@@ -2348,7 +2004,7 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
     const industrial = boards[SIGN_FILES.length + 1] as HTMLImageElement | null;
     const signs = civic && industrial && styles.every(Boolean) ? makeSignAtlas({ styles: styles as HTMLImageElement[], civic, industrial }) : null;
     const classic = storefronts.classicDisplay ?? null;
-    return { facades, storefront: classic, storefronts, pavement: null, road: null, roof, plinth: null, kerb: null, awning, sawtooth, signs };
+    return { facades, storefront: classic, storefronts, pavement: null, road: null, roof: null, plinth: null, kerb: null, awning, sawtooth, signs };
   })();
   return artLoading;
 }
@@ -2363,7 +2019,6 @@ export function cityTextures(): CityTextures {
       const f = p.name === 'church' ? makeChurchFacade(p) : makeFacade(p, 1000 + i * 977);
       return { ...f, palette: p };
     }),
-    churchFacades: CHURCH_FACADE_PALETTES.map(p => ({ ...makeChurchFacade(p), palette: p })),
     roof: makeRoof(),
     rooftopProps: makeRooftopPropAtlas(),
     bulkhead: makeBulkheadTextures(),

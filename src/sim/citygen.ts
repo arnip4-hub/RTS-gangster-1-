@@ -52,14 +52,7 @@ import {
   type Vec2,
   type WorldState,
 } from './types';
-import {
-  apartmentBlockFacing,
-  apartmentBlockLeader,
-  CENTRE_LOT,
-  blockCenter,
-  gangMembers,
-  lotCenter,
-} from './world';
+import { CENTRE_LOT, blockCenter, gangMembers, lotCenter } from './world';
 import { compactSpecialistWage, originalStartingWage } from './originalWages';
 import { protectionFee } from './premises';
 import { forgetEntityLists } from './entityLists';
@@ -1220,47 +1213,9 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       const familiar = sites.filter(publicStorefront);
       if (standardMetropolis && w.gangs[hq.ownerGangId].isPlayer && !familiar.length) {
         // An original row-house HQ can occupy the only shop on its block.
-        // Keep a daytime corner shop public for the opening orders — carve out only the
-        // single 1x1 corner cell so the remaining two cells stay a connected rowhouse terrace.
+        // Keep a daytime corner shop public for the opening orders.
         const corner = sites.find((site) => site.typeId === 'residence' && site.ownerGangId == null && !site.protection);
         if (corner) {
-          const hqBlock = w.blocks[hq.blockId];
-          const cornerLot = w.lots[corner.lotId];
-          if (hqBlock && cornerLot?.bounds) {
-            const r = blockRect(hqBlock);
-            const ch = r.h / 3;
-            if (cornerLot.bounds.h > ch * 1.6 && (cornerLot.index === 0 || cornerLot.index === 2)) {
-              const restBounds = {
-                x: cornerLot.bounds.x,
-                y: cornerLot.bounds.y + ch,
-                w: cornerLot.bounds.w,
-                h: cornerLot.bounds.h - ch,
-              };
-              cornerLot.bounds = {
-                x: cornerLot.bounds.x,
-                y: cornerLot.bounds.y,
-                w: cornerLot.bounds.w,
-                h: ch,
-              };
-              cornerLot.center = { x: cornerLot.bounds.x + cornerLot.bounds.w / 2, y: cornerLot.bounds.y + ch / 2 };
-              const restIndex = cornerLot.index + 3;
-              if (!hqBlock.lotIds.some((lid) => w.lots[lid]?.index === restIndex)) {
-                const restLotId = newId(w);
-                const restLot: Lot = {
-                  id: restLotId,
-                  blockId: hqBlock.id,
-                  index: restIndex,
-                  buildingId: -1,
-                  bounds: restBounds,
-                  center: { x: restBounds.x + restBounds.w / 2, y: restBounds.y + restBounds.h / 2 },
-                };
-                w.lots[restLotId] = restLot;
-                hqBlock.lotIds.push(restLotId);
-                const restHouse = makeBuilding(w, restLot, hqBlock, 'residence', gangIds);
-                restHouse.originalKind = 151;
-              }
-            }
-          }
           corner.typeId = 'drugStore';
           corner.cls = 'commercial';
           corner.originalKind = originalKindByName('Drug Store');
@@ -1273,46 +1228,6 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       }
       for (const site of familiar) {
         site.knowledge[hq.ownerGangId] = Math.max(site.knowledge[hq.ownerGangId] ?? 0, 2);
-      }
-    }
-  }
-
-  // Collapse pure apartment / residential blocks into 1 full-block lot = 1 unified building entity.
-  // Mixed blocks (gang HQs, shops, civic, elevated rail) keep their per-lot subdivisions.
-  if (w.cityLayout?.original) {
-    for (const blk of w.blocks) {
-      if (blk.layout?.mergedInto != null || blk.lotIds.length <= 1) continue;
-      const leader = apartmentBlockLeader(w, blk);
-      if (!leader) continue;
-      // Preserve blocks that already host an HQ or an active illegal business on the centre lot.
-      const hasSpecialLot = blk.lotIds.some((lid) => {
-        const b = w.buildings[w.lots[lid]?.buildingId];
-        return !!b && (b.isHQ || b.cls === 'illegal' || b.hidesId != null || b.frontId != null);
-      });
-      if (hasSpecialLot) continue;
-      const leaderLot = w.lots[leader.lotId];
-      if (!leaderLot) continue;
-      const r = blockRect(blk);
-      leaderLot.facing = apartmentBlockFacing(w, blk, leader);
-      leaderLot.index = 1;
-      leaderLot.bounds = { x: r.x, y: r.y, w: r.w, h: r.h };
-      leaderLot.center = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-      for (const lid of blk.lotIds) {
-        if (lid === leaderLot.id) continue;
-        const extraLot = w.lots[lid];
-        if (extraLot) {
-          const extraBldg = w.buildings[extraLot.buildingId];
-          if (extraBldg && extraBldg.id !== leader.id) {
-            if (extraBldg.ownerPersonId != null) delete w.people[extraBldg.ownerPersonId];
-            delete w.buildings[extraBldg.id];
-          }
-          delete w.lots[lid];
-        }
-      }
-      blk.lotIds = [leaderLot.id];
-      // Keep the tenement's proprietor positioned at the unified block center.
-      if (leader.ownerPersonId != null && w.people[leader.ownerPersonId]) {
-        w.people[leader.ownerPersonId].pos = { ...leaderLot.center };
       }
     }
   }

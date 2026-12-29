@@ -16,16 +16,7 @@ import { arriveAtTramPlatformIfClose } from '../tramCommute';
 import { findNearestFireStation } from './buildingEmergency';
 import { Rng } from '../rng';
 import type { Block, Building, ID, Person, PersonRole, Vec2, WorldState } from '../types';
-import {
-  allBuildings,
-  buildingDoor,
-  buildingDoorRef,
-  buildingDoors,
-  dist,
-  exitBuildingDoor,
-  isAtBuildingDoor,
-  nearestBuildingDoor,
-} from '../world';
+import { allBuildings, buildingDoor, buildingDoorRef, dist } from '../world';
 import { policeFleetOfficer } from '../policeFleet';
 import { picketAssignmentForCitizen } from '../laborUnions';
 import { isEliteVipOwner, syncVipFleet, vipCurbParkingSpot } from '../vipFleet';
@@ -839,7 +830,7 @@ function citizenDailyPlan(w: WorldState, p: Person, home: Building, t: AmbientTi
   const lunchEnd = lunchStart + 45 + hash32(p.id * 40503 + day * 1597334677) % 31;
   const workStart = Math.max(7 * 60, wakeAt + 30);
   const workEnd = Math.min(homeAt - 10, 15 * 60 + 30 + hash32(p.id * 374761393 + day * 668265263) % 121);
-  const plannedDoors: Readonly<Vec2>[] = [...buildingDoors(w, home)];
+  const plannedDoors: Readonly<Vec2>[] = [buildingDoorRef(w, home)];
   if (workplace) plannedDoors.push(buildingDoorRef(w, workplace));
   if (nightVenue) plannedDoors.push(buildingDoorRef(w, nightVenue));
   if (churchStop && w.buildings[churchStop.buildingId]) {
@@ -985,7 +976,7 @@ function enterHome(w: WorldState, p: Person, home: Building): void {
 function leaveHome(w: WorldState, p: Person, home: Building): void {
   if (p.buildingId !== home.id) return;
   p.buildingId = null;
-  p.pos = exitBuildingDoor(w, home, p.id);
+  p.pos = buildingDoor(w, home);
 }
 
 function enterBuilding(w: WorldState, p: Person, building: Building): void {
@@ -1024,13 +1015,13 @@ function goHome(w: WorldState, p: Person, home: Building, minutes: number, traff
     return true;
   }
   if (p.buildingId != null) leaveBuilding(w, p);
-  const target = nearestBuildingDoor(w, home, p.pos);
+  const target = buildingDoorRef(w, home);
   if (p.inVehicle) {
     alight(w, p);
     p.inVehicle = false;
   }
   const homeGoal = p.tramTrip ? p.tramTrip.finalDest : p.dest;
-  if (!homeGoal || !isAtBuildingDoor(w, home, homeGoal, 1.5)) {
+  if (!homeGoal || dist(homeGoal, target) > 1) {
     clearDestination(p);
     setDestination(w, p, { x: target.x, y: target.y });
   }
@@ -1214,7 +1205,7 @@ function citizenRoutine(w: WorldState, p: Person, minutes: number,
       if (p.buildingId === home.id && !p.dest && p.path.length === 0 && !p.inVehicle && !p.halted &&
         p.pos.x === center.x && p.pos.y === center.y) return;
       if (p.buildingId != null && p.buildingId !== home.id) leaveBuilding(w, p);
-      if (isAtBuildingDoor(w, home, p.pos, 3.5)) enterHome(w, p, home);
+      if (dist(p.pos, buildingDoorRef(w, home)) <= 3.5) enterHome(w, p, home);
       else goHome(w, p, home, minutes, traffic);
     } else {
       commuteToCitizenPlace(w, p, target, minutes, traffic);

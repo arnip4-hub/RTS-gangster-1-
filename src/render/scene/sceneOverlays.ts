@@ -472,13 +472,10 @@ export interface TimeOfDayHost {
   bounce: THREE.DirectionalLight;
   scene: THREE.Scene;
   facadeMats: THREE.MeshStandardMaterial[];
-  churchMats?: THREE.MeshStandardMaterial[];
   shopMats: Partial<Record<string, THREE.MeshStandardMaterial>>;
   bladeSignMat?: THREE.MeshStandardMaterial;
   skylightMat?: THREE.MeshStandardMaterial;
   sawMat?: THREE.MeshStandardMaterial;
-  policeLanternGlowMat?: THREE.MeshBasicMaterial;
-  atriumSkylights?: { mesh: { material: THREE.Material | THREE.Material[] } };
   glowMat: THREE.MeshBasicMaterial;
   headlampMat: THREE.MeshBasicMaterial;
   taillightMat: THREE.MeshBasicMaterial;
@@ -505,10 +502,10 @@ export function applySceneTimeOfDay(host: TimeOfDayHost): number {
   host.sun.target.position.copy(host.target);
   host.sun.target.updateMatrixWorld();
 
-  host.sun.intensity = continuous ? 0.25 + noon * 2.48 : 1.95 + noon * 0.85;
-  host.sun.color.setRGB(1, lerp(0.80, 0.90, noon), lerp(0.58, 0.71, noon));
-  host.hemi.intensity = continuous ? 0.52 + noon * 0.44 : 0.55 + noon * 0.38;
-  host.hemi.color.setRGB(lerp(0.55, 0.63, noon), lerp(0.60, 0.71, noon), lerp(0.79, 0.87, noon));
+  host.sun.intensity = continuous ? 0.25 + noon * 2.95 : 2.2 + noon * 1.0;
+  host.sun.color.setRGB(1, lerp(0.8, 0.9, noon), lerp(0.58, 0.72, noon));
+  host.hemi.intensity = continuous ? 0.45 + noon * 0.45 : 0.5 + noon * 0.4;
+  host.hemi.color.setRGB(lerp(0.55, 0.62, noon), lerp(0.6, 0.7, noon), lerp(0.78, 0.85, noon));
   host.bounce.intensity = (continuous ? 0.12 + noon * 0.23 : 0.15 + noon * 0.2) *
     (Math.hypot(720, 120, 560) / Math.hypot(180, 120, 140));
 
@@ -522,23 +519,10 @@ export function applySceneTimeOfDay(host: TimeOfDayHost): number {
 
   const lightUp = continuous ? dusk : smoothstep(0.66, 1.0, phase);
   for (const m of host.facadeMats) m.emissiveIntensity = lightUp * 1.1;
-  if (host.churchMats) {
-    for (const cm of host.churchMats) cm.emissiveIntensity = 0.08 + lightUp * 1.15;
-  }
   for (const mat of Object.values(host.shopMats)) if (mat) mat.emissiveIntensity = lightUp * 0.9;
   if (host.bladeSignMat) host.bladeSignMat.emissiveIntensity = 0.28 + lightUp * 1.15;
   if (host.skylightMat) host.skylightMat.emissiveIntensity = 0.05 + lightUp * 0.85;
   if (host.sawMat && host.sawMat.emissiveMap) host.sawMat.emissiveIntensity = 0.04 + lightUp * 0.80;
-  if (host.atriumSkylights) {
-    const atriumMat = host.atriumSkylights.mesh.material;
-    if (atriumMat instanceof THREE.MeshStandardMaterial) {
-      atriumMat.emissiveIntensity = 0.03 + lightUp * 0.24;
-    }
-  }
-  if (host.policeLanternGlowMat) {
-    host.policeLanternGlowMat.opacity = 0.72 + dusk * 0.28;
-    host.policeLanternGlowMat.color.setRGB(0.14 + dusk * 0.14, 0.48 + dusk * 0.26, 0.96 + dusk * 0.04);
-  }
   host.glowMat.opacity = dusk * 0.95;
   host.headlampMat.opacity = dusk * 0.9;
   host.taillightMat.opacity = dusk * 0.75;
