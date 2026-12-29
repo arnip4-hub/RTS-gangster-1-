@@ -12,5 +12,34 @@ export default defineConfig({
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(version) },
   server: { port: 5180, strictPort: false },
-  build: { target: 'es2022', chunkSizeWarningLimit: 2000 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 2000,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('/node_modules/three') || norm.includes('/node_modules/@wolffo/three-fire')) {
+            return 'three-vendor';
+          }
+          if (
+            norm.includes('/node_modules/react') ||
+            norm.includes('/node_modules/scheduler') ||
+            norm.includes('/node_modules/zustand')
+          ) {
+            return 'react-vendor';
+          }
+          if (norm.includes('/src/sim/')) {
+            return 'sim-engine';
+          }
+          if (norm.includes('/public/art/city/sculpt/')) {
+            return 'character-motions';
+          }
+          if (norm.includes('/src/render/')) {
+            return 'city-render';
+          }
+        },
+      },
+    },
+  },
 });

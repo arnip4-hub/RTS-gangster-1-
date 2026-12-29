@@ -8,7 +8,7 @@ import { blockRect, cityBlockAt, cityStreetInset, hasFootway, streetRouteNodes }
 import { onRoad, vehiclePathOnRoad, vehicleRoute } from './vehicleNavigation';
 import { peopleList } from './entityLists';
 import { cancelTramTrip, planTramTrip } from './tramCommute';
-import { projectPoint } from '../render/avenueProjection';
+import { projectPoint } from './avenueProjection';
 
 /** The middle of the footway, from the street's centre line. */
 const K = PAVEMENT_OFFSET;

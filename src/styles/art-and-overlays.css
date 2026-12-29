@@ -1,0 +1,863 @@
+/* ============================================================ delivered art */
+
+/* Cursors: warm black with a cream outline, so they read on wood, paper and
+   asphalt. The variables are filled at start-up with half-size copies of the
+   delivered 64 px cursors (desk/textures.ts). */
+body,
+.desk {
+  cursor: var(--cur-arrow, auto);
+}
+button,
+a,
+.hv,
+.crest-swatch,
+.list-row,
+.person-row,
+.crew-card,
+.hood-card,
+.lt-tab,
+.jtab,
+.group-btn,
+.order-row,
+.order-btn,
+.street-chip,
+.wire li {
+  cursor: var(--cur-point, pointer);
+}
+.city-canvas {
+  cursor: var(--cur-grab, grab);
+}
+.city-canvas.picking,
+.blueprint.picking {
+  cursor: var(--cur-pick, crosshair);
+}
+button:disabled {
+  cursor: var(--cur-forbidden, not-allowed);
+}
+
+/* Engraved glyphs, cut from the current text colour. */
+.icon {
+  display: inline-block;
+  background-color: currentColor;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  vertical-align: -0.18em;
+  flex-shrink: 0;
+}
+.tone-business {
+  color: var(--brass-lo);
+}
+.tone-personnel {
+  color: var(--ink);
+}
+.tone-minor {
+  color: var(--ink-2);
+}
+.tone-violent {
+  color: var(--red);
+}
+
+/* Painted portraits. */
+.portrait.painted {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  line-height: 0;
+  background: #c8bb9c;
+}
+.portrait.painted img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.portrait.painted .portrait-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  font-weight: 700;
+  color: #665b48;
+}
+.portrait.painted .strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6.5%;
+  display: block;
+}
+
+.consigliere {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.consig-face {
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--brass-line);
+  flex-shrink: 0;
+  object-fit: cover;
+}
+
+/* Rubber stamps. */
+.stamp {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  width: 110px;
+  transform: rotate(-9deg);
+  opacity: 0.9;
+  pointer-events: none;
+  z-index: 2;
+}
+.info-panel .stamp {
+  right: 62px;
+  top: 10px;
+}
+
+/* Crests. */
+.crest {
+  width: 22px;
+  height: 22px;
+  display: inline-block;
+  vertical-align: middle;
+}
+/* The button is the crest plus a margin the selection ring draws in, so the
+   ring never changes the layout or reaches past the button. */
+.crest-swatch {
+  --crest-size: 48px;
+  --crest-pad: 6px;
+  position: relative;
+  flex: none;
+  padding: var(--crest-pad);
+  border-radius: 50%;
+  line-height: 0;
+}
+.crest-swatch img {
+  width: var(--crest-size);
+  height: var(--crest-size);
+  display: block;
+  transition: filter 0.12s;
+}
+/* The ring hugs the painted disc, which fills 93.4% of the crest art and sits
+   a hair above and left of centre: gap, dark line, gold band, dark line, as
+   the crests' own rims are drawn. */
+.crest-swatch::after {
+  content: '';
+  position: absolute;
+  top: calc(var(--crest-pad) + var(--crest-size) * 0.022 - 4px);
+  left: calc(var(--crest-pad) + var(--crest-size) * 0.0305 - 4px);
+  width: calc(var(--crest-size) * 0.934 + 8px);
+  height: calc(var(--crest-size) * 0.934 + 8px);
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--brass-hi);
+  box-shadow: 0 0 0 1px var(--brass-edge), inset 0 0 0 1px var(--brass-edge);
+  opacity: 0;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+.crest-swatch:hover img { filter: brightness(1.08); }
+.crest-swatch:hover::after { opacity: 0.45; }
+.crest-swatch:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 1px; }
+.crest-swatch .art-text-fallback {
+  display: grid;
+  place-items: center;
+  width: var(--crest-size);
+  height: var(--crest-size);
+  border-radius: 50%;
+  background: var(--gang-color);
+  color: #fff8df;
+  font: 600 11px/1 sans-serif;
+  text-shadow: 0 1px 1px #0008;
+  overflow-wrap: normal;
+}
+.crest-swatch.on::after { opacity: 1; }
+
+/* The order list in the right panel: glyph beside the words. */
+.order-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.order-ico {
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+.order-text {
+  min-width: 0;
+}
+.order-skill {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+.gb-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-btn .gb-name {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 17px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  text-align: left;
+}
+
+/* Brand. */
+.desk.key-art {
+  background-image: url('/art/brand/key-art.jpg');
+  background-size: cover;
+  background-position: center top;
+}
+.desk.key-art::before {
+  background: radial-gradient(ellipse at 50% 60%, transparent 40%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+/* Press. */
+.masthead-img {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto 2px;
+}
+.press-photo {
+  margin: 8px 0 10px;
+  border: 1px solid var(--ink);
+  padding: 3px;
+  background: var(--paper-hi);
+}
+.press-photo img {
+  display: block;
+  width: 100%;
+  filter: contrast(1.05);
+}
+.press-photo.small {
+  float: right;
+  width: 42%;
+  margin: 4px 0 6px 12px;
+}
+.rule-ornament {
+  display: block;
+  width: 60%;
+  margin: 6px auto 10px;
+}
+.column-end {
+  display: block;
+  width: 36px;
+  margin: 14px auto 0;
+  opacity: 0.8;
+}
+
+/* Endings and the Hall of Fame. */
+.medal-art {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.35));
+}
+.medal-art img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.medal-art .score {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: #2a1c08;
+  text-shadow: 0 1px 0 rgba(255, 240, 200, 0.45);
+}
+.medal-art .score b {
+  display: block;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 72px;
+  line-height: 1;
+}
+.medal-art .score span {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  margin-top: -4px;
+}
+.plaque-head {
+  position: relative;
+  text-align: center;
+}
+.plaque-head img {
+  width: 100%;
+  display: block;
+}
+.plaque-head span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--brass-ink);
+}
+
+/* Building papers: the painted elevation. */
+img.facade {
+  object-fit: cover;
+}
+
+/* The box dragged over the street to gather your people. */
+.select-box {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  border: 1px dashed var(--brass-hi, #e5c66b);
+  background: rgba(229, 198, 107, 0.12);
+}
+
+/* The keys, at the foot of the briefing. */
+.help-keys {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dotted var(--dots);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.help-keys h4 {
+  margin: 0 0 4px;
+}
+.help-keys p {
+  margin: 0 0 6px;
+}
+
+/* The credits sheet. */
+.credits h4 {
+  margin: 12px 0 4px;
+}
+.credits h4:first-child {
+  margin-top: 0;
+}
+.credits p {
+  margin: 0 0 8px;
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+/* Scenarios on the New Game sheet. */
+.scenario-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.scenario-list .scenario {
+  text-align: left;
+  padding: 8px 10px;
+  display: grid;
+  gap: 3px;
+  border: 1px solid var(--brass-line);
+}
+.scenario-list .scenario.on {
+  outline: 2px solid var(--brass-hi, #e5c66b);
+}
+.scenario-list .diff {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.scenario-list .diff.easy { color: var(--green); }
+.scenario-list .diff.medium { color: var(--brass-label); }
+.scenario-list .diff.hard { color: var(--red); }
+
+/* The lessons, at the foot of the briefing. */
+.help-lessons {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dotted var(--dots);
+}
+.help-lessons h4 { margin: 0 0 4px; }
+.help-lessons p { margin: 0 0 8px; }
+
+/* The lesson card during a tutorial game. */
+.tutorial-card {
+  position: relative;
+  width: 100%;
+  margin-bottom: 14px;
+}
+.tutorial-card .paper { position: relative; }
+.tutorial-card .head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 14px 16px 8px;
+  border-bottom: 1px dotted var(--dots);
+}
+.tutorial-card .head h4 { font-size: 22px; line-height: 1; }
+.tutorial-card.opening-brief .head h4 { font-size: 17px; line-height: 1.15; }
+.tutorial-card .close { align-self: flex-start; }
+.tutorial-card .steps {
+  list-style: none;
+  margin: 0;
+  padding: 8px 14px 10px;
+  display: grid;
+  gap: 6px;
+  max-height: 32dvh;
+  overflow-y: auto;
+}
+.tutorial-card .steps li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.tutorial-card .steps li.done { text-decoration: line-through; opacity: 0.7; }
+.tutorial-card .steps li.now { color: var(--ink); font-weight: 600; }
+.tutorial-card .steps .tick { color: var(--brass-label); }
+.tutorial-card .steps .hint { font-weight: 400; font-size: 12px; color: var(--ink-2); margin-top: 2px; line-height: 1.45; }
+.tutorial-card .foot-note { padding: 0 16px 12px; font-size: 12.5px; color: var(--ink-2); }
+
+/* Responsive controls share layout space instead of overlapping absolute anchors. */
+.hud-top { position: absolute; inset: 12px 12px auto; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: start; z-index: 6; pointer-events: none; }
+.hud-top > div { position: static; transform: none; min-width: 0; pointer-events: auto; }
+.hud-top .hud-left { grid-column: 1; grid-row: 1; }
+.hud-top .hud-clock { grid-column: 2; grid-row: 1; }
+.hud-top .hud-right { grid-column: 3; grid-row: 1; }
+.hud-top .instrument { max-width: none; min-width: 0; }
+.hud-left .instrument, .hud-left .view-tabs { flex-wrap: wrap; }
+.hud-left .cash { padding: 8px 12px; }
+.hud-left .view-tabs { padding: 0 4px; }
+.hud-left .view-tabs button { padding: 9px 6px; }
+.hud-right .instrument { padding: 10px; gap: 5px; }
+.hud-clock .mid { min-width: 220px; padding: 8px 12px; }
+.hud-clock .endweek { padding: 0 10px; max-width: 130px; }
+.hud-bottom { position: absolute; inset: auto 12px 12px; display: flex; justify-content: space-between; align-items: end; gap: 12px; z-index: 6; pointer-events: none; }
+.hud-bottom > div { position: static; min-width: 0; pointer-events: auto; max-height: 38vh; overflow: auto; }
+.hud-bottom .hud-bl { flex-wrap: wrap; max-width: 55%; }
+.hud-bottom .hud-br { flex: 0 1 540px; }
+.hud-bottom .person-card { max-width: 100%; }
+.journal-tabs { overflow-x: auto; scrollbar-width: thin; padding-bottom: 5px; }
+.jtab { flex-shrink: 0; }
+.mobile-crew { display: none; }
+.modal-back { position: fixed; inset: 0; overflow: auto; z-index: 12000; padding: 12px; pointer-events: auto; }
+.modal { max-height: calc(100dvh - 24px); min-width: 0; }
+.modal .sheet { display: flex; flex-direction: column; max-height: calc(100dvh - 36px); }
+.modal .body { min-height: 0; overflow: auto; }
+.modal .foot { flex-shrink: 0; flex-wrap: wrap; }
+.save-row { min-width: 0; }
+.save-row > div { min-width: 0; overflow-wrap: anywhere; }
+.save-row .row { flex-wrap: wrap; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 3px solid #bd651c; outline-offset: 3px; }
+.portrait.painted { position: relative; display: inline-block; }
+.jobcard, .right-sheet { max-height: calc(100dvh - 24px); }
+.jobcard .paper { display: flex; flex-direction: column; max-height: calc(100dvh - 36px); }
+.jobcard .body { min-height: 0; overflow: auto; }
+.jobcard .foot { flex-shrink: 0; }
+@media (max-width: 1180px) {
+  .hud-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .hud-top .hud-right { grid-column: 2; }
+  .hud-top .hud-clock { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+}
+@media (max-width: 900px) {
+  .journal { width: 100%; }
+  .journal-tabs { left: 8px; right: 8px; top: 36px; }
+  .journal .page, .journal.with-strip .page { left: 8px; right: 8px; top: 102px; bottom: 8px; }
+  .journal .page-head { margin: 6px; }
+  .journal .page-head .who { padding: 8px; }
+  .journal .page-head .stat { padding: 8px; }
+  .mobile-crew { display: flex; align-items: center; gap: 8px; padding: 6px; }
+  .mobile-crew select { min-width: 0; flex: 1; }
+  .hud-left .view-tabs { display: flex; }
+  .jobcard { top: 8px; bottom: auto; }
+}
+@media (max-width: 600px) {
+  .hud-top { inset: 6px 6px auto; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+  .hud-top .hud-left { grid-column: 1; grid-row: 1; }
+  .hud-top .hud-clock { grid-column: 1; grid-row: 2; width: 100%; }
+  .hud-top .hud-right { grid-column: 1; grid-row: 3; }
+  .hud-left .cash b { font-size: 22px; }
+  .hud-left .cash { padding: 6px; }
+  .hud-left .view-tabs { flex: 1; }
+  .hud-left .view-tabs button { font-size: 12px; padding: 5px; }
+  .hud-clock .mid { min-width: 0; flex: 1; padding: 6px; }
+  .hud-clock .pause { width: 40px; flex-shrink: 0; }
+  .hud-clock .endweek { max-width: 95px; padding: 6px; font-size: 12px; }
+  .hud-clock .days { gap: 8px; letter-spacing: 0; }
+  .hud-clock .face .time { font-size: 24px; }
+  .speed-dot { width: 12px; }
+  .hud-clock .speed { gap: 5px; }
+  .hud-bottom { left: 6px; right: 6px; bottom: 6px; flex-direction: column; max-height: 30vh; overflow: auto; align-items: stretch; }
+  .hud-bottom > div { max-height: none; overflow: visible; }
+  .hud-bottom .hud-bl, .hud-bottom .hud-br { max-width: 100%; width: 100%; flex: none; }
+  .hud-bottom .person-card { width: 100%; }
+  .hud-br .wire { max-height: 16vh; overflow: auto; }
+  .save-row { grid-template-columns: minmax(0, 1fr); }
+  .save-row .thumb { display: none; }
+  .seg, .color-row { flex-wrap: wrap; }
+  .page .row.between { flex-wrap: wrap; gap: 6px; }
+  .skills { grid-template-columns: 1fr !important; }
+  .body table { display: block; overflow-x: auto; }
+}
+
+.icon.icon-fallback { background: none; font-style: normal; text-align: center; line-height: 1; }
+.art-text-fallback { font: bold 1.3em Georgia, serif; }
+.map-access-floating { position: absolute; top: 72px; left: 12px; z-index: 65; }
+.hint-pill { max-width: calc(100vw - 24px); white-space: normal; text-align: center; }
+@media (max-width: 600px) {
+  .tutorial-card { width: 100%; }
+  .hint-pill { bottom: 34vh; }
+}
+
+.hud-clock .days { flex-wrap: wrap; }
+.hud-clock .face .time { white-space: normal; overflow-wrap: anywhere; }
+.hud-clock .mid { min-width: 0; }
+.hud-top { max-height: 60dvh; overflow-y: auto; overflow-x: hidden; }
+.hud-top > .hud-lesson { grid-column: 1 / -1; grid-row: 3; }
+.hud-lesson:empty, .hud-lesson:not(:has(.tutorial-card)) { display: none; }
+.hud-lesson .tutorial-card { margin: 0; }
+.gameover-body { grid-template-columns: minmax(0, 1fr) minmax(0, 260px); }
+.gameover-body > div { min-width: 0; overflow-wrap: anywhere; }
+.gameover-stats { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
+.gameover-actions, .gameover-sheet .masthead .meta { flex-wrap: wrap; }
+@media (max-width: 900px) {
+  .gameover-sheet { transform: translate(-50%, -50%); padding: 24px; }
+  .gameover-body { grid-template-columns: minmax(0, 1fr); }
+}
+.jobcard .head > .row, .jobcard .head .row > div { min-width: 0; }
+.jobcard .head h4 { overflow-wrap: anywhere; }
+.jobcard .foot { flex-wrap: wrap; }
+.jobcard .foot button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.right-sheet .paper, .right-sheet .rs-body { min-width: 0; width: 100%; }
+.right-sheet .rs-head > div, .right-sheet .row > div { min-width: 0; }
+.right-sheet .rs-head h4, .right-sheet .rs-body { overflow-wrap: anywhere; }
+.right-sheet .row { flex-wrap: wrap; }
+.right-sheet button { white-space: normal; }
+.right-sheet .rs-head .sheet-close { flex-shrink: 0; }
+.page-foot, .page-foot > div, .page-body .panel { min-width: 0; }
+.hit-streets { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.page-body .row { flex-wrap: wrap; }
+.page-body .row > div { min-width: 0; }
+.page-body button { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.page-body .text-input { min-width: 0; max-width: 100%; }
+.page-head .who .kicker { white-space: normal; overflow-wrap: anywhere; }
+.jobcard .foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.jobcard .head > .row { flex-wrap: wrap; flex: 1; }
+@media (max-width: 600px) {
+  .jobcard .head { position: relative; padding-right: 52px; }
+  .jobcard .head > .row > div { flex-basis: 100%; }
+  .jobcard .head > .sheet-close { position: absolute; top: 10px; right: 10px; }
+}
+.person-card .actions { grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); }
+.person-card .actions button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+/* Enlarged text: buttons move to another row rather than breaking a word. */
+.page { overflow-y: auto; }
+.page-head, .page-foot { flex-shrink: 0; }
+.page-body { min-height: 160px; }
+.page-foot .bar { width: 100px; max-width: 25%; }
+.page-head { container-type: inline-size; }
+@container (max-width: 650px) {
+  .page-head .brass-face { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-head .who { grid-column: 1 / -1; }
+}
+.map-buttons { max-height: calc(100dvh - 48px); max-width: calc(100vw - 48px); overflow: auto; }
+.map-buttons .instrument { max-width: 100%; }
+.game-shell:has(.journal) .map-buttons { max-width: calc(100vw - min(820px, 50vw) - 48px); }
+@media (min-width: 901px) and (max-width: 1180px) {
+  .game-shell:has(.journal) .map-buttons { max-width: calc(38vw - 48px); }
+}
+
+
+/* Organizer planning hierarchy — manual pp. 33–37. Navigation, crew and
+   orders remain visible together; longer lists scroll within their panels. */
+.organizer-frame {
+  position: absolute;
+  inset: 12px 24px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, min(820px, 50vw)) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px 20px;
+  pointer-events: none;
+  z-index: 5;
+}
+/* Keep the live journal above city controls, but below the fixed top bar.
+   The original brass header remains interactive even with a book page open. */
+.organizer-frame.live-organizer { z-index: 7; top: 94px; }
+/* Job book + planner map: tabs are already on the main screen, so drop them
+   and let the journal and map fill the frame. */
+.organizer-frame.job-book-mode {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.organizer-frame.job-book-mode .planning-journal {
+  grid-row: 1;
+}
+
+@media (max-width: 700px) {
+  .organizer-frame.live-organizer { top: 124px; }
+}
+.organizer-frame > * { pointer-events: auto; }
+.organizer-frame .journal-tabs {
+  position: static;
+  grid-column: 1 / -1;
+  /* Share the row, but never narrower than a tab's own label: with enlarged
+     text the tabs wrap to a second row rather than clipping a word. */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 3px;
+  padding: 6px 8px 0;
+  overflow: visible;
+  background: #2c1a12 var(--tex-leather);
+  box-shadow: inset 0 0 0 1px #6f5430;
+}
+.organizer-frame .journal-tabs .jtab {
+  flex: 1 1 0;
+  min-width: max-content;
+  min-height: 48px;
+  height: auto;
+  padding: 6px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.organizer-frame .journal-tabs .jtab .label { font-size: 15px; }
+.organizer-frame .planning-journal {
+  position: relative;
+  inset: auto;
+  grid-column: 1;
+  grid-row: 2;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+}
+.planning-journal .journal-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 3px;
+}
+.planning-journal .journal-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.planning-journal .journal-fold { position: static; letter-spacing: .04em; }
+.organizer-frame .planning-journal .page {
+  position: relative;
+  inset: auto;
+  grid-row: 2;
+  grid-column: 1 / -1;
+  min-width: 0;
+  min-height: 0;
+}
+.organizer-frame .planning-journal.with-strip .page { grid-column: 2; }
+.organizer-frame .planning-journal .lt-strip {
+  position: relative;
+  inset: auto;
+  grid-row: 2;
+  grid-column: 1;
+  align-self: start;
+  max-height: 100%;
+  padding: 3px 2px;
+  overflow-y: auto;
+  width: 64px;
+}
+.planning-journal .gang-summary { flex-shrink: 0; border-bottom: 1px solid var(--rule); padding: 7px 12px; font-size: 12px; }
+.planning-journal .gang-summary summary { cursor: pointer; }
+.planning-journal .gang-summary summary > span + span { margin-left: 18px; color: var(--ink-2); }
+.planning-journal .gang-summary-body { display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 8px; }
+.planning-journal .page-body { padding: 10px 12px 0; }
+.planning-journal .page-foot { margin-top: 6px; padding: 8px 12px; gap: 7px 12px; }
+.planning-journal .page-foot .progress { flex: 1 1 160px; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
+.planning-journal .page-foot .bar { width: 54px; }
+.planning-journal .hit-streets { font-size: 17px; padding: 9px 16px; }
+/* An order replaces the journal page instead of covering its map. */
+.planning-journal .jobcard {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  flex: 1;
+  z-index: auto;
+}
+.planning-journal .jobcard .paper { max-height: none; min-width: 0; }
+.planning-journal .jobcard .head { flex-shrink: 0; }
+.planning-journal .jobcard .body { flex: 1; }
+.job-target-actions { gap: 6px; margin-top: 7px; }
+.order-target-bar, .plan-map-bar { position: absolute; top: 12px; left: 24px; max-width: calc(100% - 48px); z-index: 8; }
+.order-target-bar .instrument, .plan-map-bar .instrument { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 14px; }
+.order-target-bar [role="status"], .plan-map-bar [role="status"] { font-size: 12px; color: var(--gold-text); }
+.lieutenant-planning .team-panel { padding-bottom: 8px; }
+.lieutenant-planning .team-name { margin-bottom: 6px; font-size: 14px; }
+.lieutenant-planning .team-head { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; }
+.lieutenant-planning .team-head h3 { font-size: 23px; overflow-wrap: anywhere; }
+.lieutenant-planning .team-head .row { gap: 6px !important; }
+.lieutenant-planning .counters { gap: 4px 10px; margin-top: 3px; font-size: 12px; }
+.lieutenant-planning .counters b { font-size: 16px; }
+.lieutenant-planning .pay-lines { min-width: 60px; }
+.lieutenant-planning .pay-lines b { font-size: 20px; }
+.lieutenant-planning .team-buttons { gap: 4px; margin-top: 8px; }
+.lieutenant-planning .team-buttons .btn { padding: 4px 8px; font-size: 12px; }
+.team-roster { margin-top: 8px; font-size: 12px; }
+.team-roster summary { cursor: pointer; color: var(--ink-2); }
+.lieutenant-planning .paper-strip { max-height: 112px; overflow-y: auto; margin-top: 8px; padding: 6px 8px; transform: none; }
+.lieutenant-planning .paper-strip.skills-strip { max-height: none; }
+.lieutenant-planning .paper-strip .row-line { padding: 3px 2px; font-size: 13px; }
+.lieutenant-planning .planning-orders { min-height: 0; margin-top: 8px; }
+.planning-orders .lb-head { flex-wrap: wrap; padding: 4px 8px; }
+.planning-orders .sub-tabs button { font-size: 14px; }
+.planning-time { font-size: 11px; color: var(--ink-2); }
+.planning-orders .lb-body { padding: 6px 8px; }
+.planning-orders .lb-foot { padding: 6px 8px; }
+.order-instruction { margin: 0 0 7px; font-size: 12px; color: var(--ink-2); }
+.planning-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.planning-groups .group-btn { margin: 0; padding: 7px 9px; display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.planning-groups .group-btn .gb-name { font: 600 16px var(--font-heading); color: var(--ink); text-align: left; }
+.planning-groups .group-btn .gb-description { font-size: 11px; text-align: left; line-height: 1.3; }
+.orders-empty { margin: 7px 0 0; font-size: 12px; color: var(--ink-2); }
+.queued-orders { margin-top: 8px; max-height: 140px; overflow-y: auto; }
+.queued-orders .report-item { align-items: flex-start; gap: 6px; }
+.planning-advice { margin: 8px 0; font-size: 12px; }
+.planning-advice > summary { cursor: pointer; color: var(--ink-2); }
+.planning-advice .consigliere { margin-top: 8px; }
+.planning-advice .consigliere .lead { font-size: 15px; }
+.organizer-frame > .right-sheet {
+  position: relative;
+  inset: auto;
+  grid-column: 2;
+  grid-row: 2;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  margin-bottom: 84px;
+}
+@media (max-width: 1100px) {
+  .organizer-frame .journal-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .organizer-frame .journal-tabs .jtab { min-width: 0; }
+  .organizer-frame .journal-tabs .jtab { min-height: 38px; padding: 4px 8px; }
+  .organizer-frame .journal-tabs .jtab .key { display: none; }
+}
+@media (max-width: 900px) {
+  .organizer-frame { inset: 8px; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .organizer-frame .planning-journal { padding: 8px; }
+  .organizer-frame .planning-journal.with-strip .page { grid-column: 1 / -1; }
+  .organizer-frame .planning-journal .lt-strip { display: none; }
+  .organizer-frame > .right-sheet { grid-column: 1; margin-bottom: 0; }
+}
+@media (max-width: 480px) {
+  .organizer-frame .journal-tabs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6em), 1fr)); }
+  .organizer-frame .journal-tabs .jtab .label { font-size: 12px; overflow-wrap: normal; }
+  .organizer-frame .journal-tabs .jtab .icon { display: none; }
+  .lieutenant-planning .team-head { grid-template-columns: 64px minmax(0, 1fr); }
+  .lieutenant-planning .pay-lines { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 6px; text-align: left; }
+  .lieutenant-planning .pay-lines .kicker { margin: 0; }
+  .planning-groups { grid-template-columns: minmax(0, 1fr); }
+  .planning-journal .page-foot .bar { display: none; }
+}
+
+/* The tagged window frames a second view drawn into the shared city canvas. */
+.hud-top > .tagged-window {
+  grid-column: 1; grid-row: 2; justify-self: start; width: 304px; max-width: 100%;
+  min-width: 0; pointer-events: auto; border: 3px solid #806131; background: transparent;
+  box-shadow: 0 3px 12px #0008; color: var(--ink);
+}
+.tagged-heading { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.tagged-heading > div { min-width: 0; flex: 1; }
+.tagged-heading h4 { font-size: 18px; line-height: 1.1; margin: 1px 0; overflow-wrap: anywhere; }
+.tagged-kicker { font-size: 9px; text-transform: uppercase; letter-spacing: .12em; color: var(--brass-label); }
+.tagged-heading .close { align-self: start; color: var(--ink); padding: 0 4px; font-size: 22px; }
+.tagged-toolbar { display: flex; gap: 5px; padding: 4px 6px 6px; }
+.tagged-toolbar button { flex: 1; }
+.tagged-viewport { position: relative; height: clamp(120px, 19vh, 160px); background: transparent; overflow: hidden; }
+.tagged-reversed, .tagged-obscured { position: absolute; background: #1b2020dc; color: #f3e7c8; padding: 2px 5px; font: 11px sans-serif; display: none; }
+.tagged-reversed { right: 4px; top: 4px; }
+.tagged-obscured { left: 4px; bottom: 4px; }
+.tagged-viewport[data-flipped="true"] .tagged-reversed { display: block; }
+.tagged-viewport[data-obscured="true"] .tagged-obscured { display: block; }
+.tagged-marker { display: none; position: absolute; left: 50%; top: 50%; width: 16px; height: 20px; transform: translate(-50%, -50%); border: 2px solid #f7dc82; box-shadow: 0 0 0 1px #272720; animation: tagged-pulse 1.4s ease-in-out infinite; }
+.tagged-viewport[data-mode="roof"] .tagged-marker,
+.tagged-viewport[data-obscured="true"] .tagged-marker { display: block; }
+@keyframes tagged-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .tagged-marker { animation: none; } }
+.tagged-status { display: flex; gap: 5px; justify-content: space-between; padding: 5px 8px; font-size: 11px; border-bottom: 1px solid #9a8353; }
+.tagged-status b { min-width: 0; overflow-wrap: anywhere; }
+.tagged-status span { flex-shrink: 0; }
+.tagged-target { padding: 5px 8px; font-size: 12px; border-bottom: 1px solid #9a8353; }
+.tagged-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 6px; }
+.tagged-actions button { flex: 1 0 29%; min-width: 0; padding: 5px; font-size: 11px; }
+.tagged-toolbar .btn { font-size: 11px; padding: 4px; }
+@media (max-width: 1180px) {
+  .hud-top .hud-clock { grid-column: 2; grid-row: 2; justify-self: stretch; }
+  .hud-top > .tagged-window { grid-row: 2; }
+  .hud-top > .hud-lesson { grid-row: 3; }
+}
+@media (max-width: 600px) {
+  .hud-top > .tagged-window { grid-row: 4; width: 100%; }
+  .hud-top > .hud-lesson { grid-row: 5; }
+  .tagged-viewport { height: 132px; }
+}
+
+.hud-top { max-height: calc(100% - 220px); }
+.tagged-cutaway { display: none; position: absolute; left: 4px; bottom: 4px; padding: 2px 5px; background: #1b2020dc; color: #f3e7c8; font: 11px sans-serif; }
+.tagged-viewport[data-cutaway="true"]:not([data-obscured="true"]) .tagged-cutaway { display: block; }
+@media (max-width: 600px) {
+  .hud-top { max-height: calc(100% - 32vh); }
+  .hud-top .hud-clock { grid-column: 1; grid-row: 2; }
+}
+
+.hud-left .cash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex-basis: 100%; padding: 5px 10px; }
+.hud-left .cash b { font-size: 26px; }
+.tagged-actions .btn { white-space: normal; overflow-wrap: normal; line-height: 1.15; letter-spacing: .02em; }
+
+@media (min-width: 601px) and (max-height: 700px) {
+  /* Give the watched character priority; City Plan remains in the toolbar. */
+  .game-shell:has(.tagged-window) .hud-bl { display: none; }
+  .game-shell:has(.tagged-window) .hud-br { margin-left: auto; max-width: calc(100% - 328px); }
+  .game-shell:has(.tagged-window) .hud-top { max-height: calc(100% - 24px); }
+}
+
+
+/* Manual p.82: the short ending sequence before the score paper. */
+.ending-sequence { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; cursor: pointer;
+  background: radial-gradient(ellipse at center, #2a2118 0%, #0b0907 72%); color: #efe3c4; animation: ending-fade 4.5s ease both; }
+.ending-sequence.lost { background: radial-gradient(ellipse at center, #1c1716 0%, #050404 72%); }
+.ending-card { text-align: center; max-width: min(640px, calc(100vw - 32px)); padding: 0 16px; animation: ending-rise 1.6s ease-out both; }
+.ending-card h1 { font: 700 clamp(56px, 12vw, 120px)/1 var(--font-heading); letter-spacing: .12em; text-transform: uppercase; margin: 8px 0 4px;
+  color: #e8c46a; text-shadow: 0 2px 0 #5a4214, 0 0 30px #c8963555; }
+.ending-sequence.lost .ending-card h1 { color: #c9432e; text-shadow: 0 2px 0 #3d120b, 0 0 30px #a0301f44; }
+.ending-kicker, .ending-hint { font: 600 12px var(--font-heading); letter-spacing: .3em; text-transform: uppercase; color: #b9a67f; }
+.ending-boss { font: 600 24px var(--font-heading); letter-spacing: .08em; }
+.ending-card p { font-size: 15px; line-height: 1.5; color: #d9ccb0; margin: 14px 0 26px; }
+.ending-hint { opacity: .6; }
+@keyframes ending-fade { from { opacity: 0 } 12% { opacity: 1 } to { opacity: 1 } }
+@keyframes ending-rise { from { opacity: 0; transform: translateY(18px) scale(.97) } to { opacity: 1; transform: none } }
+@media (prefers-reduced-motion: reduce) { .ending-sequence, .ending-card { animation: none; } }
+
+/* The cash counter rolls: a warm flash while it falls, green while it rises. */
+.money-roll { font-variant-numeric: tabular-nums; transition: color .2s; }
+.money-roll.falling { color: #c9432e; }
+.money-roll.rising { color: #3d8a4a; }
+
+/* Resources drag and drop: a crew or the pool lights up while a resource hovers over it. */
+.drop-over { outline: 2px dashed var(--brass); outline-offset: 2px; background-color: color-mix(in srgb, var(--brass-hi) 18%, transparent); }
+[draggable="true"] { cursor: grab; }

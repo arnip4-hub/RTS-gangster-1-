@@ -179,7 +179,30 @@ describe('RTS architecture invariants', () => {
 
     expect(countLines('src/sim/api.ts')).toBeLessThan(150);
     expect(countLines('src/sim/execution.ts')).toBeLessThan(150);
+    expect(countLines('src/sim/execution/orderTick.ts')).toBeLessThan(1200);
     expect(countLines('src/render/scene.ts')).toBeLessThan(2000);
+    expect(countLines('src/styles.css')).toBeLessThan(50);
+  });
+
+  it('keeps src/sim completely decoupled from render, ui, app, and audio presentation layers', () => {
+    const root = process.cwd();
+    const simRoot = path.resolve(root, 'src/sim');
+    const forbidden = new Set(['render', 'ui', 'app', 'audio']);
+    const violations: string[] = [];
+    for (const file of walkTsFiles(simRoot)) {
+      const text = fs.readFileSync(file, 'utf8');
+      const re = /from\s+['"](\.[^'"]+)['"]/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        const resolved = path.resolve(path.dirname(file), m[1]);
+        const rel = path.relative(path.resolve(root, 'src'), resolved).replace(/\\/g, '/');
+        const targetLayer = rel.split('/')[0];
+        if (forbidden.has(targetLayer)) {
+          violations.push(`${path.relative(root, file).replace(/\\/g, '/')} -> src/${rel}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
   });
 
   it('resolves VisualStyle solely to illustrated3d and keeps zero dead 2D billboard imports in scene modules', () => {

@@ -482,7 +482,10 @@ describe('RTS police file presentation', () => {
   });
 
   it('defines framed 32px/34px primary close buttons and 26-28px secondary HUD close buttons in CSS', () => {
-    const stylesCss = readFileSync('src/styles.css', 'utf8');
+    const stylesBarrel = readFileSync('src/styles.css', 'utf8');
+    const stylesCss = stylesBarrel.replace(/@import\s+['"]([^'"]+)['"]\s*;/g, (_m, sub) =>
+      readFileSync(`src/${sub.replace(/^\.\//, '')}`, 'utf8'),
+    );
     const interfaceCss = readFileSync('src/ui/interface.css', 'utf8');
     expect(stylesCss).toContain('.jobcard .head .sheet-close');
     expect(stylesCss).toContain('.right-sheet .rs-head .sheet-close');

@@ -177,7 +177,14 @@ describe('Audit 3D Vehicle/Actor Rendering & HUD/CSS Layout Fixes', () => {
       mainSrc.indexOf("import { App } from './ui/App'"),
     );
 
-    const stylesCss = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
+    const readCssWithImports = (entryRel: string): string => {
+      const entryPath = resolve(process.cwd(), entryRel);
+      const raw = readFileSync(entryPath, 'utf8');
+      return raw.replace(/@import\s+['"]([^'"]+)['"]\s*;/g, (_m, sub) =>
+        readFileSync(resolve(entryPath, '..', sub), 'utf8'),
+      );
+    };
+    const stylesCss = readCssWithImports('src/styles.css');
     expect(stylesCss).toContain('--blood:');
     expect(stylesCss).toContain('--ink-faint:');
     expect(stylesCss).toContain('z-index: 13000');

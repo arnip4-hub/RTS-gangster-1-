@@ -27,7 +27,7 @@ import {
   tramsAt,
   type Tram,
 } from './trams';
-import { projectPoint } from '../render/avenueProjection';
+import { projectPoint } from './avenueProjection';
 
 export const MAX_CARS = 320;
 /** Stable paint slots; the renderer chooses the enamel associated with each. */

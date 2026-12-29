@@ -17,9 +17,15 @@ beforeEach(() => {
   // The shared layer also loads authored character clips. Serve the real local
   // assets so the vehicle tests exercise their intended load/disposal paths.
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (!['weapon-handling', 'combat-motions', 'burning-motions', 'daily-motions', 'close-motions'].some(name => url === `/art/city/sculpt/${name}.json`))
+    const allowedJson = url === '/art/city/sculpt/weapon-handling.json';
+    const allowedBin = ['combat-motions', 'burning-motions', 'daily-motions', 'close-motions'].some(
+      name => url === `/art/city/sculpt/${name}.bin`,
+    );
+    if (!allowedJson && !allowedBin) {
       throw new Error(`Unexpected asset request: ${url}`);
-    return new Response(await readFile(new URL(`../public${url}`, import.meta.url), 'utf8'));
+    }
+    const bytes = await readFile(new URL(`../public${url}`, import.meta.url));
+    return new Response(allowedJson ? bytes.toString('utf8') : bytes);
   }));
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });

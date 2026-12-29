@@ -60,7 +60,7 @@ export function characterClips(model:THREE.Object3D,walk?:THREE.AnimationClip,st
     for(const [name,source] of Object.entries(combat?.clips??{})){
       const data=source.styles[style];if(!data)continue;
       let tracks:THREE.KeyframeTrack[]=data.tracks.filter(t=>bones.has(t.name.split('.')[0])).map(t=>t.name.endsWith('.quaternion')?
-        new THREE.QuaternionKeyframeTrack(t.name,t.times,t.values):new THREE.VectorKeyframeTrack(t.name,t.times,t.values));
+        new THREE.QuaternionKeyframeTrack(t.name,t.times as ArrayLike<number>,t.values as ArrayLike<number>):new THREE.VectorKeyframeTrack(t.name,t.times as ArrayLike<number>,t.values as ArrayLike<number>));
       if(name.endsWith('Shoot'))tracks=tracks.filter(upperBody);
       clips.set(name as MotionName,new THREE.AnimationClip(name,source.duration,tracks));
     }
@@ -73,7 +73,7 @@ export function characterClips(model:THREE.Object3D,walk?:THREE.AnimationClip,st
   for(const [name,source] of Object.entries(weapons?.clips??{})){
     const data=source.styles[style];if(!data)continue;
     const tracks=data.tracks.filter(t=>bones.has(t.name.split('.')[0])).map(t=>t.name.endsWith('.quaternion')?
-      new THREE.QuaternionKeyframeTrack(t.name,t.times,t.values):new THREE.VectorKeyframeTrack(t.name,t.times,t.values));
+      new THREE.QuaternionKeyframeTrack(t.name,t.times as ArrayLike<number>,t.values as ArrayLike<number>):new THREE.VectorKeyframeTrack(t.name,t.times as ArrayLike<number>,t.values as ArrayLike<number>));
     // Keep the game's distance-based gait and planted feet while handling a gun.
     clips.set(name as MotionName,new THREE.AnimationClip(name,source.duration,tracks.filter(upperBody)));
   }

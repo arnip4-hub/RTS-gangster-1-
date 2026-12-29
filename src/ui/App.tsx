@@ -1,13 +1,14 @@
+import { lazy, Suspense, useState } from 'react';
 import { useGame } from '../app/store';
 import { installDeskTextures } from './desk/textures';
-import { GameOverScreen } from './GameOverScreen';
-import { GameScreen } from './GameScreen';
 import { MainMenu } from './MainMenu';
-import { NewGameScreen } from './NewGameScreen';
 import { Toast } from './Toast';
 import { DialogFrame } from './DialogFrame';
 import { TitleSequence } from './TitleSequence';
-import { useState } from 'react';
+
+const GameScreen = lazy(() => import('./GameScreen').then((m) => ({ default: m.GameScreen })));
+const NewGameScreen = lazy(() => import('./NewGameScreen').then((m) => ({ default: m.NewGameScreen })));
+const GameOverScreen = lazy(() => import('./GameOverScreen').then((m) => ({ default: m.GameOverScreen })));
 
 /** The title plays once a session, and not under automated checks (?audit). */
 function titleWanted(): boolean {
@@ -48,11 +49,23 @@ function ScreenContent() {
 
   switch (screen) {
     case 'newGame':
-      return <NewGameScreen />;
+      return (
+        <Suspense fallback={null}>
+          <NewGameScreen />
+        </Suspense>
+      );
     case 'game':
-      return <GameScreen key={worldSession} />;
+      return (
+        <Suspense fallback={null}>
+          <GameScreen key={worldSession} />
+        </Suspense>
+      );
     case 'gameOver':
-      return <GameOverScreen key={worldSession} />;
+      return (
+        <Suspense fallback={null}>
+          <GameOverScreen key={worldSession} />
+        </Suspense>
+      );
     default:
       return <MainMenu />;
   }

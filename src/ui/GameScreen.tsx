@@ -1,19 +1,20 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useGame } from '../app/store';
 import { audio } from '../audio/audio';
 import { cityDisplayName } from '../sim/types';
 import { ORDERS } from '../sim/constants';
-import { AttractMode } from './AttractMode';
 import { ArmoryRosterModal } from './ArmoryRosterModal';
+import { AttractMode } from './AttractMode';
 import { Blueprint } from './Blueprint';
 import { BuildingPanel } from './BuildingPanel';
 import { CityView } from './CityView';
 import { ConfirmDialog } from './common';
 import { HelpSheet } from './HelpSheet';
-import { Organizer } from './organizer/Organizer';
 import { WeekHud } from './WeekHud';
 import { useGameKeyboard } from './useGameKeyboard';
 import { preloadLoadingArt } from './StreetLoading';
+
+const Organizer = lazy(() => import('./organizer/Organizer').then((m) => ({ default: m.Organizer })));
 
 export function GameScreen() {
   const sim = useGame((s) => s.sim);
@@ -83,7 +84,11 @@ export function GameScreen() {
       {planShown && <Blueprint />}
 
       {!planning && <WeekHud />}
-      {organizerVisible && <Organizer />}
+      {organizerVisible && (
+        <Suspense fallback={null}>
+          <Organizer />
+        </Suspense>
+      )}
       {planning && !jobCard && !staff && <BuildingPanel />}
       {!planning && <BuildingPanel />}
 
