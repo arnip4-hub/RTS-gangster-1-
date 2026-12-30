@@ -14,7 +14,7 @@ export function leaveStreetBuilding(w: WorldState, p: Person): void {
   if (p.buildingId == null) {
     if (p.gangId == null) return;
     for (const b of buildingList(w)) {
-      if (b.ownerGangId !== p.gangId || b.typeId !== 'office' || b.state === 'destroyed') continue;
+      if (b.ownerGangId !== p.gangId || (!b.isHQ && b.typeId !== 'office') || b.state === 'destroyed') continue;
       const lot = w.lots[b.lotId];
       if (lot && dist(p.pos, lot.center) <= 4.5) {
         p.pos = { ...buildingDoor(w, b) };

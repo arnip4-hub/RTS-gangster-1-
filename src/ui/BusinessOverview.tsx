@@ -69,7 +69,7 @@ export function buildBusinessLedgerRows(w: WorldState, gangId: ID): LedgerRow[] 
   const gang = w.gangs[gangId];
   if (!gang) return [];
   const owned = Object.values(w.buildings).filter(
-    (b) => b.ownerGangId === gang.id && b.cls !== 'empty' && !b.isHQ,
+    (b) => b.ownerGangId === gang.id && b.cls !== 'empty' && b.typeId !== 'office',
   );
   const protectedSites = Object.values(w.buildings).filter(
     (b) => b.protection?.gangId === gang.id,
@@ -262,7 +262,7 @@ export function BusinessOverview() {
   const accountant = gang.accountantId == null ? undefined : w.people[gang.accountantId];
 
   const owned = Object.values(w.buildings).filter(
-    (b) => b.ownerGangId === gang.id && b.cls !== 'empty' && !b.isHQ,
+    (b) => b.ownerGangId === gang.id && b.cls !== 'empty' && b.typeId !== 'office',
   );
   const protectedSites = Object.values(w.buildings).filter(
     (b) => b.protection?.gangId === gang.id,

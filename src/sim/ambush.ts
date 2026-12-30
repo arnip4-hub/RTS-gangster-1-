@@ -62,12 +62,12 @@ function restingInsideOffice(w: WorldState, p: Person): boolean {
   if (atOffice(w, p)) return true;
   let byGang = rememberedOffice.get(w);
   const last = byGang?.get(p.gangId);
-  if (last && w.buildings[last.id] === last && last.ownerGangId === p.gangId && last.typeId === 'office' && last.state !== 'destroyed') {
+  if (last && w.buildings[last.id] === last && last.ownerGangId === p.gangId && (last.isHQ || last.typeId === 'office') && last.state !== 'destroyed') {
     const center = w.lots[last.lotId]?.center;
     if (center && Math.hypot(p.pos.x - center.x, p.pos.y - center.y) <= 4) return true;
   }
   for (const b of buildingList(w)) {
-    if (b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed') {
+    if (b.ownerGangId === p.gangId && (b.isHQ || b.typeId === 'office') && b.state !== 'destroyed') {
       if (!byGang) { byGang = new Map(); rememberedOffice.set(w, byGang); }
       byGang.set(p.gangId, b);
       const center = w.lots[b.lotId]?.center;

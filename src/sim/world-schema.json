@@ -4905,6 +4905,19 @@
             "type": "number"
           }
         },
+        "hqBuildingId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": null
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "isPlayer": {
           "optional": false,
           "shape": {

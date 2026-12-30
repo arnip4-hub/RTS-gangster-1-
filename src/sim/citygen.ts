@@ -2,7 +2,7 @@ import { rollOriginalProfile, startingHostility, stanceOfHostility } from './aiS
 import { ensureGangDoctrines } from './ai/doctrines';
 import { assignNeighborhoodHomes, homeFor } from './systems/ambient';
 import { BLOCK_SIZE, CITIZENS_PER_BLOCK, emptyVehicles, MAYOR_INITIAL_TERM_WEEKS, SNITCH_COUNT } from './constants';
-import { BUILDING_BY_ID, BUILDING_TYPES, coverQuality } from './data/buildings';
+import { BUILDING_BY_ID, BUILDING_TYPES } from './data/buildings';
 import {
   FEMALE_FIRST,
   GANG_SURNAMES,
@@ -12,14 +12,16 @@ import {
   SURNAMES,
 } from './data/names';
 import { Rng } from './rng';
-import { BLOCK_MODULE_BY_ID, MODULE_BUILDING_TYPES } from './blockModules';
+import { BLOCK_MODULE_BY_ID, MODULE_BUILDING_TYPES, moduleFacing, moduleRect, moduleSetback } from './blockModules';
 import { pavementSpawn } from './streetPlacement';
-import { activeBlocks, blockPavement, blockRect, churchCountForSize, hasFootway, layOutCity } from './cityLayout';
+import { activeBlocks, blockPavement, blockRect, churchCountForSize, hasFootway, layOutCity, lotRect } from './cityLayout';
 import { ORIGINAL_ECONOMICS } from './data/originalEconomics';
 import { ourTypeForOriginalKind } from './data/originalKinds';
 import { createOriginalBusinessSeeding, type CellUse, type OriginalBlockFill, type OriginalBusiness } from './originalBusinesses';
 import { originalStartingSites, placeOriginalHeadquarters } from './originalBootstrap';
-import { replenishRecruitPool } from './recruitPool';
+import { compactSpecialistWage, originalStartingWage } from './originalWages';
+import { DOUBLE_LOT_COMMERCIAL_TYPES, isPureApartmentBlock, protectionFee } from './premises';
+import { recruitQuota, replenishRecruitPool } from './recruitPool';
 import { C as OC, generateOriginalCitySafe, isParkContent, isRiverContent, type OriginalCityPlan } from './originalCityGen';
 import { hash32 } from './hash';
 import { originalTramLines } from './trams';
@@ -52,9 +54,7 @@ import {
   type Vec2,
   type WorldState,
 } from './types';
-import { CENTRE_LOT, blockCenter, gangMembers, lotCenter } from './world';
-import { compactSpecialistWage, originalStartingWage } from './originalWages';
-import { protectionFee } from './premises';
+import { CENTRE_LOT, blockCenter, gangMembers, lotFacing } from './world';
 import { forgetEntityLists } from './entityLists';
 import { ensurePoliceFleet } from './policeFleet';
 import { ensureVipFleet } from './vipFleet';
@@ -199,7 +199,7 @@ function districtFor(gx: number, gy: number, w: number, h: number, industrialEdg
 }
 
 function pickBuildingType(rng: Rng, district: DistrictKind, varied = false): BuildingType {
-  const entries = BUILDING_TYPES.filter((t) => t.id !== 'church' && (t.weight[district] ?? 0) > 0 &&
+  const entries = BUILDING_TYPES.filter((t) => t.id !== 'church' && t.id !== 'departmentStore' && (t.weight[district] ?? 0) > 0 &&
     (!varied || !['church', 'hospital', 'cityHall', 'courthouse', 'policeHQ', 'docks', 'railroad'].includes(t.id))).map((t) => ({
     item: t,
     weight: t.weight[district] ?? 0,
@@ -311,11 +311,11 @@ function rezoneOriginalRiverfront(
     return c === OC.BRIDGE || c === OC.RAIL_BRIDGE || c === OC.DOCKS || c === OC.POWER_PLANT || c === OC.WATER_PLANT;
   };
 
-  // Preserve plenty of row-house tenement HQ candidates (content <= 3, 48 < lv < 63) in each quadrant.
+  // Preserve plenty of commercial HQ candidates (content 15..18) in each quadrant.
   const quadrantOf = (gx: number, gy: number) => (gx >= 20 ? 1 : 0) + (gy >= 16 ? 2 : 0);
   const isHqCandidate = (b: Block) => {
-    const c = b.original?.content ?? 99, lv = b.original?.landValue ?? 0;
-    return b.layout?.use === 'urban' && b.layout.mergedInto == null && c <= 3 && lv > 48 && lv < 63;
+    const c = b.original?.content ?? 99;
+    return b.layout?.use === 'urban' && b.layout.mergedInto == null && c >= 15 && c <= 18;
   };
   const hqReserve = [0, 0, 0, 0];
   for (const b of w.blocks) if (isHqCandidate(b)) hqReserve[quadrantOf(b.gx, b.gy)]++;
@@ -596,13 +596,16 @@ function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
     }
     if (!fill) { addLot(block, CENTRE_LOT, cellRect(block, [CENTRE_LOT]), EMPTY_TYPE.id); continue; }
     const houses: number[] = [], tenement: number[] = [];
-    fill.cells.forEach((c, i) => { if (c?.use === 'house') houses.push(i); else if (c?.use === 'tenement') tenement.push(i); });
+    fill.cells.forEach((c, i) => {
+      if (c?.use === 'house' && (l.rail || i !== CENTRE_LOT)) houses.push(i);
+      else if (c?.use === 'tenement') tenement.push(i);
+    });
     if (tenement.length) {
       const lv = block.original!.landValue;
       addLot(block, tenement[0], cellRect(block, tenement), lv < 56 ? 'tenementPoor' : 'tenementMid', 170);
     }
     if (houses.length) {
-      // Row houses and shop frontage: one terrace per interior column.
+      // Flush perimeter apartment wings around the inner courtyard (or flanking rail).
       for (const col of [0, 1, 2]) {
         const cells = houses.filter(i => i % 3 === col);
         if (!cells.length) continue;
@@ -721,12 +724,15 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
         // Varied cities place complete authored kits in layOutCity. Do not first
         // generate a disposable 3x3 block and then rebuild every urban parcel.
         if (options.cityLayout === 'varied') continue;
+        const o = blockRect(block), s = o.w / 3;
         for (let i = 0; i < 9; i++) {
+          const bounds = { x: o.x + (i % 3) * s, y: o.y + Math.floor(i / 3) * s, w: s, h: s };
           const lot: Lot = {
             id: newId(w),
             blockId: block.id,
             index: i,
-            center: lotCenter(gx, gy, i),
+            bounds,
+            center: { x: bounds.x + s / 2, y: bounds.y + s / 2 },
             buildingId: -1,
           };
           w.lots[lot.id] = lot;
@@ -758,17 +764,87 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     }
 
     // ------------------------------------------------------------ landmark placement
+    if (options.cityLayout !== 'varied' && width >= 8) {
+      // Reserve one full-block department store in downtown on compact grid maps.
+      const dtCand = w.blocks.find(b => b.district === 'downtown' && b.lotIds.length === 9);
+      if (dtCand) {
+        const r = blockRect(dtCand);
+        for (const lid of dtCand.lotIds) {
+          const oldB = w.buildings[w.lots[lid]?.buildingId];
+          if (oldB) delete w.buildings[oldB.id];
+          delete w.lots[lid];
+        }
+        dtCand.lotIds = [];
+        const fullLotId = newId(w);
+        const fullLot: Lot = {
+          id: fullLotId,
+          blockId: dtCand.id,
+          index: 1,
+          bounds: { x: r.x, y: r.y, w: r.w, h: r.h },
+          footprint: { w: r.w, h: r.h },
+          center: { x: r.x + r.w / 2, y: r.y + r.h / 2 },
+          facing: 'south',
+          buildingId: -1,
+        };
+        w.lots[fullLotId] = fullLot;
+        dtCand.lotIds.push(fullLotId);
+        makeBuilding(w, fullLot, dtCand, 'departmentStore', gangIds);
+      }
+      // Merge 2 adjacent collinear perimeter slots on unmoduled 3x3 commercial blocks for double-lot businesses.
+      const gridPairs: readonly [number, number, NonNullable<Lot['facing']>][] = [
+        [0, 1, 'north'], [1, 2, 'north'], [6, 7, 'south'], [7, 8, 'south'],
+      ];
+      for (const blk of w.blocks) {
+        if (blk.lotIds.length !== 9) continue;
+        let merges = 0;
+        for (const [iA, iB, facing] of gridPairs) {
+          if (merges >= 2) break;
+          const lotA = blk.lotIds.map(id => w.lots[id]).find(l => l?.index === iA);
+          const lotB = blk.lotIds.map(id => w.lots[id]).find(l => l?.index === iB);
+          if (!lotA || !lotB) continue;
+          const bA = w.buildings[lotA.buildingId], bB = w.buildings[lotB.buildingId];
+          if (!bA || !bB) continue;
+          const wantMerge = DOUBLE_LOT_COMMERCIAL_TYPES.has(bA.typeId) || DOUBLE_LOT_COMMERCIAL_TYPES.has(bB.typeId);
+          if (!wantMerge) continue;
+          const keepType = DOUBLE_LOT_COMMERCIAL_TYPES.has(bA.typeId) ? bA.typeId : bB.typeId;
+          const ra = lotRect(lotA), rb = lotRect(lotB);
+          const x0 = Math.min(ra.x, rb.x), y0 = Math.min(ra.y, rb.y);
+          const x1 = Math.max(ra.x + ra.w, rb.x + rb.w), y1 = Math.max(ra.y + ra.h, rb.y + rb.h);
+          lotA.bounds = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+          lotA.center = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+          lotA.facing = facing;
+          bA.typeId = keepType;
+          bA.cls = BUILDING_BY_ID[keepType].cls;
+          delete w.buildings[bB.id];
+          delete w.lots[lotB.id];
+          blk.lotIds = blk.lotIds.filter(id => id !== lotB.id);
+          merges++;
+        }
+      }
+    }
+
     const placedSpecials = new Set<ID>();
+    const lotFrontageW = (l: Lot, blk: Block) => {
+      const f = lotFacing(l, blk.center, l.id);
+      return f === 'east' || f === 'west' ? (l.bounds?.h ?? 0) : (l.bounds?.w ?? 0);
+    };
+    const isDoubleWidthLot = (l: Lot, blk: Block) => lotFrontageW(l, blk) >= 20;
     const placeSpecial = (typeId: string, pred: (b: Block) => boolean): Building | null => {
       const reserved = Object.values(w.buildings).find(b => b.typeId === typeId &&
         w.blocks[b.blockId].layout?.landmark === typeId && !placedSpecials.has(b.id));
       if (reserved) { placedSpecials.add(reserved.id); return reserved; }
-      const availableLots = (b: Block) => b.lotIds.map(id => w.lots[id]).filter(l =>
-        l.index !== CENTRE_LOT && !placedSpecials.has(l.buildingId));
-      const candidates = w.blocks.filter(b => pred(b) && b.lotIds.length > 1 && b.layout?.use !== 'civic' && availableLots(b).length > 0);
+      const wantDouble = DOUBLE_LOT_COMMERCIAL_TYPES.has(typeId);
+      const availableLots = (b: Block, doubleOnly = false) => b.lotIds.map(id => w.lots[id]).filter(l =>
+        l.index !== CENTRE_LOT && !placedSpecials.has(l.buildingId) && (!doubleOnly || isDoubleWidthLot(l, b)));
+      let candidates = w.blocks.filter(b => pred(b) && b.lotIds.length > 1 && b.layout?.use !== 'civic' && availableLots(b, wantDouble).length > 0);
+      let useDoubleOnly = wantDouble;
+      if (!candidates.length && wantDouble) {
+        useDoubleOnly = false;
+        candidates = w.blocks.filter(b => pred(b) && b.lotIds.length > 1 && b.layout?.use !== 'civic' && availableLots(b, false).length > 0);
+      }
       if (!candidates.length) return null;
       const blk = rng.pick(candidates);
-      const edgeLots = availableLots(blk);
+      const edgeLots = availableLots(blk, useDoubleOnly);
       if (!edgeLots.length) return null;
       const lot = rng.pick(edgeLots);
       const old = w.buildings[lot.buildingId];
@@ -782,6 +858,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     placeSpecial('courthouse', (b) => b.district === 'civic');
     placeSpecial('policeHQ', (b) => b.district === 'civic');
     placeSpecial('hospital', (b) => b.district === 'civic' || b.district === 'commercial');
+    placeSpecial('school', (b) => b.district === 'civic' || b.district === 'residential');
 
     // Four newspapers, one to a corner region.
     corners.forEach((pred, i) => {
@@ -833,6 +910,24 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
         placedSpecials.add(makeBuilding(w, lot, blk, 'policeStation', gangIds).id);
         stationBlocks.push(blk);
       });
+    }
+
+    // Unify every pure apartment block into ONE tenement entity + flush residential perimeter wings.
+    for (const blk of w.blocks) {
+      if (!isPureApartmentBlock(w, blk)) continue;
+      let keptTenement = false;
+      for (const lotId of blk.lotIds) {
+        const lot = w.lots[lotId];
+        if (!lot || lot.index === CENTRE_LOT) continue;
+        const b = w.buildings[lot.buildingId];
+        if (!b || b.cls !== 'tenement') continue;
+        if (!keptTenement) {
+          keptTenement = true;
+        } else {
+          b.typeId = 'residence';
+          b.cls = 'residential';
+        }
+      }
     }
 
   }
@@ -972,26 +1067,154 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     b.knowledge[gangId] = Math.max(b.knowledge[gangId] ?? 0, 2);
   };
 
-  // The original city places every HQ by its own rules (Gang_PlaceHeadquarters):
-  // gang g in quadrant g, the player top left, fronted by a converted tenement.
+  // The original city places every HQ in quadrant g as a street-facing 2-lot commercial restaurant.
   const originalHQs = original ? placeOriginalHeadquarters(w, options.seed, gangIds) : null;
+
+  const lotFrontageWidth = (l: Lot, blk: Block) => {
+    const f = lotFacing(l, blk.center, l.id);
+    return f === 'east' || f === 'west' ? (l.bounds?.h ?? 0) : (l.bounds?.w ?? 0);
+  };
+
+  const ensureCompactCommercialRestaurantHq = (hqBlock: Block): Building => {
+    const isDoublePlot = (l: Lot) => lotFrontageWidth(l, hqBlock) >= 20;
+    const eligiblePerimeterLots = () =>
+      hqBlock.lotIds
+        .map(id => w.lots[id])
+        .filter((l): l is Lot => {
+          if (!l || l.index === CENTRE_LOT) return false;
+          const b = w.buildings[l.buildingId];
+          return !!b && b.ownerGangId == null && !b.isHQ && b.cls === 'commercial' && !recruitQuota(b);
+        });
+
+    // 1. Prefer an existing 2-lot merged commercial perimeter parcel on this block.
+    const existingDouble = eligiblePerimeterLots().filter(isDoublePlot);
+    existingDouble.sort((a, b) =>
+      Number(w.buildings[b.buildingId]?.typeId === 'restaurant') - Number(w.buildings[a.buildingId]?.typeId === 'restaurant') ||
+      a.index - b.index,
+    );
+    if (existingDouble[0]) {
+      const hq = w.buildings[existingDouble[0].buildingId];
+      hq.typeId = 'restaurant';
+      hq.cls = 'commercial';
+      hq.state = 'trading';
+      return hq;
+    }
+
+    // 2. If this block uses an 8-single-slot module (corner-shops-v2 / mercantile-court-v2), upgrade it to its 6-single+1-double module.
+    const modPlacement = hqBlock.layout?.module;
+    if (modPlacement && (modPlacement.id === 'corner-shops-v2' || modPlacement.id === 'mercantile-court-v2')) {
+      const upgradedId = modPlacement.id === 'corner-shops-v2' ? 'corner-shops-double-v1' : 'mercantile-double-v1';
+      const upgraded = BLOCK_MODULE_BY_ID[upgradedId];
+      const lot0 = hqBlock.lotIds.map(id => w.lots[id]).find(l => l?.index === 0);
+      const lot1 = hqBlock.lotIds.map(id => w.lots[id]).find(l => l?.index === 1);
+      if (upgraded && lot0 && lot1) {
+        const b0 = w.buildings[lot0.buildingId], b1 = w.buildings[lot1.buildingId];
+        if (b0 && b1 && !recruitQuota(b0) && !recruitQuota(b1)) {
+          modPlacement.id = upgradedId;
+          const origin = blockRect(hqBlock);
+          const slot0 = upgraded.plots.find(p => p.index === 0)!;
+          const r0 = moduleRect(upgraded, modPlacement.turn, slot0);
+          const margin0 = moduleSetback(slot0);
+          lot0.bounds = { ...r0, x: origin.x + r0.x, y: origin.y + r0.y };
+          lot0.footprint = { w: r0.w - margin0 * 2, h: r0.h - margin0 * 2 };
+          lot0.center = { x: lot0.bounds.x + r0.w / 2, y: lot0.bounds.y + r0.h / 2 };
+          lot0.facing = moduleFacing(slot0.facing, modPlacement.turn);
+          if (b0.ownerPersonId != null && w.people[b0.ownerPersonId]) {
+            w.people[b0.ownerPersonId].pos = { ...lot0.center };
+          }
+          if (b1.ownerPersonId != null) delete w.people[b1.ownerPersonId];
+          delete w.buildings[b1.id];
+          delete w.lots[lot1.id];
+          hqBlock.lotIds = hqBlock.lotIds.filter(id => id !== lot1.id);
+          b0.typeId = 'restaurant';
+          b0.cls = 'commercial';
+          b0.state = 'trading';
+          return b0;
+        }
+      }
+    }
+
+    // 3. Unmoduled 3x3 grid block: merge 2 adjacent collinear perimeter lots along the same street face.
+    if (!hqBlock.layout?.module) {
+      const pairs: readonly [number, number, NonNullable<Lot['facing']>][] = [
+        [0, 1, 'north'], [1, 2, 'north'], [6, 7, 'south'], [7, 8, 'south'],
+        [0, 3, 'west'], [3, 6, 'west'], [2, 5, 'east'], [5, 8, 'east'],
+      ];
+      for (const [iA, iB, facing] of pairs) {
+        const lotA = eligiblePerimeterLots().find(l => l.index === iA);
+        const lotB = eligiblePerimeterLots().find(l => l.index === iB);
+        if (!lotA || !lotB) continue;
+        const bA = w.buildings[lotA.buildingId], bB = w.buildings[lotB.buildingId];
+        const ra = lotRect(lotA), rb = lotRect(lotB);
+        const x0 = Math.min(ra.x, rb.x), y0 = Math.min(ra.y, rb.y);
+        const x1 = Math.max(ra.x + ra.w, rb.x + rb.w), y1 = Math.max(ra.y + ra.h, rb.y + rb.h);
+        lotA.bounds = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        lotA.center = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+        lotA.facing = facing;
+        if (bA.ownerPersonId != null && w.people[bA.ownerPersonId]) w.people[bA.ownerPersonId].pos = { ...lotA.center };
+        if (bB.ownerPersonId != null) delete w.people[bB.ownerPersonId];
+        delete w.buildings[bB.id];
+        delete w.lots[lotB.id];
+        hqBlock.lotIds = hqBlock.lotIds.filter(id => id !== lotB.id);
+        bA.typeId = 'restaurant';
+        bA.cls = 'commercial';
+        bA.state = 'trading';
+        return bA;
+      }
+    }
+
+    // 4. Fallback: pick an eligible commercial perimeter lot on the block and make it a restaurant.
+    const fallbackLot =
+      eligiblePerimeterLots()[0] ??
+      hqBlock.lotIds.map(id => w.lots[id]).find(l => l && l.index !== CENTRE_LOT && w.buildings[l.buildingId]?.cls !== 'municipal')!;
+    const fallbackB = w.buildings[fallbackLot.buildingId];
+    fallbackB.typeId = 'restaurant';
+    fallbackB.cls = 'commercial';
+    fallbackB.state = 'trading';
+    if (fallbackB.ownerPersonId == null) {
+      const owner = createPerson(w, rng, 'owner', fallbackLot.center, { buildingId: fallbackB.id });
+      fallbackB.ownerPersonId = owner.id;
+    }
+    return fallbackB;
+  };
 
   order.forEach((color, idx) => {
     const isPlayer = idx === 0;
     const gangId = gangIds[idx];
     const pred = quadrantPreds[idx];
-    const legalFront = (lot: Lot) => lot.index !== CENTRE_LOT &&
-      ['commercial', 'industrial', 'tenement', 'charity'].includes(w.buildings[lot.buildingId]?.cls) &&
-      w.buildings[lot.buildingId]?.state === 'trading';
+    const commercialFront = (lot: Lot) => lot.index !== CENTRE_LOT &&
+      w.buildings[lot.buildingId]?.cls === 'commercial' &&
+      w.buildings[lot.buildingId]?.state === 'trading' &&
+      !recruitQuota(w.buildings[lot.buildingId]);
+    const hasDoubleFront = (b: Block) => b.lotIds.some(id => {
+      const l = w.lots[id];
+      return !!l && commercialFront(l) && lotFrontageWidth(l, b) >= 20;
+    });
     const hqBlockIds = new Set(Object.values(w.buildings).filter(bb => bb.isHQ).map(bb => bb.blockId));
-    const officeBlocks = w.blocks.filter(b => b.lotIds.some(id => w.lots[id].index === CENTRE_LOT) &&
-      b.lotIds.some(id => legalFront(w.lots[id])) && !hqBlockIds.has(b.id));
-    const candidates = officeBlocks.filter(
-      (b) =>
-        pred(b) &&
-        (b.district === 'commercial' || b.district === 'residential'),
+    const commercialBlocks = w.blocks.filter(b =>
+      b.layout?.use !== 'civic' &&
+      b.layout?.use !== 'park' &&
+      b.layout?.use !== 'water' &&
+      b.layout?.use !== 'avenue' &&
+      b.layout?.mergedInto == null &&
+      !isPureApartmentBlock(w, b) &&
+      b.lotIds.filter(id => w.lots[id]?.index !== CENTRE_LOT).length >= 3 &&
+      b.lotIds.some(id => commercialFront(w.lots[id])) &&
+      !hqBlockIds.has(b.id),
     );
-    const hqBlock = originalHQs ? w.blocks[originalHQs[idx].blockId] : rng.pick(candidates.length ? candidates : officeBlocks);
+    const quadCommercial = commercialBlocks.filter(
+      b => pred(b) && (b.district === 'commercial' || b.district === 'downtown'),
+    );
+    const quadDouble = quadCommercial.filter(hasDoubleFront);
+    const anyDouble = commercialBlocks.filter(hasDoubleFront);
+    const hqBlock = originalHQs
+      ? w.blocks[originalHQs[idx].blockId]
+      : rng.pick(
+          quadDouble.length ? quadDouble
+            : quadCommercial.length ? quadCommercial
+              : anyDouble.length ? anyDouble
+                : commercialBlocks,
+        );
 
     const bossFemale = isPlayer ? options.playerFemale : rng.chance(0.2);
     const boss = createPerson(w, rng, 'boss', hqBlock.center, {
@@ -1058,35 +1281,28 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     };
     w.gangs[gangId] = gang;
 
-    // HQ: a legal front on an edge lot plus the office in the centre lot.
-    const edgeLots = hqBlock.lotIds.map((id) => w.lots[id]).filter((l) => l.index !== CENTRE_LOT);
-    // Keep the seeded choice when it is a real legal business. A fire station,
-    // other civic service or empty plot cannot serve as the gang's street front.
-    const candidateLot = originalHQs ? w.lots[w.buildings[originalHQs[idx].frontBuildingId].lotId] : rng.pick(edgeLots);
-    const frontLot = legalFront(candidateLot) ? candidateLot : edgeLots.find(legalFront)!;
-    const front = w.buildings[frontLot.buildingId];
-    front.ownerGangId = gangId;
-    front.knowledge[gangId] = 4;
+    // HQ: a street-facing commercial restaurant on a perimeter lot (never CENTRE_LOT and never an apartment block).
+    const hq = originalHQs
+      ? w.buildings[originalHQs[idx].hqBuildingId]
+      : ensureCompactCommercialRestaurantHq(hqBlock);
+    hq.ownerGangId = gangId;
+    hq.isHQ = true;
+    hq.frontId = null;
+    hq.hidesId = null;
+    hq.cover = 0;
+    hq.protection = null;
+    hq.knowledge[gangId] = 4;
+    gang.hqBuildingId = hq.id;
 
-    const centreLot = hqBlock.lotIds.map(id => w.lots[id]).find(l => l.index === CENTRE_LOT)!;
-    const officeOld = w.buildings[centreLot.buildingId];
-    if (officeOld) delete w.buildings[officeOld.id];
-    const office = makeBuilding(w, centreLot, hqBlock, 'office', gangIds);
-    office.ownerGangId = gangId;
-    office.isHQ = true;
-    office.frontId = front.id;
-    office.cover = coverQuality('office', front.typeId);
-    office.knowledge[gangId] = 4;
-    front.hidesId = office.id;
+    const hqCenter = w.lots[hq.lotId].center;
+    boss.buildingId = hq.id;
+    boss.pos = { ...hqCenter };
 
-    boss.buildingId = office.id;
-    boss.pos = { ...w.lots[office.lotId].center };
-
-    // Manual p.31: one front manager, a two-person team, then reserves in the pool.
+    // One restaurant manager, a two-person street crew, then reserves in the pool waiting at HQ.
     const hoodCount = Math.max(3, Math.min(10, options.startHoods));
     const hoods: Person[] = [];
     for (let i = 0; i < hoodCount; i++) {
-      const p = createPerson(w, rng, 'hood', w.lots[office.lotId].center, {
+      const p = createPerson(w, rng, 'hood', hqCenter, {
         quality: i === 0 ? 1.15 : 1,
         gangId,
       });
@@ -1095,11 +1311,11 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       hoods.push(p);
     }
 
-    // First hood manages the front.
+    // First hood manages the HQ restaurant.
     const manager = hoods.shift()!;
-    manager.buildingId = front.id;
-    manager.pos = { ...w.lots[front.lotId].center };
-    front.managerId = manager.id;
+    manager.buildingId = hq.id;
+    manager.pos = { ...hqCenter };
+    hq.managerId = manager.id;
 
     // Promote the best organiser to lieutenant and build the team.
     hoods.sort(

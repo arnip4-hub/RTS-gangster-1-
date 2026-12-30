@@ -85,7 +85,9 @@ describe('RTS architecture invariants', () => {
     const ltId = w.teams[gang.teamIds[0]].lieutenantId;
     snapshot.auditTargets[gang.id] = ltId;
 
-    const illegal = allBuildings(w).find(b => b.ownerGangId === gang.id && !b.isHQ)!;
+    const illegal =
+      allBuildings(w).find(b => b.ownerGangId === gang.id && !b.isHQ) ??
+      allBuildings(w).find(b => b.ownerGangId === gang.id)!;
     snapshot.buildings[illegal.id].discovered = true;
     const agentId = w.fbiIds[0];
     snapshot.people[agentId].fbiAssignment = {

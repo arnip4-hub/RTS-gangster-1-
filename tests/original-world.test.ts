@@ -123,8 +123,7 @@ describe('original 40 × 32 world from the ported generator', () => {
     for (const w of worlds) {
       for (const block of w.blocks.filter(b => [1, 2, 3].includes(b.original!.content) && b.layout!.use === 'urban')) {
         const bs = block.lotIds.map(id => w.buildings[w.lots[id].buildingId]);
-        // A gang HQ block's tenement became its Perfume Store front.
-        expect(bs.filter(b => b.cls === 'tenement')).toHaveLength(bs.some(b => b.isHQ) ? 0 : 1);
+        expect(bs.filter(b => b.cls === 'tenement')).toHaveLength(1);
       }
       for (const b of buildings(w).filter(b => b.cls === 'residential')) {
         expect(purchasablePremisesType(b)).toBe(false);
@@ -145,37 +144,47 @@ describe('original 40 × 32 world from the ported generator', () => {
     }
   });
 
-  it('places four gang headquarters with legal fronts and saves the whole world', () => {
+  it('places four gang headquarters as street-facing commercial restaurants and saves the whole world', () => {
     for (const w of worlds) {
       const hqs = buildings(w).filter(b => b.isHQ);
       expect(hqs).toHaveLength(4);
-      for (const hq of hqs) expect(['commercial', 'industrial', 'tenement', 'charity']).toContain(w.buildings[hq.frontId!].cls);
+      for (const hq of hqs) {
+        expect(hq.typeId).toBe('restaurant');
+        expect(hq.cls).toBe('commercial');
+        expect(hq.frontId).toBeNull();
+        expect(hq.hidesId).toBeNull();
+        expect(w.lots[hq.lotId].index).not.toBe(4);
+        expect(w.gangs[hq.ownerGangId!].hqBuildingId).toBe(hq.id);
+      }
       expect(() => validateSaveWorld(JSON.parse(JSON.stringify(w)))).not.toThrow();
     }
   });
 
-  it('places each HQ as the original does: gang g in quadrant g, fronted by a converted row-house tenement', () => {
+  it('places each HQ in quadrant g on a commercial block as a 2-lot restaurant with independent neighbours', () => {
     for (const w of worlds) {
       const hqs = buildings(w).filter(b => b.isHQ).sort((a, b) => a.ownerGangId! - b.ownerGangId!);
       expect(w.gangs[hqs[0].ownerGangId!].isPlayer).toBe(true);
       hqs.forEach((hq, g) => {
-        const block = w.blocks[hq.blockId], front = w.buildings[hq.frontId!];
+        const block = w.blocks[hq.blockId], lot = w.lots[hq.lotId], r = blockRect(block);
         expect(block.gx < 20, `gang ${g} x`).toBe(g === 0 || g === 2);
         expect(block.gy < 16, `gang ${g} y`).toBe(g === 0 || g === 1);
-        expect([0, 1, 2, 3]).toContain(block.original!.content);
-        expect(block.original!.landValue).toBeGreaterThan(48);
-        expect(block.original!.landValue).toBeLessThan(63);
-        expect(w.lots[hq.lotId].index).toBe(4);
-        expect(front.originalKind).toBe(85);
-        expect(front.blockId).toBe(block.id);
-        expect(front.ownerGangId).toBe(hq.ownerGangId);
-        // Starting rackets are the nearest businesses or tenements around the front.
+        expect([15, 16, 17, 18]).toContain(block.original!.content);
+        expect(lot.index).not.toBe(4);
+        expect(hq.typeId).toBe('restaurant');
+        expect(Math.max(lot.bounds!.w, lot.bounds!.h)).toBeGreaterThan(r.w * 0.6);
+        const neighbours = block.lotIds
+          .map(id => w.lots[id])
+          .filter(l => l.index !== 4 && l.buildingId !== hq.id)
+          .map(l => w.buildings[l.buildingId]);
+        expect(neighbours.length).toBeGreaterThanOrEqual(4);
+        for (const nb of neighbours) expect(nb.ownerGangId).toBeNull();
+        // Starting rackets are the nearest businesses or tenements around the HQ.
         const rackets = buildings(w).filter(b => b.protection?.gangId === hq.ownerGangId);
         expect(rackets.length).toBe(Math.min(10, newCampaignOptions().startBusinesses) - 1);
         for (const b of rackets) {
           expect(['commercial', 'industrial', 'tenement']).toContain(b.cls);
           const rb = w.blocks[b.blockId];
-          expect(Math.max(Math.abs(rb.gx - block.gx), Math.abs(rb.gy - block.gy))).toBeLessThanOrEqual(2);
+          expect(Math.max(Math.abs(rb.gx - block.gx), Math.abs(rb.gy - block.gy))).toBeLessThanOrEqual(3);
         }
       });
     }

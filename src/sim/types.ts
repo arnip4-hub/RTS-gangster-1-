@@ -957,6 +957,8 @@ export interface Gang {
   name: string;
   color: GangColorName;
   bossId: ID;
+  /** Street-facing commercial restaurant headquarters building ID (null only if destroyed and not yet relocated). */
+  hqBuildingId?: ID | null;
   isPlayer: boolean;
   personality: 'passive' | 'normal' | 'aggressive';
   /** Current plan for continuous play; a goal lasts several game hours. */

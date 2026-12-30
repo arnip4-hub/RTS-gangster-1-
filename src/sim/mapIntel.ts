@@ -56,7 +56,7 @@ export function personMapPosition(w: WorldState, viewer: ID, p: Person): Vec2 | 
   if (p.gangId == null || p.gangId === viewer) return p.pos;
   if (isConcealedFromGang(w, viewer, p)) return null;
   const inside = p.buildingId != null ? w.buildings[p.buildingId] : null;
-  const site = inside ?? buildingList(w).find(b => b.ownerGangId === p.gangId && b.typeId === 'office' &&
+  const site = inside ?? buildingList(w).find(b => b.ownerGangId === p.gangId && (b.isHQ || b.typeId === 'office') &&
     b.state !== 'destroyed' && dist(w.lots[b.lotId].center, p.pos) < CELL);
   if (!site || site.ownerGangId !== p.gangId || buildingMapIntel(site, viewer).ownerGangId !== p.gangId) return null;
   return w.lots[site.lotId].center;

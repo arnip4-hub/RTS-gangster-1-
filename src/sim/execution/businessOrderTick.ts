@@ -14,7 +14,7 @@ import { receiveCash, receiveOrderCash } from '../finances';
 import { activeEmbargoControllerAgainst, breakWildcatStrikeByForce, controlledUnionsOf, isBuildingOnStrike, UNION_EMBARGO_TARIFF, UNION_RECRUIT_SKILL_BONUS } from '../laborUnions';
 import { setDestination } from '../movement';
 import { ensureOwnerRelative } from '../officialFamilies';
-import { centreLotNeedsFront, purchasablePremisesType } from '../premises';
+import { assignValidGangHqIfMissing, centreLotNeedsFront, purchasablePremisesType } from '../premises';
 import { recordSqueal } from '../squealers';
 import { observeTargetRace } from '../targetRace';
 import { claimedTerritoryBlocks, distanceToTerritory } from '../territory';
@@ -63,6 +63,7 @@ export function resolveBusinessOrderTarget(ctx: OrderResolutionContext): string 
       building.ownerGangId = gang.id;
       building.protection = null;
       building.knowledge[gang.id] = 4;
+      assignValidGangHqIfMissing(w, gang.id, building);
       if (building.cls !== 'empty' && building.state !== 'damaged' && building.fbiClosedWeek == null) {
         building.state = 'trading';
         staffed = assignManager(w, team, building, actors, true);
@@ -88,6 +89,8 @@ export function resolveBusinessOrderTarget(ctx: OrderResolutionContext): string 
       const lot = w.lots[building.lotId];
       if (t.cls !== 'illegal' && lot.index === CENTRE_LOT)
         return finishOrder(w, order, 'Only illegal businesses belong in the centre of a block.');
+      if (building.isHQ && t.cls !== 'illegal')
+        return finishOrder(w, order, 'You cannot convert your headquarters restaurant into another legal business.');
       if (t.cls === 'municipal') return finishOrder(w, order, 'Only the city builds those.');
 
       // Direct back-room illegal operation inside an owned trading legal building (no separate centre lot needed).
@@ -153,6 +156,7 @@ export function resolveBusinessOrderTarget(ctx: OrderResolutionContext): string 
 
       building.typeId = t.id;
       building.cls = t.cls;
+      assignValidGangHqIfMissing(w, gang.id, building);
       resetBusinessInvestigation(w, building);
       forgetWhatWasThere(building, gang.id);
       delete building.ceasedWeek; delete building.resumeTradingWeek;

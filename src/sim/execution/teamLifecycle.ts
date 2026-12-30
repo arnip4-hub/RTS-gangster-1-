@@ -3,6 +3,7 @@ import { MEMBER_DEATH_FEAR, shiftAttitude } from '../attitudes';
 import { releaseAllAssignedGuardsOnBuilding, releaseAssignedBuildingGuard } from '../buildingGuards';
 import { campaignMinute, stampedMinute } from '../calendar';
 import { freeCaptive, invalidateRansomOffersForCaptive } from '../captivity';
+import { assignValidGangHqIfMissing } from '../premises';
 import { caseEvidenceStrength, refreshCaseIdentity } from '../caseEvidence';
 import { hoodPayDemand, newId } from '../citygen';
 import { emptyVehicles, ORDERS, VEHICLE_ORDER, WEAPON_ORDER } from '../constants';
@@ -51,7 +52,7 @@ export function nearestOffice(w: WorldState, gangId: ID, near: Vec2): Building |
   let best: Building | null = null;
   let bestD = Infinity;
   for (const b of allBuildings(w)) {
-    if (b.ownerGangId !== gangId || b.typeId !== 'office' || b.state === 'destroyed') continue;
+    if (b.ownerGangId !== gangId || (!b.isHQ && b.typeId !== 'office') || b.state === 'destroyed') continue;
     const d = dist(w.lots[b.lotId].center, near);
     if (d < bestD) {
       bestD = d;
@@ -215,9 +216,16 @@ export function destroyBuilding(w: WorldState, b: Building): void {
     if (front && front.hidesId === b.id) front.hidesId = null;
     b.frontId = null;
   }
+  const wasHQ = b.isHQ;
+  const previousOwnerId = b.ownerGangId;
   b.state = 'destroyed';
   b.protection = null;
   b.isHQ = false;
+  if (wasHQ && previousOwnerId != null) {
+    const ownerGang = w.gangs[previousOwnerId];
+    if (ownerGang && ownerGang.hqBuildingId === b.id) ownerGang.hqBuildingId = null;
+    assignValidGangHqIfMissing(w, previousOwnerId);
+  }
   for (const captive of peopleList(w)) {
     if (captive.status === 'kidnapped' && captive.captivity?.stage === 'held' && captive.captivity.officeId === b.id) {
       freeCaptive(w, captive, `${captive.name} escaped after the safe house was destroyed.`);

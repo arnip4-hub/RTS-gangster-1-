@@ -1,31 +1,45 @@
 /**
- * Gang headquarters and starting businesses in the original 40 × 32 city,
- * ported from Gang_PlaceHeadquarters (0x6566A0) and its helpers: the quadrant
- * hangout centroid (0x411FF0), the start jitter (0x60B040), the square-ring
- * spiral (0x60AD60) with the HQ predicate (0x6697D0), and the starting-business
- * predicate (0x657BE0). See docs/audit/2026-09-28/city-grid/phase5-review.md.
- *
- * The original works on a fine grid of 5 × 5 cells per block; the classes used
- * here follow its cell dispatcher: 1 buildable Lot, 3 business, 7 charity,
- * 8 civic, 9 tenement master, 10 house, 2 the gang office; roads, pavements and
- * yards are 0/12. Our parcels map onto the interior 3 × 3 cells of each block.
+ * Gang headquarters and starting businesses in the original 40 × 32 city.
+ * Every gang's HQ is placed in a street-facing 2-lot commercial `restaurant`
+ * on an 8-slot commercial block in that gang's quadrant (never on `CENTRE_LOT`
+ * and never inside a pure residential/apartment block), leaving the other
+ * businesses on the block independent.
  */
 import { seedOriginalOwnerAttitudes } from './attitudes';
 import { blockRect, lotRect } from './cityLayout';
-import { ORIGINAL_ECONOMICS } from './data/originalEconomics';
-import { originalIncomeGroup } from './data/originalIncomeGroups';
-import { ourTypeForOriginalKind } from './data/originalKinds';
 import { BUILDING_BY_ID } from './data/buildings';
+import { ORIGINAL_ECONOMICS } from './data/originalEconomics';
 import { OriginalRng } from './originalCityGen';
-import type { Block, Building, ID, Person, WorldState } from './types';
+import { isPureApartmentBlock } from './premises';
+import { recruitQuota } from './recruitPool';
+import type { Block, Building, ID, Lot, Person, WorldState } from './types';
 
 export interface FineCell { cls: number; building: Building; master: boolean; civicSub?: number }
-export interface OriginalHeadquarters { blockId: ID; frontBuildingId: ID; fx: number; fy: number; fallback: boolean }
+export interface OriginalHeadquarters {
+  blockId: ID;
+  hqBuildingId: ID;
+  /** Kept as an alias of `hqBuildingId` for attitude/spiral callers. */
+  frontBuildingId: ID;
+  fx: number;
+  fy: number;
+  fallback: boolean;
+}
 
 const HANGOUT_KINDS = new Set([57, 91, 124]); // Gym, Pool hall, Docks
 const EMPLOYMENT_EXCHANGE = 45;               // civic content; its cells are civic sub-code 2
-const PERFUME_STORE = 85;
-const FRONT_BY_INCOME_GROUP: Record<number, number> = { 15: 118, 16: 113, 17: 108 }; // Builders, Trade Union, Tattoo Parlor
+const RESTAURANT_KIND = ORIGINAL_ECONOMICS.find(r => r.name === 'Restaurant')?.index ?? 96;
+const CENTRE_CELL = 4;
+
+const COLLINEAR_PAIRS: readonly (readonly [number, number, NonNullable<Lot['facing']>])[] = [
+  [0, 1, 'north'],
+  [1, 2, 'north'],
+  [6, 7, 'south'],
+  [7, 8, 'south'],
+  [0, 3, 'west'],
+  [3, 6, 'west'],
+  [2, 5, 'east'],
+  [5, 8, 'east'],
+];
 
 function cellClass(b: Building, block: Block): number {
   if (block.layout?.use === 'civic') return 8;
@@ -38,6 +52,17 @@ function cellClass(b: Building, block: Block): number {
   return 12;
 }
 
+function coveredCellsOfLot(block: Block, lot: Lot): number[] {
+  const r = lotRect(lot), br = blockRect(block), cw = br.w / 3, ch = br.h / 3;
+  const covered: number[] = [];
+  for (let i = 0; i < 9; i++) {
+    const cx = br.x + (i % 3 + .5) * cw, cy = br.y + (Math.floor(i / 3) + .5) * ch;
+    if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) covered.push(i);
+  }
+  if (!covered.includes(lot.index)) covered.push(lot.index);
+  return covered;
+}
+
 /** The fine-cell view of our parcels: index fy * (5W) + fx. */
 export function fineGrid(w: WorldState): { cells: (FineCell | undefined)[]; FW: number; FH: number } {
   const FW = w.gridW * 5, FH = w.gridH * 5, cells: (FineCell | undefined)[] = new Array(FW * FH);
@@ -48,18 +73,7 @@ export function fineGrid(w: WorldState): { cells: (FineCell | undefined)[]; FW: 
       const lot = w.lots[id], b = w.buildings[lot.buildingId];
       if (!b) continue;
       const cls = cellClass(b, block);
-      // A civic estate fills its block's interior; other parcels cover the
-      // interior cells their bounds span (the master is the lot index cell).
-      const covered: number[] = [];
-      if (civic) for (let i = 0; i < 9; i++) covered.push(i);
-      else {
-        const r = lotRect(lot), br = blockRect(block), cw = br.w / 3, ch = br.h / 3;
-        for (let i = 0; i < 9; i++) {
-          const cx = br.x + (i % 3 + .5) * cw, cy = br.y + (Math.floor(i / 3) + .5) * ch;
-          if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) covered.push(i);
-        }
-        if (!covered.includes(lot.index)) covered.push(lot.index);
-      }
+      const covered = civic ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : coveredCellsOfLot(block, lot);
       for (const i of covered) {
         const fx = block.gx * 5 + 1 + i % 3, fy = block.gy * 5 + 1 + Math.floor(i / 3);
         cells[fy * FW + fx] = { cls, building: b, master: i === lot.index,
@@ -84,26 +98,98 @@ function spiral(x: number, y: number, FW: number, FH: number, visit: (x: number,
 }
 
 /**
- * All four headquarters, gang g in quadrant g (the player, gang 0, top left).
- * Converts each front and returns where it is; the caller builds the office.
+ * Pick or merge a 2-lot collinear commercial perimeter parcel on `block` for
+ * a Gang HQ `restaurant` without disturbing scarce recruitment venues or other
+ * independent shops on the block.
+ */
+function prepareCommercialBlockRestaurantHq(w: WorldState, block: Block): Building | null {
+  const perimeterLots = block.lotIds
+    .map(id => w.lots[id])
+    .filter((l): l is Lot => !!l && l.index !== CENTRE_CELL && !!w.buildings[l.buildingId]);
+  // Never pick a whole-block single-business building; an HQ block must leave independent neighbour businesses.
+  if (perimeterLots.length < 3) return null;
+
+  const eligible = (b: Building) =>
+    b.ownerGangId == null &&
+    !b.isHQ &&
+    b.cls === 'commercial' &&
+    !recruitQuota(b);
+
+  // 1. Prefer an existing 2-cell merged perimeter commercial building (especially an existing restaurant).
+  const doubleLots = perimeterLots
+    .map(lot => ({ lot, building: w.buildings[lot.buildingId], cells: coveredCellsOfLot(block, lot) }))
+    .filter(x => x.cells.length === 2 && !x.cells.includes(CENTRE_CELL) && eligible(x.building));
+  doubleLots.sort((a, b) => Number(b.building.typeId === 'restaurant') - Number(a.building.typeId === 'restaurant') || a.lot.index - b.lot.index);
+  if (doubleLots[0]) {
+    const hq = doubleLots[0].building;
+    convertToRestaurant(hq);
+    return hq;
+  }
+
+  // 2. Otherwise merge 2 adjacent collinear 1-cell commercial perimeter lots along the same street face.
+  const singleByCell = new Map<number, { lot: Lot; building: Building }>();
+  for (const lot of perimeterLots) {
+    const b = w.buildings[lot.buildingId];
+    const cells = coveredCellsOfLot(block, lot);
+    if (cells.length === 1 && cells[0] !== CENTRE_CELL && eligible(b)) {
+      singleByCell.set(cells[0], { lot, building: b });
+    }
+  }
+  for (const [cA, cB, facing] of COLLINEAR_PAIRS) {
+    const a = singleByCell.get(cA), b = singleByCell.get(cB);
+    if (!a || !b || a.building.id === b.building.id) continue;
+    const ra = lotRect(a.lot), rb = lotRect(b.lot);
+    const x0 = Math.min(ra.x, rb.x), y0 = Math.min(ra.y, rb.y);
+    const x1 = Math.max(ra.x + ra.w, rb.x + rb.w), y1 = Math.max(ra.y + ra.h, rb.y + rb.h);
+    a.lot.bounds = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    a.lot.center = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    a.lot.facing = facing;
+    if (a.building.ownerPersonId != null && w.people[a.building.ownerPersonId]) {
+      w.people[a.building.ownerPersonId].pos = { ...a.lot.center };
+    }
+    // Remove absorbed second building & lot cleanly.
+    if (b.building.ownerPersonId != null) delete w.people[b.building.ownerPersonId];
+    delete w.buildings[b.building.id];
+    delete w.lots[b.lot.id];
+    block.lotIds = block.lotIds.filter(id => id !== b.lot.id);
+    convertToRestaurant(a.building);
+    return a.building;
+  }
+  return null;
+}
+
+function convertToRestaurant(b: Building): void {
+  b.typeId = 'restaurant';
+  b.cls = BUILDING_BY_ID.restaurant.cls;
+  b.originalKind = RESTAURANT_KIND;
+  b.state = 'trading';
+}
+
+/**
+ * All four headquarters, gang g in quadrant g (the player, gang 0, top left),
+ * each placed in a street-facing 2-lot commercial `restaurant` on a commercial block.
  */
 export function placeOriginalHeadquarters(w: WorldState, seed: number, gangIds: readonly ID[] = [], opponents = 3): OriginalHeadquarters[] {
-  const { cells, FW, FH } = fineGrid(w);
-  const at = (x: number, y: number) => x >= 0 && y >= 0 && x < FW && y < FH ? cells[y * FW + x] : undefined;
+  let grid = fineGrid(w);
+  const FW = grid.FW, FH = grid.FH;
+  const at = (x: number, y: number) => x >= 0 && y >= 0 && x < FW && y < FH ? grid.cells[y * FW + x] : undefined;
   const rng = new OriginalRng((seed ^ 0x5eed0400) >>> 0), r = () => rng.next();
   const W = w.gridW, H = w.gridH, hw = W >> 1, hh = H >> 1;
   const quadrant = (g: number, bx: number, by: number) =>
     (g === 0 || g === 2 ? bx < hw : bx >= hw) && (g === 0 || g === 1 ? by < hh : by >= hh);
   const blockAtFine = (fx: number, fy: number) => w.blocks[Math.floor(fy / 5) * W + Math.floor(fx / 5)];
-  const candidate = (b: Block | undefined) => {
-    const c = b?.original?.content, lv = b?.original?.landValue ?? 0;
-    return c != null && (c <= 3 && lv > 0x30 && lv < 0x3f || c >= 15 && c <= 18 && lv > 0x50 && lv < 0x5f);
+  const usedHqBlocks = new Set<ID>();
+  const isCommercialHqCandidate = (b: Block | undefined, strictLv: boolean) => {
+    if (!b || usedHqBlocks.has(b.id)) return false;
+    if (b.layout?.use !== 'urban' || b.layout.mergedInto != null || b.district === 'industrial') return false;
+    if (isPureApartmentBlock(w, b)) return false;
+    const c = b.original?.content, lv = b.original?.landValue ?? 0;
+    if (c == null || c < 15 || c > 18) return false;
+    return !strictLv || (lv >= 0x44 && lv <= 0x88);
   };
-  const centreIsLot = (fx: number, fy: number) => at(fx - fx % 5 + 2, fy - fy % 5 + 2)?.cls === 1;
   const result: OriginalHeadquarters[] = [];
 
   for (let g = 0; g < 4; g++) {
-    // Centroid of the gang's quadrant hangouts; with none, the loop's last cell.
     let sx = 0, sy = 0, n = 0;
     for (let fy = 0; fy < FH; fy++) for (let fx = 0; fx < FW; fx++) {
       if (!quadrant(g, Math.floor(fx / 5), Math.floor(fy / 5))) continue;
@@ -111,8 +197,9 @@ export function placeOriginalHeadquarters(w: WorldState, seed: number, gangIds: 
       const kind = c?.cls === 3 ? c.building.originalKind : undefined;
       if ((kind != null && HANGOUT_KINDS.has(kind)) || (c?.cls === 8 && c.civicSub === 2)) { sx += fx; sy += fy; n++; }
     }
-    let x = n ? Math.floor(sx / n) : FW, y = n ? Math.floor(sy / n) : FH;
-    // Jitter onto a building cell (0x60B040).
+    const startX = n ? Math.floor(sx / n) : (g === 0 || g === 2 ? Math.floor(FW * 0.25) : Math.floor(FW * 0.75));
+    const startY = n ? Math.floor(sy / n) : (g === 0 || g === 1 ? Math.floor(FH * 0.25) : Math.floor(FH * 0.75));
+    let x = startX, y = startY;
     let radius = opponents === 2 ? 50 : 20, placed = false;
     while (!placed) {
       for (let tries = 0; tries < 50 && !placed; tries++) {
@@ -124,41 +211,38 @@ export function placeOriginalHeadquarters(w: WorldState, seed: number, gangIds: 
       radius += 5;
       if (radius > FW + FH) break;
     }
-    // Chain of nearest unvisited business or tenement masters until one qualifies.
-    const visited = new Set<number>();
-    let found: OriginalHeadquarters | null = null;
-    for (let step = 0; step < FW * FH && !found; step++) {
-      let hit = null as [number, number] | null;
+
+    let found = null as OriginalHeadquarters | null;
+    for (const strictLv of [true, false]) {
+      if (found) break;
+      const visitedBlocks = new Set<ID>();
       spiral(x, y, FW, FH, (cx, cy) => {
         const c = at(cx, cy);
-        if (!c || visited.has(cy * FW + cx) || !c.master || (c.cls !== 3 && c.cls !== 9)) return true;
-        hit = [cx, cy]; return false;
+        if (!c || c.cls !== 3) return true;
+        const block = blockAtFine(cx, cy);
+        if (!block || visitedBlocks.has(block.id)) return true;
+        visitedBlocks.add(block.id);
+        if (!quadrant(g, block.gx, block.gy) || !isCommercialHqCandidate(block, strictLv)) return true;
+        const hq = prepareCommercialBlockRestaurantHq(w, block);
+        if (!hq) return true;
+        usedHqBlocks.add(block.id);
+        const lot = w.lots[hq.lotId];
+        const fx = block.gx * 5 + 1 + (lot.index % 3);
+        const fy = block.gy * 5 + 1 + Math.floor(lot.index / 3);
+        found = { blockId: block.id, hqBuildingId: hq.id, frontBuildingId: hq.id, fx, fy, fallback: !strictLv };
+        return false;
       });
-      if (!hit) break;
-      [x, y] = hit;
-      visited.add(y * FW + x);
-      const block = blockAtFine(x, y), c = at(x, y)!;
-      if (!quadrant(g, block.gx, block.gy) || !candidate(block) || !centreIsLot(x, y)) continue;
-      let kind: number | undefined;
-      if (c.cls === 3) {
-        const rec = c.building.originalKind != null ? ORIGINAL_ECONOMICS[c.building.originalKind] : undefined;
-        const ig = rec ? originalIncomeGroup(block.original!.landValue, rec.profitGroup) : 0;
-        kind = FRONT_BY_INCOME_GROUP[ig]; // never happens with the stock table (no 15..17)
-      } else kind = PERFUME_STORE;
-      if (kind == null) continue;
-      convertFront(c.building, kind);
-      c.cls = 3;
-      const centre = at(x - x % 5 + 2, y - y % 5 + 2)!; centre.cls = 2;
-      found = { blockId: block.id, frontBuildingId: c.building.id, fx: x, fy: y, fallback: false };
     }
-    if (!found) throw Error(`No original headquarters site in quadrant ${g}.`);
+    if (!found) throw Error(`No commercial restaurant headquarters site in quadrant ${g}.`);
+    // Refresh fineGrid after parcel merge so subsequent gangs and starting rackets read exact cells.
+    grid = fineGrid(w);
     result.push(found);
-    // Shopkeepers' attitudes toward this gang by distance from its HQ.
+
     if (gangIds[g] != null) {
       const owners: { owner: Person; fx: number; fy: number }[] = [];
       for (let fy = 0; fy < FH; fy++) for (let fx = 0; fx < FW; fx++) {
-        const c = cells[fy * FW + fx];
-        if (!c?.master || c.cls < 1 || c.cls > 10 || c.building.ownerGangId != null || c.building.ownerPersonId == null) continue;
+        const c = grid.cells[fy * FW + fx];
+        if (!c?.master || c.cls < 1 || c.cls > 10 || c.building.id === found.hqBuildingId || c.building.ownerGangId != null || c.building.ownerPersonId == null) continue;
         const owner = w.people[c.building.ownerPersonId];
         if (owner) owners.push({ owner, fx, fy });
       }
@@ -168,16 +252,9 @@ export function placeOriginalHeadquarters(w: WorldState, seed: number, gangIds: 
   return result;
 }
 
-function convertFront(b: Building, kind: number): void {
-  const typeId = ourTypeForOriginalKind(ORIGINAL_ECONOMICS[kind]);
-  b.typeId = typeId; b.cls = BUILDING_BY_ID[typeId].cls; b.originalKind = kind;
-  b.state = 'trading';
-}
-
 /**
  * Starting businesses (0x657BE0): business and tenement masters in spiral order
- * from the HQ front, skipping anything already held. The caller takes as many
- * as the game settings allow.
+ * from the HQ restaurant, skipping anything already held.
  */
 export function originalStartingSites(w: WorldState, hq: OriginalHeadquarters, limit = 60): Building[] {
   const { cells, FW, FH } = fineGrid(w);
@@ -186,7 +263,7 @@ export function originalStartingSites(w: WorldState, hq: OriginalHeadquarters, l
     if (out.length >= limit) return false;
     const c = x >= 0 && y >= 0 && x < FW && y < FH ? cells[y * FW + x] : undefined;
     if (c && c.master && (c.cls === 3 || c.cls === 9) && !seen.has(c.building.id) &&
-        c.building.ownerGangId == null && !c.building.protection && !c.building.isHQ && c.building.id !== hq.frontBuildingId) {
+        c.building.ownerGangId == null && !c.building.protection && !c.building.isHQ && c.building.id !== hq.hqBuildingId) {
       seen.add(c.building.id); out.push(c.building);
     }
     return true;

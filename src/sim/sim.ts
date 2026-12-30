@@ -152,6 +152,11 @@ export class Sim {
       gang.vehicles.panelVan ??= 0;
       gang.vehicles.touringSedan ??= 0;
       gang.vehicles.armoredLimo ??= 0;
+      const hq =
+        (gang.hqBuildingId != null ? state.buildings[gang.hqBuildingId] : undefined) ??
+        Object.values(state.buildings).find((b) => b.ownerGangId === gang.id && b.isHQ && b.state !== 'destroyed') ??
+        Object.values(state.buildings).find((b) => b.ownerGangId === gang.id && b.isHQ);
+      gang.hqBuildingId = hq && hq.ownerGangId === gang.id && hq.isHQ && hq.state !== 'destroyed' ? hq.id : null;
       if (!gang.finances) openFinances(state, gang, true);
       currentFinances(state, gang);
     }

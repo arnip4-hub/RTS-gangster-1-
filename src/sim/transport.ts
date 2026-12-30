@@ -77,13 +77,16 @@ export function transportSpeed(p: Person, w?: WorldState): number {
     w?.gangs[p.gangId!]?.staffVehicles?.[p.role] : null);
   return DRIVE_SPEED * (kind ? VEHICLES[kind].speed : p.role === 'police' ? 1.6 : 1) * (.75 + driver.skills.driving * .1) * pace;
 }
+const isGangOffice = (b: WorldState['buildings'][number], gangId: ID) =>
+  b.ownerGangId === gangId && (b.isHQ || b.typeId === 'office') && b.state !== 'destroyed';
+
 function base(w: WorldState, gangId: ID, near: Vec2): Vec2 {
-  const offices = allBuildings(w).filter(b => b.ownerGangId === gangId && b.typeId === 'office' && b.state !== 'destroyed');
+  const offices = allBuildings(w).filter(b => isGangOffice(b, gangId));
   offices.sort((a,b) => dist(buildingDoor(w,a),near)-dist(buildingDoor(w,b),near));
   return offices[0] ? buildingDoor(w,offices[0]) : near;
 }
 const ownOffice = (w: WorldState, gangId: ID) =>
-  allBuildings(w).some(b => b.ownerGangId === gangId && b.typeId === 'office' && b.state !== 'destroyed');
+  allBuildings(w).some(b => isGangOffice(b, gangId));
 /** How near the office door counts as having gone in. */
 const OFFICE_DOOR_M = 4;
 /**
@@ -107,15 +110,13 @@ export function atOffice(w: WorldState, p: Person, doors?: Vec2[]): boolean {
   if (
     last &&
     w.buildings[last.id] === last &&
-    last.ownerGangId === p.gangId &&
-    last.typeId === 'office' &&
-    last.state !== 'destroyed' &&
+    isGangOffice(last, p.gangId) &&
     (dist(p.pos, buildingDoor(w, last)) <= OFFICE_DOOR_M || dist(p.pos, w.lots[last.lotId].center) <= OFFICE_DOOR_M)
   ) {
     return true;
   }
   for (const b of allBuildings(w)) {
-    if (b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed') {
+    if (isGangOffice(b, p.gangId)) {
       if (!byGang) { byGang = new Map(); rememberedOfficeDoor.set(w, byGang); }
       byGang.set(p.gangId, b);
       if (dist(p.pos, buildingDoor(w, b)) <= OFFICE_DOOR_M || dist(p.pos, w.lots[b.lotId].center) <= OFFICE_DOOR_M) {
@@ -127,7 +128,7 @@ export function atOffice(w: WorldState, p: Person, doors?: Vec2[]): boolean {
 }
 /** The doors (and interior office centres, so initial/hired HQ members count as inside) a gang's men wait at. */
 export function officeDoors(w: WorldState, gangId: ID): Vec2[] {
-  const offices = allBuildings(w).filter(b => b.ownerGangId === gangId && b.typeId === 'office' && b.state !== 'destroyed');
+  const offices = allBuildings(w).filter(b => isGangOffice(b, gangId));
   return [
     ...offices.map(b => buildingDoor(w, b)),
     ...offices.map(b => w.lots[b.lotId].center),
@@ -726,7 +727,7 @@ export function afterTransportStep(w:WorldState,p:Person,arrived:boolean):boolea
           const door=base(w,rider.gangId,rider.pos);
           rider.pos={...door};
           if(rider.role==='boss'&&!rider.streetOrder&&rider.orderId==null){
-            const office=allBuildings(w).find(b=>b.ownerGangId===rider.gangId&&b.typeId==='office'&&b.state!=='destroyed'&&dist(buildingDoor(w,b),door)<=4);
+            const office=allBuildings(w).find(b=>isGangOffice(b,rider.gangId!)&&dist(buildingDoor(w,b),door)<=4);
             if(office){rider.buildingId=office.id;delete rider.layingLow;rider.pos={...w.lots[office.lotId].center};clearDestination(rider);}
           }
         }

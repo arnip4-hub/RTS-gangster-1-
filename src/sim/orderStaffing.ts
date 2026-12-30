@@ -78,7 +78,7 @@ export function isHomeboundStreetOrder(w: WorldState, p: Person): boolean {
   }
   if (so.type === 'goTo' && so.pos) {
     return allBuildings(w).some(
-      b => b.ownerGangId === p.gangId && b.typeId === 'office' && b.state !== 'destroyed' && dist(buildingDoor(w, b), so.pos!) <= 18,
+      b => b.ownerGangId === p.gangId && (b.isHQ || b.typeId === 'office') && b.state !== 'destroyed' && dist(buildingDoor(w, b), so.pos!) <= 18,
     );
   }
   return false;

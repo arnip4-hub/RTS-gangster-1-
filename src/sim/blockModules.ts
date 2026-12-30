@@ -14,6 +14,14 @@ export interface BlockModule {
   trees: { x: number; y: number }[];
 }
 
+export const DOUBLE_LOT_SHOP_TYPES = [
+  'restaurant', 'poolHall', 'autoShop', 'jazzClub', 'movieTheater', 'theater', 'hotelSmall',
+] as const;
+
+export const DOUBLE_LOT_BUSINESS_TYPES = [
+  'restaurant', 'hotelSmall', 'bankSmall', 'movieTheater', 'theater', 'jazzClub',
+] as const;
+
 /** Three large works parcels round the preserved centre site. Setbacks cut
  * working aprons inside each parcel without changing saved parcel topology. */
 function worksPrecinct(id: string, name: string, harbor: boolean): BlockModule {
@@ -63,10 +71,8 @@ function court(id: string, name: string, use: Use, garden: boolean, vacant: bool
   };
 }
 
-function row(id: string, name: string, use: Use, garden: boolean): BlockModule {
+function row(id: string, name: string, use: Use, garden: boolean, closeEnds = false): BlockModule {
   const plots: ModulePlot[] = [];
-  // Seven deliberately sized frontages on each long street; a 4 m service
-  // alley passes behind the south row and exits at both short streets.
   const widths = [12, 14, 12, 12, 14, 12, 12];
   let index = 0;
   for (const [y, facing] of [[0, 'north'], [24, 'south']] as const) {
@@ -76,8 +82,9 @@ function row(id: string, name: string, use: Use, garden: boolean): BlockModule {
       plots.push({ index: index++, x, y, w, h: 10, facing, use }); x += w;
     }
   }
-  plots.push({ index: index++, x: 0, y: 10, w: 10, h: 10, facing: 'west', use },
-    { index, x: 78, y: 10, w: 10, h: 10, facing: 'east', use },
+  const endH = closeEnds ? 14 : 10;
+  plots.push({ index: index++, x: 0, y: 10, w: 10, h: endH, facing: 'west', use },
+    { index, x: 78, y: 10, w: 10, h: endH, facing: 'east', use },
     // The rear business is attached to a particular frontage's yard instead
     // of being stranded at the centre of an otherwise empty concrete field.
     { index: 4, x: 38, y: 10, w: 10, h: 10, facing: 'south', use: 'works' });
@@ -89,6 +96,14 @@ function row(id: string, name: string, use: Use, garden: boolean): BlockModule {
       { ax: x, ay: 11, bx: x, by: 20 }, { ax: x + w, ay: 11, bx: x + w, by: 20 },
       { ax: x, ay: 20, bx: x + w / 2 - 1.2, by: 20 }, { ax: x + w / 2 + 1.2, ay: 20, bx: x + w, by: 20 }]),
     trees: garden ? [{ x: 18, y: 15 }, { x: 70, y: 15 }] : [],
+  };
+}
+
+/** Flush party-wall perimeter (setback = 0 on all street-facing plots, 1.2 on centre plot 4). */
+function flushPerimeter(module: BlockModule): BlockModule {
+  return {
+    ...module,
+    plots: module.plots.map(p => ({ ...p, vacant: false, setback: p.index === 4 ? 1.2 : 0 })),
   };
 }
 
@@ -107,22 +122,30 @@ function compact(module: BlockModule): BlockModule {
 
 /** Solid shop blocks share party/rear walls. Only the reserved hidden-business
  * parcel remains inside; there is no continuous courtyard or service strip. */
-function commercial(id: string, name: string, use: Use, long = false): BlockModule {
+function commercial(id: string, name: string, use: Use, long = false, mergedDoubles: 0 | 1 | 2 = 0): BlockModule {
+  const doubleTypes = use === 'business' ? DOUBLE_LOT_BUSINESS_TYPES : DOUBLE_LOT_SHOP_TYPES;
   const module = compact(court(id, name, use, false, false));
   if (long) {
-    const widths = [10, 14, 14, 10, 14, 16, 10];
+    const widths = mergedDoubles > 0 ? [10, 28, 10, 14, 16, 10] : [10, 14, 14, 10, 14, 16, 10];
     const plots: ModulePlot[] = [];
     let index = 0;
     for (const facing of ['north', 'south'] as const) {
       let x = 0;
       for (const w of widths) {
         if (index === 4) index++;
-        // The short ends and one back-lot bay occupy the middle six metres.
-        // Everywhere else, the two street rows meet at a shared rear wall.
         const bay = x === 0 || x === 38 || x === 78;
         const y = facing === 'north' ? 0 : bay ? 20 : 18;
         const h = facing === 'north' ? bay ? 14 : 18 : 34 - y;
-        plots.push({ index: index++, x, y, w, h, facing, use });
+        plots.push({
+          index: index++,
+          x,
+          y,
+          w,
+          h,
+          facing,
+          use,
+          ...(w >= 20 ? { buildingTypes: doubleTypes } : {}),
+        });
         x += w;
       }
     }
@@ -131,6 +154,29 @@ function commercial(id: string, name: string, use: Use, long = false): BlockModu
       { index: 4, x: 38, y: 14, w: 10, h: 6, facing: 'south', use: 'works' });
     module.width = 88; module.plots = plots;
     module.grounds = [{ x: 38, y: 14, w: 10, h: 6, surface: 'gravel' }];
+  } else if (mergedDoubles === 1) {
+    // 6 single-lot shops + 1 double-lot merged frontage (0+1 merged on north = 24x14).
+    module.plots = [
+      { index: 0, x: 0, y: 0, w: 24, h: 14, facing: 'north', use, buildingTypes: doubleTypes },
+      { index: 2, x: 24, y: 0, w: 10, h: 14, facing: 'north', use },
+      { index: 3, x: 0, y: 14, w: 14, h: 6, facing: 'west', use },
+      { index: 5, x: 20, y: 14, w: 14, h: 6, facing: 'east', use },
+      { index: 6, x: 0, y: 20, w: 12, h: 14, facing: 'south', use },
+      { index: 7, x: 12, y: 20, w: 10, h: 14, facing: 'south', use },
+      { index: 8, x: 22, y: 20, w: 12, h: 14, facing: 'south', use },
+      { index: 4, x: 14, y: 14, w: 6, h: 6, facing: 'south', use: 'works' },
+    ];
+  } else if (mergedDoubles === 2) {
+    // 4 single-lot shops + 2 double-lot merged frontages on opposite faces (0+1 on north, 7+8 on south).
+    module.plots = [
+      { index: 0, x: 0, y: 0, w: 24, h: 14, facing: 'north', use, buildingTypes: doubleTypes },
+      { index: 2, x: 24, y: 0, w: 10, h: 14, facing: 'north', use },
+      { index: 3, x: 0, y: 14, w: 14, h: 6, facing: 'west', use },
+      { index: 5, x: 20, y: 14, w: 14, h: 6, facing: 'east', use },
+      { index: 6, x: 0, y: 20, w: 12, h: 14, facing: 'south', use },
+      { index: 7, x: 12, y: 20, w: 22, h: 14, facing: 'south', use, buildingTypes: doubleTypes },
+      { index: 4, x: 14, y: 14, w: 6, h: 6, facing: 'south', use: 'works' },
+    ];
   }
   module.plots = module.plots.map(p => ({ ...p, setback: p.index === 4 ? 1.2 : 0 }));
   return module;
@@ -148,27 +194,32 @@ export const LEGACY_BLOCK_MODULES: readonly BlockModule[] = [
 ];
 
 export const BLOCK_MODULES: readonly BlockModule[] = [
-  court('terrace-court-v1', 'Residential court', 'homes', true, true),
-  compact(court('residential-row-v1', 'Compact residential block', 'homes', false, false)),
-  commercial('corner-shops-v2', 'Back-to-back corner shops', 'shops'),
-  commercial('mercantile-court-v2', 'Back-to-back mercantile block', 'business'),
+  flushPerimeter(court('terrace-court-v1', 'Residential court', 'homes', true, false)),
+  flushPerimeter(compact(court('residential-row-v1', 'Compact residential block', 'homes', false, false))),
+  commercial('corner-shops-v2', 'Back-to-back corner shops', 'shops', false, 0),
+  commercial('corner-shops-double-v1', 'Corner shops with double frontage', 'shops', false, 1),
+  commercial('corner-shops-dual-v1', 'Corner shops with twin double frontages', 'shops', false, 2),
+  commercial('mercantile-court-v2', 'Back-to-back mercantile block', 'business', false, 0),
+  commercial('mercantile-double-v1', 'Mercantile block with double frontage', 'business', false, 1),
+  commercial('mercantile-dual-v1', 'Mercantile block with twin double frontages', 'business', false, 2),
   compact(court('works-court-v1', 'Compact workshops', 'works', false, false)),
-  row('terrace-row-v1', 'Long residential terrace', 'homes', true),
-  commercial('shopping-row-v2', 'Back-to-back shopping terrace', 'shops', true),
+  flushPerimeter(row('terrace-row-v1', 'Long residential terrace', 'homes', true, true)),
+  commercial('shopping-row-v2', 'Back-to-back shopping terrace', 'shops', true, 0),
+  commercial('shopping-row-double-v1', 'Shopping terrace with double frontages', 'shops', true, 1),
   compact(row('works-row-v1', 'Workshops and service passage', 'works', false)),
   worksPrecinct('harbor-wharf-v1', 'Harbor wharf and cargo aprons', true),
   worksPrecinct('heavy-foundry-v1', 'Heavy foundry precinct', false),
 ];
 export const BLOCK_MODULE_BY_ID = Object.fromEntries([...LEGACY_BLOCK_MODULES, ...BLOCK_MODULES].map(m => [m.id, m]));
 
-/** Building families are chosen per module, not independently from a citywide
- * pool. Business state/ownership still belongs to each real simulation site. */
+/** Single-lot building families chosen per module; double-frontage commercial
+ * types sit on merged 2-lot plots, and department stores claim a full block. */
 export const MODULE_BUILDING_TYPES: Record<Use, readonly string[]> = {
   homes: ['tenementPoor', 'tenementMid', 'tenementMid', 'tenementRich'],
   shops: ['grocers', 'bakers', 'butchers', 'convenienceStore', 'shoeStore', 'tailors', 'bookStore', 'pawnbroker',
-    'jewellers', 'furrier', 'drugStore', 'plumbers', 'cafe', 'milkBar', 'breakfastBar', 'restaurant', 'poolHall', 'gym',
-    'healthCenter', 'massageParlor', 'danceStudio', 'barbers', 'laundry', 'hardwareStore', 'autoShop'],
-  business: ['bankSmall', 'bankLarge', 'financeCompany', 'hotelSmall', 'hotelLarge', 'departmentStore', 'accountancy',
+    'jewellers', 'furrier', 'drugStore', 'plumbers', 'cafe', 'milkBar', 'breakfastBar', 'gym',
+    'healthCenter', 'massageParlor', 'danceStudio', 'barbers', 'laundry', 'hardwareStore'],
+  business: ['bankLarge', 'financeCompany', 'hotelLarge', 'accountancy',
     'lawFirm', 'school', 'library', 'firehouse', 'labourExchange'],
   works: ['warehouse', 'garageDepot', 'printers', 'foundry', 'mill', 'cannery', 'tradeUnion'],
 };
@@ -177,10 +228,14 @@ export function chooseBlockModule(block: Block, seed: number,
   zone: { harbor?: boolean; heavy?: boolean } = {}): { id: string; turn: number } {
   const long = Math.max(block.layout?.spanX ?? 1, block.layout?.spanY ?? 1) > 1;
   const d = block.district;
+  const roll = rint(block.id, seed + 833, 10);
+  const shopId = roll < 4 ? 'corner-shops-v2' : roll < 8 ? 'corner-shops-double-v1' : 'corner-shops-dual-v1';
+  const mercId = roll < 4 ? 'mercantile-court-v2' : roll < 8 ? 'mercantile-double-v1' : 'mercantile-dual-v1';
+  const longShopId = roll < 5 ? 'shopping-row-v2' : 'shopping-row-double-v1';
   const id = !long && zone.harbor ? 'harbor-wharf-v1' : !long && zone.heavy ? 'heavy-foundry-v1'
-    : long ? d === 'industrial' ? 'works-row-v1' : d === 'residential' ? 'terrace-row-v1' : 'shopping-row-v2'
-    : d === 'industrial' ? 'works-court-v1' : d === 'downtown' || d === 'civic' ? 'mercantile-court-v2'
-      : d === 'residential' ? rint(block.id, seed + 832, 4) === 0 ? 'terrace-court-v1' : 'residential-row-v1' : 'corner-shops-v2';
+    : long ? d === 'industrial' ? 'works-row-v1' : d === 'residential' ? 'terrace-row-v1' : longShopId
+    : d === 'industrial' ? 'works-court-v1' : d === 'downtown' || d === 'civic' ? mercId
+      : d === 'residential' ? rint(block.id, seed + 832, 4) === 0 ? 'terrace-court-v1' : 'residential-row-v1' : shopId;
   return { id, turn: (long && block.layout!.spanY > block.layout!.spanX ? 1 : 0) + 2 * rint(block.id, seed + 831, 2) };
 }
 

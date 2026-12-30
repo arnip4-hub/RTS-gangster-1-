@@ -228,6 +228,11 @@ export function layOutCity(w: WorldState, rng: Rng): void {
       root.lotIds.push(id);
     };
     if (use === 'civic') {
+      if (landmark === 'departmentStore') {
+        root.district = 'downtown';
+        lot(r.x, r.y, r.w, r.h, 1, 'south');
+        return true;
+      }
       if (!['docks', 'railroad'].includes(landmark ?? '')) root.district = 'civic';
       const width = Math.min(r.w * .7, landmark === 'church' ? 21 : 36);
       const height = Math.min(r.h * .65, landmark === 'church' ? 38 : 30);
@@ -251,6 +256,8 @@ export function layOutCity(w: WorldState, rng: Rng): void {
   find(1, 1, 'civic', 'Courthouse Square', 'courthouse');
   find(2, 1, 'civic', 'General Hospital', 'hospital');
   find(1, 1, 'civic', 'Police Headquarters', 'policeHQ');
+  find(1, 1, 'civic', 'Department Store', 'departmentStore', b => b.district === 'downtown' || b.district === 'commercial');
+  if (w.gridW >= 12) find(1, 1, 'civic', 'Grand Department Store', 'departmentStore', b => b.district === 'downtown' || b.district === 'commercial');
   if (churchCountForSize(Math.min(w.gridW, w.gridH)) === 2) find(1, 1, 'civic', 'St. Mary’s', 'church');
   if (!find(2, 1, 'civic', 'Rail Depot', 'railroad', b => b.district === 'industrial'))
     find(1, 2, 'civic', 'Rail Depot', 'railroad', b => b.district === 'industrial');
@@ -266,7 +273,18 @@ export function layOutCity(w: WorldState, rng: Rng): void {
     const before = blockRect(block);
     const parcels = block.lotIds.map(id => ({ lot: w.lots[id], bounds: lotRect(w.lots[id]) }));
     block.layout = { spanX: 1, spanY: 1, use: 'urban', ...block.layout, streetInset: 3 };
-    if (block.layout.mergedInto != null || block.layout.use === 'civic') continue;
+    if (block.layout.mergedInto != null) continue;
+    if (block.layout.use === 'civic') {
+      if (block.layout.landmark === 'departmentStore') {
+        const after = blockRect(block);
+        for (const { lot } of parcels) {
+          lot.bounds = { x: after.x, y: after.y, w: after.w, h: after.h };
+          lot.footprint = { w: after.w, h: after.h };
+          lot.center = { x: after.x + after.w / 2, y: after.y + after.h / 2 };
+        }
+      }
+      continue;
+    }
     const after = blockRect(block), sx = after.w / before.w, sy = after.h / before.h;
     for (const { lot, bounds } of parcels) {
       lot.bounds = { x: after.x + (bounds.x - before.x) * sx, y: after.y + (bounds.y - before.y) * sy,

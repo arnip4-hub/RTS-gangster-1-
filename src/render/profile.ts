@@ -160,30 +160,41 @@ export function profileForLot(
         : ctx?.district
           ? DISTRICT_FACADES[ctx.district]
           : FACADE_BY_CLASS[b.cls === 'residential' ? 'tenement' : b.cls] ?? [];
-  // Clapboard is a low residential/harbour material, not a tall apartment skin.
-  if (ctx?.district === 'residential' && !ctx.waterfront && p.height > STOREY_H * 2.6) {
+  // Clapboard is a low harbour material, never an urban perimeter apartment skin.
+  if (!ctx?.waterfront && (b.cls === 'tenement' || b.cls === 'residential' || (ctx?.district === 'residential' && p.height > STOREY_H * 2.6))) {
     candidates = candidates.filter(facade => facade !== 9);
   }
   const pal = [...new Set(candidates)];
+  const wingStep = b.cls === 'tenement' || b.cls === 'residential' ? lot.index * 3 : lot.index;
   if (!p.ruin && pal.length > 1 && t?.special == null && !BESPOKE_FACADES[b.typeId]) {
-    p.facade = pal[(rint(lot.blockId, 77, pal.length) + lot.index) % pal.length];
+    p.facade = pal[(rint(lot.blockId, 77, pal.length) + wingStep) % pal.length];
   } else if (!p.ruin && bespoke && t?.special == null && ctx?.district !== 'downtown') {
-    p.facade = bespoke[(rint(lot.blockId, 77, bespoke.length) + lot.index) % bespoke.length];
+    p.facade = bespoke[(rint(lot.blockId, 77, bespoke.length) + wingStep) % bespoke.length];
   }
 
   if (lot.bounds || lot.footprint) {
     const rotated = facing === 'east' || facing === 'west';
+    const targetW = lot.footprint
+      ? (rotated ? lot.footprint.h : lot.footprint.w)
+      : (rotated ? lot.bounds!.h : lot.bounds!.w);
+    const targetD = lot.footprint
+      ? (rotated ? lot.footprint.w : lot.footprint.h)
+      : (rotated ? lot.bounds!.w : lot.bounds!.h);
+    const flushUrban =
+      lot.index !== 4 &&
+      (b.cls === 'commercial' || b.cls === 'tenement' || b.cls === 'residential' || b.typeId === 'departmentStore');
     const civic = b.cls !== 'illegal' && lot.bounds != null && Math.max(lot.bounds.w, lot.bounds.h) > LOT_SIZE * 1.6;
-    const sx = lot.footprint
-      ? (rotated ? lot.footprint.h : lot.footprint.w) / p.width
-      : (rotated ? lot.bounds!.h : lot.bounds!.w) / (civic ? p.width / 0.95 : LOT_SIZE);
-    const sz = lot.footprint
-      ? (rotated ? lot.footprint.w : lot.footprint.h) / p.depth
-      : (rotated ? lot.bounds!.w : lot.bounds!.h) / (civic ? p.depth / 0.95 : LOT_SIZE);
+    const sx = lot.footprint || flushUrban
+      ? targetW / p.width
+      : targetW / (civic ? p.width / 0.95 : LOT_SIZE);
+    const sz = lot.footprint || flushUrban
+      ? targetD / p.depth
+      : targetD / (civic ? p.depth / 0.95 : LOT_SIZE);
 
     const fittedW = p.width * sx;
     const fittedD = p.depth * sz;
     const minDim = Math.min(fittedW, fittedD);
+    const isPerimeterApartment = lot.index !== 4 && (b.cls === 'tenement' || b.cls === 'residential');
 
     let sy = 1;
     if (!p.ruin && !p.spire) {
@@ -192,20 +203,23 @@ export function profileForLot(
         const minDtH = STOREY_H * (4 + rint(b.id, 131, 4));
         if (p.height < minDtH) sy = Math.max(sy, minDtH / p.height);
       }
-      if (lot.footprint) {
-        if (b.cls === 'tenement') {
-          const capStoreys = minDim >= 9.5 ? 6 : 5;
-          sy = Math.min(sy, (STOREY_H * capStoreys) / p.height);
+      if (isPerimeterApartment) {
+        // Stepped perimeter apartment wings: 4-6 storey corner masses meeting 3-4 storey side wings flush at party walls.
+        const cornerWing = Boolean(ctx?.isCornerLot) || fittedW >= 28;
+        let desiredStoreys = cornerWing
+          ? 4 + rint(b.id + lot.index * 17, 141, 3)
+          : 3 + rint(b.id + lot.index * 17, 142, 2);
+        if (b.typeId === 'tenementRich') desiredStoreys = Math.max(desiredStoreys, cornerWing ? 5 : 4);
+        let maxAllowedH = desiredStoreys * STOREY_H;
+        if (lot.footprint && minDim < 9.5) {
+          maxAllowedH = Math.min(maxAllowedH, Math.max(STOREY_H * 3, minDim * 2.15));
         }
-        // Cap slenderness on narrow parcels (< 9.5m): 8m-10m row lots carry 4-5 storey walk-ups without turning into 25m needles.
-        if (minDim < 9.5) {
-          const maxNarrowH = Math.max(STOREY_H * 3, minDim * 2.15);
-          sy = Math.min(sy, maxNarrowH / p.height);
-        }
-        if (b.cls === 'tenement') {
-          const snappedStoreys = Math.max(3, Math.floor((p.height * sy + 1e-4) / STOREY_H));
-          sy = (snappedStoreys * STOREY_H) / p.height;
-        }
+        const snappedStoreys = Math.max(3, Math.floor((maxAllowedH + 1e-4) / STOREY_H));
+        sy = (snappedStoreys * STOREY_H) / p.height;
+      } else if (lot.footprint && minDim < 9.5) {
+        // Cap slenderness on narrow parcels (< 9.5m).
+        const maxNarrowH = Math.max(STOREY_H * 3, minDim * 2.15);
+        sy = Math.min(sy, maxNarrowH / p.height);
       }
     }
 
@@ -247,13 +261,32 @@ export function profileForLot(
       p.height = naveH;
     }
 
-    // Anti-Borg-Cube & wide-lot articulation: never leave a 1-mass box across large (> 21.3m) or wide (>= 20m) parcels.
-    if (
+    // Full-block Department Store: 100% edge-to-edge ground-to-podium display block with stepped Art-Deco / Beaux-Arts upper tiers.
+    if (!p.ruin && b.typeId === 'departmentStore') {
+      const podiumH = STOREY_H * (3 + rint(b.id, 145, 2));
+      const midH = STOREY_H * 2;
+      const crownH = STOREY_H * (1 + rint(b.id, 146, 2));
+      p.masses = [
+        { dx: 0, dz: 0, y: 0, w: p.width, d: p.depth, h: podiumH, cap: true },
+        { dx: 0, dz: 0, y: podiumH, w: p.width * 0.78, d: p.depth * 0.78, h: midH, cap: true },
+        { dx: 0, dz: 0, y: podiumH + midH, w: p.width * 0.52, d: p.depth * 0.52, h: crownH, cap: true },
+      ];
+      p.height = podiumH + midH + crownH;
+      p.base = 'shop';
+      p.baseHeight = Math.min(STOREY_H * 0.98, podiumH - 0.25);
+      p.awning = true;
+    } else if (!p.ruin && isPerimeterApartment) {
+      // Pure perimeter apartment wing: 100% flush party-wall to party-wall with zero gaps or forecourts.
+      p.masses = [{ dx: 0, dz: 0, y: 0, w: p.width, d: p.depth, h: p.height, cap: true }];
+    } else if (
       !p.ruin &&
       !p.spire &&
       !p.dome &&
       b.cls !== 'illegal' &&
       b.cls !== 'empty' &&
+      b.cls !== 'commercial' &&
+      b.cls !== 'tenement' &&
+      b.cls !== 'residential' &&
       p.masses.length === 1 &&
       (Math.max(p.width, p.depth) > LOT_SIZE * 1.6 || p.width >= 20)
     ) {
@@ -396,57 +429,67 @@ export function profileForLot(
       p.height = Math.max(p.height, headH);
     }
 
-    // Step up wide (>= 20m) low 2-storey commercial bars so one half / corner block rises to 3-4 storeys.
-    if (!p.ruin && !p.spire && !p.dome && b.cls === 'commercial' && p.width >= 20 && p.height < STOREY_H * 3.5) {
-      const side = r01(b.id, 132) < 0.5 ? -1 : 1;
-      const upperW = p.width * 0.48;
+    // Articulate double-frontage (>= 18m) commercial parcels (restaurants, theaters, hotels, banks, jazz clubs, pool halls)
+    // with a stepped 1930s upper tier while keeping the ground-to-cornice streetwall 100% flush wall-to-wall.
+    if (
+      !p.ruin &&
+      !p.spire &&
+      !p.dome &&
+      b.cls === 'commercial' &&
+      b.typeId !== 'departmentStore' &&
+      p.width >= 18 &&
+      p.masses.length === 1
+    ) {
       const m0 = p.masses[0];
-      const upperD = Math.min(p.depth * 0.62, m0.d * 0.96);
-      const upperH = STOREY_H * (3 + rint(b.id, 133, 2));
+      const bodyStoreys = Math.max(2, Math.min(4, Math.round(m0.h / STOREY_H)));
+      const bodyH = bodyStoreys * STOREY_H;
+      m0.h = bodyH;
+      const centered = ['restaurant', 'movieTheater', 'theater', 'hotelSmall', 'bankSmall', 'jazzClub'].includes(b.typeId);
+      const side = r01(b.id, 132) < 0.5 ? -1 : 1;
+      const upperW = centered ? p.width * 0.62 : p.width * 0.48;
+      const upperD = p.depth * 0.72;
+      const upperH = STOREY_H * (1 + rint(b.id, 133, 2));
       p.masses.push({
-        dx: side * (p.width / 2 - upperW / 2),
-        dz: m0.dz + (m0.d - upperD) / 2,
-        y: 0,
+        dx: centered ? 0 : side * (p.width / 2 - upperW / 2),
+        dz: (p.depth - upperD) / 2,
+        y: bodyH,
         w: upperW,
         d: upperD,
         h: upperH,
         cap: true,
       });
-      p.height = Math.max(p.height, upperH);
+      p.height = bodyH + upperH;
+      if (p.base === 'shop') p.baseHeight = Math.min(p.baseHeight, bodyH - 0.25);
     }
   }
 
-  const cornerClass = b.cls === 'commercial' || b.cls === 'tenement' || ctx?.district === 'downtown';
+  // Corner commercial lots (0, 2, 6, 8) fill 100% of both outer street kerbs AND extend flush to both inner party walls
+  // (zero missing streetwall notches), optionally crowned by an upper corner pavilion above the main cornice.
   if (
     ctx?.isCornerLot &&
-    cornerClass &&
+    b.cls === 'commercial' &&
+    b.typeId !== 'departmentStore' &&
     !p.ruin &&
     t?.special == null &&
     !BESPOKE_FACADES[b.typeId] &&
     p.height >= STOREY_H * 1.55
   ) {
     const side = ctx.cornerSide ?? (r01(b.id, 107) < 0.5 ? -1 : 1);
-    const frontD = p.depth * 0.60, returnW = p.width * 0.42, returnD = p.depth * 0.46;
-    const bodyH = b.cls === 'tenement' ? Math.round(p.height / STOREY_H) * STOREY_H : p.height;
-    p.masses = [
-      { dx: 0, dz: (p.depth - frontD) / 2, y: 0, w: p.width, d: frontD, h: bodyH, cap: true },
-      { dx: side * (p.width - returnW) / 2, dz: -(p.depth - returnD) / 2, y: 0, w: returnW, d: returnD, h: bodyH * 0.96, cap: true },
-    ];
-    if (p.height >= STOREY_H * 2.55 && (b.cls === 'commercial' || (ctx.district === 'downtown' && b.cls !== 'tenement'))) {
-      const pavilionW = p.width * 0.32, pavilionD = p.depth * 0.32;
-      const pavilionH = bodyH + STOREY_H * (0.8 + r01(b.id, 108) * 0.4);
+    const bodyH = p.masses[0].h;
+    p.masses[0] = { dx: 0, dz: 0, y: 0, w: p.width, d: p.depth, h: bodyH, cap: true };
+    if (p.masses.length === 1 && bodyH >= STOREY_H * 2.55) {
+      const pavilionW = p.width * 0.44, pavilionD = p.depth * 0.44;
+      const pavilionH = STOREY_H;
       p.masses.push({
         dx: side * (p.width - pavilionW) / 2,
         dz: (p.depth - pavilionD) / 2,
-        y: 0,
+        y: bodyH,
         w: pavilionW,
         d: pavilionD,
         h: pavilionH,
         cap: p.roof === 'flat',
       });
-      p.height = pavilionH;
-    } else {
-      p.height = bodyH;
+      p.height = bodyH + pavilionH;
     }
   }
   return p;
@@ -533,10 +576,6 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     w = FULL * 0.6;
     d = FULL * 0.52;
     height = STOREY_H * (0.95 + r01(id, 2) * 0.45);
-  } else if (cls === 'tenement') {
-    // Narrow frontage (< LOT_SIZE * 0.75 in profileFor), deep plan, 4..6 exact integer storeys.
-    w = FULL * (0.6 + r01(id, 4) * 0.12);
-    d = FULL * 0.94;
   } else if (special === 'church') {
     w = FULL * 0.86;
     d = FULL * 0.96;
@@ -658,66 +697,6 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
       masses.push({ dx: -side * (w - shedW) / 2, dz: (d - shedD) / 2, y: 0, w: shedW, d: shedD, h: height, cap: true });
       masses.push({ dx: side * (w - returnW) / 2, dz: -(d - returnD) / 2, y: 0, w: returnW, d: returnD, h: height * 0.88, cap: true });
     }
-  } else if (!illegal && !destroyed && storeys >= 3 && (cls === 'tenement' || b.typeId === 'hotelSmall' || b.typeId === 'hotelLarge')) {
-    const wing = r01(id, 41);
-    if (cls === 'tenement') {
-      masses[0] = { dx: 0, dz: d * 0.31, y: 0, w, d: d * 0.38, h: height, cap: true };
-      if (wing < 0.28) {
-        const side = r01(id, 42) < 0.5 ? -1 : 1;
-        masses.push({ dx: side * w * 0.22, dz: -d * 0.19, y: 0, w: w * 0.56, d: d * 0.62, h: height - 0.18, cap: true });
-      } else if (wing < 0.57) {
-        masses.push({ dx: -w * 0.35, dz: -d * 0.19, y: 0, w: w * 0.30, d: d * 0.62, h: height - 0.18, cap: true });
-        masses.push({ dx: w * 0.35, dz: -d * 0.19, y: 0, w: w * 0.30, d: d * 0.62, h: height - 0.18, cap: true });
-      } else {
-        masses.push({ dx: 0, dz: -d * 0.36, y: 0, w, d: d * 0.28, h: height * 0.94, cap: true });
-        masses.push({ dx: 0, dz: -d * 0.05, y: 0, w: w * 0.30, d: d * 0.36, h: height * 0.90, cap: true });
-      }
-      if (r01(id, 45) < 0.58 && height > STOREY_H * 1.3) {
-        for (const side of [-1, 1]) {
-          masses.push({
-            dx: side * w * 0.31,
-            dz: d * 0.41,
-            y: STOREY_H,
-            w: w * 0.14,
-            d: d * 0.18,
-            h: height - STOREY_H,
-            cap: true,
-          });
-        }
-      }
-    } else if (wing < 0.7 && b.typeId !== 'hotelLarge') {
-      masses[0] = { dx: 0, dz: d * 0.22, y: 0, w, d: d * 0.56, h: height, cap: true };
-      if (wing < 0.45) {
-        masses.push({ dx: w * 0.18, dz: -d * 0.28, y: 0, w: w * 0.55, d: d * 0.44, h: height - 0.18, cap: true });
-      } else {
-        masses.push({ dx: -w * 0.28, dz: -d * 0.28, y: 0, w: w * 0.28, d: d * 0.44, h: height - 0.18, cap: true });
-        masses.push({ dx: w * 0.28, dz: -d * 0.28, y: 0, w: w * 0.28, d: d * 0.44, h: height - 0.18, cap: true });
-      }
-    }
-  }
-
-  // L/T shop ranges keep a continuous public storefront and a narrower rear wing.
-  if (
-    !illegal &&
-    !destroyed &&
-    cls === 'commercial' &&
-    special == null &&
-    storeys >= 2 &&
-    !SETBACK_TYPES.has(b.typeId) &&
-    r01(id, 43) < 0.48
-  ) {
-    const frontD = d * 0.64, rearD = d * 0.40, rearW = w * (0.38 + r01(id, 46) * 0.12);
-    const side = r01(id, 44) < 0.5 ? -1 : 1;
-    masses[0] = { dx: 0, dz: (d - frontD) / 2, y: 0, w, d: frontD, h: height, cap: true };
-    masses.push({
-      dx: r01(id, 47) < 0.35 ? 0 : side * (w - rearW) / 2,
-      dz: -(d - rearD) / 2,
-      y: 0,
-      w: rearW,
-      d: rearD,
-      h: height * (0.72 + r01(id, 48) * 0.12),
-      cap: true,
-    });
   }
 
   // Neo-Gothic cruciform urban stone church:

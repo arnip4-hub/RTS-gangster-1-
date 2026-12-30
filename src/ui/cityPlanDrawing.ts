@@ -462,13 +462,17 @@ export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Bui
     rawCls !== 'empty' && rawCls !== 'illegal' && (INDUSTRIAL_ROOF_TYPES.has(site.typeId) && (rawCls === 'industrial' || inIndustrialZone))
       ? 'industrial'
       : rawCls;
-  const gap = Math.max(.5, Math.min(1.6, Math.min(s, height) * .05));
+  const lot = w.lots[b.lotId];
+  const flushPartyWall =
+    lot != null &&
+    lot.index !== 4 &&
+    (b.cls === 'commercial' || b.cls === 'tenement' || b.cls === 'residential' || b.typeId === 'departmentStore');
+  const gap = flushPartyWall ? 0 : Math.max(.5, Math.min(1.6, Math.min(s, height) * .05));
   const rx = x + gap, ry = y + gap, rw = s - gap * 2, rh = height - gap * 2;
   if (rw <= 0 || rh <= 0) return;
   let roofRects: Rect[] = [{ x: rx, y: ry, w: rw, h: rh }];
   if (b.state === 'destroyed') drawRubble(ctx, b.id, rx, ry, rw, rh);
   else {
-    const lot = w.lots[b.lotId];
     if (lot) {
       const facing = lotFacing(lot, block?.center, b.id), yaw = FACING_YAW[facing];
       const relX = block ? (lot.center.x - block.center.x) * Math.cos(yaw) - (lot.center.y - block.center.y) * Math.sin(yaw) : 0;

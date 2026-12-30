@@ -338,8 +338,8 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     nB * 64,
     { color: true, castShadow: true, receiveShadow: true },
   );
-  host.closedFronts = new InstancePool(front, closedFrontMaterial(host.ownedTextures), nB, { receiveShadow: true });
-  host.shopBase = new InstancePool(front, host.shopMat, nB, {
+  host.closedFronts = new InstancePool(front, closedFrontMaterial(host.ownedTextures), nB + 64, { receiveShadow: true });
+  host.shopBase = new InstancePool(front, host.shopMat, nB + 64, {
     color: true,
     uv: true,
     castShadow: true,
@@ -356,7 +356,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     mat.emissiveMap = host.ownedTextures.clone(host.tex.storefront.lights);
     patchInstancedUv(mat);
     host.shopMats[style] = mat;
-    host.shopPools[style] = new InstancePool(front, mat, nB, { color: true, uv: true, castShadow: true, receiveShadow: true });
+    host.shopPools[style] = new InstancePool(front, mat, nB + 64, { color: true, uv: true, castShadow: true, receiveShadow: true });
   }
 
   const plinthMat = new THREE.MeshStandardMaterial({
@@ -382,16 +382,16 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   });
   patchInstancedUv(signMat);
   host.signMat = signMat;
-  host.signs = new InstancePool(front, signMat, nB, { uv: true, castShadow: false, receiveShadow: true });
+  host.signs = new InstancePool(front, signMat, nB + 64, { uv: true, castShadow: false, receiveShadow: true });
 
   const bannerMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
   host.banners = new InstancePool(front.clone(), bannerMat, nB, { color: true, receiveShadow: true });
 
   const awnMat = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide, vertexColors: true });
   host.awnMat = awnMat;
-  host.awnings = new InstancePool(awningGeometry(), awnMat, nB * 2, { color: true, castShadow: true });
+  host.awnings = new InstancePool(awningGeometry(), awnMat, nB * 2 + 128, { color: true, castShadow: true });
   const awnStripeMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide, vertexColors: true });
-  host.awningStripes = new InstancePool(awningStripeGeometry(), awnStripeMat, nB * 2, { castShadow: false, receiveShadow: true });
+  host.awningStripes = new InstancePool(awningStripeGeometry(), awnStripeMat, nB * 2 + 128, { castShadow: false, receiveShadow: true });
   const marqueeGeo = steppedMarqueeGeometry();
   const bladeGeo = verticalBladeSignGeometry();
   const pilasterGeo = new THREE.BoxGeometry(0.24, 1, 0.2);
@@ -915,7 +915,8 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     const fireStage = fireDamageStage(b, w.week ?? 1);
     const driveByScarred = !prof.ruin && b.driveBySuppressedUntil != null && nowMin < b.driveBySuppressedUntil;
     const blastDamaged = !prof.ruin && b.state === 'damaged' && !fireStage;
-    const siteId = b.cls === 'residential' ? siteBuilding(w, b).id : b.id;
+    const site = siteBuilding(w, b);
+    const siteId = site.id;
     const outlineStarts = outline && siteId === host.selectedBuildingId ? outlinePools.map(p => p.count) : null;
     const targetColor = host.planningSelected.has(siteId)
       ? host.planningRed
@@ -946,7 +947,7 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
     else if (b.state === 'damaged') host.colorScratch.multiplyScalar(0.52);
     else if (b.state === 'ceased') host.colorScratch.multiplyScalar(0.76);
 
-    const intel = buildingMapIntel(b, host.overlayGang);
+    const intel = buildingMapIntel(site, host.overlayGang);
     const ownerId = intel.ownerGangId;
     const holdId = ownerId ?? intel.protectionGangId;
     if (ownerId != null) {
@@ -1100,6 +1101,25 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
         const pool = host.shopPools?.[style] ?? host.shopBase;
         pool.push(host.dummy.matrix, host.tintScratch, host.uvScratch);
         if (b.fbiClosedWeek != null && b.state !== 'destroyed') host.closedFronts.push(host.dummy.matrix);
+
+        // Full-block Department Store: wrap-around ground-floor glazed display storefronts on all 4 streets.
+        if (b.typeId === 'departmentStore') {
+          const extraFaces: readonly [number, number, number, number][] = [
+            [m0.dx, m0.dz - m0.d / 2 - 0.04, m0.w, yaw + Math.PI],
+            [m0.dx + m0.w / 2 + 0.04, m0.dz, m0.d, yaw + Math.PI / 2],
+            [m0.dx - m0.w / 2 - 0.04, m0.dz, m0.d, yaw - Math.PI / 2],
+          ];
+          for (const [fx, fz, fw, fyaw] of extraFaces) {
+            const [ex, ez] = local(fx, fz);
+            host.dummy.position.set(ex, KERB_H, ez);
+            host.dummy.rotation.set(0, fyaw, 0);
+            host.dummy.scale.set(fw, bh, 1);
+            host.dummy.updateMatrix();
+            host.uvScratch.set((fw + 0.5) / 6.2, bh / prof.baseHeight, uOff * 0.5, 0);
+            pool.push(host.dummy.matrix, host.tintScratch, host.uvScratch);
+            if (b.fbiClosedWeek != null && b.state !== 'destroyed') host.closedFronts.push(host.dummy.matrix);
+          }
+        }
       } else if (prof.base === 'plinth') {
         host.uvScratch.set((m0.w + 0.5) / 5.0, bh / 3.2, uOff, 0);
         host.plinthBase.push(host.dummy.matrix, host.colorScratch, host.uvScratch);
@@ -1175,6 +1195,27 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
             host.dummy.updateMatrix();
             host.awnings.push(host.dummy.matrix, aw);
             host.awningStripes?.push(host.dummy.matrix);
+          }
+          // Wrap-around canopies on the other 3 street faces of a full-block Department Store.
+          if (b.typeId === 'departmentStore') {
+            const extraAwnings: readonly [number, number, number, number, number, number][] = [
+              [m0.dx, m0.dz - m0.d / 2 - 0.045, m0.w, yaw + Math.PI, -1, 0],
+              [m0.dx + m0.w / 2 + 0.045, m0.dz, m0.d, yaw + Math.PI / 2, 0, -1],
+              [m0.dx - m0.w / 2 - 0.045, m0.dz, m0.d, yaw - Math.PI / 2, 0, 1],
+            ];
+            for (const [fx, fz, fw, fyaw, tx, tz] of extraAwnings) {
+              const bayWidth = fw * 0.39;
+              for (const baySide of [-1, 1] as const) {
+                const off = baySide * (fw * 0.25);
+                const [ax, az] = local(fx + tx * off, fz + tz * off);
+                host.dummy.position.set(ax, hingeY, az);
+                host.dummy.rotation.set(0, fyaw, 0);
+                host.dummy.scale.set(bayWidth, 0.85, 1.25);
+                host.dummy.updateMatrix();
+                host.awnings.push(host.dummy.matrix, aw);
+                host.awningStripes?.push(host.dummy.matrix);
+              }
+            }
           }
         }
         const bladeStyleEligible =

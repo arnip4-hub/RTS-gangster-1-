@@ -191,32 +191,37 @@ describe('continuous week clock', () => {
 });
 
 describe('issue 10 item 21: an apartment block is one building', () => {
-  it('groups tenement and headquarters terraces, while leaving plain row houses alone', () => {
+  it('groups pure apartment perimeter wings into one siteBuilding while keeping HQ commercial blocks independent', () => {
     const sim = new Sim({ ...newCampaignOptions(), seed: 4711 });
     const w = sim.world;
     const houses = allBuildings(w).filter(b => b.cls === 'residential');
     expect(houses.length).toBeGreaterThan(0);
-    let resolved = 0, headquarters = 0, alone = 0;
-    const fronts = allBuildings(w).filter(b => b.hidesId != null && w.buildings[b.hidesId]?.isHQ);
+    let resolvedTenements = 0, resolvedResidentialBlocks = 0;
     for (const house of houses) {
       const site = siteBuilding(w, house);
-      const tenement = w.blocks[house.blockId].lotIds.map(id => w.buildings[w.lots[id].buildingId]).find(b => b.cls === 'tenement');
-      const front = fronts.find(b => b.blockId === house.blockId);
-      if (tenement) { expect(site.id).toBe(tenement.id); resolved++; }
-      else if (front) { expect(site.id).toBe(front.id); headquarters++; }
-      else { expect(site.id).toBe(house.id); alone++; }
+      const blk = w.blocks[house.blockId];
+      const blockBuildings = blk.lotIds.map(id => w.buildings[w.lots[id].buildingId]).filter(Boolean);
+      const tenement = blockBuildings.find(b => b.cls === 'tenement' && b.state !== 'destroyed');
+      const pure = blockBuildings.every(b => w.lots[b.lotId].index === 4 || b.cls === 'tenement' || b.cls === 'residential' || b.cls === 'empty' || b.cls === 'illegal');
+      if (pure && tenement) {
+        expect(site.id).toBe(tenement.id);
+        resolvedTenements++;
+      } else if (pure) {
+        expect(site.cls).toBe('residential');
+        resolvedResidentialBlocks++;
+      }
     }
-    expect(resolved).toBeGreaterThan(0);
-    expect(headquarters).toBeGreaterThan(0);
-    expect(alone).toBeGreaterThan(0);
-    // A demolished front no longer absorbs houses on the headquarters block.
-    const front = fronts.find(b => houses.some(house => house.blockId === b.blockId))!;
-    const terrace = houses.find(house => house.blockId === front.blockId)!;
-    front.state = 'destroyed';
-    expect(siteBuilding(w, terrace)).toBe(terrace);
-    // Everything else is itself.
-    const shop = allBuildings(w).find(b => b.cls === 'commercial')!;
-    expect(siteBuilding(w, shop)).toBe(shop);
+    expect(resolvedTenements).toBeGreaterThan(0);
+    expect(resolvedResidentialBlocks).toBeGreaterThan(0);
+    // Commercial shops and HQ restaurants never absorb neighbour businesses on their block.
+    for (const hq of allBuildings(w).filter(b => b.isHQ)) {
+      expect(hq.typeId).toBe('restaurant');
+      expect(siteBuilding(w, hq)).toBe(hq);
+      for (const lid of w.blocks[hq.blockId].lotIds) {
+        const other = w.buildings[w.lots[lid].buildingId];
+        if (other && other.id !== hq.id) expect(siteBuilding(w, other).id).not.toBe(hq.id);
+      }
+    }
   });
 });
 

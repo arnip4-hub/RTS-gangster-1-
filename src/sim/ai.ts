@@ -1331,7 +1331,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
 
 function productivePremisesCount(w: WorldState, gangId: ID): number {
   return ownedBuildings(w, gangId).filter(
-    (b) => !b.isHQ && b.cls !== 'empty' && b.state !== 'destroyed' && b.fbiClosedWeek == null,
+    (b) => b.typeId !== 'office' && b.cls !== 'empty' && b.state !== 'destroyed' && b.fbiClosedWeek == null,
   ).length;
 }
 
@@ -1425,7 +1425,7 @@ function freeHoodForReassignment(p: Person | undefined): p is Person {
 
 function needsManagerReserveHood(w: WorldState, gang: Gang): boolean {
   const hasUnmanagedPremise = ownedBuildings(w, gang.id).some(
-    (b) => !b.isHQ && b.cls !== 'empty' && b.state === 'trading' && b.fbiClosedWeek == null && b.managerId == null,
+    (b) => b.typeId !== 'office' && b.cls !== 'empty' && b.state === 'trading' && b.fbiClosedWeek == null && b.managerId == null,
   );
   if (hasUnmanagedPremise) return true;
   for (const o of Object.values(w.orders)) {
