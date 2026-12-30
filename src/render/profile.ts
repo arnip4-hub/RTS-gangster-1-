@@ -588,6 +588,9 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     w = FULL * 0.96;
     d = FULL * 0.94;
     height = Math.max(10.5, Math.min(14.5, storeys * 3.55 * jitter)); // 10.5m-14.5m lofty 3-4 storey works/warehouse
+  } else if (cls === 'tenement' || cls === 'residential') {
+    w = FULL * (0.6 + r01(id, 4) * 0.12);
+    d = FULL * (0.72 + r01(id, 5) * 0.18);
   } else if (cls === 'municipal' || cls === 'charity') {
     w = FULL * 0.94;
     d = FULL * 0.9;

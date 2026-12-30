@@ -296,6 +296,7 @@ function findBestCandidateForIllicitType(
   let bestOwnedFrontPlan: { plan: Omit<GangVenture, 'startedAt'>; score: number } | null = null;
   for (const front of ownedBuildings(w, gang.id)) {
     if (
+      front.isHQ ||
       front.cls === 'illegal' ||
       front.cls === 'empty' ||
       front.hidesId != null ||
@@ -883,13 +884,14 @@ export function selectDoctrineVenture(w: WorldState, gang: Gang, rng?: Rng): Gan
     }
   }
 
-  // Fallback ONLY when zero unscouted venture blocks remain within BUY_REACH_BLOCKS, no owned developable
-  // front is waiting for Venture 1 (`!lockFirstIllicitToOwnedFront`), and cash >= $7.5k:
-  if (!chosen && !lockFirstIllicitToOwnedFront && noUnscoutedVentureBlocks && gang.cash >= 7500) {
+  // Fallback when zero unscouted venture blocks remain within BUY_REACH_BLOCKS (or the gang holds surplus capital >= $40k
+  // for a scouted city-service monopoly), no owned developable front is waiting for Venture 1 (`!lockFirstIllicitToOwnedFront`), and cash >= $7.5k:
+  if (!chosen && !lockFirstIllicitToOwnedFront && (noUnscoutedVentureBlocks || gang.cash >= 40_000) && gang.cash >= 7500) {
     let bestFallback: { b: Building; score: number } | null = null;
     for (const blk of buyBlocks) {
       for (const b of buildingsOfBlock(w, blk)) {
         if (b.state === 'destroyed' || b.cls === 'empty' || b.cls === 'illegal') continue;
+        if (!noUnscoutedVentureBlocks && !['tradeUnion', 'docks', 'railroad'].includes(b.typeId)) continue;
         if (!purchasablePremisesType(b)) continue;
         const intel = buildingMapIntel(b, gang.id);
         if ((b.knowledge[gang.id] ?? 0) < 2 || intel.ownerGangId != null) continue;

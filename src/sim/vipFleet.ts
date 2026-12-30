@@ -124,9 +124,11 @@ function coachworkFor(
   if (isBankOrOfficial) {
     const paintHex = OFFICIAL_LUXURY_ENAMELS[hash32(p.id * 2654435761) % OFFICIAL_LUXURY_ENAMELS.length];
     const kind: VipMotorcar['kind'] =
-      p.role === 'mayor' || hash32(p.id * 1597334677) % 100 < 52
-        ? 'armoredLimo'
-        : 'touringSedan';
+      p.role === 'fbiHead'
+        ? 'touringSedan'
+        : p.role === 'mayor' || hash32(p.id * 1597334677) % 100 < 52
+          ? 'armoredLimo'
+          : 'touringSedan';
     return { kind, paintHex };
   }
   const roll = hash32(p.id * 1597334677) % 100;

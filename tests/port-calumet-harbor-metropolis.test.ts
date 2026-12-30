@@ -37,7 +37,8 @@ it.each([1928, 404, 77])('preserves the river and builds a playable Port Calumet
   expect(new Set(hqs.map(b => Number(w.blocks[b.blockId].gx >= 20) + 2 * Number(w.blocks[b.blockId].gy >= 16))).size).toBe(4);
   for (const hq of hqs.filter(b => b.ownerGangId !== player.id)) {
     expect(hq.knowledge[player.id]).toBe(0);
-    expect(w.buildings[hq.frontId!].knowledge[player.id]).toBe(0);
+    expect(hq.frontId).toBeNull();
+    expect(hq.typeId).toBe('restaurant');
   }
   const graph = streetGraph(w);
   const seen = new Set([graph.neighbours.findIndex(n => n.length)]);

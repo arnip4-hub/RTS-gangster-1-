@@ -21,7 +21,7 @@ import { startOriginalHunt } from '../systems/originalHunt';
 import { claimedTerritoryBlocks, distanceToTerritory } from '../territory';
 import { trafficContext } from '../traffic';
 import { arriveAtTramPlatformIfClose, cancelTramTrip } from '../tramCommute';
-import { allocateTransport, alight, availableVehicle, dismount, resetWeekTransport, sendHome } from '../transport';
+import { afterTransportStep, allocateTransport, alight, availableVehicle, dismount, reboardOrRouteActors, resetWeekTransport, sendHome } from '../transport';
 import type { Building, Gang, ID, Order, OrderType, Person, Skills, Team, Vec2, WorldState } from '../types';
 import { isCoastClearForHit, isFortifiedLawBuilding, policeWithin, resolveHitApproach, tailPoint, vantagePoint } from '../hitTactics';
 import { type Loadout } from '../weapons';
@@ -167,6 +167,30 @@ export function stakeoutHolds(w: WorldState, order: Order): boolean {
   return false;
 }
 
+export function driveByPoliceHolds(w: WorldState, order: Order): boolean {
+  if (order.type !== 'driveBy' || order.targetPersonId == null) return false;
+  const victim = w.people[order.targetPersonId];
+  if (!victim || victim.status === 'dead') return false;
+  if (victim.buildingId != null || !onTheStreet(victim)) {
+    order.driveByLurkUntil ??= campaignMinute(w) + 60;
+    return true;
+  }
+  const lurkElapsed = order.holdFireSince != null ? campaignMinute(w) - order.holdFireSince : 0;
+  if (lurkElapsed < 45) {
+    const lawNear = buildingList(w).some(
+      (b) => isFortifiedLawBuilding(b) && b.state !== 'destroyed' && dist(victim.pos, buildingDoor(w, b)) < 35,
+    );
+    if (lawNear || policeWithin(w, victim.pos, 28, order.assignedIds)) {
+      order.holdFireSince ??= campaignMinute(w);
+      order.hitStatus = `Cruising \u2014 holding fire on ${victim.name} until the street is clear of police`;
+      return true;
+    }
+  }
+  delete order.hitStatus;
+  delete order.holdFireSince;
+  return false;
+}
+
 /**
  * Honest fog-of-war position for a Street Drive-By (`targetPersonId`):
  * returns `target.pos` ONLY when `target` is a public non-gang figure, at a mapped
@@ -232,7 +256,7 @@ export function targetPos(w: WorldState, order: Order): Vec2 | null {
   if (order.raidDelivery) { const warehouse = w.buildings[order.raidDelivery.warehouseId]; return warehouse ? buildingDoor(w, warehouse) : null; }
   if (order.kidnapDelivery) {
     let office = w.buildings[order.kidnapDelivery.officeId];
-    if (!office || office.ownerGangId !== order.gangId || office.state === 'destroyed' || office.typeId !== 'office') {
+    if (!office || office.ownerGangId !== order.gangId || office.state === 'destroyed' || (!office.isHQ && office.typeId !== 'office')) {
       const captive = w.people[order.kidnapDelivery.victimId];
       const alt = nearestOffice(w, order.gangId, captive?.pos ?? w.blocks[0]?.center ?? { x: 0, y: 0 });
       if (alt) {
@@ -422,12 +446,17 @@ export function releaseBusinessHold(w: WorldState, order: Order, _actors: Person
       if (inside) a.pos = buildingDoor(w, inside);
       a.buildingId = null;
     }
-    clearDestination(a);
+    if (!a.inVehicle) clearDestination(a);
   }
   order.state = 'travelling';
   selectOpenStop(w, order, remainingActors[0]?.pos);
   const tp = targetPos(w, order);
-  if (tp && team) allocateTransport(w, team, remainingActors, tp, order.id, order.type);
+  if (tp && team) {
+    const withVehicle = remainingActors.filter((a) => a.vehicleKey != null && w.vehicleFleet?.[a.vehicleKey] != null);
+    const withoutVehicle = remainingActors.filter((a) => a.vehicleKey == null || w.vehicleFleet?.[a.vehicleKey] == null);
+    if (withVehicle.length) reboardOrRouteActors(w, withVehicle, tp);
+    if (withoutVehicle.length) allocateTransport(w, team, withoutVehicle, tp, order.id, order.type);
+  }
 }
 
 /**
@@ -446,17 +475,21 @@ export function tickBusinessHold(w: WorldState, order: Order, actors: Person[], 
   for (const a of actors) {
     if (a.buildingId != null || !office) { if (!office) clearDestination(a); continue; }
     const door = buildingDoor(w, office);
+    const car = a.vehicleKey ? w.vehicleFleet?.[a.vehicleKey] : undefined;
     const reach = a.inVehicle ? 14 : 4;
     if (dist(a.pos, door) > reach) {
-      if (!a.dest && !a.tramTrip) setDestination(w, a, door);
+      if (car && !a.inVehicle && car.boarding) {
+        reboardOrRouteActors(w, [a], door);
+      } else if (!a.dest && !a.tramTrip) {
+        setDestination(w, a, door);
+      }
       stepPerson(a, minutes, trafficContext(w));
+      if (car && !a.inVehicle && car.boarding) afterTransportStep(w, a, true);
       if (a.tramTrip) { arriveAtTramPlatformIfClose(w, a); continue; }
     }
-    if (dist(a.pos, door) <= reach) {
-      if (a.vehicleKey) dismount(w, a);
+    if (dist(a.pos, door) <= (a.inVehicle ? 14 : 4)) {
       clearDestination(a);
-      a.inVehicle = false;
-      a.pos = { ...door };
+      if (!a.inVehicle) a.pos = { ...door };
     }
   }
   return false;

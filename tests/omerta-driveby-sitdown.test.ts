@@ -88,8 +88,11 @@ describe('Batch A — Omertà & State\'s Witnesses, Tommy-Gun Drive-Bys, and Sit
     expect(stipendRes.ok).toBe(true);
     expect(supportedHood.commissaryEnabled).toBe(true);
 
+    const hq = allBuildings(w).find((b) => b.ownerGangId === player.id && b.isHQ)!;
+    hq.state = 'ceased';
     const cashBeforeEconomy = player.cash;
     weeklyEconomy(w, new Rng(101));
+    hq.state = 'trading';
     expect(player.cash).toBeLessThan(cashBeforeEconomy);
 
     // Week 1 Omertà pass: `supportedHood` holds firm; `neglectedHood` wavers & emits warning WITHOUT flipping immediately!

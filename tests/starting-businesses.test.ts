@@ -11,7 +11,7 @@ describe('manual p.31 starting businesses', () => {
       const w = createWorld({ ...defaultGameOptions(), seed, citySize: 10, cityLayout, startBusinesses }).world;
       for (const gang of Object.values(w.gangs)) {
         const hq = Object.values(w.buildings).find(b => b.isHQ && b.ownerGangId === gang.id)!;
-        const front = w.buildings[hq.frontId!];
+        const front = hq;
         const racket = protectedBuildings(w, gang.id);
         const label = `${cityLayout}, seed ${seed}, ${startBusinesses} sites, gang ${gang.id}`;
         expect(racket, label).toHaveLength(startBusinesses - 1);

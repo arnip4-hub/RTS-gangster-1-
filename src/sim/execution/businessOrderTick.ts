@@ -89,8 +89,8 @@ export function resolveBusinessOrderTarget(ctx: OrderResolutionContext): string 
       const lot = w.lots[building.lotId];
       if (t.cls !== 'illegal' && lot.index === CENTRE_LOT)
         return finishOrder(w, order, 'Only illegal businesses belong in the centre of a block.');
-      if (building.isHQ && t.cls !== 'illegal')
-        return finishOrder(w, order, 'You cannot convert your headquarters restaurant into another legal business.');
+      if (building.isHQ)
+        return finishOrder(w, order, 'You cannot convert your headquarters.');
       if (t.cls === 'municipal') return finishOrder(w, order, 'Only the city builds those.');
 
       // Direct back-room illegal operation inside an owned trading legal building (no separate centre lot needed).
@@ -365,14 +365,14 @@ export function resolveBusinessOrderTarget(ctx: OrderResolutionContext): string 
     case 'explore': {
       if (!building) return;
       building.knowledge[gang.id] = Math.max(building.knowledge[gang.id] ?? 0, 3);
-      let uncoveredOfficeId: ID | null = building.typeId === 'office' ? building.id : null;
+      let uncoveredOfficeId: ID | null = (building.isHQ || building.typeId === 'office') ? building.id : null;
       if (building.hidesId != null) {
         const hidden = w.buildings[building.hidesId];
         if (hidden && hidden.ownerGangId !== gang.id) {
           const found = roll(rng, actors, ['stealth', 'intelligence'], 0.35 + hidden.cover * 0.4);
           if (found) {
             hidden.knowledge[gang.id] = 3;
-            if (hidden.typeId === 'office') uncoveredOfficeId = hidden.id;
+            if (hidden.isHQ || hidden.typeId === 'office') uncoveredOfficeId = hidden.id;
             say(`Found a ${buildingName(w, hidden.id)} behind ${placeName(w, building)}.`);
             reportToGang(w, gang.id, 'waiting', `Your hoods uncovered a hidden ${buildingName(w, hidden.id)}.`, here, lead.id);
           }

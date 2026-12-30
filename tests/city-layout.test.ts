@@ -35,7 +35,8 @@ describe('varied city layout', () => {
       expect(() => validateSaveWorld(w)).not.toThrow();
       expect(Object.values(w.buildings).filter(b => b.isHQ)).toHaveLength(4);
       for (const hq of Object.values(w.buildings).filter(b => b.isHQ)) {
-        expect(['commercial','industrial','tenement','charity']).toContain(w.buildings[hq.frontId!].cls);
+        expect(hq.typeId).toBe('restaurant');
+        expect(hq.cls).toBe('commercial');
       }
       for (const type of ['cityHall', 'courthouse', 'policeHQ', 'hospital', 'church', 'railroad', 'docks'])
         expect(Object.values(w.buildings).some(b => b.typeId === type), `${type}, seed ${seed}`).toBe(true);

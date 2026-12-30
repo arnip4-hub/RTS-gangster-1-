@@ -258,16 +258,23 @@ export function placeOriginalHeadquarters(w: WorldState, seed: number, gangIds: 
  */
 export function originalStartingSites(w: WorldState, hq: OriginalHeadquarters, limit = 60): Building[] {
   const { cells, FW, FH } = fineGrid(w);
-  const out: Building[] = [], seen = new Set<ID>();
+  const hqBlockId = w.buildings[hq.hqBuildingId]?.blockId;
+  const out: Building[] = [], sameBlock: Building[] = [], seen = new Set<ID>();
   spiral(hq.fx, hq.fy, FW, FH, (x, y) => {
     if (out.length >= limit) return false;
     const c = x >= 0 && y >= 0 && x < FW && y < FH ? cells[y * FW + x] : undefined;
     if (c && c.master && (c.cls === 3 || c.cls === 9) && !seen.has(c.building.id) &&
         c.building.ownerGangId == null && !c.building.protection && !c.building.isHQ && c.building.id !== hq.hqBuildingId) {
-      seen.add(c.building.id); out.push(c.building);
+      seen.add(c.building.id);
+      if (c.building.blockId === hqBlockId) sameBlock.push(c.building);
+      else out.push(c.building);
     }
     return true;
   });
+  for (const b of sameBlock) {
+    if (out.length >= limit) break;
+    out.push(b);
+  }
   return out;
 }
 

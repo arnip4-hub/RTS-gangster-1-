@@ -2,8 +2,10 @@ import {readFileSync} from 'node:fs';
 import {describe,it,expect} from 'vitest';
 import * as THREE from 'three';
 import {attackClip,CLOSE_DURATION,ENDS_IN_POSTURE,postureHold,reactionClip} from '../src/render/closeMotion';
+import {decodeMotionBinary} from '../src/render/motionBinary';
 import {CART,CART_REACTIONS} from '../src/sim/data/cart';
-const bank=JSON.parse(readFileSync('public/art/city/sculpt/close-motions.json','utf8'));
+const rawBuf=readFileSync('public/art/city/sculpt/close-motions.bin');
+const bank=decodeMotionBinary(rawBuf.buffer.slice(rawBuf.byteOffset,rawBuf.byteOffset+rawBuf.byteLength));
 const hip=(name,style='fedora')=>bank.clips[name].styles[style].tracks.find(t=>t.name==='Hips.position').values;
 
 describe('close-combat motions (Cart.txt reactions)',()=>{
@@ -16,7 +18,7 @@ describe('close-combat motions (Cart.txt reactions)',()=>{
     const size=track.name.endsWith('.quaternion')?4:3;
     expect(track.values.length).toBe(track.times.length*size);
     expect(track.values.every(Number.isFinite)).toBe(true);
-    if(size===4)for(let i=0;i<track.values.length;i+=4)expect(Math.abs(new THREE.Quaternion().fromArray(track.values,i).length()-1)).toBeLessThan(.000002);
+    if(size===4)for(let i=0;i<track.values.length;i+=4)expect(Math.abs(new THREE.Quaternion().fromArray(track.values,i).length()-1)).toBeLessThan(.00001);
    }
   }
  });

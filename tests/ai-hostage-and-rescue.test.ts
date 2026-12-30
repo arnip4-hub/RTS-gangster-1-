@@ -61,7 +61,7 @@ describe('AI Upgrade #4: Bounded Kidnapping, Ransom Demands, Safe-House Fog-of-W
     }
     clearGangOrders(sim, rival.id);
 
-    const playerOffice = allBuildings(w).find((b) => b.ownerGangId === player.id && b.typeId === 'office')!;
+    const playerOffice = allBuildings(w).find((b) => b.ownerGangId === player.id && (b.isHQ || b.typeId === 'office'))!;
     // Hide the player's safe house completely from `rival`.
     playerOffice.knowledge[rival.id] = 0;
 
@@ -158,7 +158,7 @@ describe('AI Upgrade #4: Bounded Kidnapping, Ransom Demands, Safe-House Fog-of-W
     const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
     rival.doctrine = 'syndicate';
 
-    const aiOffice = allBuildings(w).find((b) => b.ownerGangId === rival.id && b.typeId === 'office')!;
+    const aiOffice = allBuildings(w).find((b) => b.ownerGangId === rival.id && (b.isHQ || b.typeId === 'office'))!;
     aiOffice.knowledge[player.id] = 0; // Player has NOT discovered the AI's safe house!
 
     // Run a real AI `kidnap` + `kidnapDelivery` of `playerLt` right outside `aiOffice` (with maxed crew skills so snatch succeeds).
@@ -289,7 +289,7 @@ describe('AI Upgrade #4: Bounded Kidnapping, Ransom Demands, Safe-House Fog-of-W
 
     // Also test `killPerson` invalidating a pending ransom demand on another rival's office!
     const rival2 = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated && g.id !== rival.id)!;
-    const office2 = allBuildings(w).find((b) => b.ownerGangId === rival2.id && b.typeId === 'office')!;
+    const office2 = allBuildings(w).find((b) => b.ownerGangId === rival2.id && (b.isHQ || b.typeId === 'office'))!;
     playerHood2.status = 'kidnapped';
     playerHood2.capturedBy = rival2.id;
     playerHood2.buildingId = office2.id;

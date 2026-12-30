@@ -1,7 +1,9 @@
 import {readFileSync} from 'node:fs';
 import {describe,it,expect} from 'vitest';
 import {DETAILED_CHARACTER_STYLES} from '../src/render/detailedCharacters';
-const data=JSON.parse(readFileSync('public/art/city/sculpt/burning-motions.json'));
+import {decodeMotionBinary} from '../src/render/motionBinary';
+const rawBuf=readFileSync('public/art/city/sculpt/burning-motions.bin');
+const data=decodeMotionBinary(rawBuf.buffer.slice(rawBuf.byteOffset,rawBuf.byteOffset+rawBuf.byteLength));
 describe('supplied burning death retarget',()=>{
  it('preserves the supplied clip provenance and every frame on every installed body',()=>{
   const clip=data.clips.burnDeath;
@@ -10,9 +12,14 @@ describe('supplied burning death retarget',()=>{
   expect(Object.keys(clip.styles).sort()).toEqual([...DETAILED_CHARACTER_STYLES].sort());
   for(const style of DETAILED_CHARACTER_STYLES){
    const tracks=clip.styles[style].tracks;expect(tracks.some(t=>t.name==='Hips.position')).toBe(true);
-   for(const track of tracks){expect(track.times).toHaveLength(136);expect(track.values.every(Number.isFinite)).toBe(true);
-    const width=track.name.endsWith('quaternion')?4:3;expect(track.values).toHaveLength(136*width);
-    if(width===4)for(let i=0;i<track.values.length;i+=4)expect(Math.hypot(...track.values.slice(i,i+4))).toBeCloseTo(1,5);
+   for(const track of tracks){
+    expect(track.times.length).toBeGreaterThanOrEqual(2);
+    expect(track.times.length).toBeLessThanOrEqual(136);
+    expect(track.times[0]).toBeCloseTo(0,5);
+    expect(track.times.at(-1)).toBeCloseTo(4.5,4);
+    expect(track.values.every(Number.isFinite)).toBe(true);
+    const width=track.name.endsWith('quaternion')?4:3;expect(track.values).toHaveLength(track.times.length*width);
+    if(width===4)for(let i=0;i<track.values.length;i+=4)expect(Math.hypot(...track.values.slice(i,i+4))).toBeCloseTo(1,4);
    }
   }
  });

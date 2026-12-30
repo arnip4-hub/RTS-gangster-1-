@@ -34,7 +34,10 @@ export function releaseGangHoldings(w: WorldState, gangId: ID): void {
     stopBusinessGuards(w, b, 'The gang has collapsed.');
     if (b.managerId != null) {
       const mgr = w.people[b.managerId];
-      if (mgr && mgr.buildingId === b.id) mgr.buildingId = null;
+      if (mgr && mgr.buildingId === b.id) {
+        mgr.buildingId = null;
+        delete mgr.layingLow;
+      }
       b.managerId = null;
     }
     if (b.hidesId != null) {
@@ -124,6 +127,10 @@ export function releaseGangHoldings(w: WorldState, gangId: ID): void {
     for (const p of peopleList(w)) {
       if (p.gangId !== gangId) continue;
       if (p.vehicleKey) dismount(w, p);
+      if (p.buildingId != null && w.buildings[p.buildingId]?.ownerGangId == null) {
+        p.buildingId = null;
+      }
+      delete p.layingLow;
       p.orderId = null;
       p.streetOrder = null;
       delete p.resumeOrderId;

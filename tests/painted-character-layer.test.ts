@@ -67,6 +67,7 @@ async function fixture() {
     textures.push(texture); return texture;
   });
   vi.stubGlobal('fetch', async (url: string) => ({ ok: true,
+    arrayBuffer: async () => { const b = readFileSync(`public${url}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); },
     json: async () => JSON.parse(readFileSync(`public${url}`, 'utf8')) }));
   const scene = new THREE.Scene(), layer = new SculptReviewLayer(scene, 1, () => {}, 8, { painted: true });
   await layer.load();

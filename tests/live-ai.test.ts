@@ -51,7 +51,7 @@ describe('live rival crew planning', () => {
     expect(idle.orderIds).toHaveLength(1);
     expect(w.orders[idle.orderIds[0]].state).toBe('queued');
     expect(idle.timeUsed).toBeLessThan(2200);
-    const busySite = Object.values(w.buildings).find(b => b.ownerGangId === busyGang.id && b.state === 'trading' && !b.isHQ)!;
+    const busySite = Object.values(w.buildings).find(b => b.ownerGangId === busyGang.id && b.state === 'trading')!;
     busyGang.aiGoal = { kind: 'expand', chosenAt: campaignMinute(w) - 60, until: campaignMinute(w) + 300 };
     reportedAttack(w, sim.playerGang.id, sim.playerGang.bossId, busySite.id);
     planIdleCrews(w, busyGang);
@@ -123,7 +123,7 @@ describe('live rival crew planning', () => {
     const sim = city(), w = sim.world;
     const gang = Object.values(w.gangs).find(g => !g.isPlayer)!;
     const team = w.teams[gang.teamIds[0]];
-    const site = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading' && !b.isHQ)!;
+    const site = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading')!;
     freeCrew(w, team);
     gang.aiGoal = { kind: 'expand', chosenAt: campaignMinute(w) - 60, until: campaignMinute(w) + 300 };
     reportedAttack(w, sim.playerGang.id, sim.playerGang.bossId, site.id);
@@ -170,7 +170,7 @@ describe('live rival crew planning', () => {
     const sim = city(), w = sim.world;
     const gang = Object.values(w.gangs).find(g => !g.isPlayer)!;
     const team = w.teams[gang.teamIds[0]];
-    const own = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading' && !b.isHQ)!;
+    const own = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading')!;
     const homeBlock = w.blocks[own.blockId];
     const rivalSite = Object.values(w.buildings).find(b => b.ownerGangId == null && b.protection == null &&
       b.state === 'trading' && b.cls !== 'empty' &&
@@ -198,7 +198,7 @@ describe('live rival crew planning', () => {
     const sim = city(), w = sim.world;
     const gang = Object.values(w.gangs).find(g => !g.isPlayer)!;
     const team = w.teams[gang.teamIds[0]];
-    const site = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading' && !b.isHQ)!;
+    const site = Object.values(w.buildings).find(b => b.ownerGangId === gang.id && b.state === 'trading')!;
     freeCrew(w, team);
     gang.aiGoal = { kind: 'expand', chosenAt: campaignMinute(w) - 60, until: campaignMinute(w) + 300 };
     reportedAttack(w, sim.playerGang.id, sim.playerGang.bossId, site.id);

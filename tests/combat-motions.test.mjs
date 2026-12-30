@@ -4,7 +4,9 @@ import * as THREE from 'three';
 import {characterClips,CharacterMotion} from '../src/render/characterMotion';
 import {liveCharacterAction} from '../src/render/characterActions';
 import {shootingTime,PUNCH_CONTACT,hitDuration} from '../src/render/combatMotionTiming';
-const bank=JSON.parse(readFileSync('public/art/city/sculpt/combat-motions.json','utf8'));
+import {decodeMotionBinary} from '../src/render/motionBinary';
+const rawBuf=readFileSync('public/art/city/sculpt/combat-motions.bin');
+const bank=decodeMotionBinary(rawBuf.buffer.slice(rawBuf.byteOffset,rawBuf.byteOffset+rawBuf.byteLength));
 
 describe('supplied Mixamo combat motions',()=>{
  it('retains source provenance and complete finite normalized tracks on all eleven rigs',()=>{
@@ -13,10 +15,13 @@ describe('supplied Mixamo combat motions',()=>{
    expect(clip.sha256).toMatch(/^[a-f0-9]{64}$/);expect(Object.keys(clip.styles)).toHaveLength(11);
    for(const rig of Object.values(clip.styles))for(const track of rig.tracks){
     const size=track.name.endsWith('.quaternion')?4:3;
-    expect(track.times.length).toBe(Math.round(clip.duration*30)+1);
+    expect(track.times.length).toBeGreaterThanOrEqual(2);
+    expect(track.times.length).toBeLessThanOrEqual(Math.round(clip.duration*30)+1);
+    expect(track.times[0]).toBeCloseTo(0,5);
+    expect(track.times.at(-1)).toBeCloseTo(clip.duration,4);
     expect(track.values.length).toBe(track.times.length*size);
     expect(track.values.every(Number.isFinite)).toBe(true);
-    if(size===4){let maxError=0;for(let i=0;i<track.values.length;i+=4)maxError=Math.max(maxError,Math.abs(new THREE.Quaternion().fromArray(track.values,i).length()-1));expect(maxError).toBeLessThan(.000002);}
+    if(size===4){let maxError=0;for(let i=0;i<track.values.length;i+=4)maxError=Math.max(maxError,Math.abs(new THREE.Quaternion().fromArray(track.values,i).length()-1));expect(maxError).toBeLessThan(.00001);}
    }
   }
  });

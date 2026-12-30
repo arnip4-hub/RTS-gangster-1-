@@ -116,6 +116,7 @@ function releaseManager(w: WorldState, b: Building): void {
   b.managerId = null;
   if (!mgr) return;
   mgr.buildingId = null;
+  delete mgr.layingLow;
   const gangId = b.ownerGangId;
   if (gangId != null) {
     const gang = w.gangs[gangId];
@@ -161,7 +162,7 @@ export function burnBuilding(w: WorldState, b: Building): void {
     ejectCompromisedHideoutOccupants(w, w.buildings[b.hidesId], 'fire');
   }
   damageBuilding(w, b, .85);
-  b.fireWeek = w.week;
+  if (!isIndestructibleCivicLandmark(b) && b.state === 'damaged') b.fireWeek = w.week;
 }
 
 export function destroyBuilding(w: WorldState, b: Building): void {

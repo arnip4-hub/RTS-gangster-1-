@@ -18,7 +18,7 @@ async function geometryAsset(url){
 let scene,layer,spy;
 beforeAll(async()=>{
  spy=vi.spyOn(GLTFLoader.prototype,'loadAsync').mockImplementation(url=>geometryAsset(url));
- vi.stubGlobal('fetch',async url=>({ok:true,json:async()=>JSON.parse(readFileSync('public'+url,'utf8'))}));
+ vi.stubGlobal('fetch',async url=>({ok:true,arrayBuffer:async()=>{const b=readFileSync('public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);},json:async()=>JSON.parse(readFileSync('public'+url,'utf8'))}));
  scene=new THREE.Scene();layer=new SculptReviewLayer(scene,4,()=>{});await layer.load();
 });
 afterAll(()=>{layer.dispose();spy.mockRestore();vi.unstubAllGlobals();});

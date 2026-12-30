@@ -127,7 +127,7 @@ function buildZones(w: WorldState): CityZones {
 
   const riverfrontBlocks = new Set<ID>();
   for (const block of roots) {
-    if (!eligible(block) || w.options.metropolisLayout === 'harbor' && block.gx >= 26) continue;
+    if (!eligible(block) || w.options?.metropolisLayout === 'harbor' && block.gx >= 26) continue;
     if (
       bordersWaterNear(block) &&
       (block.district === 'industrial' || industrialBeltBlocks.has(block.id) || harborBlocks.has(block.id))

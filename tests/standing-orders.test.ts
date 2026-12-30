@@ -10,8 +10,14 @@ describe('standing orders selected by individual properties', () => {
   it.each(['cancel', 'street', 'return'] as const)('protects the front and hidden operation, then removes both posts on %s', command => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     const w = sim.world, g = sim.playerGang, t = w.teams[g.teamIds[0]];
-    const site = allBuildings(w).find(b => b.ownerGangId === g.id && b.hidesId != null)!;
-    expect(site).toBeDefined(); const hidden = w.buildings[site.hidesId!];
+    const blk = w.blocks.find(b =>
+      b.lotIds.some(lid => w.lots[lid].index === 4 && w.buildings[w.lots[lid].buildingId]?.cls === 'empty') &&
+      b.lotIds.some(lid => w.lots[lid].index !== 4 && w.buildings[w.lots[lid].buildingId]?.cls === 'commercial' && w.buildings[w.lots[lid].buildingId]?.ownerGangId == null),
+    )!;
+    const site = w.buildings[w.lots[blk.lotIds.find(lid => w.lots[lid].index !== 4 && w.buildings[w.lots[lid].buildingId]?.cls === 'commercial' && w.buildings[w.lots[lid].buildingId]?.ownerGangId == null)!].buildingId];
+    const hidden = w.buildings[w.lots[blk.lotIds.find(lid => w.lots[lid].index === 4)!].buildingId];
+    site.ownerGangId = g.id; site.knowledge[g.id] = 4; site.hidesId = hidden.id;
+    hidden.ownerGangId = g.id; hidden.typeId = 'speakeasy'; hidden.cls = 'illegal'; hidden.state = 'trading'; hidden.frontId = site.id; hidden.knowledge[g.id] = 4;
     expect(issueOrder(w, g.id, { teamId: t.id, type: 'guardBusiness', buildingIds: [site.id] }).ok).toBe(true);
     sim.launchWeek(); const order = w.orders[t.orderIds[0]], actor = w.people[order.assignedIds[0]];
     for (let minute = 0; minute < 200 && !site.guardIds.includes(actor.id); minute++) sim.advance(1 / RTS_MINUTES_PER_SECOND, 1);
@@ -25,7 +31,8 @@ describe('standing orders selected by individual properties', () => {
   it.each([false, true])('guards an owned shop after travelling by car=%s and stops guarding when cancelled', car => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     const w = sim.world, g = sim.playerGang, t = w.teams[g.teamIds[0]];
-    const site = allBuildings(w).find(b => b.ownerGangId === g.id && !b.isHQ && b.cls !== 'empty')!;
+    const site = allBuildings(w).find(b => !b.isHQ && b.ownerGangId == null && b.cls === 'commercial' && b.state === 'trading')!;
+    site.ownerGangId = g.id; site.knowledge[g.id] = 4;
     t.vehicles = { coupe: car ? 1 : 0, truck: 0, speedster: 0 , panelVan: 0, touringSedan: 0, armoredLimo: 0 };
     expect(issueOrder(w, g.id, { teamId: t.id, type: 'guardBusiness', buildingIds: [site.id] }).ok).toBe(true);
     sim.launchWeek();

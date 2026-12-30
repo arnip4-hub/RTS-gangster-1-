@@ -89,7 +89,8 @@ describe('street orders and the planned order (R-02)', () => {
   it('sends a man back to his planned order once his street order is done', () => {
     const sim = new Sim({ ...defaultGameOptions(), seed: 404, citySize: 10 });
     const w = sim.world, g = sim.playerGang, t = w.teams[g.teamIds[0]];
-    const site = allBuildings(w).find((b) => b.ownerGangId === g.id && !b.isHQ && b.cls !== 'empty')!;
+    const site = allBuildings(w).find((b) => !b.isHQ && b.ownerGangId == null && b.cls === 'commercial' && b.state === 'trading')!;
+    site.ownerGangId = g.id; site.knowledge[g.id] = 4;
     expect(issueOrder(w, g.id, { teamId: t.id, type: 'guardBusiness', buildingIds: [site.id] }).ok).toBe(true);
     sim.launchWeek();
     const order = w.orders[t.orderIds[0]], actor = w.people[order.assignedIds[0]];
@@ -129,7 +130,7 @@ describe('maps and reports', () => {
   it('places a rival only at premises known to be his gang\'s (R-17)', () => {
     const sim = newSim(), w = sim.world, player = sim.playerGang;
     const rival = Object.values(w.gangs).find((g) => !g.isPlayer)!;
-    const office = allBuildings(w).find((b) => b.ownerGangId === rival.id && b.typeId === 'office')!;
+    const office = allBuildings(w).find((b) => b.ownerGangId === rival.id && (b.isHQ || b.typeId === 'office'))!;
     const man = w.people[w.teams[rival.teamIds[0]].lieutenantId];
     man.buildingId = office.id;
     office.knowledge[player.id] = 0;

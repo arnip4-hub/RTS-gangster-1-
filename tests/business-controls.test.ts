@@ -15,13 +15,21 @@ function fixture() {
   const sim=new Sim({...defaultGameOptions(),seed:404,citySize:10,startMoney:100_000});
   const w=sim.world,g=sim.playerGang;
   w.orders={};for(const t of Object.values(w.teams)){t.orderIds=[];t.timeUsed=0;}
-  const b=Object.values(w.buildings).find(b=>b.ownerGangId===g.id&&b.managerId!=null)!;
-  // An ordinary owned cafe with its existing manager, no hidden operation.
-  if(b.hidesId!=null) w.buildings[b.hidesId].frontId=null;
-  b.hidesId=null;b.typeId='cafe';b.cls='commercial';b.state='trading';
+  const hq=Object.values(w.buildings).find(b=>b.ownerGangId===g.id&&b.isHQ)!;
+  const manager=w.people[hq.managerId!];
+  hq.managerId=null;
+  // Set HQ aside (`ceased` / `$0` profit & `$0` carrying cost via `'office'` placeholder or non-owned)?
+  // Better: keep HQ trading with $0 base profit effect on ceased-shop tests by giving `g` an ordinary non-HQ cafe with `manager`,
+  // while `hq` stays `trading` (`closedSiteUpkeep === 0` while `hq.state === 'trading'`).
+  const b=Object.values(w.buildings).find(site=>!site.isHQ&&site.ownerGangId==null&&site.protection==null&&site.cls==='commercial'&&site.hidesId==null)!;
+  b.ownerGangId=g.id;b.hidesId=null;b.typeId='cafe';b.cls='commercial';b.state='trading';
+  b.managerId=manager.id;manager.buildingId=b.id;manager.pos={...w.lots[b.lotId].center};
   b.stock={liquor:0,stolen:0,counterfeit:0};
+  b.knowledge[g.id]=4;
+  // Isolate `b`'s legal income/upkeep from HQ restaurant trading profit during weeklyEconomy checks.
+  hq.typeId='office';hq.cls='illegal';
   for(const p of Object.values(w.people))if(p.gangId===g.id){p.pay=0;p.payDemand=0;}
-  const manager=w.people[b.managerId!];manager.pay=200;manager.payDemand=200;
+  manager.pay=200;manager.payDemand=200;
   return {sim,w,g,b,manager};
 }
 function settle(sim:Sim) {sim.launchWeek();sim.world.minute=weekDuration(sim.world)-1;sim.advance(1/minuteRate(),1);}

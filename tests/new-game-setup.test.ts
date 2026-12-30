@@ -4,11 +4,11 @@ import { SCENARIOS, applyScenario } from '../src/app/scenarios';
 import { TUTORIALS, applyTutorial } from '../src/app/tutorials';
 import { useGame } from '../src/app/store';
 import { createWorld } from '../src/sim/citygen';
-import { generatedCitySize, potentialTerritoryCapacity, reconcileTerritorySetup,
+import { COMPACT_CITY_SIZES, generatedCitySize, potentialTerritoryCapacity, reconcileTerritorySetup,
   territorySetupMaximum, TerritoryTargetError } from '../src/sim/newGameValidation';
 import { Sim } from '../src/sim/sim';
 
-const options = () => ({ ...defaultGameOptions(), seed: 404 });
+const options = () => ({ ...defaultGameOptions(), citySize: COMPACT_CITY_SIZES.default, seed: 404 });
 
 describe('new Territory campaign setup', () => {
   it('has a coherent standard default and preserves explicit scenario/lesson options', () => {

@@ -112,6 +112,7 @@ describe('selective 1930s vehicle coachwork paint', () => {
       delivered.push(map); return map;
     });
     vi.stubGlobal('fetch', async (url: string) => ({ ok: true,
+      arrayBuffer: async () => { const b = readFileSync(`public${url}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); },
       json: async () => JSON.parse(readFileSync(`public${url}`, 'utf8')) }));
     const scene = new THREE.Scene(), layer = new SculptReviewLayer(scene, 2, () => {}, 8, { painted: true });
     try {

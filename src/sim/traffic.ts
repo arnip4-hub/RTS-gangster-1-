@@ -888,7 +888,7 @@ export function tickTraffic(w: WorldState): void {
   const entering = new Map<string, number>();
   const nearing = (k: number) => {
     const c = cars[k], j = c.junction;
-    return !st.halted[k] && !!j && j.ahead <= c.speed + 2 &&
+    return !st.halted[k] && !!j && j.ahead <= c.speed + JUNCTION_BOX + LANE_OFFSET &&
       !(Math.abs(c.x - j.x) < JUNCTION_BOX && Math.abs(c.y - j.y) < JUNCTION_BOX);
   };
   for (let k = 0; k < cars.length; k++) {
@@ -897,12 +897,12 @@ export function tickTraffic(w: WorldState): void {
     if (first === undefined || cars[first].junction!.ahead > j.ahead) entering.set(key, k);
   }
   for (let k = 0; k < cars.length; k++) {
-    if (!nearing(k) || st.waited[k] > 30) continue;
+    if (!nearing(k)) continue;
     const c = cars[k], j = c.junction!;
     if (entering.get(`${j.x},${j.y}`) !== k) { st.halted[k] = true; continue; }
     const exitAxisX = (j.exit & 1) === 0, exitDir = j.exit < 2 ? 1 : -1, exitLine = Math.round((exitAxisX ? j.y : j.x) / CELL);
     const busy = (x: number, y: number) => Math.abs(x - j.x) < JUNCTION_BOX && Math.abs(y - j.y) < JUNCTION_BOX;
-    let held = ahead.some(p =>
+    let held = st.waited[k] <= 30 && ahead.some(p =>
       Math.abs(p.x - j.x) < JUNCTION_BOX - 0.15 && Math.abs(p.y - j.y) < JUNCTION_BOX - 0.15);
     for (let m = 0; m < cars.length && !held; m++) {
       if (m === k) continue;
@@ -933,10 +933,14 @@ export function tickTraffic(w: WorldState): void {
         const c = cars[f];
         const clearingJunction = isInJunctionBox(c);
         for (const l of lane) {
-          if (l === f || !st.halted[l]) continue;
+          if (l === f) continue;
           if (Math.abs(c.axisX ? cars[l].y - c.y : cars[l].x - c.x) >= (clearingJunction ? 2.4 : BODY_IN_LANE)) continue;
           const gap = (cars[l].s - c.s) * c.dir;
-          if (gap > 0 && gap < (clearingJunction ? JUNCTION_EXIT_BRAKE_M : c.speed + FOLLOW_GAP)) { st.halted[f] = true; changed = true; break; }
+          if (st.halted[l]) {
+            if (gap > 0 && gap < (clearingJunction ? JUNCTION_EXIT_BRAKE_M : c.speed + FOLLOW_GAP)) { st.halted[f] = true; changed = true; break; }
+          } else if (gap > 0 && gap + cars[l].speed - c.speed < FOLLOW_GAP) {
+            st.halted[f] = true; changed = true; break;
+          }
         }
       }
     }

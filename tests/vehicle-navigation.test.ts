@@ -145,9 +145,9 @@ describe('vehicle save repair and indoor boss presentation', () => {
   it('gives each HQ a developed street front, including the business tutorial seed', () => {
     const w = new Sim(applyTutorial(defaultGameOptions(),TUTORIALS[1])).world;
     for (const hq of Object.values(w.buildings).filter(b=>b.isHQ)) {
-      const front=w.buildings[hq.frontId!];
-      expect(['commercial','industrial','tenement','charity'],`HQ ${hq.id}, front ${front.typeId}`).toContain(front.cls);
-      expect(front.state).toBe('trading');
+      expect(hq.typeId).toBe('restaurant');
+      expect(hq.cls).toBe('commercial');
+      expect(hq.state).toBe('trading');
     }
   });
   it('aligns stopped cars with their lanes in both directions', () => {

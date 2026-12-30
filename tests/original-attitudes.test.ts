@@ -219,6 +219,7 @@ describe('extortion in the original city (0x4DD9C0)', () => {
     const owner = w.people[site.ownerPersonId!];
     // A sour owner is hard to move, so the first visit is all but sure to be refused.
     owner.opinion[gang.id] = -60;
+    setAttitude(owner, gang.id, { hostility: 220, fear: 0 });
     const before = { opinion: -60, hostility: hostilityOf(owner, gang.id), fear: fearOf(owner, gang.id) };
     expect(issueOrder(w, gang.id, { teamId: team.id, type: 'extort', buildingIds: [site.id], opts: { priority: true, manpower: 2 } }).ok).toBe(true);
     const order = w.orders[team.orderIds.at(-1)!];

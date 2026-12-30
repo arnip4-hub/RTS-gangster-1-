@@ -110,9 +110,9 @@ describe('HQ Armory, Garage, preferredWeapon & Building Guard Roster', () => {
       h.status = 'active';
       if (!gang.poolIds.includes(h.id)) gang.poolIds.push(h.id);
     }
-    // Keep other pool hoods unarmed so only hood2Star and hood4Star compete for the 2 HQ firearms.
-    for (const pid of gang.poolIds) {
-      if (pid !== hood2Star.id && pid !== hood4Star.id) {
+    // Keep other pool and crew hoods unarmed so only hood2Star and hood4Star compete for the 2 HQ firearms.
+    for (const pid of [...gang.poolIds, ...team.memberIds, team.lieutenantId]) {
+      if (pid !== hood2Star.id && pid !== hood4Star.id && w.people[pid]) {
         w.people[pid].preferredWeapon = 'unarmed';
       }
     }

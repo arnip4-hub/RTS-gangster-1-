@@ -40,7 +40,8 @@ describe('rival AI housekeeping', () => {
 describe('business state', () => {
   it('shutting a front shuts the business it hides', () => {
     const sim = game(), w = sim.world, g = sim.playerGang;
-    const front = Object.values(w.buildings).find(b => b.ownerGangId === g.id && b.state === 'trading' && b.cls !== 'illegal' && !b.isHQ)!;
+    const front = Object.values(w.buildings).find(b => b.ownerGangId == null && b.state === 'trading' && b.cls === 'commercial' && !b.isHQ)!;
+    front.ownerGangId = g.id;
     const hidden = Object.values(w.buildings).find(b => b.id !== front.id && b.blockId === front.blockId && b.ownerGangId !== g.id)!;
     hidden.ownerGangId = g.id; hidden.cls = 'illegal'; hidden.state = 'trading'; front.hidesId = hidden.id;
     expect(setTrading(w, g.id, front.id, false).ok).toBe(true);
@@ -49,7 +50,8 @@ describe('business state', () => {
 
   it('keeps a restart asked for before a fire until the repairs are done', () => {
     const sim = game(), w = sim.world, g = sim.playerGang;
-    const site = Object.values(w.buildings).find(b => b.ownerGangId === g.id && b.state === 'trading' && !b.isHQ)!;
+    const site = Object.values(w.buildings).find(b => b.ownerGangId == null && b.state === 'trading' && b.cls === 'commercial' && !b.isHQ)!;
+    site.ownerGangId = g.id;
     site.state = 'damaged'; site.ceasedWeek = w.week; site.resumeTradingWeek = w.week;
     finishTradingRestarts(w);
     expect(site.resumeTradingWeek).toBe(w.week);

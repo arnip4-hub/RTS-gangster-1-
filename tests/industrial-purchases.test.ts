@@ -153,10 +153,10 @@ describe('industrial businesses with city services', () => {
     const findPurchase = () => Object.values(s.w.orders).find(o =>
       o.gangId === s.g.id && o.type === 'buyPremises' && o.targetBuildingIds.includes(s.site.id));
     let order = findPurchase();
-    for (let attempt = 0; attempt < 3 && !order; attempt++) {
-      const staffing = Object.values(s.w.orders).find(o =>
-        o.gangId === s.g.id && o.type === 'runBusiness' && ['queued', 'travelling', 'executing', 'waiting'].includes(o.state));
-      if (staffing) finish(s.sim, staffing);
+    for (let attempt = 0; attempt < 5 && !order; attempt++) {
+      const prior = Object.values(s.w.orders).find(o =>
+        o.gangId === s.g.id && (o.type === 'runBusiness' || o.type === 'setUpBusiness') && ['queued', 'travelling', 'executing', 'waiting'].includes(o.state));
+      if (prior) finish(s.sim, prior);
       s.team.orderIds = [];
       s.team.timeUsed = 0;
       planGang(s.w, s.sim.rng, s.g);

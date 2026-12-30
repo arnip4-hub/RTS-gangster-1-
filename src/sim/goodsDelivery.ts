@@ -66,7 +66,7 @@ function reservedRoom(w: WorldState, b: Building, kind: FreightKind, except?: Go
 function destination(w: WorldState, gangId: number, kind: FreightKind, from: Vec2,
   allowWarehouse: boolean, except?: GoodsDelivery): Building | undefined {
   const sites = buildingList(w).filter(b => owns(b, gangId) && reservedRoom(w, b, kind, except) > 0);
-  const retail = sites.filter(b => goodsRetailer(b, kind));
+  const retail = sites.filter(b => (!b.isHQ || legalKind(kind)) && goodsRetailer(b, kind));
   retail.sort((a,b) => dist(from,buildingDoor(w,a))-dist(from,buildingDoor(w,b)) || a.id-b.id);
   if (retail.length) return retail[0];
   if (!allowWarehouse) return;

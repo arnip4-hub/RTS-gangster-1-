@@ -1248,7 +1248,27 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       (ORDERS[job.input.type].minutesPerTarget * stopCount) / 55 - risk + jitter;
   };
 
-  const hasUrgentCrewJob = jobs.some((j) => j.base >= 165);
+  const isJobAllowedUnderGoal = (j: LiveJob): boolean => {
+    const candidateType = j.input.type;
+    if (goal.kind === 'layLow' && j.base < 240) {
+      const isOvertCrime =
+        ORDERS[candidateType].severity > 0 &&
+        candidateType !== 'bribe' &&
+        candidateType !== 'pressureWitness';
+      if (isOvertCrime) return false;
+      if (
+        ORDERS[candidateType].severity > 0 &&
+        law.some((p) => dist(p.pos, w.blocks[j.blockId].center) <= LAW_SIGHT_RADIUS)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const hasUrgentCrewJob = jobs.some(
+    (j) => j.base >= 165 && j.input.type !== 'collectProtection' && isJobAllowedUnderGoal(j),
+  );
   const lateWeekCollectionCrunch =
     Math.floor(w.minute / FULL_DAY_MINUTES) >= 4 && dueCollections.length >= 4 && teams.length === 1;
   for (const team of teams) {
@@ -1256,8 +1276,20 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     // capacity. issueOrder still validates the next job's actual size.
     team.timeUsed = 0;
     // Legal commerce (`buyPremises`, `setUpBusiness`, `runBusiness`) has `severity === 0`,
-    // so `layLow` NEVER blocks VenturePlanner execution!
-    if (!hasUrgentCrewJob && !lateWeekCollectionCrunch) {
+    // so `layLow` NEVER blocks VenturePlanner execution! During nocturnal gang wars (`timePhase === 'night'`),
+    // do not preempt armed covert night raids/arson/bombings with closed-until-morning real-estate errands.
+    const skipNightPropertyPreempt =
+      timePhase === 'night' &&
+      goal.kind !== 'layLow' &&
+      hostileRivals.size > 0 &&
+      jobs.some(
+        (j) =>
+          DESTRUCTIVE_RIVAL_ORDERS.has(j.input.type) ||
+          j.input.type === 'kill' ||
+          j.input.type === 'kidnap' ||
+          j.input.type === 'hijack',
+      );
+    if (!hasUrgentCrewJob && !lateWeekCollectionCrunch && !skipNightPropertyPreempt) {
       manageProperty(w, rng, gang, [team.id]);
       if (!idleCrew(w, team)) continue;
     }

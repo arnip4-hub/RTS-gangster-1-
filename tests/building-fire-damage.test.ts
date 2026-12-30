@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {Sim} from '../src/sim/sim';
+import {weekDuration} from '../src/sim/calendar';
 import {defaultGameOptions} from '../src/app/newGame';
 import {burnBuilding,damageBuilding} from '../src/sim/execution';
 import {repairBuilding,shutdownBuilding} from '../src/sim/api';
@@ -26,9 +27,9 @@ describe('lasting fire damage and explicit repairs',()=>{
   expect(g.cash).toBe(cash-cost);expect(b.repairCompleteWeek).toBe(3);
   expect(repairBuilding(w,g.id,b.id).ok).toBe(false);expect(g.cash).toBe(cash-cost);
   expect(fireDamageStage(b,1)).toBe('scorched');
-  sim.launchWeek();sim.finishWeek();expect(w.week).toBe(2);
+  sim.launchWeek();w.minute=weekDuration(w)-2;sim.finishWeek();expect(w.week).toBe(2);
   expect(b.state).toBe('damaged');expect(fireDamageStage(b,2)).toBe('repairing');
-  const loaded=Sim.fromSave(JSON.parse(JSON.stringify(w)));loaded.launchWeek();loaded.finishWeek();
+  const loaded=Sim.fromSave(JSON.parse(JSON.stringify(w)));loaded.launchWeek();loaded.world.minute=weekDuration(loaded.world)-2;loaded.finishWeek();
   const repaired=loaded.world.buildings[b.id];expect(loaded.world.week).toBe(3);
   expect(repaired.state).toBe('trading');expect(repaired.fireWeek).toBeUndefined();expect(repaired.repairCompleteWeek).toBeUndefined();
  });

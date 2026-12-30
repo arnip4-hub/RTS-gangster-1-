@@ -86,7 +86,7 @@ describe('AI Upgrade #1 — Rival Doctrines, Vertical Supply Chains, Freight & B
     }
 
     // Give the bootlegger two liquor-hungry speakeasies (`stock.liquor = 4`) and zero producers/depots.
-    const hqFront = allBuildings(w).find((b) => b.ownerGangId === rival.id && !b.isHQ)!;
+    const hqFront = allBuildings(w).find((b) => b.ownerGangId === rival.id && b.isHQ)!;
     const hqBlock = w.blocks[hqFront.blockId];
     const neighborBlocks = w.blocks.filter(
       (blk) =>

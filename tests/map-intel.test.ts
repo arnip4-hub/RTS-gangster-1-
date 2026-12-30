@@ -11,7 +11,9 @@ function fixture(seed = 404, citySize = 10) {
   const w = sim.world, viewer = sim.playerGang.id;
   const rival = Object.values(w.gangs).find(g => g.id !== viewer)!;
   const hq = allBuildings(w).find(b => b.isHQ && b.ownerGangId === rival.id)!;
-  const front = w.buildings[hq.frontId!];
+  const front = allBuildings(w).find(b => !b.isHQ && b.ownerGangId == null && b.protection == null && b.cls === 'commercial' && b.blockId !== hq.blockId)!;
+  front.ownerGangId = rival.id;
+  for (const g of Object.values(w.gangs)) front.knowledge[g.id] = g.id === rival.id ? 4 : 0;
   return { sim, w, viewer, rival, hq, front };
 }
 
@@ -42,7 +44,7 @@ describe('gang knowledge on the map', () => {
     const { w, front, hq, rival, viewer } = fixture();
     front.knowledge[viewer] = 3;
     expect(buildingMapIntel(front, viewer).ownerGangId).toBe(rival.id);
-    expect(buildingMapIntel(hq, viewer)).toMatchObject({ siteKnown: false, ownerGangId: null, isHQ: false });
+    expect(buildingMapIntel(hq, viewer)).toMatchObject({ siteKnown: true, ownerGangId: null, isHQ: false });
     expect(allBuildings(w).filter(b => buildingMapIntel(b, viewer).ownerGangId === rival.id).map(b => b.id)).toEqual([front.id]);
     hq.knowledge[viewer] = 3;
     expect(buildingMapIntel(hq, viewer)).toMatchObject({ siteKnown: true, ownerGangId: rival.id, isHQ: true });
@@ -54,7 +56,7 @@ describe('gang knowledge on the map', () => {
     hq.knowledge[rival.id] = 4;
     w.gangs[viewer].known[rival.id] = 'peace';
     w.gangs[viewer].knownPeople.push(rival.bossId);
-    expect(buildingMapIntel(hq, viewer)).toMatchObject({ siteKnown: false, ownerGangId: null, isHQ: false });
+    expect(buildingMapIntel(hq, viewer)).toMatchObject({ siteKnown: true, ownerGangId: null, isHQ: false });
     expect(buildingMapIntel(front, viewer).ownerGangId).toBeNull();
     expect(buildingMapIntel(hq, rival.id).isHQ).toBe(true);
     expect(buildingMapIntel(hq, null).isHQ).toBe(false);

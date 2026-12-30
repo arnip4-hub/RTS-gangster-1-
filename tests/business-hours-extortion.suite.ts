@@ -138,7 +138,8 @@ describe('1930s business hours', () => {
         const s = fixture(seed);
         const site = dayShop(s, typeId);
         if (!site) continue;
-        const { order, heldEarly, endMinute } = runFrom(s, at(0, 21, 30), { type: 'extort', buildingIds: [site.id] }, 140);
+        s.w.people[site.ownerPersonId!].opinion[s.gang.id] = 80;
+        const { order, heldEarly, endMinute } = runFrom(s, at(0, 21, 30), { type: 'extort', buildingIds: [site.id], opts: { manpower: 2 } }, 140);
         // Open now: dispatched at once, no overnight hold, however long the walk takes.
         expect(heldEarly).toBe(false);
         expect(order.state).not.toBe('failed');

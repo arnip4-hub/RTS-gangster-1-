@@ -180,7 +180,28 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     rival.aiGoal = { kind: 'layLow', chosenAt: now, until: now + 240 };
 
     // 1. Unstaff an existing trading front (`managerId = null`) -> `planIdleCrews` must still dispatch `runBusiness` (`manpower: 2`) under `layLow`!
-    const existingFront = ownedBuildings(w, rival.id).find((b) => !b.isHQ && b.cls !== 'illegal' && b.cls !== 'empty')!;
+    const hq = ownedBuildings(w, rival.id).find((b) => b.isHQ)!;
+    const hqBlk = w.blocks[hq.blockId];
+    let existingFront = ownedBuildings(w, rival.id).find((b) => !b.isHQ && b.cls !== 'illegal' && b.cls !== 'empty');
+    if (!existingFront) {
+      existingFront =
+        allBuildings(w).find(
+          (b) => !b.isHQ && b.ownerGangId == null && b.cls === 'commercial' && b.state === 'trading' && b.blockId === hq.blockId,
+        ) ??
+        allBuildings(w).find(
+          (b) =>
+            !b.isHQ &&
+            b.ownerGangId == null &&
+            b.cls === 'commercial' &&
+            b.state === 'trading' &&
+            Math.abs(w.blocks[b.blockId].gx - hqBlk.gx) + Math.abs(w.blocks[b.blockId].gy - hqBlk.gy) <= 1,
+        )!;
+      existingFront.typeId = 'perfumeShop';
+      existingFront.ownerGangId = rival.id;
+      existingFront.ownerPersonId = null;
+      existingFront.protection = null;
+      existingFront.knowledge[rival.id] = 4;
+    }
     if (existingFront.managerId != null) {
       const oldMgr = w.people[existingFront.managerId];
       if (oldMgr) {
@@ -191,13 +212,14 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     }
 
     planIdleCrews(w, rival, false, sim.rng);
-    const team = w.teams[rival.teamIds[0]];
-    const runOrder = team.orderIds.map((id) => w.orders[id]).find((o) => o?.type === 'runBusiness');
+    const runOrder = teamsOf(w, rival)
+      .flatMap((t) => t.orderIds.map((id) => w.orders[id]))
+      .find((o) => o?.type === 'runBusiness');
     expect(runOrder).toBeDefined();
     expect(runOrder?.targetBuildingIds).toEqual([existingFront.id]);
 
     // Step until `runBusiness` finishes and verify `existingFront.managerId` is staffed!
-    for (let i = 0; i < 320 && existingFront.managerId == null; i++) {
+    for (let i = 0; i < 320 && (existingFront.managerId == null || w.orders[runOrder!.id]?.state !== 'done'); i++) {
       sim.advance(1, 1);
     }
     expect(existingFront.managerId).not.toBeNull();
@@ -206,8 +228,6 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     // 2. Keep `layLow` active and verify `buyPremises` -> `setUpBusiness` completes under `layLow` with an active `managerId != null`!
     clearCrewOrders(sim, rival.id);
     // Scout nearby fronts too in case starting fronts lack cover >= 0.45 for speakeasy.
-    const hq = ownedBuildings(w, rival.id).find((b) => b.isHQ)!;
-    const hqBlk = w.blocks[hq.blockId];
     for (const blk of w.blocks) {
       if (Math.abs(blk.gx - hqBlk.gx) + Math.abs(blk.gy - hqBlk.gy) <= 3) {
         for (const b of buildingsOfBlock(w, blk)) {
@@ -218,7 +238,9 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     rival.aiGoal = { kind: 'layLow', chosenAt: campaignMinute(w), until: campaignMinute(w) + 2000 };
 
     planIdleCrews(w, rival, false, sim.rng);
-    const ventureOrder1 = team.orderIds.map((id) => w.orders[id]).at(-1);
+    const ventureOrder1 = teamsOf(w, rival)
+      .flatMap((t) => t.orderIds.map((id) => w.orders[id]))
+      .find((o) => o?.type === 'buyPremises' || o?.type === 'setUpBusiness');
     expect(['buyPremises', 'setUpBusiness']).toContain(ventureOrder1?.type);
 
     for (let step = 0; step < 90; step++) {
@@ -246,7 +268,9 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     rival.aiGoal = { kind: 'layLow', chosenAt: campaignMinute(w), until: campaignMinute(w) + 240 };
 
     planIdleCrews(w, rival, false, sim.rng);
-    const collectOrder = team.orderIds.map((id) => w.orders[id]).find((o) => o?.type === 'collectProtection');
+    const collectOrder = teamsOf(w, rival)
+      .flatMap((t) => t.orderIds.map((id) => w.orders[id]))
+      .find((o) => o?.type === 'collectProtection');
     expect(collectOrder).toBeDefined();
   });
 
@@ -405,24 +429,21 @@ describe('SyndicateCFO & Multi-Step VenturePlanner', () => {
     expect(neglectedShop.protection).toBeNull();
     expect(neglectedShop.uncollectedWeeks ?? 0).toBe(0);
 
-    // 2. Irreparable Insolvency Collapse: strip `doomedGang` to padlocked HQ-front + HQ-only, $0 cash, 0 crews, 0 pool, 0 liquidatable assets, 0 recruits.
+    // 2. Irreparable Insolvency Collapse: strip `doomedGang` to smashed HQ-only, $0 cash, 0 crews, 0 pool, 0 liquidatable assets, 0 recruits.
     clearCrewOrders(sim, doomedGang.id);
     for (const b of [...ownedBuildings(w, doomedGang.id)]) {
-      if (!b.isHQ) {
-        if (b.hidesId != null && w.buildings[b.hidesId]?.isHQ) {
-          // HQ front smashed/torched in war -> 0 trading profit and un-sellable while hiding HQ.
-          if (b.managerId != null) {
-            const mgr = w.people[b.managerId];
-            b.managerId = null;
-            if (mgr) {
-              mgr.buildingId = null;
-              sackPerson(w, doomedGang.id, mgr.id);
-            }
+      if (b.isHQ) {
+        if (b.managerId != null) {
+          const mgr = w.people[b.managerId];
+          b.managerId = null;
+          if (mgr) {
+            mgr.buildingId = null;
+            sackPerson(w, doomedGang.id, mgr.id);
           }
-          damageBuilding(w, b, 1500);
-        } else {
-          sellBuilding(w, doomedGang.id, b.id);
         }
+        damageBuilding(w, b, 1500);
+      } else {
+        sellBuilding(w, doomedGang.id, b.id);
       }
     }
     for (const tid of [...doomedGang.teamIds]) {

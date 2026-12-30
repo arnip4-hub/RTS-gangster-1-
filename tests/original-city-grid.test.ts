@@ -4,6 +4,7 @@ import { SCENARIOS, applyScenario } from '../src/app/scenarios';
 import { TUTORIALS, applyTutorial } from '../src/app/tutorials';
 import { createWorld } from '../src/sim/citygen';
 import { activeBlocks, streetGraph, streetRouteNodes } from '../src/sim/cityLayout';
+import { FULL_WEEK_MINUTES } from '../src/sim/calendar';
 import { CELL } from '../src/sim/constants';
 import { generatedCityDimensions, isOriginalCity, ORIGINAL_CITY, reconcileTerritorySetup,
   territorySetupMaximum } from '../src/sim/newGameValidation';
@@ -19,7 +20,7 @@ describe('original 40 × 32 city grid', () => {
     expect(isOriginalCity(newCampaignOptions())).toBe(true);
     expect(generatedCityDimensions(newCampaignOptions())).toEqual({ w: 40, h: 32 });
     expect(isOriginalCity(defaultGameOptions())).toBe(false);
-    expect(generatedCityDimensions(defaultGameOptions())).toEqual({ w: 14, h: 14 });
+    expect(generatedCityDimensions(defaultGameOptions())).toEqual({ w: 10, h: 10 });
   });
 
   it('generates a rectangular 40 × 32 world with connected streets', () => {
@@ -53,9 +54,9 @@ describe('original 40 × 32 city grid', () => {
 
   it('keeps compact square cities and their populations unchanged', () => {
     const { world: w } = createWorld({ ...defaultGameOptions(), seed: 4032 });
-    expect([w.gridW, w.gridH]).toEqual([14, 14]);
-    expect(count(w, 'citizen')).toBe(14 * 14 * 14);
-    expect(count(w, 'police')).toBe(Math.round(14 * 14 * 0.22));
+    expect([w.gridW, w.gridH]).toEqual([10, 10]);
+    expect(count(w, 'citizen')).toBe(10 * 10 * 14);
+    expect(count(w, 'police')).toBe(Math.round(10 * 10 * 0.22));
   });
 
   it('keeps authored scenarios and lessons square even when chosen from the original grid', () => {
@@ -76,6 +77,8 @@ describe('original 40 × 32 city grid', () => {
   it('plays a week and restores a saved original city', () => {
     const sim = new Sim(original());
     sim.launchWeek();
+    for (let i = 0; i < 30; i++) sim.advance(1, 1);
+    sim.world.minute = FULL_WEEK_MINUTES - 5;
     sim.finishWeek();
     const saved = JSON.parse(JSON.stringify(sim.world));
     expect(() => validateSaveWorld(saved)).not.toThrow();
@@ -83,7 +86,9 @@ describe('original 40 × 32 city grid', () => {
     expect([restored.world.gridW, restored.world.gridH]).toEqual([40, 32]);
     expect(restored.world.options.cityHeight).toBe(32);
     restored.launchWeek();
+    for (let i = 0; i < 15; i++) restored.advance(1, 1);
+    restored.world.minute = FULL_WEEK_MINUTES - 5;
     restored.finishWeek();
     expect(restored.world.week).toBe(sim.world.week + 1);
-  }, 900000);
+  }, 120000);
 });

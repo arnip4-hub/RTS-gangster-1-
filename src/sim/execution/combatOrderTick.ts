@@ -142,7 +142,7 @@ export function resolveCombatOrderTarget(ctx: OrderResolutionContext): string | 
       if (order.kidnapDelivery) {
         const captive = w.people[order.kidnapDelivery.victimId];
         let office = w.buildings[order.kidnapDelivery.officeId];
-        if (!office || office.ownerGangId !== gang.id || office.state === 'destroyed' || office.typeId !== 'office') {
+        if (!office || office.ownerGangId !== gang.id || office.state === 'destroyed' || (!office.isHQ && office.typeId !== 'office')) {
           const alt = nearestOffice(w, gang.id, lead.pos);
           if (alt && captive?.capturedBy === gang.id && captive.captivity?.stage === 'transport') {
             order.kidnapDelivery.officeId = alt.id;

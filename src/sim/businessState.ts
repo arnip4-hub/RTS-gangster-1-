@@ -8,7 +8,7 @@ import { buildingList } from './entityLists';
  * profit is already net of site costs, so this is charged only while ceased. */
 export function businessCarryingCost(b: Building): number {
   const type = BUILDING_BY_ID[b.typeId];
-  if (!type || b.isHQ || type.id === 'office' || b.cls === 'empty' || b.cls === 'municipal') return 0;
+  if (!type || type.id === 'office' || b.cls === 'empty' || b.cls === 'municipal') return 0;
   return Math.max(10,Math.round(type.cost*.005));
 }
 

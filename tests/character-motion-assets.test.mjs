@@ -18,7 +18,7 @@ async function geometryAsset(url){
 describe('delivered character motion geometry',()=>{
  it('keeps ten breathing idles quiet and imported action bodies grounded and human-sized',async()=>{
   const spy=vi.spyOn(GLTFLoader.prototype,'loadAsync').mockImplementation(url=>geometryAsset(url));
-  vi.stubGlobal('fetch',async url=>({ok:true,json:async()=>JSON.parse(readFileSync('public'+url,'utf8'))}));
+  vi.stubGlobal('fetch',async url=>({ok:true,arrayBuffer:async()=>{const b=readFileSync('public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);},json:async()=>JSON.parse(readFileSync('public'+url,'utf8'))}));
   const scene=new THREE.Scene(),layer=new SculptReviewLayer(scene,1,()=>{});
   const rows=[['fedora','hood'],['woman','citizen'],['worker','citizen'],['police','police'],['fedora','fbi'],['fedora','fbiHead'],['police','policeChief'],['worker','judge'],['woman','judge'],['fedora','reporter']];
   const metrics=[];

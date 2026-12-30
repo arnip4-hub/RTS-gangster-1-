@@ -138,7 +138,7 @@ export function knownCandidateSafeHouses(w: WorldState, gang: Gang, captive: Per
   const suspects = suspectedCaptorGangIds(w, gang, captive);
   return allBuildings(w).filter(
     (b) =>
-      b.typeId === 'office' &&
+      (b.isHQ || b.typeId === 'office') &&
       b.state !== 'destroyed' &&
       b.ownerGangId != null &&
       b.ownerGangId !== gang.id &&

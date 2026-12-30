@@ -764,65 +764,6 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     }
 
     // ------------------------------------------------------------ landmark placement
-    if (options.cityLayout !== 'varied' && width >= 8) {
-      // Reserve one full-block department store in downtown on compact grid maps.
-      const dtCand = w.blocks.find(b => b.district === 'downtown' && b.lotIds.length === 9);
-      if (dtCand) {
-        const r = blockRect(dtCand);
-        for (const lid of dtCand.lotIds) {
-          const oldB = w.buildings[w.lots[lid]?.buildingId];
-          if (oldB) delete w.buildings[oldB.id];
-          delete w.lots[lid];
-        }
-        dtCand.lotIds = [];
-        const fullLotId = newId(w);
-        const fullLot: Lot = {
-          id: fullLotId,
-          blockId: dtCand.id,
-          index: 1,
-          bounds: { x: r.x, y: r.y, w: r.w, h: r.h },
-          footprint: { w: r.w, h: r.h },
-          center: { x: r.x + r.w / 2, y: r.y + r.h / 2 },
-          facing: 'south',
-          buildingId: -1,
-        };
-        w.lots[fullLotId] = fullLot;
-        dtCand.lotIds.push(fullLotId);
-        makeBuilding(w, fullLot, dtCand, 'departmentStore', gangIds);
-      }
-      // Merge 2 adjacent collinear perimeter slots on unmoduled 3x3 commercial blocks for double-lot businesses.
-      const gridPairs: readonly [number, number, NonNullable<Lot['facing']>][] = [
-        [0, 1, 'north'], [1, 2, 'north'], [6, 7, 'south'], [7, 8, 'south'],
-      ];
-      for (const blk of w.blocks) {
-        if (blk.lotIds.length !== 9) continue;
-        let merges = 0;
-        for (const [iA, iB, facing] of gridPairs) {
-          if (merges >= 2) break;
-          const lotA = blk.lotIds.map(id => w.lots[id]).find(l => l?.index === iA);
-          const lotB = blk.lotIds.map(id => w.lots[id]).find(l => l?.index === iB);
-          if (!lotA || !lotB) continue;
-          const bA = w.buildings[lotA.buildingId], bB = w.buildings[lotB.buildingId];
-          if (!bA || !bB) continue;
-          const wantMerge = DOUBLE_LOT_COMMERCIAL_TYPES.has(bA.typeId) || DOUBLE_LOT_COMMERCIAL_TYPES.has(bB.typeId);
-          if (!wantMerge) continue;
-          const keepType = DOUBLE_LOT_COMMERCIAL_TYPES.has(bA.typeId) ? bA.typeId : bB.typeId;
-          const ra = lotRect(lotA), rb = lotRect(lotB);
-          const x0 = Math.min(ra.x, rb.x), y0 = Math.min(ra.y, rb.y);
-          const x1 = Math.max(ra.x + ra.w, rb.x + rb.w), y1 = Math.max(ra.y + ra.h, rb.y + rb.h);
-          lotA.bounds = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-          lotA.center = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
-          lotA.facing = facing;
-          bA.typeId = keepType;
-          bA.cls = BUILDING_BY_ID[keepType].cls;
-          delete w.buildings[bB.id];
-          delete w.lots[lotB.id];
-          blk.lotIds = blk.lotIds.filter(id => id !== lotB.id);
-          merges++;
-        }
-      }
-    }
-
     const placedSpecials = new Set<ID>();
     const lotFrontageW = (l: Lot, blk: Block) => {
       const f = lotFacing(l, blk.center, l.id);
@@ -858,7 +799,6 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     placeSpecial('courthouse', (b) => b.district === 'civic');
     placeSpecial('policeHQ', (b) => b.district === 'civic');
     placeSpecial('hospital', (b) => b.district === 'civic' || b.district === 'commercial');
-    placeSpecial('school', (b) => b.district === 'civic' || b.district === 'residential');
 
     // Four newspapers, one to a corner region.
     corners.forEach((pred, i) => {
@@ -910,6 +850,21 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
         placedSpecials.add(makeBuilding(w, lot, blk, 'policeStation', gangIds).id);
         stationBlocks.push(blk);
       });
+    }
+
+    // Ensure at least one municipal school exists in compact cities (no rng draws).
+    if (!Object.values(w.buildings).some((b) => b.typeId === 'school')) {
+      const schoolBlk = w.blocks
+        .filter((b) => (b.district === 'civic' || b.district === 'residential') && b.layout?.use !== 'civic' && b.lotIds.length > 1)
+        .sort((a, b) => Number(b.district === 'civic') - Number(a.district === 'civic') || a.id - b.id)[0];
+      const schoolLot = schoolBlk?.lotIds
+        .map((id) => w.lots[id])
+        .find((l) => l && l.index !== CENTRE_LOT && !placedSpecials.has(l.buildingId) && w.buildings[l.buildingId]?.cls !== 'municipal');
+      if (schoolBlk && schoolLot) {
+        const old = w.buildings[schoolLot.buildingId];
+        if (old) delete w.buildings[old.id];
+        placedSpecials.add(makeBuilding(w, schoolLot, schoolBlk, 'school', gangIds).id);
+      }
     }
 
     // Unify every pure apartment block into ONE tenement entity + flush residential perimeter wings.
@@ -1134,8 +1089,8 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
       }
     }
 
-    // 3. Unmoduled 3x3 grid block: merge 2 adjacent collinear perimeter lots along the same street face.
-    if (!hqBlock.layout?.module) {
+    // 3. Unmoduled 3x3 grid block (only when cityLayout is present; classic keeps 9 lots per block).
+    if (!hqBlock.layout?.module && w.cityLayout) {
       const pairs: readonly [number, number, NonNullable<Lot['facing']>][] = [
         [0, 1, 'north'], [1, 2, 'north'], [6, 7, 'south'], [7, 8, 'south'],
         [0, 3, 'west'], [3, 6, 'west'], [2, 5, 'east'], [5, 8, 'east'],
@@ -1285,13 +1240,17 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     const hq = originalHQs
       ? w.buildings[originalHQs[idx].hqBuildingId]
       : ensureCompactCommercialRestaurantHq(hqBlock);
+    if (hq.ownerPersonId != null) {
+      delete w.people[hq.ownerPersonId];
+      hq.ownerPersonId = null;
+    }
     hq.ownerGangId = gangId;
     hq.isHQ = true;
     hq.frontId = null;
     hq.hidesId = null;
     hq.cover = 0;
     hq.protection = null;
-    hq.knowledge[gangId] = 4;
+    for (const gid of gangIds) hq.knowledge[gid] = gid === gangId ? 4 : 0;
     gang.hqBuildingId = hq.id;
 
     const hqCenter = w.lots[hq.lotId].center;

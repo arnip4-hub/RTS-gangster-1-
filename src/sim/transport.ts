@@ -1,4 +1,4 @@
-import { DRIVE_MIN_DISTANCE, DRIVE_SPEED, movementScale, ORDERS, VEHICLES, WALK_SPEED } from './constants';
+import { DRIVE_MIN_DISTANCE, DRIVE_SPEED, LANE_OFFSET, movementScale, ORDERS, VEHICLES, WALK_SPEED } from './constants';
 import { cityStreetInset } from './cityLayout';
 import { municipalResponderSpeedMultiplier } from './data/vehicles';
 import { campaignMinute, stampedMinute } from './calendar';
@@ -238,7 +238,10 @@ export function withinBoardingReach(w: WorldState, personPos: Vec2, vehiclePos: 
 export function tryBoard(w: WorldState, v: FleetVehicle): void {
   if (!v.boarding || !v.occupantIds.length) return;
   const people = v.occupantIds.map(id => w.people[id]);
-  if (people.some(p => p?.orderId != null && ['executing', 'waiting'].includes(w.orders[p.orderId]?.state))) return;
+  if (people.some(p => {
+    const o = p?.orderId != null ? w.orders[p.orderId] : undefined;
+    return !!o && (o.state === 'executing' || (o.state === 'waiting' && !o.businessHold));
+  })) return;
   if (v.boardAfter != null) { if (absoluteMinute(w) < v.boardAfter) return; delete v.boardAfter; }
   if (people.some(p => !p || !withinBoardingReach(w, p.pos, v.pos))) return;
   v.boarding = false;
@@ -259,7 +262,7 @@ function reserve(w:WorldState,key:string,v:FleetVehicle,people:Person[],to:Vec2,
   for(const p of people){p.vehicleKey=key;p.inVehicle=false;setDestination(w,p,v.pos);}
   // Planned crew orders (`orderId != null`) board beside the HQ kerb at once;
   // live street orders (`orderId === null`) walk from the door/pavement to the car.
-  const snapReach = Math.max(8, boardingReachM(w) + 1.5);
+  const snapReach = Math.max(16, boardingReachM(w) + 8);
   if(orderId!=null){
     for(const p of people)if(dist(p.pos,v.pos)<=snapReach||withinBoardingReach(w,p.pos,v.pos)){p.pos={...v.pos};clearDestination(p);}
     tryBoard(w,v);
@@ -575,7 +578,8 @@ export function stepOutToDoor(w: WorldState, p: Person, door: Vec2): void {
  * parked vehicle `v` without detouring around street corners.
  */
 export function walkToParkedVehicle(w: WorldState, p: Person, v: FleetVehicle): void {
-  if (withinBoardingReach(w, p.pos, v.pos) || dist(p.pos, v.pos) <= Math.max(8, boardingReachM(w) + 1.5)) {
+  const kerbSnapReach = Math.max(8 + 2 * LANE_OFFSET + cityStreetInset(w), boardingReachM(w) + 1.5);
+  if (withinBoardingReach(w, p.pos, v.pos) || (!p.sprintLeg && dist(p.pos, v.pos) <= kerbSnapReach)) {
     p.pos = { ...v.pos };
     clearDestination(p);
     return;
@@ -630,7 +634,20 @@ export function sendHome(w:WorldState,p:Person,shelter = false):void {
   if(p.status!=='active'||p.gangId==null)return;
   const destination=base(w,p.gangId,p.pos),v=vehicleOf(w,p);
   p.buildingId=null;
-  if (shelter && ownOffice(w, p.gangId)) p.layingLow = true;
+  delete p.layingLow;
+  if (shelter && ownOffice(w, p.gangId)) {
+    const shelterSite = allBuildings(w)
+      .filter((b) => isGangOffice(b, p.gangId!))
+      .sort((a, b) => dist(buildingDoor(w, a), p.pos) - dist(buildingDoor(w, b), p.pos))[0];
+    if (shelterSite) {
+      p.streetOrder = {
+        type: 'hideOut',
+        targetPersonId: null,
+        pos: null,
+        buildingId: shelterSite.id,
+      };
+    }
+  }
   // Back into the waiting car after stepping out for the job.
   if(v&&!p.inVehicle&&v.boarding&&!p.sprintLeg){
     delete v.boardAfter;

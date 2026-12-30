@@ -71,23 +71,17 @@ export async function playLesson(hooks: LessonHooks) {
       await order('Extort a nearby block', { type: 'extort', blockIds: [site.blockId] });
     }
     if (tutorial.id === 2) {
-      // Buy the cheapest front/centre pair within the permitted reach.
-      const sites = nearby.filter(b => ['commercial', 'industrial', 'tenement'].includes(b.cls) && b.state === 'trading' && !typeOf(b)?.special);
-      const centre = (blockId: number) => allBuildings(w).find(b => b.blockId === blockId && w.lots[b.lotId].index === 4);
-      const fronts = sites.filter(b => b.ownerGangId === gang.id && centre(b.blockId) && centre(b.blockId)!.typeId !== 'office');
-      let front = fronts[0];
-      if (!front) {
-        const target = sites.filter(b => b.ownerGangId == null && nearTerritory(w, gang.id, b.blockId, 2) &&
-          centre(b.blockId)?.cls === 'empty')
+      // Buy the cheapest non-HQ legal front within the permitted reach, then open a back-room numbers racket inside it.
+      const sites = nearby.filter(b => !b.isHQ && ['commercial', 'industrial', 'tenement'].includes(b.cls) && b.state === 'trading' && !typeOf(b)?.special);
+      const fronts = sites.filter(b => b.ownerGangId === gang.id && b.hidesId == null);
+      const front = fronts[0];
+      const alreadyOpenedIllegal = allBuildings(w).some(b => b.ownerGangId === gang.id && b.cls === 'illegal' && b.typeId !== 'office' && b.state === 'trading');
+      if (!front && !alreadyOpenedIllegal) {
+        const target = sites.filter(b => b.ownerGangId == null && nearTerritory(w, gang.id, b.blockId, 2))
           .sort((a,b) => buildingValue(w,a) - buildingValue(w,b))[0];
         if (target && gang.cash >= buildingValue(w, target) + 1200) await order('Buy a second legal site', { type: 'buyPremises', buildingIds: [target.id] });
-      } else {
-        const land = centre(front.blockId)!;
-        if (land.ownerGangId == null && gang.cash >= buildingValue(w, land) + 1200) {
-          await order('Buy the centre lot behind the front', { type: 'buyPremises', buildingIds: [land.id] });
-        } else if (land.ownerGangId === gang.id && land.cls === 'empty' && gang.cash >= 6200) {
-          await order('Open a numbers racket behind the front', { type: 'setUpBusiness', buildingIds: [land.id], opts: { businessTypeId: 'numbersRacket', frontBuildingId: front.id } });
-        }
+      } else if (front && !alreadyOpenedIllegal && gang.cash >= 6200) {
+        await order('Open a numbers racket behind the front', { type: 'setUpBusiness', buildingIds: [front.id], opts: { businessTypeId: 'numbersRacket', frontBuildingId: front.id } });
       }
     }
     if (tutorial.id === 3) {

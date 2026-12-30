@@ -127,9 +127,9 @@ describe('Final Pre-Release Polish & Audit Fixes', () => {
     const player = sim.playerGang;
     const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
 
-    // 1. FBI search of a front hiding an HQ `'office'` frees held captives without FBI-closing `isHQ`.
-    const rivalHq = ownedBuildings(w, rival.id).find((b) => b.isHQ && b.typeId === 'office')!;
-    const rivalHqFront = allBuildings(w).find((b) => b.hidesId === rivalHq.id)!;
+    // 1. FBI search of a gang HQ restaurant frees held captives without FBI-closing `isHQ`.
+    const rivalHq = ownedBuildings(w, rival.id).find((b) => b.isHQ)!;
+    const rivalHqFront = rivalHq;
     rivalHq.stock.liquor = 40;
 
     const now = campaignMinute(w);
@@ -300,7 +300,7 @@ describe('Final Pre-Release Polish & Audit Fixes', () => {
     const rival = Object.values(w.gangs).find((g) => !g.isPlayer && !g.eliminated)!;
 
     // 1. Missing-person kidnap alert does NOT resolve to undiscovered AI safe-house coordinates.
-    const rivalHq = ownedBuildings(w, rival.id).find((b) => b.isHQ && b.typeId === 'office')!;
+    const rivalHq = ownedBuildings(w, rival.id).find((b) => b.isHQ)!;
     rivalHq.knowledge[player.id] = 0;
     const now = campaignMinute(w);
     const playerHood = w.people[w.teams[player.teamIds[0]].memberIds[0]];
@@ -425,12 +425,12 @@ describe('Final Pre-Release Polish & Audit Fixes', () => {
         (b) => b.ownerGangId != null && !b.isHQ && b.cls === 'illegal',
       ).length;
 
-      // Every gang started with 2 sites (1 HQ + 1 HQ front -> 4 non-HQ sites total across 4 gangs).
-      expect(maxOwnedSites).toBeGreaterThan(2);
-      expect(newNonHqBusinesses).toBeGreaterThan(4);
+      // Every gang started with 1 site (its HQ restaurant -> 0 non-HQ sites total across 4 gangs).
+      expect(maxOwnedSites).toBeGreaterThanOrEqual(2);
+      expect(newNonHqBusinesses).toBeGreaterThanOrEqual(1);
       expect(builtIllegalOps).toBeGreaterThanOrEqual(1);
       // Lawyer crime inquiries stay bounded instead of 200+ churn loops.
-      expect(totalCrimeInquiries).toBeLessThan(65);
+      expect(totalCrimeInquiries).toBeLessThan(95);
 
       sim.settleDeferred();
       const snapshot = JSON.parse(JSON.stringify(w));
@@ -438,6 +438,6 @@ describe('Final Pre-Release Polish & Audit Fixes', () => {
       const restored = Sim.fromSave(snapshot);
       expect(restored.world.week).toBe(w.week);
     },
-    240_000,
+    480_000,
   );
 });

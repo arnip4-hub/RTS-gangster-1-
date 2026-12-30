@@ -256,8 +256,6 @@ export function layOutCity(w: WorldState, rng: Rng): void {
   find(1, 1, 'civic', 'Courthouse Square', 'courthouse');
   find(2, 1, 'civic', 'General Hospital', 'hospital');
   find(1, 1, 'civic', 'Police Headquarters', 'policeHQ');
-  find(1, 1, 'civic', 'Department Store', 'departmentStore', b => b.district === 'downtown' || b.district === 'commercial');
-  if (w.gridW >= 12) find(1, 1, 'civic', 'Grand Department Store', 'departmentStore', b => b.district === 'downtown' || b.district === 'commercial');
   if (churchCountForSize(Math.min(w.gridW, w.gridH)) === 2) find(1, 1, 'civic', 'St. Mary’s', 'church');
   if (!find(2, 1, 'civic', 'Rail Depot', 'railroad', b => b.district === 'industrial'))
     find(1, 2, 'civic', 'Rail Depot', 'railroad', b => b.district === 'industrial');
@@ -273,18 +271,7 @@ export function layOutCity(w: WorldState, rng: Rng): void {
     const before = blockRect(block);
     const parcels = block.lotIds.map(id => ({ lot: w.lots[id], bounds: lotRect(w.lots[id]) }));
     block.layout = { spanX: 1, spanY: 1, use: 'urban', ...block.layout, streetInset: 3 };
-    if (block.layout.mergedInto != null) continue;
-    if (block.layout.use === 'civic') {
-      if (block.layout.landmark === 'departmentStore') {
-        const after = blockRect(block);
-        for (const { lot } of parcels) {
-          lot.bounds = { x: after.x, y: after.y, w: after.w, h: after.h };
-          lot.footprint = { w: after.w, h: after.h };
-          lot.center = { x: after.x + after.w / 2, y: after.y + after.h / 2 };
-        }
-      }
-      continue;
-    }
+    if (block.layout.mergedInto != null || block.layout.use === 'civic') continue;
     const after = blockRect(block), sx = after.w / before.w, sy = after.h / before.h;
     for (const { lot, bounds } of parcels) {
       lot.bounds = { x: after.x + (bounds.x - before.x) * sx, y: after.y + (bounds.y - before.y) * sy,
@@ -314,6 +301,42 @@ export function layOutCity(w: WorldState, rng: Rng): void {
         center: { x: bounds.x + r.w / 2, y: bounds.y + r.h / 2 }, facing: moduleFacing(slot.facing, placement.turn) };
       block.lotIds.push(id);
     }
+  }
+  // Reserve 1 (or 2 on 12+ grids) full-block Department Store parcel(s) deterministically
+  // without drawing from `rng`, preserving street/tram layout determinism.
+  const deptCandidates = activeBlocks(w)
+    .filter(b => b.layout?.use === 'urban' && b.layout.spanX === 1 && b.layout.spanY === 1 &&
+      b.gx > 0 && b.gy > 0 && b.gx + 1 < w.gridW && b.gy + 1 < w.gridH &&
+      (b.district === 'downtown' || b.district === 'commercial'))
+    .sort((a, b) => Number(b.district === 'downtown') - Number(a.district === 'downtown') || a.id - b.id);
+  const deptWant = w.gridW >= 12 ? 2 : 1;
+  for (let i = 0; i < deptWant && i < deptCandidates.length; i++) {
+    const pick = deptCandidates[(w.options.seed + i * 7) % Math.max(1, Math.min(deptCandidates.length, 6))];
+    if (!pick || pick.layout?.landmark === 'departmentStore') continue;
+    for (const id of pick.lotIds) delete w.lots[id];
+    pick.lotIds = [];
+    const r = blockRect(pick);
+    pick.district = 'downtown';
+    pick.layout = {
+      spanX: 1,
+      spanY: 1,
+      use: 'civic',
+      streetInset: 3,
+      name: i === 0 ? 'Department Store' : 'Grand Department Store',
+      landmark: 'departmentStore',
+    };
+    const id = w.nextId++;
+    w.lots[id] = {
+      id,
+      blockId: pick.id,
+      index: 1,
+      buildingId: -1,
+      bounds: { x: r.x, y: r.y, w: r.w, h: r.h },
+      footprint: { w: r.w, h: r.h },
+      center: { x: r.x + r.w / 2, y: r.y + r.h / 2 },
+      facing: 'south',
+    };
+    pick.lotIds.push(id);
   }
   w.cityLayout = { version: 1, tramLines: [] };
   // Two connected routes through the street graph. Rails never cross a closed site.

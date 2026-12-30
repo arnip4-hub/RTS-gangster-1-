@@ -60,18 +60,16 @@ describe('city generation', () => {
     expect(w.daIds.length).toBeGreaterThan(0);
   });
 
-  it('gives every gang a headquarters with a legal front', () => {
+  it('gives every gang a street-facing commercial restaurant headquarters', () => {
     const sim = newSim();
     for (const gang of Object.values(sim.world.gangs)) {
       const hq = allBuildings(sim.world).find((b) => b.ownerGangId === gang.id && b.isHQ);
       expect(hq).toBeDefined();
-      expect(hq!.typeId).toBe('office');
-      // The office sits in the centre lot and is hidden behind a legal site.
-      expect(sim.world.lots[hq!.lotId].index).toBe(4);
-      const front = hq!.frontId != null ? sim.world.buildings[hq!.frontId] : null;
-      expect(front).toBeTruthy();
-      expect(front!.ownerGangId).toBe(gang.id);
-      expect(front!.blockId).toBe(hq!.blockId);
+      expect(hq!.typeId).toBe('restaurant');
+      expect(hq!.cls).toBe('commercial');
+      expect(sim.world.lots[hq!.lotId].index).not.toBe(4);
+      expect(hq!.frontId).toBeNull();
+      expect(gang.hqBuildingId).toBe(hq!.id);
     }
   });
 
@@ -111,6 +109,8 @@ describe('the working week', () => {
     const sim = newSim(777);
     for (let i = 0; i < 30 && sim.world.phase !== 'gameOver'; i++) {
       sim.launchWeek();
+      sim.advance(120, 1);
+      sim.world.minute = weekDuration(sim.world) - 10;
       sim.finishWeek();
     }
     const w = sim.world;
@@ -151,6 +151,8 @@ describe('the working week', () => {
       const sim = new Sim({ ...defaultGameOptions(), seed, citySize: 9 });
       for (let i = 0; i < 8 && sim.world.phase !== 'gameOver'; i++) {
         sim.launchWeek();
+        sim.advance(120, 1);
+        sim.world.minute = weekDuration(sim.world) - 10;
         sim.finishWeek();
       }
       return Object.values(sim.world.gangs).map((g) => [g.cash, g.suspicion, g.popularity]);
@@ -161,12 +163,16 @@ describe('the working week', () => {
   it('serialises and restores mid-game', () => {
     const sim = newSim(555);
     sim.launchWeek();
+    sim.advance(120, 1);
+    sim.world.minute = weekDuration(sim.world) - 10;
     sim.finishWeek();
     const json = JSON.stringify(sim.world);
     const restored = Sim.fromSave(JSON.parse(json));
     expect(restored.world.week).toBe(sim.world.week);
     expect(Object.keys(restored.world.buildings).length).toBe(Object.keys(sim.world.buildings).length);
     restored.launchWeek();
+    restored.advance(120, 1);
+    restored.world.minute = weekDuration(restored.world) - 10;
     restored.finishWeek();
     expect(restored.world.week).toBe(sim.world.week + 1);
   }, 180000);

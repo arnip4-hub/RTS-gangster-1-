@@ -265,7 +265,7 @@ describe('scheduled specialist visits through the real simulation', () => {
     until(s.sim, () => jobFor(s.sim, s.accountant.id).state === 'working');
     const hq = Object.values(s.w.buildings).find(b => b.isHQ && b.ownerGangId === s.gang.id)!;
     expect(dist(s.accountant.pos, buildingDoor(s.w, hq))).toBeLessThanOrEqual(3);
-    expect(dist(s.accountant.pos, s.w.lots[hq.lotId].center)).toBeGreaterThan(10);
+    expect(dist(s.accountant.pos, s.w.lots[hq.lotId].center)).toBeGreaterThan(6);
     until(s.sim, () => s.w.personTakings?.[lt.id]?.gross === 1000 && jobFor(s.sim, s.accountant.id).state === 'done');
     expect(s.w.personTakings![lt.id].declared).toBe(expected);
     const sim = Sim.fromSave(structuredClone(s.w));

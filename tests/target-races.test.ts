@@ -149,7 +149,7 @@ describe('first completed target event wins', () => {
 
   it('ends on repair appreciation in the planning UI mutation boundary', () => {
     const { sim, w, player } = fixture();
-    const site = Object.values(w.buildings).find(b => b.ownerGangId === player.id && !b.isHQ && b.cls !== 'illegal')!;
+    const site = Object.values(w.buildings).find(b => b.ownerGangId === player.id && b.cls !== 'illegal')!;
     site.state = 'damaged'; site.repairCost = 10;
     w.options.wealthTarget = gangWealth(w, player) + 100;
     for (const g of Object.values(w.gangs)) if (!g.isPlayer) g.cash = 0;

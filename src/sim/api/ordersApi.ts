@@ -86,10 +86,9 @@ export function validBuildingTarget(w: WorldState, gangId: ID, type: OrderType, 
     case 'buyPremises':
       return b.ownerGangId == null && purchasablePremisesType(b) && !centreLotNeedsFront(w, gangId, b);
     case 'setUpBusiness': {
-      if (b.discovered || b.fbiClosedWeek != null) return false;
+      if (b.isHQ || b.discovered || b.fbiClosedWeek != null) return false;
       const business = opts.businessTypeId ? BUILDING_BY_ID[opts.businessTypeId] : null;
       if (b.ownerGangId !== gangId || !business || business.cls === 'municipal' || business.cls === 'empty') return false;
-      if (b.isHQ && business.cls !== 'illegal') return false;
       const isCentre = w.lots[b.lotId]?.index === CENTRE_LOT;
       if (business.cls !== 'illegal') return !isCentre;
       // Direct back-room setup: open an illegal operation directly inside any owned trading legal building.
@@ -100,7 +99,7 @@ export function validBuildingTarget(w: WorldState, gangId: ID, type: OrderType, 
       }
       // Legacy centre-lot setup (kept for existing saves & tests).
       const front = opts.frontBuildingId != null ? w.buildings[opts.frontBuildingId] : null;
-      return !!front && front.ownerGangId === gangId && front.blockId === b.blockId && front.state === 'trading' &&
+      return !!front && !front.isHQ && front.ownerGangId === gangId && front.blockId === b.blockId && front.state === 'trading' &&
         ['commercial', 'industrial', 'tenement', 'charity'].includes(front.cls) && (front.hidesId == null || front.hidesId === b.id);
     }
     case 'export': return b.ownerGangId === gangId && b.typeId === 'warehouse';
@@ -618,7 +617,7 @@ export function setWaiting(w: WorldState, orderId: ID, waiting: boolean): ApiRes
       if (person?.orderId !== orderId || person.streetOrder) continue;
       if (person.tramTrip) cancelTramTrip(w, person);
       const car = person.vehicleKey ? w.vehicleFleet?.[person.vehicleKey] : undefined;
-      if (car && (!order.exportDelivery || !car.cargo)) {
+      if (car && person.inVehicle && !order.exportDelivery && !order.raidDelivery && !car.cargo) {
         alight(w, person);
       }
       clearDestination(person);

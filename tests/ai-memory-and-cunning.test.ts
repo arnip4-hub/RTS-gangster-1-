@@ -79,7 +79,8 @@ describe('AI Cunning, Unpredictability, Honest Intel & Long-Term RivalMemory', (
     r3.personality = 'passive';
 
     // Day 1: even if the player scouts a rival's legal street front, hidden doctrine & temperament stay concealed!
-    const r1Front = ownedBuildings(w, r1.id).find((b) => !b.isHQ && b.cls !== 'illegal')!;
+    const r1Front = allBuildings(w).find((b) => !b.isHQ && b.ownerGangId == null && b.cls === 'commercial' && b.state === 'trading')!;
+    r1Front.ownerGangId = r1.id;
     r1Front.knowledge[player.id] = 3;
 
     expect(isRivalDoctrineRevealed(w, player.id, r1.id)).toBe(false);

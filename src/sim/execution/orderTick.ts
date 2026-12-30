@@ -20,7 +20,7 @@ import { allocateWeapons, attackProfile, type Loadout } from '../weapons';
 import { buildingDoor, dist, placeName } from '../world';
 import { huntStops } from './orderPlanning';
 import { finishOrder, orderActors, reportToGang } from './teamLifecycle';
-import { assignOrder, awaitingStreetCrew, beginWeekOrders, CONTACT_DISTANCE, extortSuccessChance, HIT_ORDERS, honestStreetDriveByTargetPos, HUNT_SIGHT, HUNT_TIP_ERROR, huntAskMinutes, huntPos, huntSharpness, isProprietorOrder, keepContactDistance, knownTargetGangHq, onTheStreet, orderChance, orderFailureReason, pullBackWarrantedActorsBeforeNextStop, rejoinPlannedOrders, releaseBusinessHold, roll, selectOpenStop, stakeoutHolds, startBusinessHold, targetPos, throwStandSpot, tickBusinessHold, visitSite, workForTarget, type OrderResolutionContext } from './orderDispatch';
+import { assignOrder, awaitingStreetCrew, beginWeekOrders, CONTACT_DISTANCE, driveByPoliceHolds, extortSuccessChance, HIT_ORDERS, honestStreetDriveByTargetPos, HUNT_SIGHT, HUNT_TIP_ERROR, huntAskMinutes, huntPos, huntSharpness, isProprietorOrder, keepContactDistance, knownTargetGangHq, onTheStreet, orderChance, orderFailureReason, pullBackWarrantedActorsBeforeNextStop, rejoinPlannedOrders, releaseBusinessHold, roll, selectOpenStop, stakeoutHolds, startBusinessHold, targetPos, throwStandSpot, tickBusinessHold, visitSite, workForTarget, type OrderResolutionContext } from './orderDispatch';
 import { completeAmbush, standingGuards, tickStandingOrder } from './standingOrderTick';
 import { BUSINESS_RESOLVED_ORDERS, resolveBusinessOrderTarget } from './businessOrderTick';
 import { resolveCombatOrderTarget } from './combatOrderTick';
@@ -479,6 +479,7 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           }
         }
           if (HIT_ORDERS.has(order.type) && stakeoutHolds(w, order)) continue;
+          if (isPersonDriveBy && driveByPoliceHolds(w, order)) continue;
           if (!def.wholeWeek) for (const a of actors) if (!a.inVehicle && a.dest) clearDestination(a);
           if (!(def.target === 'person' && order.workLeft > 0)) order.workLeft = workForTarget(w, order, actors, loadout);
           if (order.opts.wait && !order.waitReleased) {

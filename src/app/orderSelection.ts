@@ -26,7 +26,7 @@ export function selectableOrderSite(w: WorldState, gangId: ID, card: Pick<JobCar
   if (ORDERS[card.type].target === 'area') return isValidAreaTarget(w, gangId, card.type, b, card.opts);
   if (ORDERS[card.type].target !== 'building') return false;
   // Choose the premises first, then configure its business and front on the card.
-  if (card.type === 'setUpBusiness') return b.ownerGangId === gangId;
+  if (card.type === 'setUpBusiness') return b.ownerGangId === gangId && !b.isHQ;
   return validBuildingTarget(w, gangId, card.type, b, defaultOptions(card.opts)) &&
     (card.type !== 'buyPremises' || nearTerritory(w, gangId, b.blockId, BUY_REACH_BLOCKS));
 }
@@ -50,12 +50,22 @@ function sellerStayingOn(gangId: ID, b: Building): ID | null {
   return b.ownerGangId === gangId ? b.ownerPersonId : null;
 }
 
+/** Clicking an unscouted rival-owned building must not disclose hidden rival
+ * gang members stationed inside (such as an undiscovered rival HQ restaurant). */
+function visibleThroughSite(w: WorldState, gangId: ID, b: Building, p: Person): boolean {
+  if (p.gangId == null || p.gangId === gangId || w.gangs[gangId].knownPeople.includes(p.id)) return true;
+  const intel = buildingMapIntel(b, gangId);
+  if (b.ownerGangId != null && b.ownerGangId !== gangId && intel.ownerGangId !== b.ownerGangId) return false;
+  return true;
+}
+
 /** A public owner, manager, or known occupant can be selected through their site. */
 export function orderPersonAtSite(w: WorldState, gangId: ID, type: OrderType, b: Building): ID | null {
   if (!buildingMapIntel(b, gangId).siteKnown) return null;
   const seller = sellerStayingOn(gangId, b);
   const ids = [b.ownerPersonId, b.managerId, ...peopleList(w).filter(p => p.buildingId === b.id).map(p => p.id)];
-  return ids.find(id => id != null && id !== seller && w.people[id] && selectableOrderPerson(w, gangId, type, w.people[id])) ?? null;
+  return ids.find(id => id != null && id !== seller && w.people[id] &&
+    visibleThroughSite(w, gangId, b, w.people[id]) && selectableOrderPerson(w, gangId, type, w.people[id])) ?? null;
 }
 
 export function orderPeopleBySite(w: WorldState, gangId: ID, type: OrderType): Map<ID, ID> {
@@ -63,12 +73,15 @@ export function orderPeopleBySite(w: WorldState, gangId: ID, type: OrderType): M
   for (const b of buildingList(w)) {
     if (!buildingMapIntel(b, gangId).siteKnown) continue;
     const seller = sellerStayingOn(gangId, b);
-    const id = [b.ownerPersonId, b.managerId].find(id => id != null && id !== seller && w.people[id] && selectableOrderPerson(w, gangId, type, w.people[id]));
+    const id = [b.ownerPersonId, b.managerId].find(id => id != null && id !== seller && w.people[id] &&
+      visibleThroughSite(w, gangId, b, w.people[id]) && selectableOrderPerson(w, gangId, type, w.people[id]));
     if (id != null) result.set(b.id, id);
   }
   for (const p of peopleList(w)) if (p.buildingId != null && !result.has(p.buildingId) &&
     w.buildings[p.buildingId] && sellerStayingOn(gangId, w.buildings[p.buildingId]) !== p.id &&
-    buildingMapIntel(w.buildings[p.buildingId], gangId).siteKnown && selectableOrderPerson(w, gangId, type, p)) result.set(p.buildingId, p.id);
+    buildingMapIntel(w.buildings[p.buildingId], gangId).siteKnown &&
+    visibleThroughSite(w, gangId, w.buildings[p.buildingId], p) &&
+    selectableOrderPerson(w, gangId, type, p)) result.set(p.buildingId, p.id);
   return result;
 }
 

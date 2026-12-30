@@ -179,7 +179,13 @@ export class Sim {
     restoreLegacyTransport(state);
     reconcileTransport(state);
     for (const p of Object.values(state.people)) {
-      if (p.layingLow && p.buildingId != null && (!state.buildings[p.buildingId] || state.buildings[p.buildingId].state === 'destroyed' || state.buildings[p.buildingId].ownerGangId !== p.gangId)) {
+      if (
+        p.layingLow &&
+        (p.buildingId == null ||
+          !state.buildings[p.buildingId] ||
+          state.buildings[p.buildingId].state === 'destroyed' ||
+          state.buildings[p.buildingId].ownerGangId !== p.gangId)
+      ) {
         delete p.layingLow;
       }
       if (p.escortOfId != null && (!state.people[p.escortOfId] || state.people[p.escortOfId].status === 'dead' || state.people[p.escortOfId].gangId !== p.gangId)) {

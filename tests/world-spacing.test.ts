@@ -20,8 +20,7 @@ describe('open city spacing',()=>{
     const ordinary=activeBlocks(w).find(b=>b.layout?.use==='urban'&&b.layout.spanX===1&&b.layout.spanY===1)!;
     expect(blockRect(ordinary).w).toBe(34);
     const yards=Object.values(w.buildings).filter(b=>b.cls==='empty'&&w.lots[b.lotId].index!==4);
-    expect(yards.length).toBeGreaterThan(0);
-    expect(yards.every(b=>w.blocks[b.blockId].district==='residential')).toBe(true);
+    expect(yards).toHaveLength(0);
     expect(Object.values(w.people).filter(p=>p.role==='citizen')).toHaveLength(1400);
     expect(carCount(w)).toBeLessThan((40+w.blocks.length*.85)*.65);
     expect(carsAt(w,0)).toHaveLength(carCount(w));

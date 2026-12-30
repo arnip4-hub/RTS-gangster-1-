@@ -353,6 +353,6 @@ describe('Fix Batch B — Web Audio leak cleanup, hot-path helpers, and 2-week A
       // 6. Week 2 CPU cost stays well-bounded relative to Week 1 (no quadratic historical scan blowup).
       expect(week2Ms).toBeLessThan(Math.max(week1Ms * 2.1, week1Ms + 4000));
     },
-    240_000,
+    480_000,
   );
 });

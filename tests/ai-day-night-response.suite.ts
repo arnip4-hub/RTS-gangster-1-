@@ -55,6 +55,11 @@ function prepareRivalForClockTrial(seed: number, minuteOfWeek: number): OrderTyp
 
   // Give the rival high hostility and scouted intel on player premises so both commercial and violent options are legal.
   setAttitude(w.people[rival.bossId], player.id, { hostility: 92, fear: 0 });
+  if (!allBuildings(w).some((b) => b.ownerGangId === player.id && !b.isHQ)) {
+    const extraPlayerShop = allBuildings(w).find((b) => !b.isHQ && b.ownerGangId == null && b.cls === 'commercial' && b.state === 'trading')!;
+    extraPlayerShop.ownerGangId = player.id;
+    extraPlayerShop.knowledge[player.id] = 4;
+  }
   for (const b of allBuildings(w)) {
     if (b.ownerGangId === player.id && !b.isHQ) {
       b.knowledge[rival.id] = 4;

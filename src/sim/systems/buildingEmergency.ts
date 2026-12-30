@@ -168,7 +168,7 @@ export function findNearestFireStation(w: WorldState, near: Vec2, excludeBuildin
   if (firehouses.length > 0) return firehouses[0];
   return candidates
     .filter((site) => site.cls === 'municipal')
-    .sort((a, c) => dist(w.lots[a.lotId].center, near) - dist(w.lots[c.lotId].center, near))[0];
+    .sort((a, c) => Number(c.typeId === 'cityHall') - Number(a.typeId === 'cityHall') || a.id - c.id)[0];
 }
 
 function occupantEmergencyPriority(b: Building, p: Person): number {
