@@ -98,6 +98,9 @@ export interface LotRenderContext {
   waterfront?: boolean;
   isCornerLot?: boolean;
   cornerSide?: -1 | 1;
+  landValue?: number;
+  squalor?: number;
+  elongatedBlock?: boolean;
 }
 
 const DISTRICT_FACADES: Record<DistrictKind, number[]> = {
@@ -164,6 +167,16 @@ export function profileForLot(
   if (!ctx?.waterfront && (b.cls === 'tenement' || b.cls === 'residential' || (ctx?.district === 'residential' && p.height > STOREY_H * 2.6))) {
     candidates = candidates.filter(facade => facade !== 9);
   }
+  const isBrownstoneWard =
+    (b.cls === 'tenement' || b.cls === 'residential') &&
+    ctx?.landValue != null &&
+    ctx.landValue >= 44 &&
+    (ctx.squalor ?? 50) < 40;
+  if (isBrownstoneWard && !ctx?.waterfront) {
+    candidates = [0, 1, 2, 13, 15];
+  } else if ((b.cls === 'tenement' || b.cls === 'residential') && (ctx?.squalor ?? 0) >= 40 && !ctx?.waterfront) {
+    candidates = [0, 1, 2, 8, 12, 15];
+  }
   const pal = [...new Set(candidates)];
   const wingStep = b.cls === 'tenement' || b.cls === 'residential' ? lot.index * 3 : lot.index;
   if (!p.ruin && pal.length > 1 && t?.special == null && !BESPOKE_FACADES[b.typeId]) {
@@ -204,11 +217,20 @@ export function profileForLot(
         if (p.height < minDtH) sy = Math.max(sy, minDtH / p.height);
       }
       if (isPerimeterApartment) {
-        // Stepped perimeter apartment wings: 4-6 storey corner masses meeting 3-4 storey side wings flush at party walls.
-        const cornerWing = Boolean(ctx?.isCornerLot) || fittedW >= 28;
-        let desiredStoreys = cornerWing
-          ? 4 + rint(b.id + lot.index * 17, 141, 3)
-          : 3 + rint(b.id + lot.index * 17, 142, 2);
+        // Stepped perimeter apartment wings:
+        // - Middle-class / park brownstone wards: 3-4 storey rowhouses with 4-5 storey corner end-caps.
+        // - Working-class / high-squalor tenement wards: 4-6 storey stepped tenement wings.
+        const cornerWing = Boolean(ctx?.isCornerLot) || (!ctx?.elongatedBlock && fittedW >= 28);
+        let desiredStoreys: number;
+        if (isBrownstoneWard) {
+          desiredStoreys = cornerWing
+            ? 4 + rint(b.id + lot.index * 17, 141, 2)
+            : 3 + rint(b.id + lot.index * 17, 142, 2);
+        } else {
+          desiredStoreys = cornerWing
+            ? 4 + rint(b.id + lot.index * 17, 141, 3)
+            : 4 + rint(b.id + lot.index * 17, 142, 2);
+        }
         if (b.typeId === 'tenementRich') desiredStoreys = Math.max(desiredStoreys, cornerWing ? 5 : 4);
         let maxAllowedH = desiredStoreys * STOREY_H;
         if (lot.footprint && minDim < 9.5) {
@@ -261,23 +283,59 @@ export function profileForLot(
       p.height = naveH;
     }
 
-    // Full-block Department Store: 100% edge-to-edge ground-to-podium display block with stepped Art-Deco / Beaux-Arts upper tiers.
+    // Full-block Department Store: 100% edge-to-edge 4-5 storey masonry streetwall straight up
+    // (no wedding-cake concentric stepping), topped by at most 4 subtle +1 storey corner pavilions
+    // framing a central roof atrium skylight.
     if (!p.ruin && b.typeId === 'departmentStore') {
-      const podiumH = STOREY_H * (3 + rint(b.id, 145, 2));
-      const midH = STOREY_H * 2;
-      const crownH = STOREY_H * (1 + rint(b.id, 146, 2));
-      p.masses = [
-        { dx: 0, dz: 0, y: 0, w: p.width, d: p.depth, h: podiumH, cap: true },
-        { dx: 0, dz: 0, y: podiumH, w: p.width * 0.78, d: p.depth * 0.78, h: midH, cap: true },
-        { dx: 0, dz: 0, y: podiumH + midH, w: p.width * 0.52, d: p.depth * 0.52, h: crownH, cap: true },
+      const mainH = STOREY_H * (4 + rint(b.id, 145, 2)); // 4..5 full storeys flush to all 4 streets
+      const pavH = STOREY_H;
+      const pavW = Math.min(8.5, p.width * 0.24);
+      const pavD = Math.min(8.5, p.depth * 0.24);
+      const massesOut: Mass[] = [
+        { dx: 0, dz: 0, y: 0, w: p.width, d: p.depth, h: mainH, cap: true },
       ];
-      p.height = podiumH + midH + crownH;
+      if (p.width >= 24 && p.depth >= 24) {
+        const ox = p.width / 2 - pavW / 2;
+        const oz = p.depth / 2 - pavD / 2;
+        for (const sxSign of [-1, 1] as const) {
+          for (const szSign of [-1, 1] as const) {
+            massesOut.push({
+              dx: sxSign * ox,
+              dz: szSign * oz,
+              y: mainH,
+              w: pavW,
+              d: pavD,
+              h: pavH,
+              cap: true,
+            });
+          }
+        }
+      } else {
+        massesOut.push({
+          dx: 0,
+          dz: 0,
+          y: mainH,
+          w: p.width * 0.56,
+          d: p.depth * 0.56,
+          h: pavH,
+          cap: true,
+        });
+      }
+      p.masses = massesOut;
+      p.height = mainH + pavH;
       p.base = 'shop';
-      p.baseHeight = Math.min(STOREY_H * 0.98, podiumH - 0.25);
+      p.baseHeight = Math.min(STOREY_H * 0.98, mainH - 0.25);
       p.awning = true;
     } else if (!p.ruin && isPerimeterApartment) {
       // Pure perimeter apartment wing: 100% flush party-wall to party-wall with zero gaps or forecourts.
       p.masses = [{ dx: 0, dz: 0, y: 0, w: p.width, d: p.depth, h: p.height, cap: true }];
+      if (!isBrownstoneWard && (ctx?.squalor ?? 0) >= 40) {
+        const st = Math.max(3, Math.round(p.height / STOREY_H));
+        if (p.fireEscapes === 0 && st >= 4 && r01(b.id, 149) < 0.65) {
+          p.fireEscapes = Math.min(4, st - 1);
+        }
+        if (ctx?.isCornerLot && st >= 4) p.waterTank = true;
+      }
     } else if (
       !p.ruin &&
       !p.spire &&
@@ -609,16 +667,15 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     masses.push({ dx: w / 2 - wingW / 2, dz: 0, y: 0, w: wingW, d: d * 0.94, h: height * 0.94, cap: true });
     masses.push({ dx: 0, dz: -(d / 2 - (d * 0.30) / 2), y: 0, w: hallW, d: d * 0.30, h: height * 0.88, cap: true });
   } else if (b.typeId === 'newspaper' || b.typeId === 'radioStation') {
-    // Stepped 5-to-7 storey Art Deco press / broadcast tower (podium + setback + editorial crown).
-    const podiumH = Math.max(STOREY_H * 2, height * 0.42);
-    const midH = Math.max(STOREY_H * 1.3, height * 0.30);
-    const crownH = Math.max(STOREY_H * 1.15, height - podiumH - midH);
-    const totalH = podiumH + midH + crownH;
-    height = totalH;
-    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true });
-    masses.push({ dx: 0, dz: d * 0.04, y: podiumH, w: w * 0.74, d: d * 0.72, h: midH, cap: true });
-    masses.push({ dx: 0, dz: d * 0.06, y: podiumH + midH, w: w * 0.46, d: d * 0.46, h: crownH, cap: true });
-    masses.push({ dx: 0, dz: d * 0.08, y: podiumH, w: w * 0.24, d: d * 0.52, h: midH + crownH * 0.82, cap: true });
+    // Tall 5-to-7 storey Chicago/NY press & broadcast tower: carry outer streetwall straight up
+    // for ~80% of total height before a single crisp top setback crown + central penthouse.
+    const mainH = Math.max(STOREY_H * 4, height * 0.80);
+    const crownH = Math.max(STOREY_H * 1.0, height - mainH);
+    const spireH = STOREY_H * 0.65;
+    height = mainH + crownH;
+    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: mainH, cap: true });
+    masses.push({ dx: 0, dz: d * 0.04, y: mainH, w: w * 0.76, d: d * 0.74, h: crownH, cap: true });
+    masses.push({ dx: 0, dz: d * 0.06, y: mainH + crownH, w: w * 0.34, d: d * 0.36, h: spireH, cap: true });
   } else if (special === 'cityHall' || special === 'courthouse') {
     // Preserve exact m0 dome drum envelope while articulating neoclassical side wings & rear apse.
     masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: true });
@@ -633,21 +690,15 @@ export function profileFor(b: Building, t: BuildingType | undefined): Profile {
     masses.push({ dx: -(w / 2 - wingW / 2), dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
     masses.push({ dx: w / 2 - wingW / 2, dz: -d / 2 + wingD / 2, y: 0, w: wingW, d: wingD, h: height * 0.92, cap: true });
   } else if (storeys >= 5 && (SETBACK_TYPES.has(b.typeId) || TALL_TOWER_TYPES.has(b.typeId))) {
-    const shoulder = storeys >= 6 ? 0.50 : 0.58;
-    const podiumH = height * shoulder;
-    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: podiumH, cap: true });
-    const w2 = w * 0.78;
-    const d2 = d * 0.78;
-    if (storeys >= 6) {
-      const midH = height * 0.26;
-      const crownH = Math.max(STOREY_H * 1.1, height - podiumH - midH);
-      height = podiumH + midH + crownH;
-      masses.push({ dx: 0, dz: 0, y: podiumH, w: w2, d: d2, h: midH, cap: true });
-      masses.push({ dx: 0, dz: 0, y: podiumH + midH, w: w * 0.52, d: d * 0.52, h: crownH, cap: true });
-    } else {
-      const crownH = Math.max(STOREY_H * 1.1, height - podiumH);
-      height = podiumH + crownH;
-      masses.push({ dx: 0, dz: 0, y: podiumH, w: w2, d: d2, h: crownH, cap: true });
+    // Carry tall 5-7 storey commercial/civic buildings straight up along the streetwall
+    // for 82% of their height before at most one top setback crown (plus modest mechanical penthouse on towers).
+    const mainH = Math.max(STOREY_H * 4, height * 0.82);
+    const crownH = Math.max(STOREY_H, height - mainH);
+    height = mainH + crownH;
+    masses.push({ dx: 0, dz: 0, y: 0, w, d, h: mainH, cap: true });
+    masses.push({ dx: 0, dz: 0, y: mainH, w: w * 0.78, d: d * 0.76, h: crownH, cap: true });
+    if (b.typeId === 'hotelLarge' || b.typeId === 'bankLarge') {
+      masses.push({ dx: 0, dz: 0, y: mainH + crownH, w: w * 0.36, d: d * 0.36, h: STOREY_H * 0.65, cap: true });
     }
   } else {
     masses.push({ dx: 0, dz: 0, y: 0, w, d, h: height, cap: !illegal });

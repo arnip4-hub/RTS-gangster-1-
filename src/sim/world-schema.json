@@ -558,6 +558,9 @@
               },
               {
                 "literal": "harbor"
+              },
+              {
+                "literal": "kingsborough"
               }
             ]
           }
@@ -785,6 +788,9 @@
           "optional": true,
           "shape": {
             "union": [
+              {
+                "literal": "kingsborough"
+              },
               {
                 "literal": "classic"
               },
@@ -1335,6 +1341,9 @@
               },
               {
                 "literal": "harbor"
+              },
+              {
+                "literal": "kingsborough"
               }
             ]
           }

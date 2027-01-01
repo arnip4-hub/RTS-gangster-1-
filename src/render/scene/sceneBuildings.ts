@@ -899,6 +899,9 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       waterfront: renderZones.harborBlocks.has(b.blockId) || renderZones.riverfrontBlocks.has(b.blockId),
       isCornerLot: lot.index === 0 || lot.index === 2 || lot.index === 6 || lot.index === 8,
       cornerSide: relX < 0 ? -1 : 1,
+      landValue: blk?.landValue,
+      squalor: blk?.squalor,
+      elongatedBlock: (blk?.layout?.spanX ?? 1) >= 2 || (blk?.layout?.spanY ?? 1) >= 2,
     };
     const prof = profileForLot(b, t, lot, facing, renderContext);
     let facadeIdx = prof.facade;
@@ -1023,14 +1026,15 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
           host.dummy.updateMatrix();
           host.cornice.push(host.dummy.matrix, host.tintScratch);
         }
-        if (prof.roof === 'flat' && !prof.sawtooth && !prof.spire) {
+        if (prof.roof === 'flat' && !prof.spire) {
           const steppedFront =
             mi === 0 &&
+            !prof.sawtooth &&
             !prof.pediment &&
             !prof.dome &&
             b.cls === 'commercial' &&
             r01(b.id, 122) < 0.35;
-          const parapetH = 0.26 + r01(b.id, 123) * 0.08;
+          const parapetH = prof.sawtooth ? 0.38 : b.typeId === 'departmentStore' && mi === 0 ? 0.42 : 0.26 + r01(b.id, 123) * 0.08;
           for (const seg of parapetWallsFor(m, steppedFront, parapetH, 0.20)) {
             const [sx2, sz2] = local(seg.dx, seg.dz);
             host.dummy.position.set(sx2, KERB_H + m.y + seg.bottom, sz2);
@@ -1335,18 +1339,29 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       !prof.sawtooth &&
       !prof.dome &&
       (b.cls === 'commercial' || b.cls === 'industrial' || b.cls === 'tenement' || b.cls === 'residential') &&
-      r01(b.id, 47) < 0.74 &&
+      (b.typeId === 'departmentStore' || r01(b.id, 47) < 0.74) &&
       host.skylights
     ) {
-      const topMass = masses[masses.length - 1];
-      const skylightOffsets = topMass.w >= 14 ? [-topMass.w * 0.20, topMass.w * 0.20] : [topMass.w * 0.04];
-      for (const ox of skylightOffsets) {
-        const [skx, skz] = local(topMass.dx + ox, topMass.dz + topMass.d * 0.16);
-        host.dummy.position.set(skx, KERB_H + topMass.y + topMass.h + 0.06, skz);
+      if (b.typeId === 'departmentStore' && masses[0]) {
+        // Large central glass atrium skylight over the main 4-5 storey emporium roof.
+        const m0 = masses[0];
+        const [skx, skz] = local(m0.dx, m0.dz);
+        host.dummy.position.set(skx, KERB_H + m0.y + m0.h + 0.08, skz);
         host.dummy.rotation.set(0, yaw, 0);
-        host.dummy.scale.set(1, 1, 1);
+        host.dummy.scale.set(Math.max(1.8, m0.w * 0.14), 1.65, Math.max(1.8, m0.d * 0.14));
         host.dummy.updateMatrix();
         host.skylights.push(host.dummy.matrix);
+      } else {
+        const topMass = masses[masses.length - 1];
+        const skylightOffsets = topMass.w >= 14 ? [-topMass.w * 0.20, topMass.w * 0.20] : [topMass.w * 0.04];
+        for (const ox of skylightOffsets) {
+          const [skx, skz] = local(topMass.dx + ox, topMass.dz + topMass.d * 0.16);
+          host.dummy.position.set(skx, KERB_H + topMass.y + topMass.h + 0.06, skz);
+          host.dummy.rotation.set(0, yaw, 0);
+          host.dummy.scale.set(1, 1, 1);
+          host.dummy.updateMatrix();
+          host.skylights.push(host.dummy.matrix);
+        }
       }
     }
 
@@ -1406,13 +1421,16 @@ export function refreshSceneBuildings(host: SceneBuildingsHost): void {
       }
 
       for (const hall of !lowered && prof.sawtooth ? masses.filter(m => m.y === 0 && m.cap) : []) {
-        const teeth = Math.max(2, Math.round(prof.sawtooth * hall.w / prof.width));
+        // Inset industrial sawtooth skylights cleanly behind solid brick perimeter parapets.
+        const innerW = Math.max(2.0, hall.w - 0.9);
+        const innerD = Math.max(2.0, hall.d - 0.9);
+        const teeth = Math.max(2, Math.round(prof.sawtooth * innerW / prof.width));
         for (let k = 0; k < teeth; k++) {
-          const bay = hall.w / teeth;
-          const [gx2, gz2] = local(hall.dx - hall.w / 2 + (k + 0.5) * bay, hall.dz);
-          host.dummy.position.set(gx2, KERB_H + hall.h - 0.1, gz2);
+          const bay = innerW / teeth;
+          const [gx2, gz2] = local(hall.dx - innerW / 2 + (k + 0.5) * bay, hall.dz);
+          host.dummy.position.set(gx2, KERB_H + hall.h - 0.05, gz2);
           host.dummy.rotation.set(0, yaw, 0);
-          host.dummy.scale.set(bay * 0.98, Math.min(2.1, hall.h * 0.32), hall.d * 0.96);
+          host.dummy.scale.set(bay * 0.96, Math.min(2.0, hall.h * 0.30), innerD * 0.96);
           host.dummy.updateMatrix();
           if (host.sawteeth.push(host.dummy.matrix) >= 0)
             host.buildingPickBounds.include(host.sawteeth.mesh.geometry, host.dummy.matrix);

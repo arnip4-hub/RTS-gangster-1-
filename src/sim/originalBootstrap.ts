@@ -7,6 +7,7 @@
  */
 import { seedOriginalOwnerAttitudes } from './attitudes';
 import { blockRect, lotRect } from './cityLayout';
+import { CELL } from './constants';
 import { BUILDING_BY_ID } from './data/buildings';
 import { ORIGINAL_ECONOMICS } from './data/originalEconomics';
 import { OriginalRng } from './originalCityGen';
@@ -73,6 +74,13 @@ export function fineGrid(w: WorldState): { cells: (FineCell | undefined)[]; FW: 
       const lot = w.lots[id], b = w.buildings[lot.buildingId];
       if (!b) continue;
       const cls = cellClass(b, block);
+      if ((block.layout?.spanX ?? 1) > 1 || (block.layout?.spanY ?? 1) > 1 || lot.index > 8) {
+        const fx = Math.max(0, Math.min(FW - 1, Math.floor((lot.center.x / CELL) * 5)));
+        const fy = Math.max(0, Math.min(FH - 1, Math.floor((lot.center.y / CELL) * 5)));
+        cells[fy * FW + fx] = { cls, building: b, master: true,
+          ...(civic && block.original?.content === EMPLOYMENT_EXCHANGE ? { civicSub: 2 } : {}) };
+        continue;
+      }
       const covered = civic ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : coveredCellsOfLot(block, lot);
       for (const i of covered) {
         const fx = block.gx * 5 + 1 + i % 3, fy = block.gy * 5 + 1 + Math.floor(i / 3);
@@ -117,8 +125,8 @@ function prepareCommercialBlockRestaurantHq(w: WorldState, block: Block): Buildi
 
   // 1. Prefer an existing 2-cell merged perimeter commercial building (especially an existing restaurant).
   const doubleLots = perimeterLots
-    .map(lot => ({ lot, building: w.buildings[lot.buildingId], cells: coveredCellsOfLot(block, lot) }))
-    .filter(x => x.cells.length === 2 && !x.cells.includes(CENTRE_CELL) && eligible(x.building));
+    .map(lot => ({ lot, building: w.buildings[lot.buildingId], cells: coveredCellsOfLot(block, lot), rect: lotRect(lot) }))
+    .filter(x => (x.cells.length === 2 || Math.max(x.rect.w, x.rect.h) >= 20) && !x.cells.includes(CENTRE_CELL) && eligible(x.building));
   doubleLots.sort((a, b) => Number(b.building.typeId === 'restaurant') - Number(a.building.typeId === 'restaurant') || a.lot.index - b.lot.index);
   if (doubleLots[0]) {
     const hq = doubleLots[0].building;
@@ -142,6 +150,7 @@ function prepareCommercialBlockRestaurantHq(w: WorldState, block: Block): Buildi
     const x0 = Math.min(ra.x, rb.x), y0 = Math.min(ra.y, rb.y);
     const x1 = Math.max(ra.x + ra.w, rb.x + rb.w), y1 = Math.max(ra.y + ra.h, rb.y + rb.h);
     a.lot.bounds = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    if (a.lot.footprint) a.lot.footprint = { w: a.lot.bounds.w, h: a.lot.bounds.h };
     a.lot.center = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
     a.lot.facing = facing;
     if (a.building.ownerPersonId != null && w.people[a.building.ownerPersonId]) {
@@ -227,8 +236,12 @@ export function placeOriginalHeadquarters(w: WorldState, seed: number, gangIds: 
         if (!hq) return true;
         usedHqBlocks.add(block.id);
         const lot = w.lots[hq.lotId];
-        const fx = block.gx * 5 + 1 + (lot.index % 3);
-        const fy = block.gy * 5 + 1 + Math.floor(lot.index / 3);
+        const fx = (block.layout?.spanX ?? 1) > 1 || lot.index > 8
+          ? Math.max(0, Math.min(FW - 1, Math.floor((lot.center.x / CELL) * 5)))
+          : block.gx * 5 + 1 + (lot.index % 3);
+        const fy = (block.layout?.spanY ?? 1) > 1 || lot.index > 8
+          ? Math.max(0, Math.min(FH - 1, Math.floor((lot.center.y / CELL) * 5)))
+          : block.gy * 5 + 1 + Math.floor(lot.index / 3);
         found = { blockId: block.id, hqBuildingId: hq.id, frontBuildingId: hq.id, fx, fy, fallback: !strictLv };
         return false;
       });

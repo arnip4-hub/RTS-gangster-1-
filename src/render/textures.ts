@@ -1041,23 +1041,24 @@ function makeRoof(): THREE.Texture {
   const S = 256;
   const { canvas, ctx } = makeCanvas(S, S);
   const rng = mulberry32(9001);
-  ctx.fillStyle = '#3d3b38';
+  // Weathered slate-tar grey flat roof base
+  ctx.fillStyle = '#565450';
   ctx.fillRect(0, 0, S, S);
   // Rolled bitumen felt seams & mopped tar lap lines
   for (let y = 0; y < S; y += 28) {
-    ctx.fillStyle = y % 56 === 0 ? '#2b2a27' : '#34322f';
+    ctx.fillStyle = y % 56 === 0 ? '#42403d' : '#4b4945';
     ctx.fillRect(0, y, S, 3);
   }
   // Fine slag & river-gravel ballast
   ctx.globalAlpha = 0.52;
   for (let i = 0; i < 5500; i++) {
-    ctx.fillStyle = rng() > 0.55 ? '#5c5850' : rng() > 0.25 ? '#2d2b28' : '#736d62';
+    ctx.fillStyle = rng() > 0.55 ? '#6e6a63' : rng() > 0.25 ? '#45433f' : '#7f7a71';
     ctx.fillRect(rng() * S, rng() * S, 1.8, 1.8);
   }
   // Hot-mopped pitch repair patches
-  ctx.globalAlpha = 0.36;
+  ctx.globalAlpha = 0.32;
   for (let i = 0; i < 8; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#1d1c1a' : '#57534b';
+    ctx.fillStyle = i % 2 === 0 ? '#32302d' : '#6b675f';
     ctx.fillRect(rng() * S, rng() * S, 26 + rng() * 64, 18 + rng() * 44);
   }
   // Oxidized copper / lead perimeter flashing hint

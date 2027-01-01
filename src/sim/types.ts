@@ -1400,7 +1400,8 @@ export interface SimMessage {
 }
 
 export const PORT_CALUMET = 'Port Calumet';
-export type MetropolisLayout = 'river' | 'harbor';
+export const KINGSBOROUGH = 'Kingsborough' as const;
+export type MetropolisLayout = 'river' | 'harbor' | 'kingsborough';
 
 export const LAKEHAVEN = 'Lakehaven';
 
@@ -1439,7 +1440,7 @@ export interface GameOptions {
   /** Blocks down. Absent in square compact cities, including every save made
    * before the original 40 × 32 grid was restored. */
   cityHeight?: number;
-  cityLayout?: 'classic' | 'varied';
+  cityLayout?: 'classic' | 'varied' | 'kingsborough';
   /** A hand-crafted scenario, or one of the four lessons, if the game is one. */
   scenarioId?: string;
   tutorialId?: number;

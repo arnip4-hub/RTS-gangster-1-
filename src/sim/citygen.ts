@@ -3,6 +3,7 @@ import { ensureGangDoctrines } from './ai/doctrines';
 import { assignNeighborhoodHomes, homeFor } from './systems/ambient';
 import { BLOCK_SIZE, CITIZENS_PER_BLOCK, emptyVehicles, MAYOR_INITIAL_TERM_WEEKS, SNITCH_COUNT } from './constants';
 import { BUILDING_BY_ID, BUILDING_TYPES } from './data/buildings';
+import { buildKingsboroughCity } from './kingsboroughCityGen';
 import {
   FEMALE_FIRST,
   GANG_SURNAMES,
@@ -35,6 +36,7 @@ import { bossName, generatedCityDimensions, isOriginalCity, potentialTerritoryCa
  * the original's street density rather than its head count. */
 const ORIGINAL_CIVILIANS = 6000, ORIGINAL_POLICE = 400;
 import {
+  KINGSBOROUGH,
   LAKEHAVEN,
   PORT_CALUMET,
   SKILLS,
@@ -691,7 +693,9 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     (b) => b.gx < halfW && b.gy >= halfH,
     (b) => b.gx >= halfW && b.gy >= halfH,
   ];
-  if (original) buildOriginalCity(w, rng, gangIds);
+  const kingsborough = original && (options.metropolisLayout === 'kingsborough' || options.cityLayout === 'kingsborough');
+  if (kingsborough) buildKingsboroughCity(w, rng, gangIds);
+  else if (original) buildOriginalCity(w, rng, gangIds);
   else {
     // ------------------------------------------------------------ blocks & lots
     for (let gy = 0; gy < height; gy++) {
@@ -1377,7 +1381,7 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     for (const p of gangMembers(w, g)) if (p.role !== 'boss') originalStartingWage(p, g.id);
 
   if (w.cityLayout?.original) {
-    const standardMetropolis = (options.cityName === LAKEHAVEN || options.cityName === PORT_CALUMET) &&
+    const standardMetropolis = (options.cityName === LAKEHAVEN || options.cityName === PORT_CALUMET || options.cityName === KINGSBOROUGH) &&
       options.tutorialId == null && options.scenarioId == null;
     const publicStorefront = (site: Building) => site.ownerGangId == null &&
       !site.protection && site.hidesId == null && ['commercial', 'industrial', 'tenement', 'charity'].includes(site.cls);

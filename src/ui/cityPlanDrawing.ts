@@ -134,7 +134,24 @@ export function drawCityLandscape(ctx: CanvasRenderingContext2D, w: WorldState,
     ctx.fillStyle = zones.harborBlocks.has(b.id) || zones.riverfrontBlocks.has(b.id) ? PLAN.harbor : PLAN.cinder;
     ctx.fillRect(rx, ry, X(r.x + r.w) - rx, Y(r.y + r.h) - ry);
   }
-  // Avenue lane markings (the original's streetcar avenues).
+  // Grand Avenue kerbs (rust-red boulevard shoulders) and lane markings.
+  if (w.cityLayout?.original) {
+    const kerbW = Math.max(1, S(1.6));
+    ctx.fillStyle = '#8b473a';
+    for (const b of blocks) {
+      if (b.layout?.use !== 'avenue' || !b.original) continue;
+      const c = b.original.content;
+      const x0 = X(b.gx * CELL), y0 = Y(b.gy * CELL);
+      const x1 = X((b.gx + 1) * CELL), y1 = Y((b.gy + 1) * CELL);
+      if (c === 34 || c === 41) {
+        ctx.fillRect(x0, y0, x1 - x0, kerbW);
+        ctx.fillRect(x0, y1 - kerbW, x1 - x0, kerbW);
+      } else if (c === 35) {
+        ctx.fillRect(x0, y0, kerbW, y1 - y0);
+        ctx.fillRect(x1 - kerbW, y0, kerbW, y1 - y0);
+      }
+    }
+  }
   if (px * CELL >= 22) {
     ctx.strokeStyle = PLAN.lane; ctx.lineWidth = Math.max(1, S(.35)); ctx.setLineDash([S(3), S(3)]);
     ctx.beginPath();
@@ -479,6 +496,8 @@ export function drawPlanLot(ctx: CanvasRenderingContext2D, w: WorldState, b: Bui
       const profile = profileForLot(b, BUILDING_BY_ID[b.typeId], lot, facing, {
         district: block?.district, waterfront: zones.harborBlocks.has(b.blockId) || zones.riverfrontBlocks.has(b.blockId),
         isCornerLot: [0, 2, 6, 8].includes(lot.index), cornerSide: relX < 0 ? -1 : 1,
+        landValue: block?.landValue, squalor: block?.squalor,
+        elongatedBlock: (block?.layout?.spanX ?? 1) >= 2 || (block?.layout?.spanY ?? 1) >= 2,
       });
       roofRects = profile.masses.map(mass => planMassRect(mass, profile, facing, rx, ry, rw, rh));
       drawProfileRoof(ctx, b, cls, rx, ry, rw, rh, profile, facing, roofRects, inIndustrialZone);

@@ -76,8 +76,13 @@ export function potentialTerritoryCapacity(w: WorldState): number {
  * smaller city lowers both ends to what it can hold; steps stay 25 blocks. */
 export const TERRITORY_TARGET_RANGE = { min: 100, max: 500 } as const;
 
-export function territorySetupMaximum(city: Pick<GameOptions, 'citySize' | 'cityHeight'>, capacity = cityBlockCount(city)): number {
-  const maximum = Math.min(cityBlockCount(city), capacity, TERRITORY_TARGET_RANGE.max);
+export function territorySetupMaximum(
+  city: Pick<GameOptions, 'citySize' | 'cityHeight' | 'metropolisLayout' | 'cityLayout'>,
+  capacity = cityBlockCount(city),
+): number {
+  const isKingsborough = city.metropolisLayout === 'kingsborough' || city.cityLayout === 'kingsborough';
+  const presetCap = isKingsborough ? 350 : TERRITORY_TARGET_RANGE.max;
+  const maximum = Math.min(cityBlockCount(city), capacity, presetCap);
   return maximum >= 50 ? Math.floor(maximum / 25) * 25 : maximum;
 }
 
