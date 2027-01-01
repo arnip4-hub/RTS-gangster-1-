@@ -6,7 +6,7 @@ import { useGame } from '../app/store';
 import { GANG_COLORS } from '../sim/constants';
 import { bossName } from '../sim/newGameValidation';
 import { bossFace, HERITAGE_BY_ID, HERITAGES, sitterCount, type Heritage } from '../sim/heritage';
-import { COMPACT_CITY_SIZES, generatedCityDimensions, isOriginalCity, ORIGINAL_CITY, reconcileTerritorySetup,
+import { COMPACT_CITY_SIZES, generatedCityDimensions, isOriginalCity, KINGSBOROUGH_CITY, ORIGINAL_CITY, reconcileTerritorySetup,
   territorySetupMaximum, territorySetupMinimum, TerritoryTargetError } from '../sim/newGameValidation';
 import { KINGSBOROUGH, LAKEHAVEN, PORT_CALUMET, type GameOptions, type GangColorName, type Person } from '../sim/types';
 import { crestUrl } from './art';
@@ -18,7 +18,7 @@ import { Portrait } from './Portrait';
 const CITY_PRESETS = {
   original: 'Lakehaven — River Metropolis (40×32)',
   harbor: 'Port Calumet — Coastal Shore & Harbor (40×32)',
-  kingsborough: 'Kingsborough — Grand Avenues & Rowblocks (40×32)',
+  kingsborough: 'Kingsborough — Grand Avenues & Mixed Wards (60×48)',
   varied: 'Lakehaven Harbor — District Ward',
   classic: 'Old Lakehaven — Classic Grid',
 } as const;
@@ -392,10 +392,13 @@ export function NewGameScreen() {
                   {(Object.keys(CITY_PRESETS) as (keyof typeof CITY_PRESETS)[]).map((choice) =>
                     <button type="button" key={choice} className="scenario-slip" aria-pressed={choice === preset}
                       onClick={() => choice === 'original' || choice === 'harbor' || choice === 'kingsborough'
-                        ? set({ citySize: ORIGINAL_CITY.w, cityHeight: ORIGINAL_CITY.h,
+                        ? set({
+                            citySize: choice === 'kingsborough' ? KINGSBOROUGH_CITY.w : ORIGINAL_CITY.w,
+                            cityHeight: choice === 'kingsborough' ? KINGSBOROUGH_CITY.h : ORIGINAL_CITY.h,
                             cityName: choice === 'harbor' ? PORT_CALUMET : choice === 'kingsborough' ? KINGSBOROUGH : LAKEHAVEN,
                             metropolisLayout: choice === 'harbor' ? 'harbor' : choice === 'kingsborough' ? 'kingsborough' : 'river',
-                            cityLayout: choice === 'kingsborough' ? 'kingsborough' : 'varied' })
+                            cityLayout: choice === 'kingsborough' ? 'kingsborough' : 'varied',
+                          })
                         : set({ citySize: originalCity ? COMPACT_CITY_SIZES.default : options.citySize,
                             cityName: LAKEHAVEN, metropolisLayout: undefined, cityHeight: undefined, cityLayout: choice })}>
                       {CITY_PRESETS[choice]}
@@ -405,7 +408,7 @@ export function NewGameScreen() {
                   ? <div className="scene-small">{preset === 'harbor'
                       ? 'Open southern sea, twin shipping basins, a waterfront rail terminal, and the Seaside Esplanade.'
                       : preset === 'kingsborough'
-                        ? 'Grand streetcar avenues, elongated Manhattan/Chicago brownstone & tenement rowblocks, stepped canal docks, and four quadrant parks.'
+                        ? 'Expanded 60×48 metropolis with 5×5 grand avenues, mixed neighborhood storefronts & brownstone/tenement rowblocks, canal docks, and four parks.'
                         : 'Winding river, avenue and elevated rail bridges, riverfront warehouses, and the Civic Loop.'}</div>
                   : <input id="NewGameScreen-field-7" className="brass-rail" type="range" min={COMPACT_CITY_SIZES.min} max={COMPACT_CITY_SIZES.max} value={options.citySize}
                     onChange={(e) => set({ citySize: Number(e.target.value), cityHeight: undefined })} />}

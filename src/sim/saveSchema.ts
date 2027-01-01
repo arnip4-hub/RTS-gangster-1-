@@ -294,14 +294,22 @@ function validateReferences(w: WorldState, candidate: WorldState): void {
       if (lot.footprint && (!r || lot.footprint.w <= 0 || lot.footprint.h <= 0 ||
         lot.footprint.w > r.w || lot.footprint.h > r.h)) throw Error('Save has invalid building envelope.');
     }
-    // The original 40 x 32 city: its generator data must stay consistent.
+    // The original 40 x 32 city (or 60 x 48 Kingsborough metropolis): its generator data must stay consistent.
     const original = w.cityLayout.original;
     if (original) {
-      if (w.gridW !== 40 || w.gridH !== 32) throw Error('Save has an original city of the wrong size.');
+      const isKb = original.metropolisLayout === 'kingsborough';
+      const validSize =
+        (w.gridW === 40 && w.gridH === 32) ||
+        (isKb && w.gridW === 60 && w.gridH === 48);
+      if (!validSize) throw Error('Save has an original city of the wrong size.');
       const inRange = (n: number, lo: number, hi: number) => Number.isInteger(n) && n >= lo && n <= hi;
       if (w.blocks.some(b => !b.original || !inRange(b.original.content, 0, 80) || !inRange(b.original.landValue, 0, 255)))
         throw Error('Save has damaged original block data.');
-      if (original.avenues.cols.length !== 4 || original.avenues.rows.length !== 4 ||
+      const validAveCount = isKb
+        ? original.avenues.cols.length >= 4 && original.avenues.cols.length <= 6 &&
+          original.avenues.rows.length >= 4 && original.avenues.rows.length <= 6
+        : original.avenues.cols.length === 4 && original.avenues.rows.length === 4;
+      if (!validAveCount ||
         original.avenues.cols.some(x => !inRange(x, 0, w.gridW - 1)) || original.avenues.rows.some(y => !inRange(y, 0, w.gridH - 1)))
         throw Error('Save has invalid original avenues.');
       if (w.blocks.some(b => (b.layout?.use === 'avenue' || b.layout?.use === 'water') && b.lotIds.length))

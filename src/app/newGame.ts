@@ -1,4 +1,4 @@
-import { ORIGINAL_CITY } from '../sim/newGameValidation';
+import { KINGSBOROUGH_CITY, ORIGINAL_CITY } from '../sim/newGameValidation';
 import { KINGSBOROUGH, LAKEHAVEN, PORT_CALUMET, type GameOptions } from '../sim/types';
 import { money } from '../sim/world';
 import { scenarioById } from './scenarios';
@@ -49,6 +49,8 @@ export function newKingsboroughCampaignOptions(): GameOptions {
   return {
     ...newCampaignOptions(),
     cityName: KINGSBOROUGH,
+    citySize: KINGSBOROUGH_CITY.w,
+    cityHeight: KINGSBOROUGH_CITY.h,
     metropolisLayout: 'kingsborough',
     cityLayout: 'kingsborough',
   };

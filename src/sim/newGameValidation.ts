@@ -6,6 +6,9 @@ import { buildingClaimants, territorySites } from './territory';
 /** The original game's block grid (deep16 §2: `city[178]/[179]` = 40 × 32). */
 export const ORIGINAL_CITY = { w: 40, h: 32 } as const;
 
+/** Expanded Kingsborough grand-avenue metropolis grid (60 × 48, same 6,000-civilian density budget). */
+export const KINGSBOROUGH_CITY = { w: 60, h: 48 } as const;
+
 /** Compact square cities offered alongside the original grid. */
 export const COMPACT_CITY_SIZES = { min: 10, max: 18, default: 14 } as const;
 
@@ -16,23 +19,37 @@ export function generatedCitySize(requested: number): number {
 }
 
 /** Blocks across and down. A city without `cityHeight` is a square compact city;
- * with it, the width may reach the original 40 and the height the original 32. */
-export function generatedCityDimensions(options: Pick<GameOptions, 'citySize' | 'cityHeight'>): { w: number; h: number } {
+ * with it, the width may reach the original 40 × 32 (or 60 × 48 for Kingsborough). */
+export function generatedCityDimensions(
+  options: Pick<GameOptions, 'citySize' | 'cityHeight' | 'metropolisLayout' | 'cityLayout'>,
+): { w: number; h: number } {
   if (options.cityHeight == null) {
     const size = generatedCitySize(options.citySize);
     return { w: size, h: size };
   }
   for (const n of [options.citySize, options.cityHeight])
     if (!Number.isSafeInteger(n)) throw Error('City size must be a whole number.');
-  return { w: Math.max(8, Math.min(ORIGINAL_CITY.w, options.citySize)),
-    h: Math.max(8, Math.min(ORIGINAL_CITY.h, options.cityHeight)) };
+  const isKb = options.metropolisLayout === 'kingsborough' || options.cityLayout === 'kingsborough';
+  const maxW = isKb ? KINGSBOROUGH_CITY.w : ORIGINAL_CITY.w;
+  const maxH = isKb ? KINGSBOROUGH_CITY.h : ORIGINAL_CITY.h;
+  return { w: Math.max(8, Math.min(maxW, options.citySize)),
+    h: Math.max(8, Math.min(maxH, options.cityHeight)) };
 }
 
-export function isOriginalCity(options: Pick<GameOptions, 'citySize' | 'cityHeight'>): boolean {
-  return options.citySize === ORIGINAL_CITY.w && options.cityHeight === ORIGINAL_CITY.h;
+export function isOriginalCity(
+  options: Pick<GameOptions, 'citySize' | 'cityHeight' | 'metropolisLayout' | 'cityLayout'>,
+): boolean {
+  if (options.citySize === ORIGINAL_CITY.w && options.cityHeight === ORIGINAL_CITY.h) return true;
+  return (
+    (options.metropolisLayout === 'kingsborough' || options.cityLayout === 'kingsborough') &&
+    options.citySize === KINGSBOROUGH_CITY.w &&
+    options.cityHeight === KINGSBOROUGH_CITY.h
+  );
 }
 
-export function cityBlockCount(options: Pick<GameOptions, 'citySize' | 'cityHeight'>): number {
+export function cityBlockCount(
+  options: Pick<GameOptions, 'citySize' | 'cityHeight' | 'metropolisLayout' | 'cityLayout'>,
+): number {
   const { w, h } = generatedCityDimensions(options);
   return w * h;
 }
@@ -80,8 +97,10 @@ export function territorySetupMaximum(
   city: Pick<GameOptions, 'citySize' | 'cityHeight' | 'metropolisLayout' | 'cityLayout'>,
   capacity = cityBlockCount(city),
 ): number {
-  const isKingsborough = city.metropolisLayout === 'kingsborough' || city.cityLayout === 'kingsborough';
-  const presetCap = isKingsborough ? 350 : TERRITORY_TARGET_RANGE.max;
+  const isSmallKingsborough =
+    (city.metropolisLayout === 'kingsborough' || city.cityLayout === 'kingsborough') &&
+    city.citySize <= ORIGINAL_CITY.w;
+  const presetCap = isSmallKingsborough ? 350 : TERRITORY_TARGET_RANGE.max;
   const maximum = Math.min(cityBlockCount(city), capacity, presetCap);
   return maximum >= 50 ? Math.floor(maximum / 25) * 25 : maximum;
 }

@@ -16,19 +16,25 @@ import { cityDisplayName, KINGSBOROUGH, LAKEHAVEN, type Building, type Lot } fro
 import { allBuildings, CENTRE_LOT, ownedBuildings } from '../src/sim/world';
 import { NewspaperContent } from '../src/ui/organizer/NewspaperTab';
 
-describe('Kingsborough 40×32 metropolis preset & architectural massing', () => {
-  it('generates Kingsborough with 4×4 Grand Avenues, elongated 2×1..4×1 rowblocks, 4 parks, valid restaurant HQs, and passes save validation while leaving Lakehaven untouched', () => {
+describe('Kingsborough 60×48 metropolis preset & architectural massing', () => {
+  it('generates Kingsborough 60×48 with 5×5 Grand Avenues, mixed shop+apartment wards, no industrial strip, 6,000 citizens, valid restaurant HQs, and passes save validation while leaving Lakehaven untouched', () => {
     const kbOpts = { ...newKingsboroughCampaignOptions(), seed: 1933 };
     const sim = new Sim(kbOpts);
     sim.launchWeek();
     const w = sim.world;
 
-    expect([w.gridW, w.gridH]).toEqual([40, 32]);
+    expect([w.gridW, w.gridH]).toEqual([60, 48]);
     expect(cityDisplayName(w)).toBe(KINGSBOROUGH);
     expect(w.cityLayout?.original?.metropolisLayout).toBe('kingsborough');
-    expect(w.cityLayout?.original?.avenues.cols).toHaveLength(4);
-    expect(w.cityLayout?.original?.avenues.rows).toHaveLength(4);
-    expect(w.cityLayout?.tramLines.length).toBeGreaterThanOrEqual(8);
+    expect(w.cityLayout?.original?.avenues.cols).toHaveLength(5);
+    expect(w.cityLayout?.original?.avenues.rows).toHaveLength(5);
+    expect(w.cityLayout?.tramLines.length).toBeGreaterThanOrEqual(10);
+
+    // Same population budget (6,000 citizens, 400 police) even on the expanded 60×48 grid.
+    const citizens = Object.values(w.people).filter((p) => p.role === 'citizen').length;
+    const police = Object.values(w.people).filter((p) => p.role === 'police').length;
+    expect(citizens).toBe(6000);
+    expect(police).toBe(400);
 
     // Street graph stays 100% connected across T-intersections and river bridges.
     const route = streetRouteNodes(w, { x: 0, y: 0 }, { x: w.gridW * CELL, y: w.gridH * CELL });
@@ -48,12 +54,31 @@ describe('Kingsborough 40×32 metropolis preset & architectural massing', () => 
       expect((park.layout?.spanX ?? 1) * (park.layout?.spanY ?? 1)).toBeGreaterThanOrEqual(4);
     }
     const elongatedUrban = active.filter((b) => b.layout?.use === 'urban' && (b.layout?.spanX ?? 1) >= 2 && b.layout?.spanY === 1);
-    expect(elongatedUrban.length).toBeGreaterThan(40);
+    expect(elongatedUrban.length).toBeGreaterThan(80);
     expect(elongatedUrban.some((b) => (b.layout?.spanX ?? 1) >= 3)).toBe(true);
 
-    // Elongated pure apartment rowblocks subdivide into realistic <= 18m bays and unify under siteBuilding.
+    // No giant industrial edge strip: industrial blocks stay a compact dockyard pocket (< 8% of active urban blocks).
+    const activeUrban = active.filter((b) => b.layout?.use === 'urban');
+    const industrialUrban = activeUrban.filter((b) => b.district === 'industrial');
+    expect(industrialUrban.length).toBeGreaterThan(0);
+    expect(industrialUrban.length / activeUrban.length).toBeLessThan(0.08);
+
+    // Mixed neighborhood blocks combine commercial storefronts and residential/tenement bays on the same block.
+    const mixedBlocks = activeUrban.filter((blk) => {
+      const blds = blk.lotIds.map((id) => w.buildings[w.lots[id].buildingId]).filter(Boolean);
+      const hasShop = blds.some((b) => b.cls === 'commercial');
+      const hasApt = blds.some((b) => b.cls === 'residential' || b.cls === 'tenement');
+      return hasShop && hasApt;
+    });
+    expect(mixedBlocks.length).toBeGreaterThan(50);
+
+    // Compact downtown loop (not an oversized all-commercial core).
+    const downtownUrban = activeUrban.filter((b) => b.district === 'downtown');
+    expect(downtownUrban.length / activeUrban.length).toBeLessThan(0.12);
+
+    // Elongated pure apartment rowblocks subdivide into realistic <= 20m bays and unify under siteBuilding.
     const elongatedApts = elongatedUrban.filter((b) => isPureApartmentBlock(w, b));
-    expect(elongatedApts.length).toBeGreaterThan(15);
+    expect(elongatedApts.length).toBeGreaterThan(25);
     for (const blk of elongatedApts.slice(0, 10)) {
       const lead = siteBuilding(w, w.buildings[w.lots[blk.lotIds[0]].buildingId]);
       for (const lotId of blk.lotIds) {
@@ -87,11 +112,12 @@ describe('Kingsborough 40×32 metropolis preset & architectural massing', () => 
     const restored = Sim.fromSave(snapshot);
     expect(cityDisplayName(restored.world)).toBe(KINGSBOROUGH);
 
-    // Existing Lakehaven campaign remains completely untouched.
+    // Existing Lakehaven campaign remains completely untouched (40×32).
     const lakehaven = new Sim({ ...newCampaignOptions(), seed: 1933 });
+    expect([lakehaven.world.gridW, lakehaven.world.gridH]).toEqual([40, 32]);
     expect(cityDisplayName(lakehaven.world)).toBe(LAKEHAVEN);
     expect(lakehaven.world.cityLayout?.original?.metropolisLayout).toBeUndefined();
-  });
+  }, 60000);
 
   it('builds full-block 4-5 storey flush department stores without wedding-cake stepping and keeps tall commercial walls vertical for >= 80% of height', () => {
     const fullBlockLot: Lot = {
