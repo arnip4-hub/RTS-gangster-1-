@@ -681,11 +681,12 @@ export function buildKingsboroughCity(w: WorldState, rng: Rng, gangIds: ID[]): v
     }
 
     // Elongated 2×1..4×1 pure apartment/brownstone block: flush perimeter streetwall + longitudinal courtyard slit.
+    // Use ~25m masonry wings (glazing tiles by real metres via patchInstancedUv) to keep entity counts & saves lean.
     const wingD = Math.min(12, r.h * 0.35);
     const slitH = r.h - wingD * 2;
-    const cornerW = Math.min(14, r.w * 0.22);
+    const cornerW = Math.min(16, r.w * 0.24);
     const innerW = r.w - cornerW * 2;
-    const nMid = Math.max(2, Math.round(innerW / 13.5));
+    const nMid = Math.max(1, Math.round(innerW / 26));
     const bayW = innerW / nMid;
 
     addLot(w, blk, 0, { x: r.x, y: r.y, w: cornerW, h: wingD }, 'north', leadType, gangIds);
@@ -767,27 +768,36 @@ export function buildKingsboroughCity(w: WorldState, rng: Rng, gangIds: ID[]): v
     let placedTenement = false;
 
     const fillMixedFace = (y: number, facing: 'north' | 'south', firstCorner: number, lastCorner: number, doubleAtStart: boolean) => {
+      // Decide bay roles first, then coalesce adjacent residential bays into one flush wing (cutting entity bloat).
+      const slots: Array<{ start: number; span: number; kind: 'doubleShop' | 'shop' | 'apt' }> = [];
       let i = 0;
       while (i < totalBays) {
         const atEnd = i === 0 || i === totalBays - 1;
         if (doubleAtStart && i === 0 && totalBays >= 4) {
-          addLot(w, blk, firstCorner, { x: r.x, y, w: unitW * 2, h: stripD }, facing, rng.pick(COMMERCIAL_DOUBLE_TYPES), gangIds);
+          slots.push({ start: 0, span: 2, kind: 'doubleShop' });
           i += 2;
           continue;
         }
-        const idx = i === 0 ? firstCorner : i === totalBays - 1 ? lastCorner : nextIdx++;
         const isShop = atEnd || rng.chance(0.28);
+        if (!isShop && slots.length > 0 && slots[slots.length - 1].kind === 'apt' && slots[slots.length - 1].span < 3) {
+          slots[slots.length - 1].span += 1;
+        } else {
+          slots.push({ start: i, span: 1, kind: isShop ? 'shop' : 'apt' });
+        }
+        i++;
+      }
+      for (const slot of slots) {
+        const idx = slot.start === 0 ? firstCorner : slot.start + slot.span === totalBays ? lastCorner : nextIdx++;
         let typeId: string;
-        if (isShop) {
-          typeId = pickCommercialSingle(blk.district, true);
-        } else if (!placedTenement) {
+        if (slot.kind === 'doubleShop') typeId = rng.pick(COMMERCIAL_DOUBLE_TYPES);
+        else if (slot.kind === 'shop') typeId = pickCommercialSingle(blk.district, true);
+        else if (!placedTenement) {
           placedTenement = true;
           typeId = aptType;
         } else {
           typeId = 'residence';
         }
-        addLot(w, blk, idx, { x: r.x + i * unitW, y, w: unitW, h: stripD }, facing, typeId, gangIds);
-        i++;
+        addLot(w, blk, idx, { x: r.x + slot.start * unitW, y, w: unitW * slot.span, h: stripD }, facing, typeId, gangIds);
       }
     };
 

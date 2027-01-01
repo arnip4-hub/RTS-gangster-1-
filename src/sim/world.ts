@@ -334,11 +334,68 @@ export function gangManpower(w: WorldState, gang: Gang): number {
   return seen.size;
 }
 
+interface ScopedBuildingIndex {
+  owned: Map<ID, Building[]>;
+  protected: Map<ID, Building[]>;
+  depth: number;
+}
+const activeBuildingIndexes = new WeakMap<WorldState, ScopedBuildingIndex>();
+
+/**
+ * Build a temporary O(1) index of owned and protected buildings per gang for the
+ * duration of a read-heavy AI planning pass, then discard it immediately on exit
+ * so callers can never observe stale ownership or protection state.
+ */
+export function withBuildingIndex<T>(w: WorldState, fn: () => T): T {
+  const existing = activeBuildingIndexes.get(w);
+  if (existing) {
+    existing.depth++;
+    try {
+      return fn();
+    } finally {
+      existing.depth--;
+    }
+  }
+  const owned = new Map<ID, Building[]>();
+  const prot = new Map<ID, Building[]>();
+  for (const b of allBuildings(w)) {
+    if (b.state === 'destroyed') continue;
+    if (b.ownerGangId != null) {
+      let list = owned.get(b.ownerGangId);
+      if (!list) owned.set(b.ownerGangId, (list = []));
+      list.push(b);
+    }
+    if (b.protection != null) {
+      let list = prot.get(b.protection.gangId);
+      if (!list) prot.set(b.protection.gangId, (list = []));
+      list.push(b);
+    }
+  }
+  const entry: ScopedBuildingIndex = { owned, protected: prot, depth: 1 };
+  activeBuildingIndexes.set(w, entry);
+  try {
+    return fn();
+  } finally {
+    entry.depth--;
+    if (entry.depth <= 0) activeBuildingIndexes.delete(w);
+  }
+}
+
 export function ownedBuildings(w: WorldState, gangId: ID): Building[] {
+  const idx = activeBuildingIndexes.get(w);
+  if (idx) {
+    const list = idx.owned.get(gangId);
+    return list ? list.filter((b) => b.ownerGangId === gangId && b.state !== 'destroyed') : [];
+  }
   return allBuildings(w).filter((b) => b.ownerGangId === gangId && b.state !== 'destroyed');
 }
 
 export function protectedBuildings(w: WorldState, gangId: ID): Building[] {
+  const idx = activeBuildingIndexes.get(w);
+  if (idx) {
+    const list = idx.protected.get(gangId);
+    return list ? list.filter((b) => b.protection?.gangId === gangId && b.state !== 'destroyed') : [];
+  }
   return allBuildings(w).filter(
     (b) => b.protection?.gangId === gangId && b.state !== 'destroyed',
   );

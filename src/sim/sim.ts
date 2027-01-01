@@ -62,7 +62,7 @@ import { cityDisplayName, type GameOptions, type Gang, type ID, type WorldState 
 
 /** Ambient walking slices per minute (ambientSlices). */
 const AMBIENT_SLICES = 6;
-import { gangAssets, gangWealth, gangLoyalty, gangManpower, money, ownedBuildings, powerRating, teamsOf, territoryCount } from './world';
+import { gangAssets, gangWealth, gangLoyalty, gangManpower, money, ownedBuildings, powerRating, teamsOf, territoryCount, withBuildingIndex } from './world';
 import { peopleList, buildingList } from './entityLists';
 
 /** The clock lives with the other units; see constants.ts. */
@@ -401,8 +401,12 @@ export class Sim {
     tickGoods(w, 1);
     tickOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
-    for (const gang of Object.values(w.gangs))
-      if (liveAiDue(w.minute, gang.id)) planIdleCrews(w, gang, this.autopilot, this.rng);
+    const dueGangs = Object.values(w.gangs).filter((gang) => liveAiDue(w.minute, gang.id));
+    if (dueGangs.length > 0) {
+      withBuildingIndex(w, () => {
+        for (const gang of dueGangs) planIdleCrews(w, gang, this.autopilot, this.rng);
+      });
+    }
     tickStreetOrders(w, this.rng, 1, loadout);
     if (this.resolveImmediateOutcome()) return;
     tickBuildingGuards(w, 1);

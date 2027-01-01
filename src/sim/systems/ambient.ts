@@ -1261,7 +1261,11 @@ function enterNightVenue(w: WorldState, p: Person, venue: Building): void {
 
 function ownerWorkplace(w: WorldState, p: Person, now: number): Building | undefined {
   let entry = ownerWorkplaceCache.get(w);
-  if (entry && now - entry.stamp < 60 && entry.map.has(p.id)) {
+  if (entry && now - entry.stamp < 60) {
+    if (!entry.map.has(p.id)) {
+      entry.map.set(p.id, null);
+      return undefined;
+    }
     const cached = entry.map.get(p.id);
     if (cached === null) return undefined;
     if (cached?.ownerPersonId === p.id && cached.state !== 'destroyed') return cached;
@@ -1690,8 +1694,15 @@ function vipOwnerOffHoursRoutine(
 /** Shopkeepers work weekdays from 8 to 6, then use the city's existing home
  * and leisure schedule. The workplace search is cached and rechecked on sale. */
 function ownerRoutine(w: WorldState, p: Person, minutes: number, traffic: ReturnType<typeof trafficContext>, t: AmbientTime): void {
-  const work = ownerWorkplace(w, p, t.now);
   const vipCar = w.vipFleet?.[`vip:${p.id}`];
+  // Fast-path: stationary shopkeeper already inside their open trading shop needs no cache lookup or travel math.
+  if (!vipCar && !p.dest && !p.tramTrip && p.buildingId != null) {
+    const cur = w.buildings[p.buildingId];
+    if (cur && cur.ownerPersonId === p.id && cur.state === 'trading' && isBusinessOpen(w, cur, w.minute)) {
+      return;
+    }
+  }
+  const work = ownerWorkplace(w, p, t.now);
   if (work?.state === 'trading') {
     if (!vipCar && p.buildingId === work.id && !p.dest && !p.tramTrip && isBusinessOpen(w, work, w.minute)) {
       return;

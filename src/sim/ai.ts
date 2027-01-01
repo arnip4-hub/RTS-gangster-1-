@@ -69,6 +69,7 @@ import {
   powerRating,
   teamsOf,
   territoryCount,
+  withBuildingIndex,
 } from './world';
 import { peopleList } from './entityLists';
 import { quitGangPayroll } from './payrollMark';
@@ -508,6 +509,10 @@ function liveGoal(w: WorldState, gang: Gang, law: Person[]): NonNullable<Gang['a
  * assets, mapped fronts and reported attacks, never the player's live orders. */
 export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?: Rng): void {
   if (w.phase !== 'week' || w.settlementStage != null || (gang.isPlayer && !autopilot) || gang.eliminated) return;
+  withBuildingIndex(w, () => planIdleCrewsIndexed(w, gang, autopilot, rng));
+}
+
+function planIdleCrewsIndexed(w: WorldState, gang: Gang, _autopilot = false, rng?: Rng): void {
   const law = observedLaw(w, gang);
   const goal = liveGoal(w, gang, law);
   const timePhase = aiTimePhase(w);
@@ -522,7 +527,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   maybeTraceCaptiveViaSnitch(w, rng, gang);
 
   const fin = evaluateGangFinances(w, gang);
-  const hasEstablishedIllicitVenue = ownedBuildings(w, gang.id).some(
+  const myOwned = ownedBuildings(w, gang.id);
+  const hasEstablishedIllicitVenue = myOwned.some(
     (b) => !b.isHQ && b.cls === 'illegal' && b.state === 'trading' && b.fbiClosedWeek == null,
   );
 
@@ -633,8 +639,8 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
     (goal.kind === 'retaliate' && !goal.acted) ||
     gang.aiLastNightAttackAt == null ||
     now - gang.aiLastNightAttackAt >= nightCooldown;
-  const hasStorage = allBuildings(w).some(
-    (b) => b.ownerGangId === gang.id && b.state === 'trading' && isStorageSite(b),
+  const hasStorage = myOwned.some(
+    (b) => b.state === 'trading' && isStorageSite(b),
   );
   const homeOffice = nearestOffice(w, gang.id, w.blocks[0]?.center ?? { x: 0, y: 0 });
   const hasOffice = homeOffice != null;
@@ -658,7 +664,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   ];
   // Re-staff any owned trading business left without a manager (e.g. after sacking a skimmer).
   if (maxCrewSize >= 2) {
-    for (const b of ownedBuildings(w, gang.id)) {
+    for (const b of myOwned) {
       if (
         !b.isHQ &&
         b.cls !== 'empty' &&
@@ -723,7 +729,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   const premisesAttacked = gang.tacticalMo?.premisesAttacked ?? 0;
   const underTrauma = isUnderTrauma(w, gang);
   if (premisesAttacked >= 1 || underTrauma) {
-    const guardCandidates = ownedBuildings(w, gang.id)
+    const guardCandidates = myOwned
       .filter(
         (b) =>
           b.state === 'trading' &&
@@ -759,7 +765,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
 
   // 2. Repeated Truck Hijacks (`trucksHijacked >= 1`) -> dispatch armed convoy-escort patrol on supply hub blocks!
   if (trucksHijacked >= 1 && (teams.length >= 2 || dueCollections.length <= 4)) {
-    const supplyHub = ownedBuildings(w, gang.id).find(
+    const supplyHub = myOwned.find(
       (b) =>
         b.state === 'trading' &&
         (isStorageSite(b) || b.typeId === 'brewery' || b.typeId === 'moonshineStill') &&
@@ -788,7 +794,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       (trucksHijacked === 0 || (t.memberIds.length >= 1 && (crewHasFirearm(t) || timePhase === 'day'))),
   );
   if (anyCrewHasTruck) {
-    for (const wh of ownedBuildings(w, gang.id)) {
+    for (const wh of myOwned) {
       if (wh.typeId !== 'warehouse' || wh.state !== 'trading' || ordered.get('export')?.has(wh.id)) continue;
       const exportable = wh.stock.liquor * 26 + wh.stock.stolen * 34 + wh.stock.counterfeit * 900;
       if (exportable >= 1800) {
@@ -870,7 +876,7 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
       });
     }
   }
-  for (const mySite of ownedBuildings(w, gang.id)) {
+  for (const mySite of myOwned) {
     if (mySite.cls !== 'illegal' && isBuildingOnStrike(w, mySite) && !ordered.get('intimidate')?.has(mySite.id)) {
       jobs.push({
         input: { teamId: -1, type: 'intimidate', buildingIds: [mySite.id], opts: { manpower: Math.min(2, maxCrewSize) } },
@@ -884,11 +890,11 @@ export function planIdleCrews(w: WorldState, gang: Gang, autopilot = false, rng?
   // Rival operations across all mapped city sites: weighted by economic bottleneck
   // leverage (`brewery`, depots, `casino`, `brothel`, `speakeasy`), doctrine, and Anti-Kingpin focus.
   const hijackQueued = ordered.has('hijack');
-  const visibleKingpinId = evaluateVisibleKingpin(w, gang.id);
-  const marketSignals = doctrine === 'bootlegger' ? evaluateHonestCityMarket(w, gang) : null;
   const anyCrewCanDriveBy = teams.some((t) => crewCanDriveBy(t));
   const anyCrewHasTommy = teams.some((t) => crewCanDriveBy(t) && (t.weapons.tommy ?? 0) > 0);
   if (hostileRivals.size > 0 && nightStrikeReady) {
+    const visibleKingpinId = evaluateVisibleKingpin(w, gang.id);
+    const marketSignals = doctrine === 'bootlegger' ? evaluateHonestCityMarket(w, gang) : null;
     for (const b of allBuildings(w)) {
       if (b.state !== 'trading' || b.isHQ) continue;
       const intel = buildingMapIntel(b, gang.id);

@@ -93,7 +93,7 @@ describe('Kingsborough 60×48 metropolis preset & architectural massing', () => 
       expect(planIcon(site!), `${typeId} planIcon`).not.toBeNull();
     }
 
-    // Elongated pure apartment rowblocks subdivide into realistic <= 20m bays and unify under siteBuilding.
+    // Elongated pure apartment rowblocks subdivide into realistic <= 36m masonry wings and unify under siteBuilding.
     const elongatedApts = elongatedUrban.filter((b) => isPureApartmentBlock(w, b));
     expect(elongatedApts.length).toBeGreaterThan(25);
     for (const blk of elongatedApts.slice(0, 10)) {
@@ -102,7 +102,7 @@ describe('Kingsborough 60×48 metropolis preset & architectural massing', () => 
         const lot = w.lots[lotId];
         const b = w.buildings[lot.buildingId];
         expect(siteBuilding(w, b).id).toBe(lead.id);
-        expect(Math.max(lot.bounds!.w, lot.bounds!.h)).toBeLessThanOrEqual(20);
+        expect(Math.max(lot.bounds!.w, lot.bounds!.h)).toBeLessThanOrEqual(36);
       }
     }
 
