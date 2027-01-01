@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { useGame } from '../app/store';
 import { audio } from '../audio/audio';
+import { useVoiceDirector } from '../audio/voice';
 import { cityDisplayName } from '../sim/types';
 import { ORDERS } from '../sim/constants';
 import { ArmoryRosterModal } from './ArmoryRosterModal';
@@ -46,6 +47,7 @@ export function GameScreen() {
   useEffect(() => { if (phase === 'week') audio.music('week'); else if (phase === 'planning') audio.music('planning'); }, [phase]);
 
   useGameKeyboard();
+  useVoiceDirector();
 
   if (!sim) return null;
   const planning = sim.world.phase === 'planning';

@@ -3,6 +3,7 @@ import { useGame } from '../app/store';
 import { OPENING_BRIEF, tutorialById } from '../app/tutorials';
 import { cityDisplayName, type WorldState } from '../sim/types';
 import { Kicker, Rivets } from './common';
+import { UnderbossPortrait } from './UnderbossPortrait';
 
 const dismissedCards = new WeakSet<WorldState>();
 const openingProgress = new WeakMap<WorldState, boolean[]>();
@@ -36,13 +37,17 @@ export function TutorialPanel({ showOpening = false }: { showOpening?: boolean }
   const title = tutorial?.name ?? `Establishing the Outfit in ${city}`;
   const kicker = tutorial ? `Lesson ${tutorial.id} of 4` : 'Week 1 Underboss Brief';
   const next = done.indexOf(false);
+  // He greets first, then speaks to whichever job is up next.
+  const voiceLine = !opening ? null : next === -1 ? 'underboss-done'
+    : next === 0 && !done.some(Boolean) ? 'underboss-intro' : `underboss-step-${next}`;
 
   return (
     <div className={`brass tutorial-card${opening ? ' opening-brief' : ''}`} role="region" aria-label={`${kicker} · ${title}`}>
       <div className="paper">
         <Rivets />
         <div className="head">
-          <div>
+          {opening && <UnderbossPortrait line={voiceLine} />}
+          <div className="head-title">
             <Kicker>{kicker}</Kicker>
             <h4>{title}</h4>
           </div>
