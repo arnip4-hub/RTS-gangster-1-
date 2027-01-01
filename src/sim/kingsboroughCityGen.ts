@@ -435,17 +435,17 @@ export function buildKingsboroughCity(w: WorldState, rng: Rng, gangIds: ID[]): v
     name?: string;
   }> = isLarge
     ? [
-        // Compact Civic & Commercial Core around Ave 31 & Row 25
-        { gx: 27, gy: 21, sx: 1, sy: 1, typeId: 'cityHall', content: C.CITY_HALL, district: 'civic', name: 'City Hall' },
-        { gx: 28, gy: 21, sx: 1, sy: 1, typeId: 'courthouse', content: C.COURTHOUSE, district: 'civic', name: 'Courthouse' },
-        { gx: 29, gy: 21, sx: 1, sy: 1, typeId: 'policeHQ', content: C.POLICE_HQ, district: 'civic', name: 'Police Headquarters' },
-        { gx: 30, gy: 21, sx: 1, sy: 1, typeId: 'fbiHQ', content: C.FBI_HQ, district: 'civic', name: 'Federal Building' },
-        { gx: 32, gy: 21, sx: 2, sy: 1, typeId: 'hospital', content: C.HOSPITAL, district: 'civic', name: 'Kingsborough General' },
-        { gx: 27, gy: 19, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'downtown', name: 'Grand Department Store' },
-        { gx: 35, gy: 19, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'downtown', name: 'Kingsborough Emporium' },
-        { gx: 29, gy: 19, sx: 1, sy: 1, typeId: 'bankLarge', content: C.BANK_LARGE, district: 'downtown', name: 'First National Bank' },
-        { gx: 33, gy: 19, sx: 1, sy: 1, typeId: 'hotelLarge', content: C.HOTEL_LARGE, district: 'downtown', name: 'The Grand Astoria' },
-        { gx: 25, gy: 21, sx: 1, sy: 1, typeId: 'labourExchange', content: C.EMPLOYMENT, district: 'civic', name: 'Labour Exchange' },
+        // Civic & major landmarks distributed across distinct avenues & neighborhoods (not clustered on one street)
+        { gx: 28, gy: 20, sx: 1, sy: 1, typeId: 'cityHall', content: C.CITY_HALL, district: 'civic', name: 'City Hall' },
+        { gx: 35, gy: 23, sx: 1, sy: 1, typeId: 'courthouse', content: C.COURTHOUSE, district: 'civic', name: 'Courthouse' },
+        { gx: 24, gy: 24, sx: 1, sy: 1, typeId: 'policeHQ', content: C.POLICE_HQ, district: 'civic', name: 'Police Headquarters' },
+        { gx: 33, gy: 18, sx: 1, sy: 1, typeId: 'fbiHQ', content: C.FBI_HQ, district: 'civic', name: 'Federal Building' },
+        { gx: 43, gy: 21, sx: 2, sy: 1, typeId: 'hospital', content: C.HOSPITAL, district: 'civic', name: 'Kingsborough General' },
+        { gx: 30, gy: 19, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'downtown', name: 'Grand Department Store' },
+        { gx: 42, gy: 15, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'commercial', name: 'Kingsborough Emporium' },
+        { gx: 27, gy: 22, sx: 1, sy: 1, typeId: 'bankLarge', content: C.BANK_LARGE, district: 'downtown', name: 'First National Bank' },
+        { gx: 37, gy: 19, sx: 1, sy: 1, typeId: 'hotelLarge', content: C.HOTEL_LARGE, district: 'downtown', name: 'The Grand Astoria' },
+        { gx: 16, gy: 26, sx: 1, sy: 1, typeId: 'labourExchange', content: C.EMPLOYMENT, district: 'civic', name: 'Labour Exchange' },
         // Compact canal dockyard & rail depot
         { gx: railCol, gy: stationY, sx: 1, sy: 1, typeId: 'railroad', content: C.STATION, district: 'industrial', name: 'Kingsborough Terminal' },
         { gx: docksX, gy: docksY, sx: 2, sy: 1, typeId: 'docks', content: C.DOCKS, district: 'industrial', name: 'Canal Docks' },
@@ -471,15 +471,15 @@ export function buildKingsboroughCity(w: WorldState, rng: Rng, gangIds: ID[]): v
       ]
     : [
         { gx: 18, gy: 14, sx: 1, sy: 1, typeId: 'cityHall', content: C.CITY_HALL, district: 'civic', name: 'City Hall' },
-        { gx: 19, gy: 14, sx: 1, sy: 1, typeId: 'courthouse', content: C.COURTHOUSE, district: 'civic', name: 'Courthouse' },
-        { gx: 20, gy: 14, sx: 1, sy: 1, typeId: 'policeHQ', content: C.POLICE_HQ, district: 'civic', name: 'Police Headquarters' },
-        { gx: 21, gy: 14, sx: 1, sy: 1, typeId: 'fbiHQ', content: C.FBI_HQ, district: 'civic', name: 'Federal Building' },
-        { gx: 22, gy: 14, sx: 2, sy: 1, typeId: 'hospital', content: C.HOSPITAL, district: 'civic', name: 'Kingsborough General' },
-        { gx: 18, gy: 12, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'downtown', name: 'Grand Department Store' },
-        { gx: 24, gy: 12, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'downtown', name: 'Kingsborough Emporium' },
-        { gx: 19, gy: 12, sx: 1, sy: 1, typeId: 'bankLarge', content: C.BANK_LARGE, district: 'downtown', name: 'First National Bank' },
-        { gx: 23, gy: 12, sx: 1, sy: 1, typeId: 'hotelLarge', content: C.HOTEL_LARGE, district: 'downtown', name: 'The Grand Astoria' },
-        { gx: 16, gy: 14, sx: 1, sy: 1, typeId: 'labourExchange', content: C.EMPLOYMENT, district: 'civic', name: 'Labour Exchange' },
+        { gx: 23, gy: 16, sx: 1, sy: 1, typeId: 'courthouse', content: C.COURTHOUSE, district: 'civic', name: 'Courthouse' },
+        { gx: 16, gy: 12, sx: 1, sy: 1, typeId: 'policeHQ', content: C.POLICE_HQ, district: 'civic', name: 'Police Headquarters' },
+        { gx: 22, gy: 11, sx: 1, sy: 1, typeId: 'fbiHQ', content: C.FBI_HQ, district: 'civic', name: 'Federal Building' },
+        { gx: 28, gy: 14, sx: 2, sy: 1, typeId: 'hospital', content: C.HOSPITAL, district: 'civic', name: 'Kingsborough General' },
+        { gx: 19, gy: 12, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'downtown', name: 'Grand Department Store' },
+        { gx: 27, gy: 11, sx: 1, sy: 1, typeId: 'departmentStore', content: C.DEPARTMENT_STORE, district: 'commercial', name: 'Kingsborough Emporium' },
+        { gx: 20, gy: 15, sx: 1, sy: 1, typeId: 'bankLarge', content: C.BANK_LARGE, district: 'downtown', name: 'First National Bank' },
+        { gx: 24, gy: 12, sx: 1, sy: 1, typeId: 'hotelLarge', content: C.HOTEL_LARGE, district: 'downtown', name: 'The Grand Astoria' },
+        { gx: 11, gy: 16, sx: 1, sy: 1, typeId: 'labourExchange', content: C.EMPLOYMENT, district: 'civic', name: 'Labour Exchange' },
         { gx: railCol, gy: stationY, sx: 1, sy: 1, typeId: 'railroad', content: C.STATION, district: 'industrial', name: 'Kingsborough Terminal' },
         { gx: docksX, gy: docksY, sx: 2, sy: 1, typeId: 'docks', content: C.DOCKS, district: 'industrial', name: 'Canal Docks' },
         { gx: 2, gy: riverRow[2] + 1, sx: 1, sy: 1, typeId: 'powerPlant', content: C.POWER_PLANT, district: 'industrial', name: 'Power Plant' },

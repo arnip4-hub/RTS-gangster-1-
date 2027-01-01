@@ -14,6 +14,7 @@ import { validateSaveWorld } from '../src/sim/saveSchema';
 import { Sim } from '../src/sim/sim';
 import { cityDisplayName, KINGSBOROUGH, LAKEHAVEN, type Building, type Lot } from '../src/sim/types';
 import { allBuildings, CENTRE_LOT, ownedBuildings } from '../src/sim/world';
+import { planIcon } from '../src/ui/cityPlanDrawing';
 import { NewspaperContent } from '../src/ui/organizer/NewspaperTab';
 
 describe('Kingsborough 60×48 metropolis preset & architectural massing', () => {
@@ -75,6 +76,22 @@ describe('Kingsborough 60×48 metropolis preset & architectural massing', () => 
     // Compact downtown loop (not an oversized all-commercial core).
     const downtownUrban = activeUrban.filter((b) => b.district === 'downtown');
     expect(downtownUrban.length / activeUrban.length).toBeLessThan(0.12);
+
+    // Major civic institutions are spread across distinct streets/rows, never lined up on one street.
+    const civicRows = new Set(
+      ['cityHall', 'courthouse', 'policeHQ', 'fbiHQ', 'hospital', 'labourExchange']
+        .map((typeId) => allBuildings(w).find((b) => b.typeId === typeId))
+        .filter((b): b is Building => !!b)
+        .map((b) => w.blocks[b.blockId].gy),
+    );
+    expect(civicRows.size).toBeGreaterThanOrEqual(5);
+
+    // Special buildings receive distinct 2D CityPlan icons.
+    for (const typeId of ['newspaper', 'school', 'orphanage', 'departmentStore', 'powerPlant', 'waterPlant', 'labourExchange', 'hotelLarge']) {
+      const site = allBuildings(w).find((b) => b.typeId === typeId);
+      expect(site, `${typeId} exists`).toBeDefined();
+      expect(planIcon(site!), `${typeId} planIcon`).not.toBeNull();
+    }
 
     // Elongated pure apartment rowblocks subdivide into realistic <= 20m bays and unify under siteBuilding.
     const elongatedApts = elongatedUrban.filter((b) => isPureApartmentBlock(w, b));

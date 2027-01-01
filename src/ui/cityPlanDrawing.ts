@@ -81,8 +81,27 @@ function shade(hex: string, amount: number): string {
 }
 
 /** Key buildings shown as icon tiles, like the original organizer map. */
-export type PlanIcon = 'hq' | 'cityHall' | 'courthouse' | 'police' | 'hospital' | 'church' | 'bank' | 'docks'
-  | 'railroad' | 'newspaper' | 'fire' | 'school' | 'fbi' | 'policeStation';
+export type PlanIcon =
+  | 'hq'
+  | 'cityHall'
+  | 'courthouse'
+  | 'police'
+  | 'hospital'
+  | 'church'
+  | 'bank'
+  | 'docks'
+  | 'railroad'
+  | 'newspaper'
+  | 'fire'
+  | 'school'
+  | 'fbi'
+  | 'policeStation'
+  | 'orphanage'
+  | 'departmentStore'
+  | 'powerPlant'
+  | 'waterPlant'
+  | 'labourExchange'
+  | 'hotel';
 export function planIcon(b: Building): PlanIcon | null {
   const t = BUILDING_BY_ID[b.typeId];
   switch (t?.special) {
@@ -96,10 +115,17 @@ export function planIcon(b: Building): PlanIcon | null {
     case 'docks': return 'docks';
     case 'railroad': return 'railroad';
     case 'newspaper': return 'newspaper';
+    case 'orphanage': return 'orphanage';
   }
   if (b.typeId === 'firehouse') return 'fire';
   if (b.typeId === 'school') return 'school';
   if (b.typeId === 'fbiHQ') return 'fbi';
+  if (b.typeId === 'orphanage') return 'orphanage';
+  if (b.typeId === 'departmentStore') return 'departmentStore';
+  if (b.typeId === 'powerPlant') return 'powerPlant';
+  if (b.typeId === 'waterPlant') return 'waterPlant';
+  if (b.typeId === 'labourExchange') return 'labourExchange';
+  if (b.typeId === 'hotelLarge') return 'hotel';
   return null;
 }
 /** Kept for callers that only need to know whether a site is a public landmark. */
@@ -723,6 +749,14 @@ const TILE_STYLE: Partial<Record<PlanIcon, { fill: string; rim: string; inner?: 
   policeStation: { fill: '#dfe6ef', rim: '#1f3558', min: 15 },
   cityHall: { fill: '#ece3ce', rim: '#6b4a24' },
   courthouse: { fill: '#e9e1cd', rim: '#33312d' },
+  newspaper: { fill: '#f0eadb', rim: '#3b3732' },
+  school: { fill: '#ede3cf', rim: '#6a4626' },
+  orphanage: { fill: '#f2e6dc', rim: '#7f3e32' },
+  departmentStore: { fill: '#e9dec8', rim: '#7c5522', inner: '#b38945' },
+  powerPlant: { fill: '#352f29', rim: '#d79e3b' },
+  waterPlant: { fill: '#d9e7ea', rim: '#275c6b' },
+  labourExchange: { fill: '#e4ddd0', rim: '#4d463c' },
+  hotel: { fill: '#2c2520', rim: '#d9b563' },
 };
 
 export interface PlanMarker { x: number; y: number; icon: PlanIcon; color: string; hq: boolean; buildingId: ID; size: number }
@@ -829,6 +863,48 @@ function drawIcon(ctx: CanvasRenderingContext2D, icon: PlanIcon, cx: number, cy:
       ctx.beginPath(); ctx.moveTo(0, -2.5 * u); ctx.lineTo(-4.5 * u, -3.5 * u); ctx.lineTo(-4.5 * u, 3.5 * u); ctx.lineTo(0, 4.3 * u);
       ctx.lineTo(4.5 * u, 3.5 * u); ctx.lineTo(4.5 * u, -3.5 * u); ctx.closePath(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -2.5 * u); ctx.lineTo(0, 4.3 * u); ctx.stroke();
+      break;
+    case 'orphanage': // sheltered cottage with warm heart
+      ctx.strokeStyle = '#7f3e32'; ctx.fillStyle = '#7f3e32';
+      ctx.beginPath(); ctx.moveTo(-4.5 * u, -.4 * u); ctx.lineTo(0, -4.6 * u); ctx.lineTo(4.5 * u, -.4 * u); ctx.stroke();
+      ctx.strokeRect(-3.2 * u, -.4 * u, 6.4 * u, 4.6 * u);
+      ctx.beginPath(); ctx.arc(-1.1 * u, 1.4 * u, 1.2 * u, Math.PI, 0); ctx.arc(1.1 * u, 1.4 * u, 1.2 * u, Math.PI, 0);
+      ctx.lineTo(0, 3.6 * u); ctx.closePath(); ctx.fill();
+      break;
+    case 'departmentStore': // shopping emporium bag / awning badge
+      ctx.strokeStyle = '#7c5522'; ctx.fillStyle = '#7c5522';
+      ctx.beginPath(); ctx.arc(0, -2.3 * u, 1.8 * u, Math.PI, 0); ctx.stroke();
+      ctx.fillRect(-3.8 * u, -2.1 * u, 7.6 * u, 6.2 * u);
+      ctx.fillStyle = '#f4ecd8';
+      ctx.font = `700 ${u * 4.8}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('D', 0, u * 1.2);
+      break;
+    case 'powerPlant': // high-voltage lightning bolt
+      ctx.fillStyle = '#f0be4a';
+      ctx.beginPath();
+      ctx.moveTo(.8 * u, -4.8 * u); ctx.lineTo(-3.4 * u, .6 * u); ctx.lineTo(-.2 * u, .6 * u);
+      ctx.lineTo(-1.2 * u, 4.8 * u); ctx.lineTo(3.4 * u, -.8 * u); ctx.lineTo(.2 * u, -.8 * u);
+      ctx.closePath(); ctx.fill();
+      break;
+    case 'waterPlant': // water droplet
+      ctx.fillStyle = '#275c6b';
+      ctx.beginPath(); ctx.moveTo(0, -4.8 * u);
+      ctx.quadraticCurveTo(4.2 * u, .4 * u, 0, 4.6 * u);
+      ctx.quadraticCurveTo(-4.2 * u, .4 * u, 0, -4.8 * u);
+      ctx.closePath(); ctx.fill();
+      break;
+    case 'labourExchange': // gear / union wheel
+      ctx.strokeStyle = '#4d463c'; ctx.fillStyle = '#4d463c';
+      ctx.beginPath(); ctx.arc(0, 0, 2.7 * u, 0, Math.PI * 2); ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        ctx.fillRect(Math.cos(a) * 3.4 * u - .65 * u, Math.sin(a) * 3.4 * u - .65 * u, 1.3 * u, 1.3 * u);
+      }
+      break;
+    case 'hotel': // grand hotel gold H
+      ctx.fillStyle = '#e6c66e';
+      ctx.font = `700 ${u * 7.6}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('H', 0, u * .5);
       break;
   }
   ctx.restore();
