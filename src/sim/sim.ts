@@ -13,6 +13,7 @@ import { finishTradingRestarts } from './businessState';
 import { validateSaveWorld, validateSaveWorldResponsive } from './saveSchema';
 import { canGoStraight, hireRecruit, rolloverOrders } from './api';
 import { liveAiDue, planGang, planIdleCrews } from './ai';
+import { tickDilemmas } from './dilemmas';
 import { committedOrderCash, evaluateGangFinances, rebalanceSolvency } from './ai/cfo';
 import { pruneDiplomacyState, tickDiplomacyOffers } from './ai/diplomacyWarfare';
 import { ensureGangDoctrines } from './ai/doctrines';
@@ -426,6 +427,7 @@ export class Sim {
     tickSightings(w, this.rng, sightingBefore);
     dailyBusinessIncome(w, this.rng);
     dailyNews(w, this.rng);
+    tickDilemmas(w, this.autopilot);
     const campaignDay = Math.floor(campaignMinute(w) / FULL_DAY_MINUTES);
     const dayMin = w.minute % FULL_DAY_MINUTES;
     for (const gang of Object.values(w.gangs)) {

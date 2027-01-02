@@ -16,6 +16,8 @@ export interface TutorialStep {
   text: string;
   hint: string;
   done: (w: WorldState, gangId: number) => boolean;
+  /** Text in the title or label of the on-screen control the underboss points at. */
+  target?: string;
 }
 
 export interface Tutorial {
@@ -153,11 +155,13 @@ export function applyTutorial(base: GameOptions, tutorial: Tutorial): GameOption
 export const OPENING_BRIEF: readonly TutorialStep[] = [
   {
     text: 'Collect Street Tribute',
+    target: 'collect all',
     hint: 'Select your crew and click Collect Unpaid in the bottom command bar, or set a Repeat route.',
     done: (w, g) => protectedBuildings(w, g).some((b) => b.protection?.collectedWeek === w.week),
   },
   {
     text: 'Claim Your Home Block',
+    target: 'Extort',
     hint: 'Use Extort on two open shops near headquarters during business hours.',
     done: (w, g) => {
       const hq = ownedBuildings(w, g).find((b) => b.isHQ);
@@ -178,6 +182,7 @@ export const OPENING_BRIEF: readonly TutorialStep[] = [
   },
   {
     text: 'Motorize & Arm the Crew',
+    target: 'Armory',
     hint: 'Open Armory & Roster [I] to issue or buy firearms. Assign a Coupe, Panel Van, or Touring Sedan to your crew.',
     done: (w, g) => teamsOf(w, w.gangs[g]).some((team) =>
       VEHICLE_ORDER.some((kind) => (team.vehicles[kind] ?? 0) > 0) &&
@@ -185,12 +190,14 @@ export const OPENING_BRIEF: readonly TutorialStep[] = [
   },
   {
     text: 'Open a Back-Lot Racket',
+    target: 'Set Up Business',
     hint: 'Buy Premises on a legal shop or apartment block, then select it and use Set Up Business to open an illegal operation inside.',
     done: (w, g) => ownedBuildings(w, g).some((b) => b.cls === 'illegal' && !b.isHQ && b.typeId !== 'office' &&
       b.state === 'trading' && b.frontId != null && w.buildings[b.frontId]?.ownerGangId === g),
   },
   {
     text: 'Line Up Legal Cover',
+    target: 'Lawyer',
     hint: 'Explore a civic block or recruit a Lawyer before your first case reaches court.',
     done: (w, g) => hasSpecialist(w, g, 'lawyer') || playerOrders(w, g).some((order) =>
       order.type === 'explore' && order.completedTargets > 0 &&

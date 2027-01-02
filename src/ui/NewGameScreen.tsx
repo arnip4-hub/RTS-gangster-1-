@@ -126,6 +126,8 @@ export function NewGameScreen() {
         cityName: resolvedCityName,
         metropolisLayout: originalCity ? options.metropolisLayout : undefined,
         playerPortrait: options.playerPortrait || portraitFromName(options.playerName),
+        // The underboss asks at the start unless the boss already chose in Game Options.
+        underbossGuidance: options.underbossGuidance && options.underbossGuidance !== 'ask' ? options.underbossGuidance : 'ask',
       });
     } catch (error) {
       if (error instanceof TerritoryTargetError) {
@@ -434,6 +436,13 @@ export function NewGameScreen() {
               <div className="field">
                 <span className="scene-label">Opponents</span>
                 {seg(options.opponents, ['passive', 'normal', 'aggressive', 'random'] as const, cap, (v) => set({ opponents: v }))}
+              </div>
+              <div className="field">
+                <span className="scene-label">Underboss</span>
+                {seg(options.underbossGuidance ?? 'ask', ['ask', 'full', 'events', 'off'] as const,
+                  (v) => ({ ask: 'Ask me', full: 'Lessons + events', events: 'Events only', off: 'Off' })[v],
+                  (v) => set({ underbossGuidance: v }))}
+                <div className="scene-small">Your underboss teaches you the ropes and brings you decisions that pause the game.</div>
               </div>
             </div>
 

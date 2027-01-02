@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { useGame } from '../app/store';
 import { audio } from '../audio/audio';
 import { useVoiceDirector } from '../audio/voice';
+import { UnderbossDesk } from './UnderbossDesk';
 import { cityDisplayName } from '../sim/types';
 import { ORDERS } from '../sim/constants';
 import { ArmoryRosterModal } from './ArmoryRosterModal';
@@ -98,6 +99,7 @@ export function GameScreen() {
       {hint && !jobCard && !staff && !(planShown && pickMode?.kind === 'lieutenantArea') && <div className="paper hint-pill">{hint}</div>}
       {helpOpen && <HelpSheet city={cityDisplayName(sim.world)} onClose={() => setHelpOpen(false)} />}
       {armoryRosterOpen && <ArmoryRosterModal />}
+      {!streetLoading && <UnderbossDesk />}
       {quitPrompt && (
         <ConfirmDialog
           text="Leave this city and go back to the desk? The Autosave slot will keep your place."

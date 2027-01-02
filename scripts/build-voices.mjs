@@ -14,6 +14,54 @@ const force = process.argv.includes('--force');
 
 // Keep in step with VOICE_BANKS in src/audio/voice.ts.
 const CAST = {
+  underboss: {
+    voice: 'Charon',
+    direction: 'the Underboss of a 1930s Chicago crime outfit, a seasoned, warm but shrewd Italian-American consigliere in his late forties, speaking low and unhurried to his boss with a slight knowing smile',
+    // Fixed file names: the welcome, the dilemmas (src/sim/dilemmas.ts) and advice after a rival's offer.
+    named: {
+      'underboss-welcome': "Welcome to the city, boss. I've run these streets for twenty years. Want me to show you the ropes, or do you already know how things work around here?",
+      'dilemma-daughterWedding': 'Boss, your daughter is getting married Saturday. The whole neighborhood is watching. How do you want to play it?',
+      'dilemma-sonWantsIn': "Your boy came to see me. He wants to join the outfit, boss. He's got your temper. What do I tell him?",
+      'dilemma-chiefRaise': 'The police captain sent word. Prices went up, he says. He wants a bigger envelope, or his boys stop looking the other way.',
+      'dilemma-orphanageAppeal': 'The Father came by. The orphanage roof is falling in, and the winter is coming. He asked if you could help.',
+      'dilemma-reporterInterview': "A reporter from the Chronicle wants an interview. He says he'll write the story with or without you.",
+      'dilemma-widowPension': "The widow of one of our boys came to the office. She's got three kids and no rent money.",
+      'dilemma-unionStrike': 'The dock workers are threatening to strike. The union boss says, for the right price, his men could work for us instead.',
+      'dilemma-rivalSitDown': 'One of the other bosses sent a man. He wants a sit-down on neutral ground. Could be a peace offer. Could be a setup.',
+      'dilemma-moonshineDeal': 'A bootlegger from across the river has a truck full of Canadian whisky. Cheap. Too cheap, maybe.',
+      'dilemma-anniversary': "Boss, it's your wedding anniversary tomorrow. Your wife asked me if you'd remembered.",
+      'dilemma-judgeFavor': "The judge lost big at the card tables. He's in deep. We could buy his debt, and own him.",
+      'dilemma-newRestaurant': 'The cook at our restaurant wants to open a second place uptown, if we put up the money.',
+      'underboss-advice-ultimatum': "He's trying to scare us off, boss. Pay him, and he'll be back for more.",
+      'underboss-advice-truceOffer': 'A truce could give us room to breathe. Just watch your back.',
+      'underboss-advice-ransomDemand': "They've got one of our boys. Pay, or go get him. Your call.",
+      'underboss-advice-sitDown': 'A sit-down. Bring a few of the boys, just in case.',
+    },
+  },
+  rival1: {
+    voice: 'Rasalgethi',
+    direction: 'a rival 1930s crime boss, older, polished and menacing, speaking slowly like a banker who kills people',
+    ultimatum: ["You're on my turf, pal. Pull your boys back, or we settle it with lead."],
+    truceOffer: ['Enough blood on the streets. What do you say we call it even, for now?'],
+    ransomDemand: ['We have one of your men. Pay up, and he walks home in one piece.'],
+    sitDown: ["Let's talk, face to face. Neutral ground. No guns at the table."],
+  },
+  rival2: {
+    voice: 'Enceladus',
+    direction: 'a rival 1930s Irish-American gang boss, brash, loud and hot-tempered',
+    ultimatum: ['This is my neighborhood! Get your rats out, or I burn you out!'],
+    truceOffer: ["Alright, alright. We're bleeding each other dry. Truce?"],
+    ransomDemand: ["Got your boy tied up in the cellar. Cash, or he's fish food."],
+    sitDown: ["You and me, over dinner. We'll sort this out like gentlemen. Maybe."],
+  },
+  rival3: {
+    voice: 'Iapetus',
+    direction: 'a rival 1930s Jewish-American racketeer, clever, cool and sarcastic',
+    ultimatum: ['Listen, friend. That block is mine. Walk away, and nobody gets hurt.'],
+    truceOffer: ["War is bad for business. Let's make some money instead, huh?"],
+    ransomDemand: ["We're holding one of yours. Very reasonable price. Don't be cheap."],
+    sitDown: ["I'd like a word. A civilized word. Somewhere public."],
+  },
   hood1: {
     voice: 'Charon',
     direction: 'a weathered, gravel-voiced 1930s Chicago mobster in his fifties, unhurried and dry',
@@ -139,6 +187,13 @@ let made = 0, kept = 0;
 for (const [who, spec] of Object.entries(CAST)) {
   const todo = [];
   for (const [kind, lines] of Object.entries(spec)) {
+    if (kind === 'named') {
+      for (const [name, text] of Object.entries(lines)) {
+        if (!force && existsSync(join(OUT, `${name}.wav`))) kept++;
+        else todo.push({ name, text });
+      }
+      continue;
+    }
     if (!Array.isArray(lines)) continue;
     lines.forEach((text, i) => {
       const name = `${who}-${kind}-${i}`;

@@ -47,3 +47,5 @@ export {
   findGangVehicleAtPoint, issueStreetOrder, leaveVehicle, orderBoardVehicle, orderVehiclePickup,
   returnToBase, setBossLayLow, setRunMode, stepBossOutside, type StreetOrderOptions, type StreetOrderType,
 } from './api/streetOrdersApi';
+
+export { resolveDilemma, type DilemmaResult } from './dilemmas';

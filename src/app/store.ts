@@ -21,6 +21,7 @@ import type { OverlayKind } from '../render/scene';
 import type { KeyboardPanMode } from '../render/scene/sceneCamera';
 import { LAKEHAVEN } from '../sim/types';
 import { defaultGameOptions, newCampaignOptions, newKingsboroughCampaignOptions } from './newGame';
+import { underbossHoldsClock } from '../sim/dilemmas';
 import { cloneSavedWorldResponsive, loadGame, loadSlotWorld, saveGame, type SaveSlot } from './save';
 import { yieldForInput } from '../yieldForInput';
 import { yieldForPaint } from '../yieldForPaint';
@@ -1193,6 +1194,7 @@ export const useGame = create<GameState>((set, get) => ({
     const sim = state.sim;
     if (sim?.world.phase === 'gameOver' && state.screen === 'game') { get().bump(); return; }
     if (!sim || sim.world.phase !== 'week' || state.streetLoading || state.paused || state.finishingWeek || state.savingToQuit || state.savingSnapshot || state.loadingSave != null || state.screen !== 'game') return;
+    if (!state.attract && underbossHoldsClock(sim.world)) return;
     // A report the player asked to be slowed for drops time to normal on the
     // tick it arrives, not when the HUD next redraws (up to 0.2 s of flat out).
     const seen = sim.world.messages.at(-1)?.id ?? 0;

@@ -4,6 +4,7 @@ import { OPENING_BRIEF, tutorialById } from '../app/tutorials';
 import { cityDisplayName, type WorldState } from '../sim/types';
 import { Kicker, Rivets } from './common';
 import { UnderbossPortrait } from './UnderbossPortrait';
+import { TutorialPointer } from './TutorialPointer';
 
 const dismissedCards = new WeakSet<WorldState>();
 const openingProgress = new WeakMap<WorldState, boolean[]>();
@@ -17,7 +18,7 @@ export function TutorialPanel({ showOpening = false }: { showOpening?: boolean }
   const [folded, setFolded] = useState<WorldState | null>(null);
   const world = sim?.world;
   const tutorial = tutorialById(world?.options.tutorialId);
-  const opening = showOpening && !attract && world?.phase === 'week' && world.week === 1 &&
+  const opening = showOpening && !attract && world?.phase === 'week' && world.options.underbossGuidance === 'full' &&
     world.options.tutorialId == null && world.options.scenarioId == null;
   const steps = tutorial?.steps ?? (opening ? OPENING_BRIEF : []);
   const ticked = world?.tutorialProgress?.lessonId === tutorial?.id ? world?.tutorialProgress?.completed : [];
@@ -35,7 +36,7 @@ export function TutorialPanel({ showOpening = false }: { showOpening?: boolean }
   const isFolded = folded === world;
   const city = cityDisplayName(world);
   const title = tutorial?.name ?? `Establishing the Outfit in ${city}`;
-  const kicker = tutorial ? `Lesson ${tutorial.id} of 4` : 'Week 1 Underboss Brief';
+  const kicker = tutorial ? `Lesson ${tutorial.id} of 4` : 'Your Underboss';
   const next = done.indexOf(false);
   // He greets first, then speaks to whichever job is up next.
   const voiceLine = !opening ? null : next === -1 ? 'underboss-done'
@@ -43,6 +44,7 @@ export function TutorialPanel({ showOpening = false }: { showOpening?: boolean }
 
   return (
     <div className={`brass tutorial-card${opening ? ' opening-brief' : ''}`} role="region" aria-label={`${kicker} · ${title}`}>
+      {opening && !isFolded && <TutorialPointer target={next >= 0 ? steps[next]?.target : undefined} />}
       <div className="paper">
         <Rivets />
         <div className="head">

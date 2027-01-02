@@ -10,6 +10,9 @@ export const VOICE_BANKS = {
   'hood3-select': 4, 'hood3-order': 4, 'hood3-fire': 3,
   'cop-arrest': 4, 'cop-alarm': 3,
   'news-extra': 5,
+  'rival1-ultimatum': 1, 'rival1-truceOffer': 1, 'rival1-ransomDemand': 1, 'rival1-sitDown': 1,
+  'rival2-ultimatum': 1, 'rival2-truceOffer': 1, 'rival2-ransomDemand': 1, 'rival2-sitDown': 1,
+  'rival3-ultimatum': 1, 'rival3-truceOffer': 1, 'rival3-ransomDemand': 1, 'rival3-sitDown': 1,
 } as const;
 export type VoiceBank = keyof typeof VOICE_BANKS;
 
@@ -32,8 +35,8 @@ let speakingUntil = 0;
 const lastPick = new Map<VoiceBank, number>();
 const bankCooldown = new Map<VoiceBank, number>();
 
-/** Plays one random line from a bank, never over another voice line. */
-export function bark(bank: VoiceBank, cooldownMs = 0): void {
+/** Plays one random line from a bank, never over another voice line; `then` plays a named line right after. */
+export function bark(bank: VoiceBank, cooldownMs = 0, then?: string): void {
   const now = performance.now();
   if (now < speakingUntil || now < (bankCooldown.get(bank) ?? 0)) return;
   const bus = audio.bus();
@@ -46,6 +49,21 @@ export function bark(bank: VoiceBank, cooldownMs = 0): void {
   bankCooldown.set(bank, now + cooldownMs);
   void load(bus.ctx, `${bank}-${i}`).then((buf) => {
     if (!buf) { speakingUntil = 0; return; }
+    const src = bus.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(bus.out);
+    speakingUntil = performance.now() + buf.duration * 1000 + 250;
+    src.start();
+    if (then) src.onended = () => playNamed(then);
+  });
+}
+
+/** A single named line (e.g. the underboss's advice), played through the same voice bus. */
+function playNamed(name: string): void {
+  const bus = audio.bus();
+  if (!bus) return;
+  void load(bus.ctx, name).then((buf) => {
+    if (!buf) return;
     const src = bus.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(bus.out);
@@ -69,6 +87,7 @@ interface Seen {
   underFire: Set<ID>;
   arrested: Set<ID>;
   news: number;
+  offers: Set<ID>;
 }
 
 /**
@@ -78,7 +97,7 @@ interface Seen {
  */
 export function useVoiceDirector(): void {
   useEffect(() => {
-    const seen: Seen = { world: null, selection: '', orders: new Set(), streetOrders: new Map(), underFire: new Set(), arrested: new Set(), news: 0 };
+    const seen: Seen = { world: null, selection: '', orders: new Set(), streetOrders: new Map(), underFire: new Set(), arrested: new Set(), news: 0, offers: new Set() };
     let last = 0;
 
     const scan = () => {
@@ -133,7 +152,25 @@ export function useVoiceDirector(): void {
       const news = w.news.length;
       const edition = !fresh && news > seen.news;
       seen.news = news;
+
+      // A rival's envoy speaks for his boss; the underboss adds his read of it.
+      const rivalIds = Object.values(w.gangs).filter((g) => !g.isPlayer).map((g) => g.id);
+      const offers = new Set<ID>();
+      let offer: { kind: string; from: ID } | null = null;
+      for (const o of w.diplomacyOffers ?? []) {
+        if (o.toGangId !== gangId) continue;
+        offers.add(o.id);
+        if (!fresh && !seen.offers.has(o.id)) offer ??= { kind: o.kind, from: o.fromGangId };
+      }
+      seen.offers = offers;
       seen.world = w;
+
+      if (offer) {
+        const n = (Math.max(0, rivalIds.indexOf(offer.from)) % 3) + 1;
+        speakingUntil = 0; // a rival's message outranks chatter
+        bark(`rival${n}-${offer.kind}` as VoiceBank, 0, `underboss-advice-${offer.kind}`);
+        return;
+      }
 
       // Most urgent first; bark() itself refuses to talk over a line.
       if (shot) bark(`${hoodVoice(shot)}-fire`, 15000);

@@ -37,12 +37,22 @@
             "ref": "T4"
           }
         },
-        "tutorialActions": {
+        "underboss": {
           "optional": true,
           "shape": {
             "union": [
               {
                 "ref": "T5"
+              }
+            ]
+          }
+        },
+        "tutorialActions": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T12"
               }
             ]
           }
@@ -116,7 +126,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T6"
+                "ref": "T13"
               }
             ]
           }
@@ -129,7 +139,7 @@
                 "literal": null
               },
               {
-                "ref": "T7"
+                "ref": "T14"
               }
             ]
           }
@@ -137,7 +147,7 @@
         "blocks": {
           "optional": false,
           "shape": {
-            "ref": "T8"
+            "ref": "T15"
           }
         },
         "cityLayout": {
@@ -145,7 +155,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T14"
+                "ref": "T21"
               }
             ]
           }
@@ -153,61 +163,61 @@
         "lots": {
           "optional": false,
           "shape": {
-            "ref": "T25"
+            "ref": "T32"
           }
         },
         "buildings": {
           "optional": false,
           "shape": {
-            "ref": "T29"
+            "ref": "T36"
           }
         },
         "people": {
           "optional": false,
           "shape": {
-            "ref": "T37"
+            "ref": "T44"
           }
         },
         "gangs": {
           "optional": false,
           "shape": {
-            "ref": "T64"
+            "ref": "T71"
           }
         },
         "teams": {
           "optional": false,
           "shape": {
-            "ref": "T89"
+            "ref": "T96"
           }
         },
         "orders": {
           "optional": false,
           "shape": {
-            "ref": "T91"
+            "ref": "T98"
           }
         },
         "lastWeekOrders": {
           "optional": false,
           "shape": {
-            "ref": "T101"
+            "ref": "T108"
           }
         },
         "crimes": {
           "optional": false,
           "shape": {
-            "ref": "T102"
+            "ref": "T109"
           }
         },
         "cases": {
           "optional": false,
           "shape": {
-            "ref": "T112"
+            "ref": "T119"
           }
         },
         "election": {
           "optional": false,
           "shape": {
-            "ref": "T114"
+            "ref": "T121"
           }
         },
         "electionWinnerGangId": {
@@ -226,7 +236,7 @@
         "news": {
           "optional": false,
           "shape": {
-            "ref": "T121"
+            "ref": "T128"
           }
         },
         "lastNewspaperMinute": {
@@ -242,7 +252,7 @@
         "messages": {
           "optional": false,
           "shape": {
-            "ref": "T123"
+            "ref": "T130"
           }
         },
         "traffic": {
@@ -250,7 +260,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T125"
+                "ref": "T132"
               }
             ]
           }
@@ -260,7 +270,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T127"
+                "ref": "T134"
               }
             ]
           }
@@ -357,7 +367,7 @@
         "auditTargets": {
           "optional": false,
           "shape": {
-            "ref": "T36"
+            "ref": "T43"
           }
         },
         "specialistJobs": {
@@ -365,7 +375,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T128"
+                "ref": "T135"
               }
             ]
           }
@@ -375,7 +385,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T130"
+                "ref": "T137"
               }
             ]
           }
@@ -385,7 +395,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T134"
+                "ref": "T141"
               }
             ]
           }
@@ -395,7 +405,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T136"
+                "ref": "T143"
               }
             ]
           }
@@ -405,7 +415,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T138"
+                "ref": "T145"
               }
             ]
           }
@@ -415,7 +425,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T140"
+                "ref": "T147"
               }
             ]
           }
@@ -423,13 +433,13 @@
         "auditResults": {
           "optional": false,
           "shape": {
-            "ref": "T142"
+            "ref": "T149"
           }
         },
         "weekLog": {
           "optional": false,
           "shape": {
-            "ref": "T24"
+            "ref": "T31"
           }
         },
         "auditTakings": {
@@ -437,7 +447,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T144"
+                "ref": "T151"
               }
             ]
           }
@@ -447,7 +457,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T146"
+                "ref": "T153"
               }
             ]
           }
@@ -457,7 +467,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T148"
+                "ref": "T155"
               }
             ]
           }
@@ -467,7 +477,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T150"
+                "ref": "T157"
               }
             ]
           }
@@ -477,7 +487,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T152"
+                "ref": "T159"
               }
             ]
           }
@@ -487,7 +497,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T158"
+                "ref": "T165"
               }
             ]
           }
@@ -819,10 +829,163 @@
               }
             ]
           }
+        },
+        "underbossGuidance": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "literal": "ask"
+              },
+              {
+                "literal": "full"
+              },
+              {
+                "literal": "events"
+              },
+              {
+                "literal": "off"
+              }
+            ]
+          }
         }
       }
     },
     "T5": {
+      "object": {
+        "family": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T6"
+              }
+            ]
+          }
+        },
+        "pending": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T9"
+              }
+            ]
+          }
+        },
+        "history": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T10"
+              }
+            ]
+          }
+        },
+        "nextAt": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "T6": {
+      "object": {
+        "spouse": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "children": {
+          "optional": false,
+          "shape": {
+            "ref": "T7"
+          }
+        }
+      }
+    },
+    "T7": {
+      "array": {
+        "ref": "T8"
+      }
+    },
+    "T8": {
+      "object": {
+        "name": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "female": {
+          "optional": false,
+          "shape": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "T9": {
+      "object": {
+        "id": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "raisedAt": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "rivalGangId": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "T10": {
+      "array": {
+        "ref": "T11"
+      }
+    },
+    "T11": {
+      "object": {
+        "id": {
+          "optional": false,
+          "shape": {
+            "type": "string"
+          }
+        },
+        "choice": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        },
+        "at": {
+          "optional": false,
+          "shape": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "T12": {
       "object": {
         "weaponBought": {
           "optional": true,
@@ -878,7 +1041,7 @@
         }
       }
     },
-    "T6": {
+    "T13": {
       "object": {
         "mode": {
           "optional": false,
@@ -950,7 +1113,7 @@
         }
       }
     },
-    "T7": {
+    "T14": {
       "object": {
         "won": {
           "optional": false,
@@ -972,12 +1135,12 @@
         }
       }
     },
-    "T8": {
+    "T15": {
       "array": {
-        "ref": "T9"
+        "ref": "T16"
       }
     },
-    "T9": {
+    "T16": {
       "object": {
         "id": {
           "optional": false,
@@ -1022,7 +1185,7 @@
         "center": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "lotIds": {
@@ -1060,7 +1223,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T11"
+                "ref": "T18"
               }
             ]
           }
@@ -1070,14 +1233,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T12"
+                "ref": "T19"
               }
             ]
           }
         }
       }
     },
-    "T10": {
+    "T17": {
       "object": {
         "x": {
           "optional": false,
@@ -1093,7 +1256,7 @@
         }
       }
     },
-    "T11": {
+    "T18": {
       "object": {
         "content": {
           "optional": false,
@@ -1109,7 +1272,7 @@
         }
       }
     },
-    "T12": {
+    "T19": {
       "object": {
         "spanX": {
           "optional": false,
@@ -1206,14 +1369,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T13"
+                "ref": "T20"
               }
             ]
           }
         }
       }
     },
-    "T13": {
+    "T20": {
       "object": {
         "id": {
           "optional": false,
@@ -1229,7 +1392,7 @@
         }
       }
     },
-    "T14": {
+    "T21": {
       "object": {
         "version": {
           "optional": false,
@@ -1240,7 +1403,7 @@
         "tramLines": {
           "optional": false,
           "shape": {
-            "ref": "T15"
+            "ref": "T22"
           }
         },
         "original": {
@@ -1248,19 +1411,19 @@
           "shape": {
             "union": [
               {
-                "ref": "T20"
+                "ref": "T27"
               }
             ]
           }
         }
       }
     },
-    "T15": {
+    "T22": {
       "array": {
-        "ref": "T16"
+        "ref": "T23"
       }
     },
-    "T16": {
+    "T23": {
       "object": {
         "name": {
           "optional": false,
@@ -1277,28 +1440,28 @@
         "points": {
           "optional": false,
           "shape": {
-            "ref": "T17"
+            "ref": "T24"
           }
         },
         "stops": {
           "optional": false,
           "shape": {
-            "ref": "T18"
+            "ref": "T25"
           }
         }
       }
     },
-    "T17": {
+    "T24": {
       "array": {
-        "ref": "T10"
+        "ref": "T17"
       }
     },
-    "T18": {
+    "T25": {
       "array": {
-        "ref": "T19"
+        "ref": "T26"
       }
     },
-    "T19": {
+    "T26": {
       "object": {
         "name": {
           "optional": false,
@@ -1309,12 +1472,12 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         }
       }
     },
-    "T20": {
+    "T27": {
       "object": {
         "layout": {
           "optional": false,
@@ -1369,7 +1532,7 @@
                 "literal": null
               },
               {
-                "ref": "T21"
+                "ref": "T28"
               }
             ]
           }
@@ -1377,7 +1540,7 @@
         "avenues": {
           "optional": false,
           "shape": {
-            "ref": "T22"
+            "ref": "T29"
           }
         },
         "docks": {
@@ -1388,7 +1551,7 @@
                 "literal": null
               },
               {
-                "ref": "T23"
+                "ref": "T30"
               }
             ]
           }
@@ -1396,12 +1559,12 @@
         "notes": {
           "optional": false,
           "shape": {
-            "ref": "T24"
+            "ref": "T31"
           }
         }
       }
     },
-    "T21": {
+    "T28": {
       "object": {
         "x": {
           "optional": false,
@@ -1417,7 +1580,7 @@
         }
       }
     },
-    "T22": {
+    "T29": {
       "object": {
         "cols": {
           "optional": false,
@@ -1433,7 +1596,7 @@
         }
       }
     },
-    "T23": {
+    "T30": {
       "object": {
         "x": {
           "optional": false,
@@ -1449,18 +1612,18 @@
         }
       }
     },
-    "T24": {
+    "T31": {
       "array": {
         "type": "string"
       }
     },
-    "T25": {
+    "T32": {
       "object": {},
       "values": {
-        "ref": "T26"
+        "ref": "T33"
       }
     },
-    "T26": {
+    "T33": {
       "object": {
         "id": {
           "optional": false,
@@ -1483,7 +1646,7 @@
         "center": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "buildingId": {
@@ -1497,7 +1660,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T27"
+                "ref": "T34"
               }
             ]
           }
@@ -1507,7 +1670,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T28"
+                "ref": "T35"
               }
             ]
           }
@@ -1533,7 +1696,7 @@
         }
       }
     },
-    "T27": {
+    "T34": {
       "object": {
         "x": {
           "optional": false,
@@ -1561,7 +1724,7 @@
         }
       }
     },
-    "T28": {
+    "T35": {
       "object": {
         "w": {
           "optional": false,
@@ -1577,13 +1740,13 @@
         }
       }
     },
-    "T29": {
+    "T36": {
       "object": {},
       "values": {
-        "ref": "T30"
+        "ref": "T37"
       }
     },
-    "T30": {
+    "T37": {
       "object": {
         "id": {
           "optional": false,
@@ -1701,7 +1864,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T31"
+                "ref": "T38"
               }
             ]
           }
@@ -1779,7 +1942,7 @@
                 "literal": null
               },
               {
-                "ref": "T32"
+                "ref": "T39"
               }
             ]
           }
@@ -1823,7 +1986,7 @@
         "stock": {
           "optional": false,
           "shape": {
-            "ref": "T33"
+            "ref": "T40"
           }
         },
         "legalStock": {
@@ -1831,7 +1994,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T34"
+                "ref": "T41"
               }
             ]
           }
@@ -1841,7 +2004,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T35"
+                "ref": "T42"
               }
             ]
           }
@@ -1995,7 +2158,7 @@
         "knowledge": {
           "optional": false,
           "shape": {
-            "ref": "T36"
+            "ref": "T43"
           }
         },
         "extortRefusedBy": {
@@ -2013,7 +2176,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -2152,7 +2315,7 @@
         }
       }
     },
-    "T31": {
+    "T38": {
       "object": {
         "week": {
           "optional": false,
@@ -2174,7 +2337,7 @@
         }
       }
     },
-    "T32": {
+    "T39": {
       "object": {
         "gangId": {
           "optional": false,
@@ -2228,7 +2391,7 @@
         }
       }
     },
-    "T33": {
+    "T40": {
       "object": {
         "liquor": {
           "optional": false,
@@ -2250,7 +2413,7 @@
         }
       }
     },
-    "T34": {
+    "T41": {
       "object": {
         "meat": {
           "optional": false,
@@ -2266,7 +2429,7 @@
         }
       }
     },
-    "T35": {
+    "T42": {
       "object": {
         "week": {
           "optional": false,
@@ -2282,19 +2445,19 @@
         }
       }
     },
-    "T36": {
+    "T43": {
       "object": {},
       "values": {
         "type": "number"
       }
     },
-    "T37": {
+    "T44": {
       "object": {},
       "values": {
-        "ref": "T38"
+        "ref": "T45"
       }
     },
-    "T38": {
+    "T45": {
       "object": {
         "id": {
           "optional": false,
@@ -2394,7 +2557,7 @@
         "skills": {
           "optional": false,
           "shape": {
-            "ref": "T39"
+            "ref": "T46"
           }
         },
         "gangId": {
@@ -2474,7 +2637,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T40"
+                "ref": "T47"
               }
             ]
           }
@@ -2484,7 +2647,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T42"
+                "ref": "T49"
               }
             ]
           }
@@ -2504,7 +2667,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T43"
+                "ref": "T50"
               }
             ]
           }
@@ -2536,7 +2699,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T45"
+                "ref": "T52"
               }
             ]
           }
@@ -2546,7 +2709,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T46"
+                "ref": "T53"
               }
             ]
           }
@@ -2572,7 +2735,7 @@
         "opinion": {
           "optional": false,
           "shape": {
-            "ref": "T36"
+            "ref": "T43"
           }
         },
         "hostility": {
@@ -2580,7 +2743,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -2590,7 +2753,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -2600,7 +2763,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -2652,7 +2815,7 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "dest": {
@@ -2663,7 +2826,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -2671,7 +2834,7 @@
         "path": {
           "optional": false,
           "shape": {
-            "ref": "T48"
+            "ref": "T55"
           }
         },
         "halted": {
@@ -2786,7 +2949,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T50"
+                "ref": "T57"
               }
             ]
           }
@@ -2907,7 +3070,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -2940,7 +3103,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T51"
+                "ref": "T58"
               }
             ]
           }
@@ -2950,7 +3113,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T52"
+                "ref": "T59"
               }
             ]
           }
@@ -2980,7 +3143,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T53"
+                "ref": "T60"
               }
             ]
           }
@@ -3002,7 +3165,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T54"
+                "ref": "T61"
               }
             ]
           }
@@ -3031,7 +3194,7 @@
                 "literal": null
               },
               {
-                "ref": "T56"
+                "ref": "T63"
               }
             ]
           }
@@ -3041,7 +3204,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T57"
+                "ref": "T64"
               }
             ]
           }
@@ -3051,7 +3214,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T58"
+                "ref": "T65"
               }
             ]
           }
@@ -3061,7 +3224,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T59"
+                "ref": "T66"
               }
             ]
           }
@@ -3090,7 +3253,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T60"
+                "ref": "T67"
               }
             ]
           }
@@ -3103,7 +3266,7 @@
                 "literal": null
               },
               {
-                "ref": "T61"
+                "ref": "T68"
               }
             ]
           }
@@ -3210,7 +3373,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T62"
+                "ref": "T69"
               }
             ]
           }
@@ -3220,14 +3383,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T63"
+                "ref": "T70"
               }
             ]
           }
         }
       }
     },
-    "T39": {
+    "T46": {
       "object": {
         "explosives": {
           "optional": false,
@@ -3297,12 +3460,12 @@
         }
       }
     },
-    "T40": {
+    "T47": {
       "array": {
-        "ref": "T41"
+        "ref": "T48"
       }
     },
-    "T41": {
+    "T48": {
       "object": {
         "kind": {
           "optional": false,
@@ -3360,7 +3523,7 @@
         }
       }
     },
-    "T42": {
+    "T49": {
       "object": {
         "experience": {
           "optional": false,
@@ -3394,13 +3557,13 @@
         }
       }
     },
-    "T43": {
+    "T50": {
       "object": {},
       "values": {
-        "ref": "T44"
+        "ref": "T51"
       }
     },
-    "T44": {
+    "T51": {
       "object": {
         "victimId": {
           "optional": false,
@@ -3416,7 +3579,7 @@
         }
       }
     },
-    "T45": {
+    "T52": {
       "object": {
         "day": {
           "optional": false,
@@ -3444,13 +3607,13 @@
         }
       }
     },
-    "T46": {
+    "T53": {
       "object": {},
       "values": {
-        "ref": "T47"
+        "ref": "T54"
       }
     },
-    "T47": {
+    "T54": {
       "object": {
         "venueId": {
           "optional": false,
@@ -3466,12 +3629,12 @@
         }
       }
     },
-    "T48": {
+    "T55": {
       "array": {
-        "ref": "T49"
+        "ref": "T56"
       }
     },
-    "T49": {
+    "T56": {
       "object": {
         "cross": {
           "optional": true,
@@ -3497,7 +3660,7 @@
         }
       }
     },
-    "T50": {
+    "T57": {
       "object": {
         "kind": {
           "optional": false,
@@ -3530,7 +3693,7 @@
         }
       }
     },
-    "T51": {
+    "T58": {
       "object": {
         "crimeId": {
           "optional": false,
@@ -3583,7 +3746,7 @@
         }
       }
     },
-    "T52": {
+    "T59": {
       "object": {
         "crimeId": {
           "optional": false,
@@ -3635,7 +3798,7 @@
         "target": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "until": {
@@ -3695,7 +3858,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -3735,7 +3898,7 @@
         }
       }
     },
-    "T53": {
+    "T60": {
       "object": {
         "buildingId": {
           "optional": false,
@@ -3792,7 +3955,7 @@
         }
       }
     },
-    "T54": {
+    "T61": {
       "object": {
         "posture": {
           "optional": false,
@@ -3831,14 +3994,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T55"
+                "ref": "T62"
               }
             ]
           }
         }
       }
     },
-    "T55": {
+    "T62": {
       "object": {
         "attack": {
           "optional": false,
@@ -3872,7 +4035,7 @@
         }
       }
     },
-    "T56": {
+    "T63": {
       "object": {
         "coveredAt": {
           "optional": true,
@@ -3919,14 +4082,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T17"
+                "ref": "T24"
               }
             ]
           }
         }
       }
     },
-    "T57": {
+    "T64": {
       "object": {
         "week": {
           "optional": false,
@@ -3965,19 +4128,19 @@
         "door": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "pavement": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "end": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "gangId": {
@@ -4008,7 +4171,7 @@
         }
       }
     },
-    "T58": {
+    "T65": {
       "object": {
         "week": {
           "optional": false,
@@ -4076,19 +4239,19 @@
         "target": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "lookAt": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "home": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "arrivedMinute": {
@@ -4158,7 +4321,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -4168,7 +4331,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -4215,7 +4378,7 @@
         }
       }
     },
-    "T59": {
+    "T66": {
       "object": {
         "week": {
           "optional": false,
@@ -4244,13 +4407,13 @@
         "from": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "to": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "resume": {
@@ -4261,14 +4424,14 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
         }
       }
     },
-    "T60": {
+    "T67": {
       "object": {
         "stage": {
           "optional": false,
@@ -4450,7 +4613,7 @@
         }
       }
     },
-    "T61": {
+    "T68": {
       "object": {
         "type": {
           "optional": false,
@@ -4510,7 +4673,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -4569,7 +4732,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -4658,7 +4821,7 @@
         }
       }
     },
-    "T62": {
+    "T69": {
       "object": {
         "tram": {
           "optional": false,
@@ -4694,7 +4857,7 @@
         "dest": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "since": {
@@ -4705,7 +4868,7 @@
         }
       }
     },
-    "T63": {
+    "T70": {
       "object": {
         "line": {
           "optional": false,
@@ -4734,19 +4897,19 @@
         "boardPos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "alightPos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "finalDest": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "phase": {
@@ -4813,13 +4976,13 @@
         }
       }
     },
-    "T64": {
+    "T71": {
       "object": {},
       "values": {
-        "ref": "T65"
+        "ref": "T72"
       }
     },
-    "T65": {
+    "T72": {
       "object": {
         "id": {
           "optional": false,
@@ -4848,7 +5011,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T24"
+                "ref": "T31"
               }
             ]
           }
@@ -4868,7 +5031,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -4878,7 +5041,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -4954,7 +5117,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T66"
+                "ref": "T73"
               }
             ]
           }
@@ -5024,7 +5187,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T67"
+                "ref": "T74"
               }
             ]
           }
@@ -5116,13 +5279,13 @@
         "weapons": {
           "optional": false,
           "shape": {
-            "ref": "T68"
+            "ref": "T75"
           }
         },
         "vehicles": {
           "optional": false,
           "shape": {
-            "ref": "T69"
+            "ref": "T76"
           }
         },
         "staffVehicles": {
@@ -5130,7 +5293,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T70"
+                "ref": "T77"
               }
             ]
           }
@@ -5138,13 +5301,13 @@
         "offered": {
           "optional": false,
           "shape": {
-            "ref": "T71"
+            "ref": "T78"
           }
         },
         "known": {
           "optional": false,
           "shape": {
-            "ref": "T71"
+            "ref": "T78"
           }
         },
         "truceUntil": {
@@ -5152,7 +5315,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -5162,7 +5325,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T36"
+                "ref": "T43"
               }
             ]
           }
@@ -5172,7 +5335,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T72"
+                "ref": "T79"
               }
             ]
           }
@@ -5182,7 +5345,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T74"
+                "ref": "T81"
               }
             ]
           }
@@ -5192,7 +5355,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T76"
+                "ref": "T83"
               }
             ]
           }
@@ -5225,7 +5388,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T78"
+                "ref": "T85"
               }
             ]
           }
@@ -5400,7 +5563,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T79"
+                "ref": "T86"
               }
             ]
           }
@@ -5428,7 +5591,7 @@
         "history": {
           "optional": false,
           "shape": {
-            "ref": "T81"
+            "ref": "T88"
           }
         },
         "scorePeaks": {
@@ -5436,7 +5599,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T83"
+                "ref": "T90"
               }
             ]
           }
@@ -5444,13 +5607,13 @@
         "lastWeekIncome": {
           "optional": false,
           "shape": {
-            "ref": "T84"
+            "ref": "T91"
           }
         },
         "lastWeekCosts": {
           "optional": false,
           "shape": {
-            "ref": "T85"
+            "ref": "T92"
           }
         },
         "finances": {
@@ -5458,7 +5621,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T86"
+                "ref": "T93"
               }
             ]
           }
@@ -5468,14 +5631,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T86"
+                "ref": "T93"
               }
             ]
           }
         }
       }
     },
-    "T66": {
+    "T73": {
       "object": {
         "kind": {
           "optional": false,
@@ -5546,7 +5709,7 @@
         }
       }
     },
-    "T67": {
+    "T74": {
       "object": {
         "targetTypeId": {
           "optional": false,
@@ -5617,7 +5780,7 @@
         }
       }
     },
-    "T68": {
+    "T75": {
       "object": {
         "pistol": {
           "optional": false,
@@ -5657,7 +5820,7 @@
         }
       }
     },
-    "T69": {
+    "T76": {
       "object": {
         "coupe": {
           "optional": false,
@@ -5697,7 +5860,7 @@
         }
       }
     },
-    "T70": {
+    "T77": {
       "object": {
         "accountant": {
           "optional": false,
@@ -5757,7 +5920,7 @@
         }
       }
     },
-    "T71": {
+    "T78": {
       "object": {},
       "values": {
         "union": [
@@ -5779,12 +5942,12 @@
         ]
       }
     },
-    "T72": {
+    "T79": {
       "array": {
-        "ref": "T73"
+        "ref": "T80"
       }
     },
-    "T73": {
+    "T80": {
       "object": {
         "targetGangId": {
           "optional": false,
@@ -5845,13 +6008,13 @@
         }
       }
     },
-    "T74": {
+    "T81": {
       "object": {},
       "values": {
-        "ref": "T75"
+        "ref": "T82"
       }
     },
-    "T75": {
+    "T82": {
       "object": {
         "count": {
           "optional": false,
@@ -5867,13 +6030,13 @@
         }
       }
     },
-    "T76": {
+    "T83": {
       "object": {},
       "values": {
-        "ref": "T77"
+        "ref": "T84"
       }
     },
-    "T77": {
+    "T84": {
       "object": {
         "trust": {
           "optional": false,
@@ -5948,7 +6111,7 @@
         }
       }
     },
-    "T78": {
+    "T85": {
       "object": {
         "trucksHijacked": {
           "optional": false,
@@ -5990,13 +6153,13 @@
         }
       }
     },
-    "T79": {
+    "T86": {
       "object": {},
       "values": {
-        "ref": "T80"
+        "ref": "T87"
       }
     },
-    "T80": {
+    "T87": {
       "object": {
         "prisonId": {
           "optional": false,
@@ -6025,12 +6188,12 @@
         }
       }
     },
-    "T81": {
+    "T88": {
       "array": {
-        "ref": "T82"
+        "ref": "T89"
       }
     },
-    "T82": {
+    "T89": {
       "object": {
         "week": {
           "optional": false,
@@ -6092,7 +6255,7 @@
         }
       }
     },
-    "T83": {
+    "T90": {
       "object": {
         "cash": {
           "optional": false,
@@ -6114,7 +6277,7 @@
         }
       }
     },
-    "T84": {
+    "T91": {
       "object": {
         "legal": {
           "optional": false,
@@ -6142,7 +6305,7 @@
         }
       }
     },
-    "T85": {
+    "T92": {
       "object": {
         "wages": {
           "optional": false,
@@ -6164,7 +6327,7 @@
         }
       }
     },
-    "T86": {
+    "T93": {
       "object": {
         "week": {
           "optional": false,
@@ -6187,13 +6350,13 @@
         "income": {
           "optional": false,
           "shape": {
-            "ref": "T87"
+            "ref": "T94"
           }
         },
         "costs": {
           "optional": false,
           "shape": {
-            "ref": "T88"
+            "ref": "T95"
           }
         },
         "partial": {
@@ -6254,7 +6417,7 @@
         }
       }
     },
-    "T87": {
+    "T94": {
       "object": {
         "legal": {
           "optional": false,
@@ -6282,7 +6445,7 @@
         }
       }
     },
-    "T88": {
+    "T95": {
       "object": {
         "wages": {
           "optional": false,
@@ -6310,13 +6473,13 @@
         }
       }
     },
-    "T89": {
+    "T96": {
       "object": {},
       "values": {
-        "ref": "T90"
+        "ref": "T97"
       }
     },
-    "T90": {
+    "T97": {
       "object": {
         "id": {
           "optional": false,
@@ -6351,13 +6514,13 @@
         "weapons": {
           "optional": false,
           "shape": {
-            "ref": "T68"
+            "ref": "T75"
           }
         },
         "vehicles": {
           "optional": false,
           "shape": {
-            "ref": "T69"
+            "ref": "T76"
           }
         },
         "allocatedBlockIds": {
@@ -6380,13 +6543,13 @@
         }
       }
     },
-    "T91": {
+    "T98": {
       "object": {},
       "values": {
-        "ref": "T92"
+        "ref": "T99"
       }
     },
-    "T92": {
+    "T99": {
       "object": {
         "id": {
           "optional": false,
@@ -6524,7 +6687,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -6532,7 +6695,7 @@
         "opts": {
           "optional": false,
           "shape": {
-            "ref": "T93"
+            "ref": "T100"
           }
         },
         "assignedIds": {
@@ -6610,7 +6773,7 @@
         "results": {
           "optional": false,
           "shape": {
-            "ref": "T24"
+            "ref": "T31"
           }
         },
         "refusals": {
@@ -6618,7 +6781,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T94"
+                "ref": "T101"
               }
             ]
           }
@@ -6689,7 +6852,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T96"
+                "ref": "T103"
               }
             ]
           }
@@ -6739,7 +6902,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T97"
+                "ref": "T104"
               }
             ]
           }
@@ -6749,7 +6912,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T98"
+                "ref": "T105"
               }
             ]
           }
@@ -6759,7 +6922,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T99"
+                "ref": "T106"
               }
             ]
           }
@@ -6769,7 +6932,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T100"
+                "ref": "T107"
               }
             ]
           }
@@ -6812,7 +6975,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -6940,7 +7103,7 @@
         }
       }
     },
-    "T93": {
+    "T100": {
       "object": {
         "repeat": {
           "optional": false,
@@ -7056,12 +7219,12 @@
         }
       }
     },
-    "T94": {
+    "T101": {
       "array": {
-        "ref": "T95"
+        "ref": "T102"
       }
     },
-    "T95": {
+    "T102": {
       "object": {
         "line": {
           "optional": false,
@@ -7077,7 +7240,7 @@
         }
       }
     },
-    "T96": {
+    "T103": {
       "object": {
         "untilMinute": {
           "optional": false,
@@ -7093,7 +7256,7 @@
         }
       }
     },
-    "T97": {
+    "T104": {
       "object": {
         "warehouseId": {
           "optional": false,
@@ -7110,7 +7273,7 @@
         "goods": {
           "optional": false,
           "shape": {
-            "ref": "T33"
+            "ref": "T40"
           }
         },
         "rate": {
@@ -7124,14 +7287,14 @@
           "shape": {
             "union": [
               {
-                "ref": "T24"
+                "ref": "T31"
               }
             ]
           }
         }
       }
     },
-    "T98": {
+    "T105": {
       "object": {
         "warehouseId": {
           "optional": false,
@@ -7141,7 +7304,7 @@
         }
       }
     },
-    "T99": {
+    "T106": {
       "object": {
         "officeId": {
           "optional": false,
@@ -7157,7 +7320,7 @@
         }
       }
     },
-    "T100": {
+    "T107": {
       "object": {
         "warehouseId": {
           "optional": false,
@@ -7168,22 +7331,22 @@
         "goods": {
           "optional": false,
           "shape": {
-            "ref": "T33"
+            "ref": "T40"
           }
         }
       }
     },
-    "T101": {
+    "T108": {
       "array": {
-        "ref": "T92"
+        "ref": "T99"
       }
     },
-    "T102": {
+    "T109": {
       "array": {
-        "ref": "T103"
+        "ref": "T110"
       }
     },
-    "T103": {
+    "T110": {
       "object": {
         "id": {
           "optional": false,
@@ -7307,7 +7470,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T104"
+                "ref": "T111"
               }
             ]
           }
@@ -7357,7 +7520,7 @@
         }
       }
     },
-    "T104": {
+    "T111": {
       "object": {
         "agency": {
           "optional": false,
@@ -7412,19 +7575,19 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "statements": {
           "optional": false,
           "shape": {
-            "ref": "T105"
+            "ref": "T112"
           }
         },
         "evidence": {
           "optional": false,
           "shape": {
-            "ref": "T107"
+            "ref": "T114"
           }
         },
         "identityConfidence": {
@@ -7460,7 +7623,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -7652,7 +7815,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T109"
+                "ref": "T116"
               }
             ]
           }
@@ -7662,7 +7825,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T110"
+                "ref": "T117"
               }
             ]
           }
@@ -7672,7 +7835,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T111"
+                "ref": "T118"
               }
             ]
           }
@@ -7689,12 +7852,12 @@
         }
       }
     },
-    "T105": {
+    "T112": {
       "array": {
-        "ref": "T106"
+        "ref": "T113"
       }
     },
-    "T106": {
+    "T113": {
       "object": {
         "witnessId": {
           "optional": false,
@@ -7817,12 +7980,12 @@
         }
       }
     },
-    "T107": {
+    "T114": {
       "array": {
-        "ref": "T108"
+        "ref": "T115"
       }
     },
-    "T108": {
+    "T115": {
       "object": {
         "kind": {
           "optional": false,
@@ -7928,7 +8091,7 @@
         }
       }
     },
-    "T109": {
+    "T116": {
       "object": {
         "officerId": {
           "optional": false,
@@ -7970,7 +8133,7 @@
         }
       }
     },
-    "T110": {
+    "T117": {
       "object": {
         "sourceId": {
           "optional": false,
@@ -7992,7 +8155,7 @@
         }
       }
     },
-    "T111": {
+    "T118": {
       "object": {
         "interviewerId": {
           "optional": false,
@@ -8030,13 +8193,13 @@
         }
       }
     },
-    "T112": {
+    "T119": {
       "object": {},
       "values": {
-        "ref": "T113"
+        "ref": "T120"
       }
     },
-    "T113": {
+    "T120": {
       "object": {
         "id": {
           "optional": false,
@@ -8315,7 +8478,7 @@
         }
       }
     },
-    "T114": {
+    "T121": {
       "object": {
         "active": {
           "optional": false,
@@ -8332,7 +8495,7 @@
         "candidates": {
           "optional": false,
           "shape": {
-            "ref": "T115"
+            "ref": "T122"
           }
         },
         "lastResultWeek": {
@@ -8346,7 +8509,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T117"
+                "ref": "T124"
               }
             ]
           }
@@ -8369,19 +8532,19 @@
           "shape": {
             "union": [
               {
-                "ref": "T118"
+                "ref": "T125"
               }
             ]
           }
         }
       }
     },
-    "T115": {
+    "T122": {
       "array": {
-        "ref": "T116"
+        "ref": "T123"
       }
     },
-    "T116": {
+    "T123": {
       "object": {
         "id": {
           "optional": false,
@@ -8426,7 +8589,7 @@
         }
       }
     },
-    "T117": {
+    "T124": {
       "object": {
         "personId": {
           "optional": false,
@@ -8442,7 +8605,7 @@
         }
       }
     },
-    "T118": {
+    "T125": {
       "object": {
         "week": {
           "optional": false,
@@ -8459,17 +8622,17 @@
         "candidates": {
           "optional": false,
           "shape": {
-            "ref": "T119"
+            "ref": "T126"
           }
         }
       }
     },
-    "T119": {
+    "T126": {
       "array": {
-        "ref": "T120"
+        "ref": "T127"
       }
     },
-    "T120": {
+    "T127": {
       "object": {
         "id": {
           "optional": false,
@@ -8514,12 +8677,12 @@
         }
       }
     },
-    "T121": {
+    "T128": {
       "array": {
-        "ref": "T122"
+        "ref": "T129"
       }
     },
-    "T122": {
+    "T129": {
       "object": {
         "week": {
           "optional": false,
@@ -8673,12 +8836,12 @@
         }
       }
     },
-    "T123": {
+    "T130": {
       "array": {
-        "ref": "T124"
+        "ref": "T131"
       }
     },
-    "T124": {
+    "T131": {
       "object": {
         "sound": {
           "optional": true,
@@ -8735,7 +8898,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -8809,7 +8972,7 @@
         }
       }
     },
-    "T125": {
+    "T132": {
       "object": {
         "delay": {
           "optional": false,
@@ -8820,7 +8983,7 @@
         "halted": {
           "optional": false,
           "shape": {
-            "ref": "T126"
+            "ref": "T133"
           }
         },
         "waited": {
@@ -8831,12 +8994,12 @@
         }
       }
     },
-    "T126": {
+    "T133": {
       "array": {
         "type": "boolean"
       }
     },
-    "T127": {
+    "T134": {
       "object": {
         "delay": {
           "optional": false,
@@ -8847,18 +9010,18 @@
         "halted": {
           "optional": false,
           "shape": {
-            "ref": "T126"
+            "ref": "T133"
           }
         }
       }
     },
-    "T128": {
+    "T135": {
       "object": {},
       "values": {
-        "ref": "T129"
+        "ref": "T136"
       }
     },
-    "T129": {
+    "T136": {
       "object": {
         "id": {
           "optional": false,
@@ -9021,7 +9184,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -9067,13 +9230,13 @@
         }
       }
     },
-    "T130": {
+    "T137": {
       "object": {},
       "values": {
-        "ref": "T131"
+        "ref": "T138"
       }
     },
-    "T131": {
+    "T138": {
       "object": {
         "kind": {
           "optional": false,
@@ -9141,7 +9304,7 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "driverId": {
@@ -9184,7 +9347,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -9216,7 +9379,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T132"
+                "ref": "T139"
               }
             ]
           }
@@ -9226,7 +9389,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T133"
+                "ref": "T140"
               }
             ]
           }
@@ -9243,12 +9406,12 @@
         }
       }
     },
-    "T132": {
+    "T139": {
       "object": {
         "goods": {
           "optional": false,
           "shape": {
-            "ref": "T33"
+            "ref": "T40"
           }
         },
         "sourceId": {
@@ -9301,7 +9464,7 @@
         }
       }
     },
-    "T133": {
+    "T140": {
       "object": {
         "buildingId": {
           "optional": false,
@@ -9317,13 +9480,13 @@
         }
       }
     },
-    "T134": {
+    "T141": {
       "object": {},
       "values": {
-        "ref": "T135"
+        "ref": "T142"
       }
     },
-    "T135": {
+    "T142": {
       "object": {
         "key": {
           "optional": false,
@@ -9346,7 +9509,7 @@
         "stationSlotPos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "stationSlotFacing": {
@@ -9358,7 +9521,7 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "state": {
@@ -9446,7 +9609,7 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -9466,20 +9629,20 @@
           "shape": {
             "union": [
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
         }
       }
     },
-    "T136": {
+    "T143": {
       "object": {},
       "values": {
-        "ref": "T137"
+        "ref": "T144"
       }
     },
-    "T137": {
+    "T144": {
       "object": {
         "key": {
           "optional": false,
@@ -9533,7 +9696,7 @@
         "workSlotPos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "workSlotFacing": {
@@ -9545,7 +9708,7 @@
         "homeSlotPos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "homeSlotFacing": {
@@ -9557,7 +9720,7 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "facing": {
@@ -9609,7 +9772,7 @@
                 "literal": null
               },
               {
-                "ref": "T10"
+                "ref": "T17"
               }
             ]
           }
@@ -9626,13 +9789,13 @@
         }
       }
     },
-    "T138": {
+    "T145": {
       "object": {},
       "values": {
-        "ref": "T139"
+        "ref": "T146"
       }
     },
-    "T139": {
+    "T146": {
       "object": {
         "sourceId": {
           "optional": false,
@@ -9729,13 +9892,13 @@
         "pos": {
           "optional": false,
           "shape": {
-            "ref": "T10"
+            "ref": "T17"
           }
         },
         "path": {
           "optional": false,
           "shape": {
-            "ref": "T17"
+            "ref": "T24"
           }
         },
         "heading": {
@@ -9762,13 +9925,13 @@
         }
       }
     },
-    "T140": {
+    "T147": {
       "object": {},
       "values": {
-        "ref": "T141"
+        "ref": "T148"
       }
     },
-    "T141": {
+    "T148": {
       "object": {
         "week": {
           "optional": false,
@@ -9790,7 +9953,7 @@
         }
       }
     },
-    "T142": {
+    "T149": {
       "object": {},
       "values": {
         "union": [
@@ -9798,12 +9961,12 @@
             "literal": null
           },
           {
-            "ref": "T143"
+            "ref": "T150"
           }
         ]
       }
     },
-    "T143": {
+    "T150": {
       "object": {
         "personId": {
           "optional": false,
@@ -9825,13 +9988,13 @@
         }
       }
     },
-    "T144": {
+    "T151": {
       "object": {},
       "values": {
-        "ref": "T145"
+        "ref": "T152"
       }
     },
-    "T145": {
+    "T152": {
       "object": {
         "week": {
           "optional": false,
@@ -9859,13 +10022,13 @@
         }
       }
     },
-    "T146": {
+    "T153": {
       "object": {},
       "values": {
-        "ref": "T147"
+        "ref": "T154"
       }
     },
-    "T147": {
+    "T154": {
       "object": {
         "week": {
           "optional": false,
@@ -9893,13 +10056,13 @@
         }
       }
     },
-    "T148": {
+    "T155": {
       "object": {},
       "values": {
-        "ref": "T149"
+        "ref": "T156"
       }
     },
-    "T149": {
+    "T156": {
       "object": {
         "gangId": {
           "optional": false,
@@ -9980,12 +10143,12 @@
         }
       }
     },
-    "T150": {
+    "T157": {
       "array": {
-        "ref": "T151"
+        "ref": "T158"
       }
     },
-    "T151": {
+    "T158": {
       "object": {
         "id": {
           "optional": false,
@@ -10149,12 +10312,12 @@
         }
       }
     },
-    "T152": {
+    "T159": {
       "array": {
-        "ref": "T153"
+        "ref": "T160"
       }
     },
-    "T153": {
+    "T160": {
       "object": {
         "week": {
           "optional": false,
@@ -10226,13 +10389,13 @@
         "crimeBeat": {
           "optional": false,
           "shape": {
-            "ref": "T154"
+            "ref": "T161"
           }
         },
         "obituaries": {
           "optional": false,
           "shape": {
-            "ref": "T24"
+            "ref": "T31"
           }
         },
         "publicEnemy": {
@@ -10243,7 +10406,7 @@
                 "literal": null
               },
               {
-                "ref": "T156"
+                "ref": "T163"
               }
             ]
           }
@@ -10251,17 +10414,17 @@
         "marketDesk": {
           "optional": false,
           "shape": {
-            "ref": "T157"
+            "ref": "T164"
           }
         }
       }
     },
-    "T154": {
+    "T161": {
       "array": {
-        "ref": "T155"
+        "ref": "T162"
       }
     },
-    "T155": {
+    "T162": {
       "object": {
         "category": {
           "optional": false,
@@ -10293,7 +10456,7 @@
         }
       }
     },
-    "T156": {
+    "T163": {
       "object": {
         "bossName": {
           "optional": false,
@@ -10315,7 +10478,7 @@
         }
       }
     },
-    "T157": {
+    "T164": {
       "object": {
         "prohibitionNote": {
           "optional": false,
@@ -10326,18 +10489,18 @@
         "turfNotes": {
           "optional": false,
           "shape": {
-            "ref": "T24"
+            "ref": "T31"
           }
         }
       }
     },
-    "T158": {
+    "T165": {
       "object": {},
       "values": {
-        "ref": "T159"
+        "ref": "T166"
       }
     },
-    "T159": {
+    "T166": {
       "object": {
         "storefronts": {
           "optional": false,

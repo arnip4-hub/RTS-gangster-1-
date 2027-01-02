@@ -1444,6 +1444,23 @@ export interface GameOptions {
   /** A hand-crafted scenario, or one of the four lessons, if the game is one. */
   scenarioId?: string;
   tutorialId?: number;
+  /** The underboss's guidance: lessons + events, events only, or silent. 'ask' = he asks at the start; unset = silent (tools, tests). */
+  underbossGuidance?: 'ask' | 'full' | 'events' | 'off';
+}
+
+export interface UnderbossFamily {
+  spouse: string;
+  children: { name: string; female: boolean }[];
+}
+
+export interface UnderbossState {
+  family?: UnderbossFamily;
+  /** The dilemma awaiting the boss's answer, raised at an absolute campaign minute. */
+  pending?: { id: string; raisedAt: number; rivalGangId?: ID };
+  /** Answered dilemmas, newest last. */
+  history?: { id: string; choice: number; at: number }[];
+  /** Campaign minute before which no new dilemma is raised. */
+  nextAt?: number;
 }
 
 export interface WorldState {
@@ -1451,6 +1468,8 @@ export interface WorldState {
   sequences: { message: number; crime: number; court: number };
   tutorialProgress?: { lessonId: number; completed: number[] };
   options: GameOptions;
+  /** The player's underboss: the boss's family and the decisions he brings (dilemmas.ts). */
+  underboss?: UnderbossState;
   /** Player actions recorded during lessons; optional for older saves. */
   tutorialActions?: {
     weaponBought?: boolean;

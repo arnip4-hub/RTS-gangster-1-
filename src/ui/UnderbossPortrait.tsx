@@ -30,7 +30,7 @@ const spoken = new Set<string>();
  * The underboss's painted bust. He smiles, and when a voice line plays his
  * mouth follows the loudness of the recording (three painted frames).
  */
-export function UnderbossPortrait({ line }: { line: string | null }) {
+export function UnderbossPortrait({ line, size = 'sm' }: { line: string | null; size?: 'sm' | 'lg' }) {
   const [face, setFace] = useState<Face>('smile');
   const [muted, setMuted] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
@@ -90,7 +90,7 @@ export function UnderbossPortrait({ line }: { line: string | null }) {
   useEffect(() => () => stopRef.current?.(), []);
 
   return (
-    <div className={`underboss-portrait face-${face}`}>
+    <div className={`underboss-portrait face-${face}${size === 'lg' ? ' lg' : ''}`}>
       {(Object.keys(FACES) as Face[]).map((f) => (
         <img key={f} src={FACES[f]} alt={f === 'neutral' ? 'Your underboss' : ''} aria-hidden={f !== 'neutral'}
           className={f === face ? 'on' : ''} draggable={false} />

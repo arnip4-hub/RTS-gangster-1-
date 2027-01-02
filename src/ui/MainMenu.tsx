@@ -7,11 +7,11 @@ import { ConfirmDialog, Modal } from './common';
 import { Plaque } from './Plaque';
 import { audio } from '../audio/audio';
 import { HelpSheet } from './HelpSheet';
-import { applyTutorial, tutorialById, TUTORIALS } from '../app/tutorials';
+import { applyTutorial, tutorialById } from '../app/tutorials';
 import { KINGSBOROUGH, LAKEHAVEN } from '../sim/types';
 import { HallOfFame } from './HallOfFame';
 
-type Sheet = null | 'load' | 'tutorials' | 'hall' | 'help' | 'credits';
+type Sheet = null | 'load' | 'hall' | 'help' | 'credits';
 
 /** The desktop build can close its window; a browser tab cannot. */
 function desktopQuit(): (() => void) | null {
@@ -54,7 +54,6 @@ export function MainMenu() {
   const [deleting, setDeleting] = useState<SaveSlot | null>(null);
   const [hall, setHall] = useState<HallEntry[]>([]);
   const [cursor, setCursor] = useState(0);
-  const [lesson, setLesson] = useState(TUTORIALS[0]?.id ?? 1);
   const quit = desktopQuit();
 
   useEffect(() => {
@@ -102,7 +101,6 @@ export function MainMenu() {
         setSheet('load');
       },
     },
-    { label: 'Tutorials', go: () => setSheet('tutorials') },
     {
       label: 'Hall of Fame',
       go: () => {
@@ -223,39 +221,6 @@ export function MainMenu() {
       )}
 
       {sheet === 'hall' && <HallOfFame onClose={() => { setHall(loadHallOfFame()); setSheet(null); }} />}
-
-      {sheet === 'tutorials' && (() => {
-        const chosen = tutorialById(lesson) ?? TUTORIALS[0];
-        return (
-          <Modal
-            title="Tutorials"
-            kicker="Four lessons · manual pp. 9–27"
-            onClose={() => setSheet(null)}
-            width={640}
-            footer={
-              <>
-                <button className="btn" onClick={() => setSheet(null)}>Cancel</button>
-                <button className="btn brass" onClick={() => startGame(applyTutorial({ ...useGame.getState().options, cityName: LAKEHAVEN }, chosen))}>Hit the Streets</button>
-              </>
-            }
-          >
-            <div className="scenario-list tutorial-list" role="listbox" aria-label="Tutorials">
-              {TUTORIALS.map((t) => (
-                <button key={t.id} role="option" aria-selected={t.id === chosen.id} className={`paper scenario${t.id === chosen.id ? ' on' : ''}`}
-                  onClick={() => setLesson(t.id)} onDoubleClick={() => startGame(applyTutorial({ ...useGame.getState().options, cityName: LAKEHAVEN }, t))}>
-                  <b>Tutorial {t.id}: {t.name}</b>
-                </button>
-              ))}
-            </div>
-            <div className="paper tutorial-details">
-              <p style={{ margin: '0 0 6px' }}>{chosen.blurb}</p>
-              <ol className="muted tiny" style={{ margin: 0, paddingLeft: 18 }}>
-                {chosen.steps.map((step, i) => <li key={i}>{step.text}</li>)}
-              </ol>
-            </div>
-          </Modal>
-        );
-      })()}
 
       {sheet === 'help' && (
         <HelpSheet
