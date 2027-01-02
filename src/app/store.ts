@@ -20,7 +20,7 @@ import { specialistTargetEligible } from '../sim/specialistJobs';
 import type { OverlayKind } from '../render/scene';
 import type { KeyboardPanMode } from '../render/scene/sceneCamera';
 import { LAKEHAVEN } from '../sim/types';
-import { defaultGameOptions, newCampaignOptions } from './newGame';
+import { defaultGameOptions, newCampaignOptions, newKingsboroughCampaignOptions } from './newGame';
 import { cloneSavedWorldResponsive, loadGame, loadSlotWorld, saveGame, type SaveSlot } from './save';
 import { yieldForInput } from '../yieldForInput';
 import { yieldForPaint } from '../yieldForPaint';
@@ -441,7 +441,7 @@ export const useGame = create<GameState>((set, get) => ({
   version: 0,
   worldSession: 0,
   screen: 'menu',
-  options: newCampaignOptions(),
+  options: newKingsboroughCampaignOptions(),
 
   organizerTab: 'lieutenants',
   selectedTeamId: null,
@@ -511,7 +511,7 @@ export const useGame = create<GameState>((set, get) => ({
     // under a "Full Game" heading. The boss's own details are kept.
     const o = get().options;
     const fresh = screen === 'newGame' && (o.tutorialId != null || o.scenarioId != null)
-      ? { options: { ...newCampaignOptions(), seed: defaultGameOptions().seed, playerName: o.playerName, playerNickname: o.playerNickname,
+      ? { options: { ...newKingsboroughCampaignOptions(), seed: defaultGameOptions().seed, playerName: o.playerName, playerNickname: o.playerNickname,
           playerHeritage: o.playerHeritage, playerSitter: o.playerSitter, playerFemale: o.playerFemale,
           playerPortrait: o.playerPortrait, playerColor: o.playerColor } }
       // Every new game gets a new city; the seed box can still bring one back.

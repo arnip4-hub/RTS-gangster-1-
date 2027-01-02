@@ -1,6 +1,6 @@
 import { ArtImage } from './ArtImage';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { describeMode, newCampaignOptions } from '../app/newGame';
+import { describeMode, newKingsboroughCampaignOptions } from '../app/newGame';
 import { SCENARIOS, applyScenario } from '../app/scenarios';
 import { useGame } from '../app/store';
 import { GANG_COLORS } from '../sim/constants';
@@ -22,6 +22,35 @@ const CITY_PRESETS = {
   varied: 'Lakehaven Harbor — District Ward',
   classic: 'Old Lakehaven — Classic Grid',
 } as const;
+type CityPreset = keyof typeof CITY_PRESETS;
+
+/** The three great cities on the first page; the older compact grids sit under Advanced. */
+const CITY_CARDS: readonly { id: CityPreset; name: string; tagline: string; size: string; blurb: string; art: string; tag?: string }[] = [
+  { id: 'kingsborough', name: KINGSBOROUGH, tagline: 'Grand Avenues & Mixed Wards', size: '60 × 48 blocks', tag: 'Recommended',
+    blurb: 'A sprawling New York-style metropolis: streetcar avenues, brownstone and tenement rowblocks, corner shops, canal docks and four parks.',
+    art: 'art/ui/city-kingsborough.webp' },
+  { id: 'original', name: LAKEHAVEN, tagline: 'River Metropolis', size: '40 × 32 blocks',
+    blurb: 'A Chicago-style river city: winding river, bascule and elevated rail bridges, riverfront warehouses and the Civic Loop.',
+    art: 'art/ui/city-lakehaven.webp' },
+  { id: 'harbor', name: PORT_CALUMET, tagline: 'Coastal Shore & Harbor', size: '40 × 32 blocks',
+    blurb: 'An open southern sea, twin shipping basins, a waterfront rail terminal and the Seaside Esplanade.',
+    art: 'art/ui/city-port-calumet.webp' },
+];
+
+/** The options a city preset sets. */
+function cityPatch(choice: CityPreset, options: GameOptions): Partial<GameOptions> {
+  if (choice === 'original' || choice === 'harbor' || choice === 'kingsborough') {
+    return {
+      citySize: choice === 'kingsborough' ? KINGSBOROUGH_CITY.w : ORIGINAL_CITY.w,
+      cityHeight: choice === 'kingsborough' ? KINGSBOROUGH_CITY.h : ORIGINAL_CITY.h,
+      cityName: choice === 'harbor' ? PORT_CALUMET : choice === 'kingsborough' ? KINGSBOROUGH : LAKEHAVEN,
+      metropolisLayout: choice === 'harbor' ? 'harbor' : choice === 'kingsborough' ? 'kingsborough' : 'river',
+      cityLayout: choice === 'kingsborough' ? 'kingsborough' : 'varied',
+    };
+  }
+  return { citySize: isOriginalCity(options) ? COMPACT_CITY_SIZES.default : options.citySize,
+    cityName: LAKEHAVEN, metropolisLayout: undefined, cityHeight: undefined, cityLayout: choice };
+}
 
 /** Step through the current portrait pool, preserving the name sentinel. */
 function stepPortrait(current: number, dir: 1 | -1, female: boolean): number {
@@ -51,7 +80,7 @@ export function NewGameScreen() {
   const currentCapacity = capacity?.key === capacityKey(options) ? capacity.maximum : undefined;
   const targetMaximum = territorySetupMaximum(options, currentCapacity);
   const cityDims = generatedCityDimensions(options), originalCity = isOriginalCity(options);
-  const preset: keyof typeof CITY_PRESETS = originalCity
+  const preset: CityPreset = originalCity
     ? options.metropolisLayout === 'harbor'
       ? 'harbor'
       : options.metropolisLayout === 'kingsborough' || options.cityLayout === 'kingsborough'
@@ -79,12 +108,12 @@ export function NewGameScreen() {
       ? `Territory target adjusted from ${requested.territoryTarget} to ${next.territoryTarget} blocks for this city.` : '');
     setOptions(next);
   };
-  // Manual p.31: Restore Defaults resets the game conditions; your details stay.
+  // Manual p.31: Restore Defaults resets the game conditions; your details and chosen city stay.
   const restoreDefaults = () => {
-    const d = newCampaignOptions();
+    const d = newKingsboroughCampaignOptions();
     set({ mode: d.mode, scenarioId: undefined, tutorialId: undefined, economy: d.economy, opponents: d.opponents,
       startMoney: d.startMoney, startHoods: d.startHoods, startBusinesses: d.startBusinesses, powerWeeks: d.powerWeeks,
-      wealthTarget: d.wealthTarget, territoryTarget: d.territoryTarget, citySize: d.citySize, cityHeight: d.cityHeight, cityName: d.cityName, metropolisLayout: undefined, cityLayout: d.cityLayout });
+      wealthTarget: d.wealthTarget, territoryTarget: d.territoryTarget });
   };
   const beginGame = () => {
     try {
@@ -108,9 +137,10 @@ export function NewGameScreen() {
     }
   };
 
-  // The original's three desks: the summary, Change Details and Game Options.
+  // Two steps: pick the city, then the desk (summary, Change Details, Game Options).
   // A sheet edits the live options; Cancel puts back what was there.
-  const [page, setPage] = useState<'desk' | 'details' | 'options'>('desk');
+  const [page, setPage] = useState<'city' | 'desk' | 'details' | 'options'>('city');
+  const [advancedCities, setAdvancedCities] = useState(preset === 'varied' || preset === 'classic');
   const [snapshot, setSnapshot] = useState<GameOptions | null>(null);
   const openPage = (next: 'details' | 'options') => {
     setSnapshot(options);
@@ -126,7 +156,8 @@ export function NewGameScreen() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (page === 'desk') setScreen('menu');
+      if (page === 'city') setScreen('menu');
+      else if (page === 'desk') setPage('city');
       else closePage(false);
     };
     window.addEventListener('keydown', onKey);
@@ -185,8 +216,53 @@ export function NewGameScreen() {
   return (
     <div className={`scene scene-desk newgame page-${page}`}>
       <div className="scene-light" aria-hidden="true" />
-      <div className="scene-mark">{page === 'desk' ? 'New Game' : page === 'details' ? 'Change Details' : 'Game Options'}</div>
+      <div className="scene-mark">{page === 'city' ? 'Choose Your City' : page === 'desk' ? 'New Game' : page === 'details' ? 'Change Details' : 'Game Options'}</div>
+      <ol className="newgame-steps" aria-label="New game steps">
+        <li className={page === 'city' ? 'on' : 'done'}><button type="button" onClick={() => page !== 'city' && (page === 'desk' ? setPage('city') : undefined)}
+          disabled={page === 'details' || page === 'options'}>1 · City</button></li>
+        <li className={page === 'city' ? '' : 'on'}><span>2 · Outfit &amp; Options</span></li>
+      </ol>
 
+      {page === 'city' && (
+        <>
+          <div className="city-cards" role="radiogroup" aria-label="City">
+            {CITY_CARDS.map((c) => (
+              <button key={c.id} type="button" role="radio" aria-checked={preset === c.id}
+                className={`city-card${preset === c.id ? ' on' : ''}`}
+                onMouseEnter={() => audio.hover()}
+                onClick={() => { audio.plaque(); set(cityPatch(c.id, options)); }}
+                onDoubleClick={() => { set(cityPatch(c.id, options)); setPage('desk'); }}>
+                <span className="city-card-art" style={{ backgroundImage: `url(${import.meta.env.BASE_URL}${c.art})` }} aria-hidden="true" />
+                {c.tag && <span className="city-card-tag">{c.tag}</span>}
+                <span className="city-card-body">
+                  <span className="city-card-name">{c.name}</span>
+                  <span className="city-card-tagline">{c.tagline} · {c.size}</span>
+                  <span className="city-card-blurb">{c.blurb}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="city-advanced">
+            <button type="button" className="chip" aria-expanded={advancedCities} onClick={() => setAdvancedCities(!advancedCities)}>
+              {advancedCities ? '▾' : '▸'} Advanced: compact classic cities
+            </button>
+            {advancedCities && (
+              <div className="chip-row">
+                {(['varied', 'classic'] as const).map((choice) => (
+                  <button key={choice} type="button" aria-pressed={preset === choice} className={`chip${preset === choice ? ' on' : ''}`}
+                    onClick={() => { audio.plaque(); set(cityPatch(choice, options)); }}>{CITY_PRESETS[choice]}</button>
+                ))}
+              </div>
+            )}
+          </div>
+          {footer(
+            <Plaque size="lg" onClick={() => setPage('desk')}>Next</Plaque>,
+            <Plaque size="lg" onClick={() => setScreen('menu')}>Back</Plaque>,
+          )}
+        </>
+      )}
+
+      {page !== 'city' && (
       <div className="leader-card">
         <div className="scene-label">Gang Leader</div>
         <div className="leader-frame">
@@ -196,6 +272,7 @@ export function NewGameScreen() {
         </div>
         <div className="leader-name">{bossName(options.playerName || 'The Boss', options.playerNickname)}</div>
       </div>
+      )}
 
       {page === 'desk' && (
         <>
@@ -211,14 +288,14 @@ export function NewGameScreen() {
                 <div><dt>Money</dt><dd>${options.startMoney.toLocaleString('en-US')}</dd></div>
                 <div><dt>Hoods</dt><dd>{options.startHoods}</dd></div>
                 <div><dt>Businesses</dt><dd>{options.startBusinesses}</dd></div>
-                <div><dt>City</dt><dd>{CITY_PRESETS[preset]}</dd></div>
+                <div><dt>City</dt><dd><button type="button" className="link-button" onClick={() => setPage('city')} title="Choose another city">{CITY_PRESETS[preset]}</button></dd></div>
               </dl>
             </div>
           </div>
           <Plaque size="sm" className="desk-plaque" onClick={() => openPage('options')}>Game Options</Plaque>
           {footer(
             <Plaque size="lg" disabled={options.mode === 'territory' && targetMaximum < 1} onClick={beginGame}>Hit the Streets</Plaque>,
-            <Plaque size="lg" onClick={() => setScreen('menu')}>Cancel</Plaque>,
+            <Plaque size="lg" onClick={() => setPage('city')}>Back</Plaque>,
           )}
         </>
       )}
@@ -391,16 +468,7 @@ export function NewGameScreen() {
                 <div className="scenario-list" aria-label="City preset">
                   {(Object.keys(CITY_PRESETS) as (keyof typeof CITY_PRESETS)[]).map((choice) =>
                     <button type="button" key={choice} className="scenario-slip" aria-pressed={choice === preset}
-                      onClick={() => choice === 'original' || choice === 'harbor' || choice === 'kingsborough'
-                        ? set({
-                            citySize: choice === 'kingsborough' ? KINGSBOROUGH_CITY.w : ORIGINAL_CITY.w,
-                            cityHeight: choice === 'kingsborough' ? KINGSBOROUGH_CITY.h : ORIGINAL_CITY.h,
-                            cityName: choice === 'harbor' ? PORT_CALUMET : choice === 'kingsborough' ? KINGSBOROUGH : LAKEHAVEN,
-                            metropolisLayout: choice === 'harbor' ? 'harbor' : choice === 'kingsborough' ? 'kingsborough' : 'river',
-                            cityLayout: choice === 'kingsborough' ? 'kingsborough' : 'varied',
-                          })
-                        : set({ citySize: originalCity ? COMPACT_CITY_SIZES.default : options.citySize,
-                            cityName: LAKEHAVEN, metropolisLayout: undefined, cityHeight: undefined, cityLayout: choice })}>
+                      onClick={() => set(cityPatch(choice, options))}>
                       {CITY_PRESETS[choice]}
                     </button>)}
                 </div>

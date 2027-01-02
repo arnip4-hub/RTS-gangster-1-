@@ -8,7 +8,7 @@ import { Plaque } from './Plaque';
 import { audio } from '../audio/audio';
 import { HelpSheet } from './HelpSheet';
 import { applyTutorial, tutorialById, TUTORIALS } from '../app/tutorials';
-import { LAKEHAVEN } from '../sim/types';
+import { KINGSBOROUGH, LAKEHAVEN } from '../sim/types';
 import { HallOfFame } from './HallOfFame';
 
 type Sheet = null | 'load' | 'tutorials' | 'hall' | 'help' | 'credits';
@@ -46,6 +46,7 @@ export function MainMenu() {
   const setScreen = useGame((s) => s.setScreen);
   const refreshSaves = useGame((s) => s.refreshSaves);
   const saves = useGame((s) => s.saves);
+  const menuCity = useGame((s) => s.options.cityName) ?? KINGSBOROUGH;
   const loadFromSlot = useGame((s) => s.loadFromSlot);
   const startGame = useGame((s) => s.startGame);
 
@@ -139,7 +140,7 @@ export function MainMenu() {
     <div className="scene scene-casino">
       <div className="scene-light" aria-hidden="true" />
       <h1 className="scene-title">
-        <span className="rts-wordmark">RTS Gangster 1<small>{LAKEHAVEN} · 1930</small></span>
+        <span className="rts-wordmark">RTS Gangster 1<small>{menuCity} · 1930</small></span>
       </h1>
 
       <nav className="plaque-stack" aria-label="Main menu">
@@ -285,7 +286,7 @@ export function MainMenu() {
             <p>RTS Gangster 1 features six noir jazz score recordings — Sideline Hush, two Muted Trumpet Phrases pieces, Cobblestone City Life, and two 1935 Sidewalk pieces — provided for this project by solpallagolturinn, paired with procedural 1920s city ambience.</p>
             <h4>Type and tools</h4>
             <p>Barlow, Barlow Condensed, Special Elite and Cinzel from Google Fonts (Open Font License) · Three.js · React · Vite · Zustand · Electron · Vitest.</p>
-            <p className="muted">Lakehaven is fictional, inspired by Prohibition-era Chicago.</p>
+            <p className="muted">Kingsborough, Lakehaven and Port Calumet are fictional, inspired by Prohibition-era New York and Chicago.</p>
             <p className="muted">Version {__APP_VERSION__}</p>
           </div>
         </Modal>

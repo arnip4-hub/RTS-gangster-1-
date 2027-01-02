@@ -408,6 +408,91 @@
   margin-top: clamp(10px, 2vh, 22px);
 }
 .newgame.page-options .leader-card { transform: scale(0.72); transform-origin: top center; margin-bottom: -50px; }
+
+/* ---- New Game step 1: choose the city ---- */
+.newgame-steps {
+  display: flex;
+  gap: 6px;
+  margin: clamp(10px, 2vh, 22px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.newgame-steps li > * {
+  display: block;
+  padding: 5px 14px;
+  border: 1px solid rgba(240, 212, 137, 0.35);
+  background: rgba(10, 6, 3, 0.6);
+  font: 700 12px/1.3 'Cinzel', serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(247, 239, 217, 0.55);
+}
+.newgame-steps li button { cursor: pointer; }
+.newgame-steps li button:disabled { cursor: default; }
+.newgame-steps li.on > * { color: var(--paper-hi); border-color: var(--brass-hi, #f0d489); background: rgba(60, 38, 10, 0.75); }
+.newgame-steps li.done > * { color: var(--gold-text); }
+.city-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.6vw, 24px);
+  width: min(1280px, 92vw);
+  margin-top: clamp(14px, 3vh, 34px);
+}
+.city-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 2px solid #5a4016;
+  border-radius: 3px;
+  background: #140d06;
+  color: var(--paper-hi);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.7);
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.city-card:hover { transform: translateY(-3px); border-color: #a07a30; }
+.city-card.on {
+  border-color: var(--brass-hi, #f0d489);
+  box-shadow: 0 0 0 2px rgba(240, 212, 137, 0.45), 0 18px 34px rgba(0, 0, 0, 0.8);
+}
+.city-card-art {
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: #2a1d12 center / cover no-repeat;
+  filter: saturate(0.85) brightness(0.8);
+  transition: filter 200ms ease;
+}
+.city-card:hover .city-card-art,
+.city-card.on .city-card-art { filter: none; }
+.city-card-tag {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  background: linear-gradient(135deg, #f0d489, #9a6d1c);
+  color: #22170c;
+  font: 800 10.5px/1.3 'Cinzel', serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+.city-card-body { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px 14px; }
+.city-card-name { font: 800 clamp(18px, 2.4vh, 26px)/1.1 'Cinzel', serif; letter-spacing: 0.05em; }
+.city-card-tagline { font: 700 13px/1.3 'Barlow Condensed', sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: var(--gold-text); }
+.city-card-blurb { font: 500 13.5px/1.45 'Barlow', sans-serif; color: rgba(247, 239, 217, 0.82); }
+.city-advanced { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 14px; }
+.link-button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline dotted; cursor: pointer; }
+.link-button:hover { color: var(--brass-hi, #f0d489); }
+@media (max-width: 900px) {
+  .city-cards { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .city-card, .city-card-art { transition: none; }
+  .city-card:hover { transform: none; }
+}
 .scenario-slip {
   display: flex;
   flex-direction: column;
