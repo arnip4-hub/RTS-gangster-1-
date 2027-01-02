@@ -154,14 +154,34 @@ export function streetGraph(w: WorldState): StreetGraph {
   return graph;
 }
 
-/** Shortest route through the remaining streets, including T-junctions. */
+/** Shortest route through the remaining streets, including T-junctions.
+ * When `from` or `to` lies mid-block or mid-street (common on elongated
+ * Kingsborough rowblocks), evaluates the surrounding open intersections so a
+ * walker never backtracks or detours around a long block due to naive rounding. */
 export function streetRouteNodes(w: WorldState, from: Vec2, to: Vec2, zig = false): Vec2[] {
   const g = streetGraph(w);
-  const nearest = (p: Vec2) => {
-    const x = Math.max(0, Math.min(w.gridW, Math.round(p.x / CELL)));
-    const y = Math.max(0, Math.min(w.gridH, Math.round(p.y / CELL)));
-    const rounded = y * (w.gridW + 1) + x;
-    if (g.neighbours[rounded].length) return rounded;
+  const width = w.gridW + 1;
+  const clampX = (x: number) => Math.max(0, Math.min(w.gridW, x));
+  const clampY = (y: number) => Math.max(0, Math.min(w.gridH, y));
+
+  const candidates = (p: Vec2): number[] => {
+    const fx = p.x / CELL, fy = p.y / CELL;
+    const rx = clampX(Math.round(fx)), ry = clampY(Math.round(fy));
+    // Exact grid intersection (e.g. trams, vehicle graph nodes): single node.
+    if (Math.abs(fx - rx) < 1e-4 && Math.abs(fy - ry) < 1e-4) {
+      const idx = ry * width + rx;
+      if (g.neighbours[idx].length) return [idx];
+    }
+    const x0 = clampX(Math.floor(fx)), x1 = clampX(Math.ceil(fx));
+    const y0 = clampY(Math.floor(fy)), y1 = clampY(Math.ceil(fy));
+    const out: number[] = [];
+    for (const y of y0 === y1 ? [y0] : [y0, y1]) {
+      for (const x of x0 === x1 ? [x0] : [x0, x1]) {
+        const idx = y * width + x;
+        if (g.neighbours[idx].length) out.push(idx);
+      }
+    }
+    if (out.length) return out;
     let best = 0, distance = Infinity;
     for (let i = 0; i < g.points.length; i++) {
       if (!g.neighbours[i].length) continue;
@@ -170,38 +190,63 @@ export function streetRouteNodes(w: WorldState, from: Vec2, to: Vec2, zig = fals
       const d = dx * dx + dy * dy;
       if (d < distance) { best = i; distance = d; }
     }
-    return best;
+    return [best];
   };
-  const start = nearest(from), end = nearest(to);
-  const key = (start * g.points.length + end) * 2 + (zig ? 1 : 0);
-  const cached = g.paths.get(key); if (cached) return cached;
-  if (start === end) {
-    const route = [g.points[start]];
+
+  const bfsRoute = (start: number, end: number): Vec2[] => {
+    const key = (start * g.points.length + end) * 2 + (zig ? 1 : 0);
+    const cached = g.paths.get(key); if (cached) return cached;
+    if (start === end) {
+      const route = [g.points[start]];
+      g.paths.set(key, route);
+      return route;
+    }
+    const { seen, previous, queue } = g;
+    const stamp = ++g.stamp;
+    let tail = 0;
+    seen[start] = stamp;
+    previous[start] = start;
+    queue[tail++] = start;
+    for (let cursor = 0; cursor < tail && seen[end] !== stamp; cursor++) {
+      const at = queue[cursor], ns = g.neighbours[at];
+      for (let i = 0; i < ns.length; i++) {
+        const next = ns[zig ? ns.length - 1 - i : i];
+        if (seen[next] === stamp) continue;
+        seen[next] = stamp;
+        previous[next] = at;
+        queue[tail++] = next;
+      }
+    }
+    if (seen[end] !== stamp) throw new Error('Disconnected city streets');
+    const route = [g.points[end]];
+    for (let at = end; at !== start;) { at = previous[at]; route.push(g.points[at]); }
+    route.reverse();
+    if (g.paths.size >= 32768) g.paths.delete(g.paths.keys().next().value!);
     g.paths.set(key, route);
     return route;
-  }
-  const { seen, previous, queue } = g;
-  const stamp = ++g.stamp;
-  let tail = 0;
-  seen[start] = stamp;
-  previous[start] = start;
-  queue[tail++] = start;
-  for (let cursor = 0; cursor < tail && seen[end] !== stamp; cursor++) {
-    const at = queue[cursor], ns = g.neighbours[at];
-    for (let i = 0; i < ns.length; i++) {
-      const next = ns[zig ? ns.length - 1 - i : i];
-      if (seen[next] === stamp) continue;
-      seen[next] = stamp;
-      previous[next] = at;
-      queue[tail++] = next;
+  };
+
+  const starts = candidates(from);
+  const ends = candidates(to);
+  if (starts.length === 1 && ends.length === 1) return bfsRoute(starts[0], ends[0]);
+
+  let bestRoute: Vec2[] | null = null;
+  let bestCost = Infinity;
+  for (const s of starts) {
+    const sp = g.points[s];
+    const dStart = Math.hypot(from.x - sp.x, from.y - sp.y);
+    for (const e of ends) {
+      const ep = g.points[e];
+      const dEnd = Math.hypot(to.x - ep.x, to.y - ep.y);
+      const route = bfsRoute(s, e);
+      const cost = dStart + (route.length - 1) * CELL + dEnd;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestRoute = route;
+      }
     }
   }
-  if (seen[end] !== stamp) throw new Error('Disconnected city streets');
-  const route = [g.points[end]];
-  for (let at = end; at !== start;) { at = previous[at]; route.push(g.points[at]); }
-  route.reverse();
-  if (g.paths.size >= 32768) g.paths.delete(g.paths.keys().next().value!);
-  g.paths.set(key, route); return route;
+  return bestRoute!;
 }
 
 /** Called before buildings or people exist. Existing saved cities are never repartitioned. */
