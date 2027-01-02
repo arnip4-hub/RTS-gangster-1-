@@ -11,6 +11,15 @@ const MODEL = 'gemini-2.5-flash-preview-tts';
 const OUT = join(process.cwd(), 'public', 'audio', 'voice');
 mkdirSync(OUT, { recursive: true });
 const force = process.argv.includes('--force');
+// Hard spending cap for one run (USD). Flash TTS: $0.50 / 1M input tokens, $10 / 1M audio output tokens.
+const MAX_USD = Number(process.env.MAX_USD ?? 2);
+let spentUsd = 0;
+function charge(usage) {
+  spentUsd += (usage?.promptTokenCount ?? 0) * 0.5e-6 + (usage?.candidatesTokenCount ?? 0) * 10e-6;
+}
+function checkBudget() {
+  if (spentUsd >= MAX_USD) throw new Error(`Spending cap reached: $${spentUsd.toFixed(3)} of $${MAX_USD}. Stopping.`);
+}
 
 // Keep in step with VOICE_BANKS in src/audio/voice.ts.
 const CAST = {
@@ -114,6 +123,7 @@ function wav(pcm, rate = 24000) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function speak(voice, prompt) {
+  checkBudget();
   for (let attempt = 0; attempt < 40; attempt++) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: 'POST',
@@ -137,6 +147,8 @@ async function speak(voice, prompt) {
     }
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
     const json = await res.json();
+    charge(json.usageMetadata);
+    console.log(`  cost so far: $${spentUsd.toFixed(4)}`);
     const data = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData?.data;
     if (data) return Buffer.from(data, 'base64');
     console.log('  ... no audio returned, retrying');
@@ -210,7 +222,12 @@ for (const [who, spec] of Object.entries(CAST)) {
     parts = splitOnSilence(await speak(spec.voice, prompt), todo.length);
     if (!parts) console.log(`  ${who}: take ${take + 1} did not split into ${todo.length} lines, retrying`);
   }
-  if (!parts) { console.log(`${who}: could not split cleanly, skipped`); process.exitCode = 1; continue; }
+  if (!parts) {
+    // The take would not cut cleanly: record the lines one by one instead.
+    console.log(`  ${who}: recording ${todo.length} lines separately`);
+    parts = [];
+    for (const t of todo) parts.push(await speak(spec.voice, `You are ${spec.direction}. Say: ${t.text}`));
+  }
   parts.forEach((pcm, i) => { writeFileSync(join(OUT, `${todo[i].name}.wav`), wav(pcm)); made++; console.log(`${todo[i].name}: OK`); });
 }
 console.log(`Done: ${made} new, ${kept} already present.`);

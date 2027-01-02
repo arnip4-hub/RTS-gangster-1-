@@ -54,6 +54,6 @@ finished lines are kept). Enabling billing in AI Studio removes the limit (cost 
 ## Status / TODO
 
 - [x] Underboss: 7 lines recorded.
-- [ ] Street barks (45 lines): script ready, not yet recorded (quota ran out).
+- [x] Street barks, rivals, underboss welcome, dilemmas and diplomacy advice: 74 lines recorded (billing enabled, about $0.13; `MAX_USD` caps each run, default $2).
 - [ ] Optional: convert WAV to MP3 with ffmpeg (about 10x smaller) and update the fetch
       extension in `voice.ts` / `UnderbossPortrait.tsx`.
