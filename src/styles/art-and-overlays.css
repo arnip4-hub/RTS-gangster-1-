@@ -520,6 +520,29 @@ img.facade {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.55; transform: scale(1.04); }
 }
+
+/* Compact reopen pill when the boss closes the Underboss card. */
+.tutorial-card.underboss-reopen {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  padding: 4px 12px 4px 5px;
+  cursor: pointer;
+  color: var(--paper-hi, #f7efd9);
+  font: 700 12px/1.2 'Cinzel', serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tutorial-card.underboss-reopen img {
+  width: 30px;
+  height: 30px;
+  border-radius: 3px;
+  border: 1px solid #d4b064;
+  object-fit: cover;
+  display: block;
+}
+.tutorial-card.underboss-reopen:hover { filter: brightness(1.1); }
 .tutorial-card .steps {
   list-style: none;
   margin: 0;

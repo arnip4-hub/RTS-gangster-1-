@@ -32,7 +32,32 @@ export function TutorialPanel({ showOpening = false }: { showOpening?: boolean }
     }
   });
 
-  if (!world || !steps.length || dismissed === world || dismissedCards.has(world)) return null;
+  if (!world || !steps.length) return null;
+  if (dismissed === world || dismissedCards.has(world)) {
+    if (!opening) return null;
+    const reopen = () => {
+      dismissedCards.delete(world);
+      setDismissed(null);
+      setFolded(null);
+    };
+    return (
+      <button
+        type="button"
+        className="brass tutorial-card underboss-reopen"
+        onClick={reopen}
+        title="Reopen your Underboss"
+        aria-label="Reopen your Underboss"
+      >
+        <img
+          src={`${import.meta.env.BASE_URL}art/portraits/underboss/smile.webp`}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+        />
+        <span>Underboss</span>
+      </button>
+    );
+  }
   const isFolded = folded === world;
   const city = cityDisplayName(world);
   const title = tutorial?.name ?? `Establishing the Outfit in ${city}`;
