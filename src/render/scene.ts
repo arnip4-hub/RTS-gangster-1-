@@ -125,7 +125,7 @@ import { releaseAttachedShaders, ShadowMaterialOwner } from './shadowMaterialOwn
 import { streetSurfaceHeight, visualStreetSurfaceHeight } from './streetSurface';
 import { TaggedView, TaggedViews, type TaggedViewRect } from './taggedView';
 import { TextureOwner } from './textureOwnership';
-import { cityTextures, loadIllustratedCityArt, type CityArt, type CityTextures } from './textures';
+import { cityTextures, deriveImageSurfaceMaps, loadIllustratedCityArt, type CityArt, type CityTextures } from './textures';
 import { KERB_H, paveWidth } from './util';
 import { VEHICLE_PROFILE_BY_TYPE, vehicleForPerson } from './vehicles';
 import { VIEW_ZOOM } from './viewModes';
@@ -532,6 +532,11 @@ export class CityRenderer implements
       if (!f || !m) return;
       m.map = this.ownedTextures.replace(m.map, f.map);
       m.emissiveMap = this.ownedTextures.replace(m.emissiveMap, f.lights);
+      const surface = deriveImageSurfaceMaps(f.map);
+      if (surface) {
+        m.bumpMap = this.ownedTextures.replace(m.bumpMap, surface.bump);
+        m.roughnessMap = this.ownedTextures.replace(m.roughnessMap, surface.roughness);
+      }
       m.emissive.setRGB(1, 1, 1);
       m.needsUpdate = true;
     });
@@ -543,6 +548,11 @@ export class CityRenderer implements
       if (!mat) continue;
       mat.map = this.ownedTextures.replace(mat.map, sf.map);
       mat.emissiveMap = this.ownedTextures.replace(mat.emissiveMap, sf.lights);
+      const surface = deriveImageSurfaceMaps(sf.map);
+      if (surface) {
+        mat.bumpMap = this.ownedTextures.replace(mat.bumpMap, surface.bump);
+        mat.roughnessMap = this.ownedTextures.replace(mat.roughnessMap, surface.roughness);
+      }
       mat.emissive.setRGB(1, 1, 1);
       mat.needsUpdate = true;
       this.deliveredStorefronts.add(style);
@@ -555,6 +565,13 @@ export class CityRenderer implements
     if (art.plinth) {
       this.plinthMat.map = this.ownedTextures.replace(this.plinthMat.map, art.plinth, 1, 1);
       this.plinthMat.needsUpdate = true;
+      for (const trimPool of [this.cornice, this.pilasters]) {
+        const trimMat = trimPool?.mesh.material as THREE.MeshStandardMaterial | undefined;
+        if (trimMat) {
+          trimMat.map = this.ownedTextures.replace(trimMat.map, art.plinth, 1, 1);
+          trimMat.needsUpdate = true;
+        }
+      }
     }
     if (art.awning) {
       this.awnMat.map = this.ownedTextures.replace(this.awnMat.map, art.awning, 1, 1);

@@ -22,14 +22,24 @@ rects['storefront-firehouse'] = rects['storefront-service'];
 const split = (xs,ys) => xs.flatMap(([l,r])=>ys.map(([t,b])=>[l,t,r,b]));
 const facadePanes = name => {
   if (name === 'dark-granite' || name === 'cast-iron') return split([[18,23],[29,34],[40,45],[51,56],[63,68],[74,79],[85,90],[96,101],[107,111]],[[19,29],[35,49],[55,69],[75,85]]);
-  if (name === 'terracotta-deco') return [[44,31,83,55],[44,65,83,92]];
-  if (name === 'sooted-brick') return [[47,33,61,62],[67,33,79,62],[47,70,79,99]];
-  if (name === 'painted-clapboard' || name === 'glazed-brick') return split([[32,55],[75,98]],[[33,61],[71,98]]);
+  if (name === 'painted-clapboard') return split([[32,55],[75,98]],[[33,61],[71,98]]);
+  if (name === 'art-deco') return split([[26,100]],[[28,56],[60,84]]);
+  if (name === 'terracotta-deco') return split([[32,96]],[[38,63],[68,92]]);
+  if (name === 'limestone') return split([[34,94]],[[30,62],[68,98]]);
+  if (
+    name === 'red-brick' || name === 'brown-brick' || name === 'buff-brick' ||
+    name === 'sooted-brick' || name === 'chicago-brick' || name === 'tapestry-brick' || name === 'amber-brick'
+  ) {
+    return split([[38,90]],[[32,62],[68,98]]);
+  }
   return split([[42,65],[73,94]],[[38,71],[80,112]]);
 };
 export function buildLightMask(data, width, height, kind, name) {
-  if (width !== (kind === 'facade' ? 512 : 1024) || height !== 512 || data.length !== width*height*3)
+  const validFacade = kind === 'facade' && (width === 512 || width === 1024) && height === width;
+  const validStorefront = kind === 'storefront' && width === 1024 && height === 512;
+  if ((!validFacade && !validStorefront) || data.length !== width * height * 3)
     throw new Error('Expected RGB pixels in delivered sheet dimensions');
+  const scale = kind === 'facade' ? width / 512 : 1;
   const out = new Uint8Array(width*height*3);
   const lum = new Float32Array(width*height);
   for(let i=0;i<lum.length;i++) lum[i] = .3*data[i*3]+.5*data[i*3+1]+.2*data[i*3+2];
@@ -53,8 +63,12 @@ export function buildLightMask(data, width, height, kind, name) {
     const seed=[...name].reduce((s,c)=>Math.imul(s,31)+c.charCodeAt(0),17);
     const selected=Array.from({length:16},(_,i)=>i).sort((a,b)=>hash(seed+a)-hash(seed+b)).slice(0,7);
     for(const cell of selected){
-      const x=(cell%4)*128,y=Math.floor(cell/4)*128;
-      const masonry=median([...sample(x+3,y+12,x+10,y+113),...sample(x+118,y+12,x+125,y+113),...sample(x+16,y+113,x+112,y+123)]);
+      const x=(cell%4)*128*scale,y=Math.floor(cell/4)*128*scale;
+      const masonry=median([
+        ...sample(x+3*scale,y+12*scale,x+10*scale,y+113*scale),
+        ...sample(x+118*scale,y+12*scale,x+125*scale,y+113*scale),
+        ...sample(x+16*scale,y+113*scale,x+112*scale,y+123*scale),
+      ]);
       // Cast iron and granite have dark structural metal; glass is often
       // brighter than its frame. The individually inset panes, not a global
       // luminance cut-off, are the hard boundary for these two sheets.
@@ -63,7 +77,7 @@ export function buildLightMask(data, width, height, kind, name) {
       const tone=TONES[hash(seed+cell+30)%3], blind=hash(seed+cell+60)%5===0?.48:0;
       for(const [l,t,r,b] of facadePanes(name)){
         if(blind && t<64)continue;
-        paint([x+l,y+t,x+r,y+b],tone,ceiling,false);
+        paint([x+l*scale,y+t*scale,x+r*scale,y+b*scale],tone,ceiling,false);
       }
     }
   }else{

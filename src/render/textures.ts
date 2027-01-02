@@ -250,11 +250,11 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'limestone',
     kind: 'stone',
-    wall: '#cdc4ab',
-    wallDark: '#aca386',
-    joint: '#9b917a',
-    trim: '#e6dfc9',
-    sill: '#dbd3ba',
+    wall: '#a2967f',
+    wallDark: '#877c67',
+    joint: '#7a715e',
+    trim: '#bfb49b',
+    sill: '#b2a78e',
     reveal: '#4a4536',
   },
   {
@@ -291,11 +291,11 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'terracottaDeco',
     kind: 'stone',
-    wall: '#dfd3bc',
-    wallDark: '#c2b398',
-    joint: '#a99a80',
-    trim: '#efe6d4',
-    sill: '#d5c7ad',
+    wall: '#9e886b',
+    wallDark: '#826d54',
+    joint: '#746049',
+    trim: '#b8a386',
+    sill: '#a99376',
     reveal: '#3d352a',
     style: 'decoTerraCotta',
   },
@@ -323,12 +323,12 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'glazedBrick',
     kind: 'brick',
-    wall: '#e8e4dc',
-    wallDark: '#d0ccc4',
-    joint: '#c0bcb4',
-    trim: '#f0ece4',
-    sill: '#e0dcd4',
-    reveal: '#4a4840',
+    wall: '#9a6b43',
+    wallDark: '#7a5231',
+    joint: '#8e7459',
+    trim: '#b69878',
+    sill: '#a48566',
+    reveal: '#4a3828',
   },
   {
     name: 'castIronLoft',
@@ -365,11 +365,11 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'artDecoLimestone',
     kind: 'stone',
-    wall: '#d6ceb9',
-    wallDark: '#b8ae96',
-    joint: '#9f9680',
-    trim: '#ece5d3',
-    sill: '#dcd4bf',
+    wall: '#a49880',
+    wallDark: '#887d67',
+    joint: '#756b58',
+    trim: '#bfb49c',
+    sill: '#b1a68e',
     reveal: '#3f3a30',
     style: 'decoLimestone',
   },
@@ -387,12 +387,12 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'creamTerraCotta',
     kind: 'stone',
-    wall: '#ebe2ce',
-    wallDark: '#cfc2a6',
-    joint: '#b6a88c',
-    trim: '#f7f1e3',
-    sill: '#e2d7be',
-    reveal: '#423b2f',
+    wall: '#a8744c',
+    wallDark: '#885b3a',
+    joint: '#7c5538',
+    trim: '#c49670',
+    sill: '#b3845e',
+    reveal: '#423124',
     style: 'decoTerraCotta',
   },
   {
@@ -409,11 +409,11 @@ export const FACADE_PALETTES: FacadePalette[] = [
   {
     name: 'beauxArtsAshlar',
     kind: 'stone',
-    wall: '#cfc8b4',
-    wallDark: '#afa791',
-    joint: '#8f8874',
-    trim: '#ebe5d4',
-    sill: '#ddd6c2',
+    wall: '#9e937d',
+    wallDark: '#827864',
+    joint: '#6e6654',
+    trim: '#b8ad96',
+    sill: '#aaa08a',
     reveal: '#3e3a30',
     style: 'beauxArts',
   },
@@ -1964,25 +1964,114 @@ function loadImageFile(file: string): Promise<HTMLImageElement | null> {
 
 let artLoading: Promise<CityArt> | null = null;
 
+const derivedSurfaceCache = new WeakMap<THREE.Texture, { bump: THREE.Texture; roughness: THREE.Texture } | null>();
+
 /**
- * Unified painted 1930s city art: keeps clean delivered bricks (`0..4`, `10`) while
- * keeping rebuilt non-mossy procedural PBR sets active for `6, 7, 8, 9, 11` and `12..19`.
+ * Derives matching runtime bump & roughness maps from a loaded albedo image:
+ * dark window glazing becomes smooth/glossy while brick and stone stay matte.
+ */
+export function deriveImageSurfaceMaps(tex: THREE.Texture): { bump: THREE.Texture; roughness: THREE.Texture } | null {
+  if (derivedSurfaceCache.has(tex)) return derivedSurfaceCache.get(tex) ?? null;
+  if (typeof document === 'undefined') {
+    derivedSurfaceCache.set(tex, null);
+    return null;
+  }
+  const img = tex.image as CanvasImageSource & { width?: number; height?: number } | undefined;
+  if (!img || !img.width || !img.height) {
+    derivedSurfaceCache.set(tex, null);
+    return null;
+  }
+  const size = 256;
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = size;
+  srcCanvas.height = size;
+  const srcCtx = srcCanvas.getContext('2d');
+  if (!srcCtx) {
+    derivedSurfaceCache.set(tex, null);
+    return null;
+  }
+  srcCtx.drawImage(img, 0, 0, size, size);
+  const src = srcCtx.getImageData(0, 0, size, size).data;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bumpCtx = bumpCanvas.getContext('2d')!;
+  const bumpImg = bumpCtx.createImageData(size, size);
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const roughCtx = roughCanvas.getContext('2d')!;
+  const roughImg = roughCtx.createImageData(size, size);
+
+  for (let i = 0; i < src.length; i += 4) {
+    const lum = Math.round(0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]);
+    // Recessed dark glazing is smooth (~0.24..0.34); masonry is matte (~0.82..0.95).
+    const rough = lum < 68
+      ? Math.round(62 + (lum / 68) * 24)
+      : Math.round(212 + Math.min(30, ((lum - 68) / 187) * 30));
+    bumpImg.data[i] = bumpImg.data[i + 1] = bumpImg.data[i + 2] = lum;
+    bumpImg.data[i + 3] = 255;
+    roughImg.data[i] = roughImg.data[i + 1] = roughImg.data[i + 2] = rough;
+    roughImg.data[i + 3] = 255;
+  }
+  bumpCtx.putImageData(bumpImg, 0, 0);
+  roughCtx.putImageData(roughImg, 0, 0);
+
+  const bump = new THREE.CanvasTexture(bumpCanvas);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  bump.colorSpace = THREE.NoColorSpace;
+  bump.needsUpdate = true;
+
+  const roughness = new THREE.CanvasTexture(roughCanvas);
+  roughness.wrapS = roughness.wrapT = THREE.RepeatWrapping;
+  roughness.colorSpace = THREE.NoColorSpace;
+  roughness.needsUpdate = true;
+
+  const out = { bump, roughness };
+  derivedSurfaceCache.set(tex, out);
+  return out;
+}
+
+/**
+ * Unified painted 1930s city art: maps all 20 upper-storey facade slots (`0..19`)
+ * and the ground plinth to non-white orthographic images while keeping all 13
+ * existing ground-floor storefronts intact.
  */
 export function loadIllustratedCityArt(): Promise<CityArt> {
   if (artLoading) return artLoading;
   artLoading = (async () => {
-    const facadeStems: (string | null)[] = [
-      'red-brick', 'brown-brick', 'buff-brick', 'limestone', 'stucco', null,
-      null, null, null, null, 'glazed-brick', null,
-      null, null, null, null, null, null, null, null,
+    const facadeStems: string[] = [
+      'red-brick',         // 0: redBrick
+      'brown-brick',       // 1: brownBrick
+      'buff-brick',        // 2: buffBrick
+      'limestone',         // 3: limestone
+      'stucco',            // 4: stucco
+      'limestone',         // 5: church
+      'dark-granite',      // 6: darkGranite
+      'terracotta-deco',   // 7: terracottaDeco
+      'sooted-brick',      // 8: sootedBrick
+      'painted-clapboard', // 9: paintedClapboard
+      'amber-brick',       // 10: glazedBrick (warm amber brick replacing white)
+      'cast-iron',         // 11: castIronLoft
+      'chicago-brick',     // 12: chicagoCommonBrick
+      'brown-brick',       // 13: brownstoneRow
+      'art-deco',          // 14: artDecoLimestone
+      'tapestry-brick',    // 15: tapestryBrick
+      'terracotta-deco',   // 16: creamTerraCotta
+      'cast-iron',         // 17: industrialSteelSash
+      'limestone',         // 18: beauxArtsAshlar
+      'sooted-brick',      // 19: ghostSignBrick
     ];
     const storefrontStems = ['', '-market', '-deco', '-cafe', '-nightlife', '-financial', '-service', '-pawnshop', '-apothecary', '-boutique', '-poolhall', '-firehouse', '-hotel'];
     const styleNames = ['classicDisplay', 'provisionMarket', 'artDecoGlazed', 'cafeBistro', 'nightlifeLobby', 'financialStone', 'serviceBay', 'pawnSecured', 'apothecarySoda', 'luxuryBoutique', 'poolParlor', 'fireEngineBay', 'hotelCanopy'];
-    const facadeLoads = facadeStems.flatMap(stem => stem ? [loadTexture(`illustrated-facade-${stem}.jpg`), loadTexture(`facade-${stem}-lit.png`)] : [Promise.resolve(null), Promise.resolve(null)]);
+    const facadeLoads = facadeStems.flatMap(stem => [loadTexture(`illustrated-facade-${stem}.jpg`), loadTexture(`facade-${stem}-lit.png`)]);
     const storefrontLoads = storefrontStems.flatMap(s => [loadTexture(`illustrated-storefront${s}.jpg`), loadTexture(`storefront${s}-lit.png`)]);
-    const [facadeResults, storefrontResults, awning, sawtooth, ...boards] = await Promise.all([
+    const [facadeResults, storefrontResults, plinth, awning, sawtooth, ...boards] = await Promise.all([
       Promise.all(facadeLoads),
       Promise.all(storefrontLoads),
+      loadTexture('illustrated-plinth-limestone.jpg'),
       loadTexture('awning.png'),
       loadTexture('sawtooth-glazing.jpg'),
       ...SIGN_FILES.map((f) => loadImageFile(`${f}.jpg`)),
@@ -2005,7 +2094,7 @@ export function loadIllustratedCityArt(): Promise<CityArt> {
     const industrial = boards[SIGN_FILES.length + 1] as HTMLImageElement | null;
     const signs = civic && industrial && styles.every(Boolean) ? makeSignAtlas({ styles: styles as HTMLImageElement[], civic, industrial }) : null;
     const classic = storefronts.classicDisplay ?? null;
-    return { facades, storefront: classic, storefronts, pavement: null, road: null, roof: null, plinth: null, kerb: null, awning, sawtooth, signs };
+    return { facades, storefront: classic, storefronts, pavement: null, road: null, roof: null, plinth, kerb: null, awning, sawtooth, signs };
   })();
   return artLoading;
 }

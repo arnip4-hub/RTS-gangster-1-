@@ -316,7 +316,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
   const slab = slabGeometry();
 
   const corniceMat = new THREE.MeshStandardMaterial({
-    color: host.tex?.plinth ? new THREE.Color(5.2, 5.2, 5.2) : new THREE.Color(1, 1, 1),
+    color: new THREE.Color(1, 1, 1),
     roughness: 0.96,
     metalness: 0.0,
     ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
@@ -424,7 +424,7 @@ export function buildSceneBuildings(host: SceneBuildingsHost): void {
     castShadow: true,
   });
   const pilasterMat = new THREE.MeshStandardMaterial({
-    color: host.tex?.plinth ? new THREE.Color(5.2, 5.2, 5.2) : new THREE.Color(1, 1, 1),
+    color: new THREE.Color(1, 1, 1),
     roughness: 0.96,
     metalness: 0.0,
     ...(host.tex?.plinth ? { map: host.ownedTextures.clone(host.tex.plinth, 1, 1) } : {}),
