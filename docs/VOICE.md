@@ -8,7 +8,7 @@ works offline. Text-to-speech is only used once, at build time, to create the fi
 
 | Path | Purpose |
 | --- | --- |
-| `public/audio/voice/*.wav` | The recorded lines (24 kHz mono 16-bit WAV). |
+| `public/audio/voice/*.mp3` | The recorded lines (24 kHz mono 64 kbps MP3, compressed via `ffmpeg-static`). |
 | `scripts/build-underboss-voice.mjs` | Generates the Underboss Brief lines (`underboss-*.wav`). |
 | `scripts/build-voices.mjs` | Generates the street barks (`hood1..3-*`, `cop-*`, `news-*`). |
 | `src/ui/UnderbossPortrait.tsx` | Talking Underboss bust in the Week 1 brief (lip-flap from audio loudness). |
@@ -55,5 +55,4 @@ finished lines are kept). Enabling billing in AI Studio removes the limit (cost 
 
 - [x] Underboss: 7 lines recorded.
 - [x] Street barks, rivals, underboss welcome, dilemmas and diplomacy advice: 74 lines recorded (billing enabled, about $0.13; `MAX_USD` caps each run, default $2).
-- [ ] Optional: convert WAV to MP3 with ffmpeg (about 10x smaller) and update the fetch
-      extension in `voice.ts` / `UnderbossPortrait.tsx`.
+- [x] Compressed all 81 voice lines from WAV (12.11 MB) to MP3 (2.07 MB) via `ffmpeg-static` and updated `voice.ts` / `UnderbossPortrait.tsx`.

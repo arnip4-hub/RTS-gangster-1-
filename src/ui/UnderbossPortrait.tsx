@@ -14,7 +14,7 @@ const buffers = new Map<string, Promise<AudioBuffer | null>>();
 function loadLine(ctx: AudioContext, name: string): Promise<AudioBuffer | null> {
   let hit = buffers.get(name);
   if (!hit) {
-    hit = fetch(`${BASE}audio/voice/${name}.wav`)
+    hit = fetch(`${BASE}audio/voice/${name}.mp3`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
       .then((data) => ctx.decodeAudioData(data))
       .catch(() => null);

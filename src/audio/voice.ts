@@ -22,7 +22,7 @@ function load(ctx: AudioContext, name: string): Promise<AudioBuffer | null> {
   let hit = buffers.get(name);
   if (!hit) {
     // A line that was never recorded simply stays silent.
-    hit = fetch(`${BASE}audio/voice/${name}.wav`)
+    hit = fetch(`${BASE}audio/voice/${name}.mp3`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
       .then((d) => ctx.decodeAudioData(d))
       .catch(() => null);
